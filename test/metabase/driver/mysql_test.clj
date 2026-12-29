@@ -581,6 +581,12 @@
                  {:interval "25 HOUR"
                   :expected "25:00:00"
                   :message  "Durations outside the valid range of `LocalTime` should come back as Strings"}
+                 {:interval "24 HOUR"
+                  :expected "24:00:00"
+                  :message  "The first duration that is not a time of day should come back as a String"}
+                 {:interval "100 HOUR"
+                  :expected "100:00:00"
+                  :message  "Durations with three-digit hours should come back as Strings"}
                  {:interval "1 HOUR"
                   :expected #t "01:00:00"
                   :message  "A `timediff()` result within the valid range should still come back as a `LocalTime`"}]]

@@ -962,28 +962,19 @@
 ;; normal `LocalTime` -- JDBC doesn't have interval/duration type enums. `java.time.LocalTime`only accepts values of
 ;; hour between 0 and 23 (inclusive), so those values must come back as their string representations instead.
 ;;
-;; We can't rely on `(.getObject rs i java.time.LocalTime)` failing for them: mariadb-java-client 2.x threw, but 3.x
-;; silently wraps out-of-range values modulo 24 hours (`25:00:00` → `01:00`, `-01:00:00` → `23:00`). So look at the
-;; string form first and only go through the normal read when the value is an in-range time of day.
+;; The MariaDB client does not reject those values: `(.getObject rs i java.time.LocalTime)` returns them modulo 24 hours,
+;; so `25:00:00` becomes `01:00`. Check the string first, and only read a `LocalTime` when it is a time of day.
 (defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/TIME]
   [driver ^ResultSet rs rsmeta ^Integer i]
   (let [parent-thunk ((get-method sql-jdbc.execute/read-column-thunk [:sql-jdbc Types/TIME]) driver rs rsmeta i)]
     (fn read-time-thunk []
-      (let [s (.getString rs i)]
-        (cond
-          (nil? s)
-          nil
-
-          ;; negative, or hours segment ≥ 24: not a time of day -- hand back the string
-          (re-find #"^-|^(?:2[4-9]|[3-9]\d|\d{3,}):" s)
+      (when-let [s (.getString rs i)]
+        ;; negative, or 24 hours and up
+        (if (re-find #"^-|^(?:2[4-9]|[3-9]\d|\d{3,}):" s)
           s
+          (parent-thunk))))))
 
-          :else
-          (try
-            (parent-thunk)
-            (catch Throwable _ s)))))))
-
-;; Connector/J 3.x returns a MySQL `JSON` value as a byte array from `.getObject`.
+;; The MariaDB client returns a MySQL `JSON` value as a byte array from `.getObject`.
 (defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/LONGVARCHAR]
   [_driver ^ResultSet rs _rsmeta ^Integer i]
   (fn read-long-text-thunk []
