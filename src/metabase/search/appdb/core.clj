@@ -8,7 +8,6 @@
    [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
-   [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.models.interface :as mi]
    [metabase.search.appdb.index :as search.index]
@@ -36,7 +35,13 @@
    [methodical.core :as methodical])
   (:import
    (java.time OffsetDateTime)
-   (java.util.concurrent Executors ExecutorService)))
+   (java.util.concurrent
+    ArrayBlockingQueue
+    ExecutorService
+    RejectedExecutionException
+    RejectedExecutionHandler
+    ThreadPoolExecutor
+    TimeUnit)))
 
 ;; Register the multimethods for each specialization
 (comment
@@ -344,7 +349,16 @@
 
 (defn- new-locale-reindex-executor
   ^ExecutorService []
-  (Executors/newSingleThreadExecutor (u/thread-factory "search-locale-reindex-%d")))
+  ;; Capacity-1 queue coalesces rapid site-locale writes into at most one follow-up run without a separate queued flag
+  ;; that could stay stuck if a task never gets to run.
+  (ThreadPoolExecutor.
+   1 1 0 TimeUnit/MILLISECONDS
+   (ArrayBlockingQueue. 1)
+   (u/thread-factory "search-locale-reindex-%d")
+   (reify RejectedExecutionHandler
+     (rejectedExecution [_ r executor]
+       (when (.isShutdown executor)
+         (throw (RejectedExecutionException. (str "Task " r " rejected from " executor))))))))
 
 (def ^:private locale-reindex-executor-component
   (system/mutable-component-handle ::locale-reindex-executor (constantly nil)))
@@ -354,18 +368,6 @@
   (system/ensure-started! locale-reindex-executor-component
                           new-locale-reindex-executor
                           #(.shutdownNow ^ExecutorService %)))
-
-;; True while a locale-change reindex is queued and not yet started, so rapid site-locale writes collapse to one
-;; follow-up run instead of fanning out unbounded futures across locales.
-(def ^:private locale-reindex-queued-component
-  (system/mutable-component-handle ::locale-reindex-queued (constantly false)))
-
-(defn- claim-locale-reindex! []
-  (let [[was-queued?] (mc/reset-vals! locale-reindex-queued-component true)]
-    (not was-queued?)))
-
-(defn- clear-locale-reindex-queued! []
-  (mc/reset! locale-reindex-queued-component false))
 
 (defn- run-locale-reindex! []
   (log/info "Reindexing appdb index because the site locale changed.")
@@ -377,35 +379,30 @@
     (search.worktree/request-index-builds! {:rebuild? true})))
 
 (defn- request-locale-reindex! []
-  (when (claim-locale-reindex!)
-    (try
-      (quick-task/submit-task-on!
-       (locale-reindex-executor)
-       {:timeout-ms Long/MAX_VALUE}
-       (fn []
-         (clear-locale-reindex-queued!)
-         (try
-           (run-locale-reindex!)
-           (catch InterruptedException _
-             (.interrupt (Thread/currentThread)))
-           (catch Throwable e
-             (when-not (search.lease/expected-abort? e)
-               (log/error e "Failed to reindex appdb search after site locale change"))))))
-      (catch Exception e
-        (clear-locale-reindex-queued!)
-        (log/error e "Failed to submit appdb search locale-change reindex")
-        nil))))
+  (try
+    (quick-task/submit-task-on!
+     (locale-reindex-executor)
+     {:timeout-ms Long/MAX_VALUE}
+     (fn []
+       (try
+         (run-locale-reindex!)
+         (catch InterruptedException _
+           (.interrupt (Thread/currentThread)))
+         (catch Throwable e
+           (when-not (search.lease/expected-abort? e)
+             (log/error e "Failed to reindex appdb search after site locale change"))))))
+    (catch Exception e
+      (log/error e "Failed to submit appdb search locale-change reindex")
+      nil)))
 
 (events/derive! :event/setting-update ::settings-changed-event)
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
   ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
-  (let [{setting-key :key, :keys [previous-value new-value] :as details} (:details event)]
+  (let [{setting-key :key} (:details event)]
     (when (and (= :site-locale setting-key)
                (not search.ingestion/*disable-updates*)
-               (or (not (contains? details :previous-value))
-                   (not= previous-value new-value))
                (supported-db? (mdb/db-type)))
       (if search.ingestion/*force-sync*
         (run-locale-reindex!)
