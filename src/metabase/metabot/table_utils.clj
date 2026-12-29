@@ -284,46 +284,58 @@
     (subs sql-name 1 (dec (count sql-name)))
     sql-name))
 
-(defn- after-from?
-  "Whether `previous-token` is FROM or JOIN. FORM is a typo of FROM."
-  [previous-token]
-  (contains? #{"from" "form" "join"} (u/lower-case-en previous-token)))
+(defn- next-slot
+  "The slot after `token` in a list of tables such as `FROM orders AS o, products p`, or nil outside of such a list.
+  `slot` is the slot of `token` itself.
+
+    FROM -> :table    orders -> :alias    AS -> :alias-name    o -> :comma    the comma -> :table"
+  ;; Do not rely on a clause keyword to end the list, because it can have a typo. In `FROM orders GRUOP BY a, b`, `BY`
+  ;; ends the list: it is not a comma. FORM is a typo of FROM.
+  [slot [token _ dotted-name]]
+  (let [word (u/lower-case-en token)]
+    (cond
+      (#{"from" "form" "join"} word)                 :table
+      (and (= "," word) (#{:alias :comma} slot))     :table
+      (and (= "as" word) (= :alias slot))            :alias-name
+      (and dotted-name (= :table slot))              :alias
+      (and dotted-name (#{:alias :alias-name} slot)) :comma)))
 
 (defn- table-reference
-  "The `{:schema … :table …}` that `dotted-name` can mean, or nil. `previous-token` is the token before it.
+  "The `{:schema … :table …}` that `dotted-name` can mean, or nil.
 
-  A name without a schema counts only directly after FROM or JOIN."
-  [previous-token dotted-name]
+  A name without a schema counts only when `table-slot?`: it is in the place of a table, as after FROM."
+  [table-slot? dotted-name]
   (let [parts  (->> (re-seq sql-name-regex dotted-name)
                     (mapcat split-backticks)
                     (map drop-brackets))
         table  (last parts)
         schema (last (butlast parts))]
-    (when (and table (or schema (after-from? previous-token)))
+    (when (and table (or schema table-slot?))
       {:schema schema, :table table})))
 
 (defn- table-reference-without-schema
-  "Like [[table-reference]], but only for a name directly after FROM or JOIN, and with a nil `:schema`:
+  "Like [[table-reference]], but only for a name in the place of a table, and with a nil `:schema`:
   `FROM shop.orders` gives the table `orders`."
-  [previous-token dotted-name]
-  (when (after-from? previous-token)
-    (some-> (table-reference previous-token dotted-name)
+  [table-slot? dotted-name]
+  (when table-slot?
+    (some-> (table-reference table-slot? dotted-name)
             (assoc :schema nil))))
 
 (defn- possible-table-references
   "The names in `sql` that can be tables, in the order of the SQL. Most of them are not tables: `o.status` is one too.
 
-  `->reference` makes the reference from a name and the token before it: [[table-reference]] or
+  `->reference` makes the reference from a name and whether it is in the place of a table: [[table-reference]] or
   [[table-reference-without-schema]]."
   [driver sql ->reference]
-  (let [tokens (remove second (re-seq (sql-token-regex driver) sql))]
+  (let [tokens (remove second (re-seq (sql-token-regex driver) sql))
+        slots  (reductions next-slot nil tokens)]
     (into []
-          (comp (keep (fn [[[previous-token] [_ _ dotted-name]]]
+          (comp (keep (fn [[slot [_ _ dotted-name]]]
                         (when dotted-name
-                          (->reference previous-token dotted-name))))
+                          (->reference (= :table slot) dotted-name))))
                 (distinct)
                 (take max-table-references))
-          (partition 2 1 (cons [""] tokens)))))
+          (map vector slots tokens))))
 
 (defn- comparable-name
   "`sql-name` without quotes and in lower case. Use it only to sort: it is not an exact match."

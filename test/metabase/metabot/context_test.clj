@@ -562,6 +562,7 @@
                   "text value of 50,000 characters"   (str "SELECT '" (repeated 50000 "x") "', COUNT(* FROM orders")
                   "50,000 open template tags"         (str "SELECT " (repeated 50000 "{{") " FROM orders")
                   "50,000 open comments"              (str "SELECT * FROM orders " (repeated 50000 "/*"))
+                  "50,000 names in a comma list"      (str "SELECT COUNT(* FROM orders" (repeated 50000 ", x"))
                   "50,000 single quotes"              (str "SELECT " (repeated 50000 "'") ", COUNT(* FROM orders")
                   "50,000 names and two look-ups"     (str "SELECT " (repeated 50000 "a, ") "COUNT(* FROM shop.orders")
                   "50,001 single quotes, one is open" (str "SELECT * FROM orders WHERE a = " (repeated 50001 "'"))}
@@ -647,6 +648,44 @@
            (is (= [["ds" "orders"]]
                   (text-tables-for-driver! :postgres (lib/native-query mp sql))))))))))
 
+(deftest lookup-comma-list-test
+  (do-with-tables!
+   :postgres (for [table-name ["orders" "products" "people"]] {:schema "public" :name table-name})
+   (fn [mp]
+     (doseq [[from-list & expected] [["orders, products" "orders" "products"]
+                                     ["orders o, products p" "orders" "products"]
+                                     ["orders AS o, products AS p" "orders" "products"]
+                                     ["orders o, products p, people" "orders" "products" "people"]
+                                     ["orders o, products p JOIN people u" "orders" "products" "people"]
+                                     ["orders o JOIN products p, people u" "orders" "products" "people"]
+                                     ["public.orders o, products p" "orders" "products"]
+                                     ["\"orders\" o, `products` p" "orders" "products"]
+                                     ["orders o, -- the sales\n products p" "orders" "products"]]
+             :let [sql (str "SELECT COUNT(* FROM " from-list " WHERE 1 = 1")]]
+       (testing sql
+         (is (= (for [table-name expected] ["public" table-name])
+                (sql-tables mp sql))))))))
+
+(deftest lookup-other-commas-test
+  (testing "a comma that does not separate tables gives no table, also when a clause keyword has a typo"
+    (do-with-tables!
+     :postgres (for [table-name ["orders" "status" "total"]] {:schema "public" :name table-name})
+     (fn [mp]
+       (doseq [sql ["SELECT status, total, COUNT(* FROM orders"
+                    "SELECT EXTRACT(YEAR FROM created_at), status, COUNT(* FROM orders"
+                    "SELECT form, status, COUNT(* FROM orders"
+                    "SELECT COUNT(* FROM orders WHERE id IN (status, total)"
+                    "SELECT COUNT(* FROM orders GROUP BY id, status, total"
+                    "SELECT COUNT(* FROM orders GRUOP BY id, status, total"
+                    "SELECT COUNT(* FROM orders o ODRER BY id, status, total"
+                    "SELECT COUNT(* FROM orders o, (SELECT id, status, total FROM other) x"
+                    "SELECT COUNT(* FROM orders UNION SELECT id, status, total"
+                    "SELECT COUNT(* FROM orders o, generate_series(id, status, total) g"
+                    "DELETE FORM orders RETURNING id, status, total"]]
+         (testing sql
+           (is (= [["public" "orders"]]
+                  (text-tables-for-driver! :postgres (lib/native-query mp sql))))))))))
+
 (deftest lookup-survives-long-line-comments-test
   (do-with-tables!
    :postgres [{:schema "public" :name "orders"}]
@@ -681,7 +720,11 @@
                                  "SELECT COUNT(* FROM dbo.[Orders]"              [["dbo" "Orders"]]
                                  "SELECT COUNT(* FROM [shop].[dbo].[Orders]"     [["dbo" "Orders"]]
                                  "SELECT COUNT(* FROM [dbo].[Order Details]"     [["dbo" "Order Details"]]
-                                 "SELECT [status, COUNT(*) FROM [dbo].[Orders]"  [["dbo" "Orders"]]}]
+                                 "SELECT [status, COUNT(*) FROM [dbo].[Orders]"  [["dbo" "Orders"]]
+                                 "SELECT COUNT(* FROM [dbo].[Orders] o, [dbo].[refunds] r"
+                                 [["dbo" "Orders"] ["dbo" "refunds"]]
+                                 "SELECT COUNT(* FROM [Orders] AS [o], [Order Details] [d], [refunds]"
+                                 [["dbo" "Orders"] ["dbo" "Order Details"] ["dbo" "refunds"]]}]
            (testing sql
              (is (= expected (tables :sqlserver sql))))))
        (testing "SQL Server: the [[ ]] of an optional clause is not a name"
@@ -915,6 +958,10 @@
                                "SELECT COUNT(* FROM `shop.orders`"    [[nil "orders"]]
                                "SELECT COUNT(* FROM shop.orders o JOIN shop.customers c ON o.customer_id = c.id"
                                [[nil "orders"] [nil "customers"]]
+                               "SELECT COUNT(* FROM shop.orders o, shop.customers c WHERE o.customer_id = c.id"
+                               [[nil "orders"] [nil "customers"]]
+                               "SELECT COUNT(* FROM shop.orders o GROUP BY o.id, o.customers"
+                               [[nil "orders"]]
                                "SELECT shop.orders, COUNT(* FROM shop.other" []
                                "SELECT COUNT(* FROM shop.ordres"             []}]
          (testing sql
