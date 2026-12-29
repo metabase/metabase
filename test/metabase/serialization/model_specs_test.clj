@@ -1,4 +1,4 @@
-(ns metabase.serialization.spec-test
+(ns metabase.serialization.model-specs-test
   (:require
    [clojure.set :as set]
    [clojure.string :as str]

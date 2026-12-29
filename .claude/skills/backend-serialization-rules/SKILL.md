@@ -119,4 +119,4 @@ key of an external schema that no file has.
 errors and events of the endpoints, over a few basic rows. Cover everything else with a file of the corpus, not with a
 test of a function.
 
-Then run `corpus-test`, `api-test` and `metabase.serialization.spec-test` (every column, default and key is declared).
+Then run `corpus-test`, `api-test` and `metabase.serialization.model-specs-test` (every column, default and key is declared).
