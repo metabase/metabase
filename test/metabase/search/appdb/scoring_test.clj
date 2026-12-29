@@ -178,7 +178,15 @@
      {:model "table" :id 2 :name "Summary" :description "Telemetry and Pa Events"}]
     (doseq [[scorer query] [[:exact "pa events"] [:prefix "pa eve"] [:exact "telemetry"] [:prefix "tele"]]]
       (testing (str scorer " on " query)
-        (is (= [1 2] (mapv second (search-results scorer query))))))))
+        (is (= [1 2] (mapv second (search-results scorer query)))))))
+  (testing "A table whose names both match scores the same as one with a single match"
+    (with-index-contents
+      [{:model "table" :id 1 :name "pa_events" :display_name "Pa Events"}
+       {:model "table" :id 2 :name "Pa Events" :display_name "Pa Events"}]
+      (doseq [[scorer query] [[:exact "pa events"] [:prefix "pa eve"]]]
+        (testing (str scorer " on " query)
+          (is (= 2 (count (search-results* query))))
+          (is (indifferent? scorer query)))))))
 
 (deftest ^:parallel title-scores-respect-accents-test
   (when (#{:mysql :postgres} (mdb/db-type))
