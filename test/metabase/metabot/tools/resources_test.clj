@@ -2511,3 +2511,85 @@
       (is (str/includes? description uri) uri))
     (doseq [wording ["collection/root" "columns" "cards" "case-sensitive" "Up to 5 URIs"]]
       (is (str/includes? description wording) wording))))
+
+(defn- table-fields-uri [table]
+  (str "metabase://table/" (mt/id table) "/fields"))
+
+(defn- word-count
+  "How many times the word `word` is in `text`."
+  [word text]
+  (count (re-seq (re-pattern (str "\\b" word "\\b")) text)))
+
+(deftest read-resource-lists-linked-table-once-test
+  (testing "ORDERS and REVIEWS both link to PRODUCTS, and only PRODUCTS has a field EAN"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [{:keys [output]} (read-uris {:uris [(table-fields-uri :orders) (table-fields-uri :reviews)]})
+            [orders reviews] (str/split output #"</resource>")
+            reference        (format "fields: see table %d above" (mt/id :products))]
+        (is (= 1 (word-count "EAN" output)))
+        (is (= 1 (word-count "EAN" orders)))
+        (is (not (str/includes? orders reference)))
+        (is (str/includes? reviews reference))))))
+
+(deftest read-resource-linked-field-database-type-test
+  (testing "a linked field shows its database type when the short type hides a time zone or a UUID"
+    (mt/with-temp [:model/Database {db-id :id}      {:engine :postgres}
+                   :model/Table    {account-id :id} {:db_id db-id :name "account" :schema "public"}
+                   :model/Field    {pk-id :id}      {:table_id account-id :name "id" :base_type :type/UUID
+                                                     :database_type "uuid" :semantic_type :type/PK}
+                   :model/Field    {zoned-id :id}   {:table_id account-id :name "created_at"
+                                                     :base_type :type/DateTimeWithLocalTZ
+                                                     :effective_type :type/DateTimeWithLocalTZ
+                                                     :database_type "timestamptz"}
+                   :model/Field    {plain-id :id}   {:table_id account-id :name "signed_at" :base_type :type/DateTime
+                                                     :effective_type :type/DateTime :database_type "timestamp"}
+                   :model/Table    {payment-id :id} {:db_id db-id :name "payment" :schema "public"}
+                   :model/Field    _                {:table_id payment-id :name "account_id" :base_type :type/UUID
+                                                     :database_type "uuid" :semantic_type :type/FK
+                                                     :fk_target_field_id pk-id}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [lines (str/split-lines (:output (read-uris {:uris [(str "metabase://table/" payment-id "/fields")]})))]
+          (is (= [(str pk-id " id string database_type=\"uuid\"")
+                  (str zoned-id " created_at datetime database_type=\"timestamptz\"")
+                  (str plain-id " signed_at datetime")]
+                 (sort-by #(parse-long (re-find #"^\d+" %))
+                          (filter #(re-find #"^\d+ " %) lines)))))))))
+
+(deftest read-resource-refers-to-own-list-test
+  (testing "ORDERS links to PEOPLE, and the same call reads the fields of PEOPLE"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [[uris place] [[[:orders :people] "below"]
+                            [[:people :orders] "above"]]]
+        (testing place
+          (let [{:keys [output]} (read-uris {:uris (map table-fields-uri uris)})]
+            (is (= 1 (word-count "BIRTH_DATE" output)))
+            (is (str/includes? output (format "<field id=\"%d\" name=\"BIRTH_DATE\"" (mt/id :people :birth_date))))
+            (is (str/includes? output (format "fields: see table %d %s" (mt/id :people) place)))))))))
+
+(deftest read-resource-linked-table-after-failed-uri-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (let [{:keys [output]} (read-uris {:uris [(table-fields-uri :orders)
+                                              "metabase://nonsense/1"
+                                              (table-fields-uri :reviews)]})
+          [orders failed reviews] (str/split output #"</resource>")]
+      (is (= 1 (word-count "EAN" orders)))
+      (is (str/includes? failed "**Error:**"))
+      (is (= 0 (word-count "EAN" reviews)))
+      (is (str/includes? reviews (format "fields: see table %d above" (mt/id :products)))))))
+
+(deftest read-resource-table-without-fields-is-no-list-test
+  (testing "a read of PEOPLE without /fields has no list, so ORDERS keeps the fields of PEOPLE"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [{:keys [output]} (read-uris {:uris [(table-fields-uri :orders)
+                                                (str "metabase://table/" (mt/id :people))]})]
+        (is (= 1 (word-count "BIRTH_DATE" output)))
+        (is (not (str/includes? output "see table")))))))
+
+(deftest read-resource-structured-output-is-complete-test
+  (testing "the structured data of each URI is the same as in a read of that URI alone"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [uris       (mapv table-fields-uri [:orders :reviews :people])
+            structured (fn [uris]
+                         (:structured-output (tools/call read-resource/read-resource-tool {:uris uris} read-ctx)))]
+        (is (= (mapcat (comp structured vector) uris)
+               (structured uris)))))))
