@@ -159,7 +159,7 @@
                                         {:type :tool-input :id "msg-1-call-1" :function "load_skill"
                                          :arguments {:ids ["construct-notebook-query-core"]}}
                                         {:type :tool-input :id "msg-1-call-2" :function "load_skill"
-                                         :arguments {:ids ["edit-chart"]}}])
+                                         :arguments {:ids ["write-dashboard"]}}])
                 (answer "msg-2" "There are 18,760 orders.")]}
    {:message  "And last month?"
     :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
@@ -526,7 +526,7 @@
 
 (def ^:private denied-skill-message
   "The `:user-message` of the call that fails in [[terminal-error-turns]]."
-  "You can't load the chart instructions here.")
+  "You can't load the dashboard instructions here.")
 
 (def ^:private terminal-error-turns
   "Two turns. The one LLM call of the first turn calls `load_skill` twice, in parallel. The second call fails with an
@@ -537,7 +537,7 @@
                                       {:type :tool-input :id "msg-1-call-1" :function "load_skill"
                                        :arguments {:ids ["construct-notebook-query-core"]}}
                                       {:type :tool-input :id "msg-1-call-2" :function "load_skill"
-                                       :arguments {:ids ["edit-chart"]}}])}
+                                       :arguments {:ids ["write-dashboard"]}}])}
    {:message  "And last month?"
     :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
     :response (answer "msg-2" "Last month there were 1,412.")}])
@@ -547,7 +547,7 @@
   (let [get-skill  (mt/original-fn #'skills/get-skill-by-id-string)
         requests   (mt/with-dynamic-fn-redefs [skills/get-skill-by-id-string
                                                (fn [id]
-                                                 (if (= "edit-chart" id)
+                                                 (if (= "write-dashboard" id)
                                                    (tools/unrecoverable! ::denied {:user-message denied-skill-message})
                                                    (get-skill id)))]
                      (run-turns! terminal-error-turns))
