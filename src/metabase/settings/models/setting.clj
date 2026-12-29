@@ -917,7 +917,14 @@
 ;;; |                                                      set!                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(declare create-setting! update-setting! delete-setting!)
+(declare create-setting! update-setting! delete-setting! write-setting-value)
+
+(defn- initialize-row! [setting-name new-value]
+  ;; Only startup migration can trust the legacy column. As with a normal write, encode both columns from scratch.
+  (let [columns (write-setting-value {:key setting-name :value new-value})]
+    (when (zero? (settings.db/initialize-empty-setting! setting-name (dissoc columns :key)))
+      ;; A duplicate here means another writer won. Let init! reread after rollback.
+      (create-setting! setting-name new-value))))
 
 (defn- set-new-setting!
   "Insert a new row for a Setting. Used internally by [[set-value-of-type!]] for `:string` below; do not use directly."
@@ -990,7 +997,7 @@
             ;; write to DB
             (cond
               (= setting-name @initializing-key)
-              (create-setting! setting-name new-value)
+              (initialize-row! setting-name new-value)
 
               (nil? new-value)
               (do

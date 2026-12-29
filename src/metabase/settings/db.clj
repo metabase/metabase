@@ -56,6 +56,12 @@
   [setting-keys :- [:sequential :string]]
   (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/Setting :key [:in %]) setting-keys))
 
+(mu/defn initialize-empty-setting! :- :int
+  "Fill a legacy row only while it still lacks an authenticated value. Both columns must already be encoded."
+  [setting-key :- :string
+   columns     :- [:map [:value :string] [:value_with_aad :string]]]
+  (t2/update! (t2/table-name :model/Setting) {:key setting-key :value_with_aad nil} columns))
+
 (mu/defn update-raw-setting-row!
   "Set the raw `value` and `value-with-aad` of the Setting row with `setting-key`, returning the number of rows
   updated."
