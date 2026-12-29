@@ -1394,7 +1394,8 @@
   (let [originals (mapv #(when-not (:failed? %) (:structured-output %)) entries)]
     (mapv (fn [entry original listed-once]
             (cond-> entry
-              (not= original listed-once) (assoc :output (format-content listed-once))))
+              (not= (first (llm-shape/list-linked-fields-once [original])) listed-once)
+              (assoc :output (format-content listed-once))))
           entries originals (llm-shape/list-linked-fields-once originals))))
 
 (defn- resource-element
