@@ -329,11 +329,15 @@
       (is (= expected (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere"))))))
 
 (deftest initialize-empty-columns-test
-  (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
-    (let [k "test-setting-init-elsewhere"]
-      (t2/insert! (t2/table-name :model/Setting) {:key k :value "" :value_with_aad ""})
-      (is (= "ours" (test-setting-init-elsewhere)))
-      (is (= "ours" (t2/select-one-fn :value :model/Setting :key k))))))
+  ;; Only an unencrypted database stores empty strings in both columns.
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (encryption-test/with-secret-key nil
+      (mdb/setup-db! :create-sample-content? false)
+      (let [k "test-setting-init-elsewhere"]
+        (setting/create-setting! k "")
+        (is (= "" (t2/select-one-fn :value_with_aad (t2/table-name :model/Setting) :key k)))
+        (is (= "ours" (test-setting-init-elsewhere)))
+        (is (= "ours" (t2/select-one-fn :value :model/Setting :key k)))))))
 
 (deftest init-loses-an-insert-race-test
   (doseq [target [#'setting/set! #'setting/create-setting!]]
