@@ -55,7 +55,9 @@
                    (read-keystore)))))))))
 
 (deftest slack-connect-test
-  (mt/discard-setting-changes [slack-connect-client-id slack-connect-client-secret]
+  ;; The public getter masks the secret. Restore the original rows without passing through it.
+  (mt/with-temporary-raw-setting-values [slack-connect-client-id "old"
+                                         slack-connect-client-secret "old"]
     (is (=? {:client-id "old" :client-secret "old"}
             (with-save-before sso.settings/unobfuscated-slack-connect-client-secret
               {:slack-connect-client-id "old" :slack-connect-client-secret "old"}
