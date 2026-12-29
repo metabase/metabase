@@ -259,11 +259,17 @@
 
 (defn discard-locale-indexes!
   "Forget every index in the current site locale, in every worktree. A later sweep drops their tables.
+  Also ends any rebuild in this locale, on any node, so that the caller can start another at once.
 
   Call this when the site locale changes. An index kept from an earlier use of the locale missed the writes made since."
   []
   (when-not *mocking-tables*
-    (search-index-metadata/delete-search-index-metadata-for-locale! :appdb (i18n/site-locale-string))))
+    (let [locale (i18n/site-locale-string)]
+      (t2/with-transaction [_conn]
+        ;; A running rebuild loses its pending index below, so it can never finish, but its lease would block a new one.
+        ;; A rebuild locks its lease before it writes metadata. Delete in the same order, or the two could deadlock.
+        (search.db/delete-leases-by-locale! "appdb" locale)
+        (search-index-metadata/delete-search-index-metadata-for-locale! :appdb locale)))))
 
 (defn- pending-table
   "A partially populated table that will take over from [[active-table]] when it is done."

@@ -929,6 +929,13 @@
   (t2/delete! :conn conn :search_index_lease
               :engine engine :version version :lang_code lang-code :owner owner))
 
+(mu/defn delete-leases-by-locale!
+  "Delete the leases of `engine` and `lang-code`, of every version, whoever holds them.
+  Runs on the caller's transaction, if there is one."
+  [engine    :- :string
+   lang-code :- :string]
+  (t2/delete! :search_index_lease :engine engine :lang_code lang-code))
+
 (mu/defn collect-expired-leases!
   "Collect at most eight expired leases other than `coordinate`.
   The scan has a one-second query timeout. Servers that reject the JDBC timeout get MySQL's native limits instead."

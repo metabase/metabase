@@ -352,6 +352,27 @@
                 (t2/delete! :model/SearchIndexMetadata :version (search.index/index-version))
                 (search.index/delete-obsolete-tables!)))))))))
 
+(deftest locale-change-ends-a-running-rebuild-of-the-new-locale-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (binding [search.spec/*testing-only-index-version-hash* "locale-change-lease-test"]
+      (let [coordinate-in (fn [locale]
+                            (binding [i18n/*site-locale-override* locale]
+                              (search.lease/coordinates :search.engine/appdb)))
+            claim         (search.lease/try-acquire! (coordinate-in "eo"))
+            other-claim   (search.lease/try-acquire! (coordinate-in "en_ZZ"))]
+        (try
+          (binding [i18n/*site-locale-override* "eo"]
+            (search.index/discard-locale-indexes!))
+          (testing "the rebuild that another node was running in this locale has lost its lease"
+            (is (false? (search.lease/renew! claim))))
+          (testing "so a new rebuild can start at once"
+            (is (=? {:acquired? true}
+                    (search.lease/do-with-lease (coordinate-in "eo") (constantly nil) {:wait? false}))))
+          (testing "a rebuild in another locale keeps its lease"
+            (is (true? (search.lease/renew! other-claim))))
+          (finally
+            (run! search.lease/release! [claim other-claim])))))))
+
 (defn- timing-search-context []
   (search.impl/search-context {:current-user-id             (mt/user->id :crowberto)
                                :is-superuser?               true
