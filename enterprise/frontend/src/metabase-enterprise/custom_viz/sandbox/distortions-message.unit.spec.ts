@@ -1,11 +1,12 @@
 import { MessageChannel } from "node:worker_threads";
 
 import { waitFor } from "__support__/ui";
+import { getNextId } from "__support__/utils";
 import { ADD_EVENT_LISTENER } from "metabase/utils/scripts-sandbox/distortions-event";
 
 import { makeDistortionCallback } from "./distortions";
 
-const PLUGIN_ID = 1;
+const PLUGIN_ID = getNextId();
 
 function setup() {
   const distort = makeDistortionCallback(PLUGIN_ID);
