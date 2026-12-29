@@ -1078,6 +1078,29 @@ describe("QueryBuilder - unsaved changes warning", () => {
       await expectToLeaveWithoutAsking(router);
     });
 
+    it("asks before saving a new question without its previewed formula", async () => {
+      await setupNewQuestionNotebook();
+      const input = await typeNewColumnFormula("123 + 45");
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      await screen.findByRole("button", { name: "Done" });
+
+      await userEvent.click(screen.getByTestId("qb-save-button"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Keep editing" }),
+      );
+      expect(input).toHaveValue("123 + 45");
+      expect(
+        screen.queryByTestId("save-question-modal"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId("qb-save-button"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+      expect(await screen.findByTestId("save-question-modal")).toBeVisible();
+      expect(input).not.toBeInTheDocument();
+    });
+
     it("keeps the formula until the user confirms switching to Visualization", async () => {
       const { router } = await setupSavedQuestionNotebook();
       const input = await typeNewColumnFormula("123 + 45");
