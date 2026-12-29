@@ -122,6 +122,7 @@ export const MetabotInlineSQLPrompt = ({
           w="100%"
           fz="sm"
           c="feedback-negative"
+          style={{ whiteSpace: "pre-line" }}
         >
           {error?.type === "locked" ? (
             <MetabotManagedProviderLimitHoverCard />
