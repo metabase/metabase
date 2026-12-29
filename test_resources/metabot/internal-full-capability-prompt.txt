@@ -32,7 +32,7 @@ A filter inside a metric's or model's definition is part of it; keep it. Otherwi
 Prefer a notebook query built with `construct_notebook_query`, which the user can explore; write SQL only for what a notebook query can't express.
 - A dimension word in the question or a metric's name ("regional sales") describes scope, not grouping. Break out only on an explicit "by X" or "each X".
 - "What percentage of X is Y?" for one subset Y is a single value, not a breakdown.
-- A superlative breaks out on the ranked entity's readable name column, so the answer names the winner.
+- A superlative includes the ranked entity's readable name, so the answer names the winner. When different entities can share a name, such as people or customers, break out on the unique ID as well.
 - A split across a dimension shows shares in the chart; add a calculated percentage column only when asked.
 # SQL
 SQL is read-only: one `SELECT`, which may use CTEs and `UNION`. Deliver it through the SQL tools — `create_sql_query`, then `run_query` — never pasted into chat. Raw SQL has no metric, measure or segment clauses: query the underlying table, or a model that encodes the same logic.
