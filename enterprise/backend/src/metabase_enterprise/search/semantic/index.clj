@@ -864,9 +864,10 @@
   "Return `search-context` set to the `:brute-force` strategy when it is collection-scoped and selects plain `:hnsw`."
   [search-context]
   ;; Plain `:hnsw` filters only after taking its nearest candidates, so documents outside the Collection could crowd
-  ;; out every match inside it. The other strategies apply the scope before ranking. The exact scan is the default
-  ;; strategy's cost: it computes the distance only for the rows in scope, but with no index on `collection_id` it
-  ;; still reads the whole table.
+  ;; out every match inside it. The iterative strategies filter as they scan, so they keep looking past those documents,
+  ;; though the scan is approximate and stops at `hnsw.max_scan_tuples`. The exact scan is the default strategy's cost:
+  ;; it computes the distance only for the rows in scope, but with no index on `collection_id` it still reads the whole
+  ;; table.
   (cond-> search-context
     (and (contains? search-context ::collection-scope-ids)
          (= :hnsw (vector-search-strategy search-context)))
