@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql.util :as sql.u]
    [metabase.lib.core :as lib]
@@ -387,5 +388,6 @@
                 {:keys [uncached]} (ordering/transform-ordering #{id} transforms)]
             (is (= {id #{{:table (mt/id :orders)}}} uncached))
             (ordering/persist-table-dependencies! uncached)
-            (is (= [{:table (mt/id :orders)}]
-                   (t2/select-one-fn :table_dependencies :model/Transform :id id)))))))))
+            (testing "only EE persists them"
+              (is (= (when config/ee-available? [{:table (mt/id :orders)}])
+                     (t2/select-one-fn :table_dependencies :model/Transform :id id))))))))))
