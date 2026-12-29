@@ -518,6 +518,23 @@
                [search-model (insert-values where :updated @raw-values)])))
           (get (model-hooks) (t2/model instance)))))
 
+(def ^:private moved-collection-columns
+  "The columns that a move changes in the Collections under the moved one."
+  #{:location :is_remote_synced})
+
+(defn collection-location-columns
+  "The `[search-model column]` pairs of every search model whose documents change when a Collection above theirs moves,
+  with the column that holds the `location` of their Collection: their own for Collections, that of the joined
+  Collection otherwise.
+  Leaves out the search models that read no column of the Collection that the move changes."
+  []
+  (for [[search-model {:keys [model joins] :as spec}] (specifications)
+        :let [fields (find-fields spec)]
+        [table-alias table-model] (cons [:this model] (update-vals joins first))
+        :when (and (= :model/Collection table-model)
+                   (some moved-collection-columns (fields table-alias)))]
+    [search-model (add-table table-alias :location)]))
+
 (comment
   (methods spec)
   (model-hooks)

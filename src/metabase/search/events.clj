@@ -1,7 +1,8 @@
 (ns metabase.search.events
   "The search index as a consumer of the lifecycle events of the models that feed it: the writes of a batch enqueue
-  one ingestion each for the rows created, the rows updated and the rows deleted. The documents that a delete leaves
-  unpurgeable are enumerated at the delete, before it runs, and checked once it commits."
+  one ingestion each for the rows created, the rows updated and the rows deleted, and one for what is under the
+  Collections that the batch moved. The documents that a delete leaves unpurgeable are enumerated at the delete,
+  before it runs, and checked once it commits."
   (:require
    [clojure.string :as str]
    [metabase.app-db.core :as app-db]
@@ -116,6 +117,12 @@
       (merge (t2/instance :model/Table {:id (:table_id object)})
              (into {} (map (fn [column] [column (get object column)])) columns)))))
 
+(defn- moved-collection?
+  "Whether `instance`, an updated row, is a Collection whose `location` changed."
+  [instance]
+  (and (= :model/Collection (t2/model instance))
+       (contains? (t2/changes instance) :location)))
+
 (defn- wanted?
   "Whether the row `event` changes a search document."
   [{:keys [model operation] :as event}]
@@ -137,6 +144,7 @@
       (reindex-revised! revised))
     (run! search/bulk-update! (partition-all app-db/create-partition-size created))
     (run! search/update-changed! (partition-all app-db/update-partition-size updated))
+    (search/reindex-collection-subtrees! (filter moved-collection? updated))
     (when (seq deleted)
       (handle-deleted! deleted))))
 
