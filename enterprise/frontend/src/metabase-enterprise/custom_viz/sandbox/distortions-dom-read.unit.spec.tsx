@@ -91,4 +91,28 @@ describe("custom visualization sandbox nodes off the page", () => {
     expect(seen.querySelector('[data-testid="host"]')).toBeNull();
     expect(seen.body?.textContent ?? "").toBe("");
   });
+
+  it("blocks Range.toString over the host's markup", () => {
+    const { call, host } = setup();
+    const range = document.createRange();
+    range.selectNodeContents(host);
+
+    expect(() => call(Range.prototype.toString, range)).toThrow(
+      "blocked Range.toString outside the plugin",
+    );
+  });
+
+  it("still reads a Range over the plugin's own content", () => {
+    const { call } = setup();
+    const element = call<HTMLElement>(
+      Document.prototype.createElement,
+      document,
+      "div",
+    );
+    element.textContent = "chart";
+    const range = document.createRange();
+    range.selectNodeContents(element);
+
+    expect(call<string>(Range.prototype.toString, range)).toBe("chart");
+  });
 });

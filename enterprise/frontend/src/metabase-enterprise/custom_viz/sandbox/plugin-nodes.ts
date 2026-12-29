@@ -43,6 +43,7 @@ const NODE_CREATORS = new Set<unknown>([
 ]);
 
 const SURROUND_CONTENTS = Range.prototype.surroundContents;
+const RANGE_TO_STRING = Range.prototype.toString;
 
 /**
  * Keeps track of the nodes that belong to one plugin, so that a node that is off
@@ -77,6 +78,9 @@ export class PluginNodes {
     if (value === SURROUND_CONTENTS) {
       return this.guardSurroundContents();
     }
+    if (value === RANGE_TO_STRING) {
+      return this.guardRangeToString();
+    }
     if (NODE_CREATORS.has(value)) {
       return this.trackCreatedNodes(distorted);
     }
@@ -92,6 +96,19 @@ export class PluginNodes {
         throw new Error("blocked Range.surroundContents outside the plugin");
       }
       return SURROUND_CONTENTS.call(this, newParent);
+    };
+  }
+
+  // Range.toString over the host's markup returns its text, which skips the
+  // per-node decoy. Allow it only for a range inside the plugin.
+  private guardRangeToString() {
+    const isPluginNode = (node: Node) => this.hasNodeOrAncestor(node);
+
+    return function toString(this: Range): string {
+      if (!isPluginNode(this.commonAncestorContainer)) {
+        throw new Error("blocked Range.toString outside the plugin");
+      }
+      return RANGE_TO_STRING.call(this);
     };
   }
 
