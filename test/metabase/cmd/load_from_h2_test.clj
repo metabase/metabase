@@ -88,20 +88,27 @@
   (str h2-filename "-" version))
 
 (defn- liquibase-latest-major-version
-  "The major that a test DB with every changeset applied is at: the first one after the legacy `vNN.` majors, since
-  both app DB snapshots and [[mdb.test-util/split-legacy-majors-into-deployments!]] record the version-less changesets
-  under that major."
   []
   (t2.conn/with-connection [conn]
     (liquibase/with-liquibase [liquibase conn]
-      (let [majors (keep (fn [^ChangeSet cs]
-                           (versions/legacy-major (.getId cs)))
-                         (.. liquibase getDatabaseChangeLog getChangeSets))]
+      (let [change-sets (.. liquibase getDatabaseChangeLog getChangeSets)
+            ;; the highest `vNN.` major in the changelog. Year-directory migrations (`migrations/2026/...`) have
+            ;; version-less ids and sort last, so "the last changeset's id" no longer necessarily carries a version.
+            majors      (keep (fn [^ChangeSet cs]
+                                (some-> (re-find #"^v(\d+)\." (.getId cs)) second parse-long))
+                              change-sets)]
         (if (seq majors)
+          ;; Snapshots and `split-legacy-majors-into-deployments!` record the version-less changesets under the first
+          ;; major after the legacy ones. Running as an older version would look like a downgrade.
           (inc (apply max majors))
           (throw (ex-info "no versioned changesets found" {})))))))
 
 (def ^:private current-major-version
+  ;; We are interested in the latest version we started preparing
+  ;; and we assume that every version has database migrations.
+  ;; (Downgrading and upgrading between versions with identical
+  ;; databases is trivial, so the difference is probably not really
+  ;; interesting.)
   (delay (liquibase-latest-major-version)))
 
 (defn- fabricate-per-major-version-history!
