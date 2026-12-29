@@ -8,7 +8,7 @@ import {
   FormTextInput,
   FormTextarea,
 } from "metabase/forms";
-import { Icon, type SwitchProps, Tooltip } from "metabase/ui";
+import { Icon, Tooltip } from "metabase/ui";
 import type {
   Engine,
   EngineField,
@@ -22,7 +22,7 @@ import type { EngineFieldOverride } from "../types";
 import { DatabaseHostnameWithProviderField } from "./DatabaseHostnameWithProviderField/DatabaseHostnameWithProviderField";
 import DatabaseInfoField from "./DatabaseInfoField";
 import DatabaseSectionField from "./DatabaseSectionField";
-import { getSharedFieldStyleProps } from "./styles";
+import { getSharedFieldStyleProps, getSharedSwitchProps } from "./styles";
 
 export interface DatabaseDetailFieldProps {
   field: EngineField;
@@ -67,7 +67,7 @@ export const DatabaseDetailField = ({
     case "integer":
       return <FormNumberInput {...props} {...getInputProps(field)} nullable />;
     case "boolean":
-      return <FormSwitch {...props} {...getSwitchProps()} />;
+      return <FormSwitch {...props} {...getSharedSwitchProps()} />;
     case "select":
       return <FormSelect {...props} {...getSelectProps(field, override)} />;
     case "textFile":
@@ -82,19 +82,6 @@ export const DatabaseDetailField = ({
       return <FormTextInput {...props} {...getInputProps(field)} nullable />;
   }
 };
-
-const getSwitchProps = (): SwitchProps => ({
-  labelPosition: "left" as const,
-  styles: {
-    body: {
-      justifyContent: "space-between",
-    },
-    label: {
-      fontWeight: "bold",
-      fontSize: "var(--mantine-font-size-md)",
-    },
-  },
-});
 
 const getFieldType = (field: EngineField, override?: EngineFieldOverride) => {
   return override?.type ?? field.type;

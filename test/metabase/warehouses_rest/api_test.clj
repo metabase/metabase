@@ -1865,6 +1865,152 @@
             (is (= #{(sync-and-analyze-trigger-name db)}
                    (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))))
 
+(defn- update-field-values-trigger-name
+  [db]
+  (.getName ^TriggerKey (#'sync-databases-trigger/trigger-key db sync-databases-trigger/field-values-task-info)))
+
+(deftest create-db-with-disabled-scheduled-sync-test
+  (testing "POST /api/database with :settings"
+    (with-db-scheduler-setup!
+      (with-test-driver-available!
+        (testing "disables scheduled sync trigger while still running initial sync"
+          (let [initial-sync-db-ids (atom [])]
+            (mt/with-dynamic-fn-redefs [sync/start-initial-sync! (fn [db _prev]
+                                                                   (swap! initial-sync-db-ids conj (:id db)))]
+              (let [resp (mt/user-http-request :crowberto :post 200 "database"
+                                               {:name         (mt/random-name)
+                                                :engine       (u/qualified-name ::test-driver)
+                                                :details      {:db                          "my_db"
+                                                               :let-user-control-scheduling true}
+                                                :schedules    {:metadata_sync      schedule-map-for-weekly
+                                                               :cache_field_values schedule-map-for-last-friday-at-11pm}
+                                                :is_on_demand false
+                                                :is_full_sync true
+                                                :settings     {:database-enable-scheduled-sync false}})
+                    db   (t2/select-one :model/Database :id (:id resp))]
+                (is (= [(:id db)] @initial-sync-db-ids))
+                (is (false? (get-in db [:settings :database-enable-scheduled-sync])))
+                (is (= (u.cron/schedule-map->cron-string schedule-map-for-weekly)
+                       (:metadata_sync_schedule db)))
+                (is (= #{(update-field-values-trigger-name db)}
+                       (task.sync-databases-test/query-all-db-sync-triggers-name db)))))))
+        (testing "accepts settings with :enabled-for-db? callbacks on a new database without an :id"
+          (mt/with-dynamic-fn-redefs [sync/start-initial-sync! (constantly nil)]
+            (let [resp (mt/user-http-request :crowberto :post 200 "database"
+                                             {:name     (mt/random-name)
+                                              :engine   :h2
+                                              :details  (:details (mt/db))
+                                              :settings {:database-enable-actions true}})]
+              (is (true? (get-in resp [:settings :database-enable-actions]))))
+            (mt/with-premium-features #{:table-data-editing}
+              (let [resp (mt/user-http-request :crowberto :post 200 "database"
+                                               {:name     (mt/random-name)
+                                                :engine   :h2
+                                                :details  (:details (mt/db))
+                                                :settings {:database-enable-table-editing true}})]
+                (is (true? (get-in resp [:settings :database-enable-table-editing])))))))
+        (testing "preserves 402 when a database setting requires an unavailable premium feature"
+          (mt/with-premium-features #{}
+            (mt/user-http-request :crowberto :post 402 "database"
+                                  {:name     (mt/random-name)
+                                   :engine   :h2
+                                   :details  (:details (mt/db))
+                                   :settings {:database-enable-table-editing true}})))
+        (testing "rejects invalid non-boolean value for :database-enable-scheduled-sync"
+          (is (= "Setting database-enable-scheduled-sync must be a boolean."
+                 (mt/user-http-request :crowberto :post 400 "database"
+                                       {:name     (mt/random-name)
+                                        :engine   (u/qualified-name ::test-driver)
+                                        :details  {:db "my_db"}
+                                        :settings {:database-enable-scheduled-sync "banana"}}))))))))
+
+(deftest update-db-disable-and-reenable-scheduled-sync-test
+  (with-db-scheduler-setup!
+    (with-test-driver-available!
+      (let [sync-cron (u.cron/schedule-map->cron-string schedule-map-for-weekly)
+            fv-cron   (u.cron/schedule-map->cron-string schedule-map-for-last-friday-at-11pm)]
+        (mt/with-temp [:model/Database db {:engine                      :h2
+                                           :details                     (assoc (:details (mt/db))
+                                                                               :let-user-control-scheduling true)
+                                           :metadata_sync_schedule      sync-cron
+                                           :cache_field_values_schedule fv-cron
+                                           :is_full_sync                true
+                                           :is_on_demand                false
+                                           :settings                    {:database-enable-actions true}}]
+          (let [db-id (:id db)]
+            (sync-databases-trigger/check-and-schedule-tasks-for-db! db)
+            (is (= (task.sync-databases-test/all-db-sync-triggers-name db)
+                   (task.sync-databases-test/query-all-db-sync-triggers-name db)))
+            (testing "disabling scheduled sync removes the sync trigger and preserves schedule and unrelated settings"
+              (let [resp  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                                {:settings {:database-enable-scheduled-sync false}})
+                    after (t2/select-one :model/Database :id db-id)]
+                (is (= {:database-enable-actions        true
+                        :database-enable-scheduled-sync false}
+                       (:settings resp)
+                       (:settings after)))
+                (is (= sync-cron (:metadata_sync_schedule after)))
+                (is (= #{(update-field-values-trigger-name after)}
+                       (task.sync-databases-test/query-all-db-sync-triggers-name after)))))
+            (testing "re-enabling scheduled sync recreates the trigger with the preserved schedule"
+              (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                    {:settings {:database-enable-scheduled-sync true}})
+              (let [after (t2/select-one :model/Database :id db-id)]
+                (is (= sync-cron (:metadata_sync_schedule after)))
+                (is (= (task.sync-databases-test/all-db-sync-triggers-name after)
+                       (task.sync-databases-test/query-all-db-sync-triggers-name after)))))
+            (testing "unsetting database-enable-scheduled-sync via nil also restores the trigger"
+              (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                    {:settings {:database-enable-scheduled-sync false}})
+              (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                    {:settings {:database-enable-scheduled-sync nil}})
+              (let [after (t2/select-one :model/Database :id db-id)]
+                (is (= {:database-enable-actions true} (:settings after)))
+                (is (= (task.sync-databases-test/all-db-sync-triggers-name after)
+                       (task.sync-databases-test/query-all-db-sync-triggers-name after)))))
+            (testing "turning off let-user-control-scheduling restores scheduled sync"
+              (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                    {:settings {:database-enable-scheduled-sync false}})
+              (is (= #{(update-field-values-trigger-name db)}
+                     (task.sync-databases-test/query-all-db-sync-triggers-name db)))
+              (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                    {:details      (assoc (:details (mt/db)) :let-user-control-scheduling false)
+                                     :is_full_sync true
+                                     :is_on_demand false})
+              (let [after (t2/select-one :model/Database :id db-id)]
+                (is (= {:database-enable-actions true} (:settings after)))
+                (is (= (task.sync-databases-test/all-db-sync-triggers-name after)
+                       (task.sync-databases-test/query-all-db-sync-triggers-name after)))))
+            (when config/ee-available?
+              (testing "a non-admin database manager can disable and re-enable scheduled sync"
+                (mt/with-premium-features #{:advanced-permissions}
+                  (mt/with-user-in-groups [group {:name "Database sync managers"}
+                                           user  [group]]
+                    (data-perms/set-database-permission! group db-id :perms/manage-database :yes)
+                    (is (false? (get-in (mt/user-http-request user :put 200 (format "database/%d" db-id)
+                                                              {:settings {:database-enable-scheduled-sync false}})
+                                        [:settings :database-enable-scheduled-sync])))
+                    (is (false? (get-in (mt/user-http-request user :get 200 (format "database/%d" db-id))
+                                        [:settings :database-enable-scheduled-sync])))
+                    (is (true? (get-in (mt/user-http-request user :put 200 (format "database/%d" db-id)
+                                                             {:settings {:database-enable-scheduled-sync true}})
+                                       [:settings :database-enable-scheduled-sync])))))))))))))
+
+(deftest manual-sync-schema-runs-when-scheduled-sync-disabled-test
+  (testing "POST /api/database/:id/sync_schema still runs sync when database-enable-scheduled-sync is false"
+    (let [details (:details (mt/db))]
+      (mt/with-temp [:model/Database {db-id :id} {:engine              "h2"
+                                                  :details             details
+                                                  :initial_sync_status "incomplete"
+                                                  :settings            {:database-enable-scheduled-sync false}}]
+        (mt/with-dynamic-fn-redefs [task/schedule-once!      (constantly nil)
+                                    quick-task/submit-task! (fn [f]
+                                                              (binding [driver.settings/*allow-testing-h2-connections* true]
+                                                                (f)))]
+          (mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" db-id)))
+        (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id db-id)))
+        (is (pos? (t2/count :model/Table :db_id db-id)))))))
+
 (deftest update-db-to-sync-on-custom-schedule-test
   (with-db-scheduler-setup!
     (with-test-driver-available!

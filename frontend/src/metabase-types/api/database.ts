@@ -11,6 +11,7 @@ export type InitialSyncStatus = LongTaskStatus;
 export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
+  "database-enable-scheduled-sync"?: boolean;
   "database-enable-workspaces"?: boolean;
 };
 
@@ -247,6 +248,7 @@ export interface CreateDatabaseRequest {
   auto_run_queries?: boolean;
   cache_ttl?: number;
   connection_source?: "admin" | "setup";
+  settings?: DatabaseSettings | null;
 }
 
 export interface UpdateDatabaseRequest {

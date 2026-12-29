@@ -721,6 +721,40 @@
 
 ;;; ----------------------------------------------- POST /api/database -----------------------------------------------
 
+(defn- normalized-database-settings
+  "Return `settings` with keys converted to kebab-case keywords, or `nil` when `settings` is `nil`."
+  [settings]
+  ;; Setting names are kebab-case and readers look them up that way; normalizing once prevents a snake_case key from
+  ;; bypassing validation and landing beside the canonical key.
+  (some-> settings (update-keys #(keyword (u/->kebab-case-en (clojure.core/name %))))))
+
+(defn- merged-database-settings
+  "Merge `settings` into `existing-settings`, removing entries whose value is `nil`."
+  [existing-settings settings]
+  (into {}
+        (remove (fn [[_k v]] (nil? v)))
+        (merge (when (map? existing-settings) existing-settings) settings)))
+
+(defn- validate-database-settings
+  "Check permissions, workspace-schema lock, and driver/database constraints for `settings` written onto `pending-db`.
+  Throws a 403 for admin-only settings without superuser access, and a 400 (or 402 for missing premium features) for
+  settings that cannot be set on `pending-db`."
+  [settings existing-settings pending-db]
+  (let [driver-supports? (fn [db feature]
+                           (driver.u/supports? (keyword (:engine db)) feature (when (:id db) db)))
+        pending-settings (:settings pending-db)]
+    (when (some #(and (setting/registered? %) (setting/admin-write-only? %))
+                (keys settings))
+      (api/check-superuser))
+    (workspaces/check-database-workspace-schema-write! (:database-workspace-schema existing-settings)
+                                                       (:database-workspace-schema pending-settings))
+    (doseq [setting-kw (database/changed-settings settings existing-settings)]
+      (try
+        (setting/validate-settable setting-kw)
+        (setting/validate-settable-for-db setting-kw pending-db driver-supports?)
+        (catch Exception e
+          (throw (ex-info (ex-message e) (update (ex-data e) :status-code #(or % 400)) e)))))))
+
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
@@ -729,7 +763,8 @@
   "Add a new `Database`."
   [_route-params
    _query-params
-   {:keys [name engine details is_full_sync is_on_demand schedules auto_run_queries cache_ttl connection_source]
+   {:keys [name engine details is_full_sync is_on_demand schedules
+           auto_run_queries cache_ttl connection_source settings]
     :as   body}
    :- [:map {:closed true}
        [:name              ms/NonBlankString]
@@ -741,6 +776,7 @@
        [:auto_run_queries  {:optional true}  [:maybe :boolean]]
        [:cache_ttl         {:optional true}  [:maybe ms/PositiveInt]]
        [:connection_source {:default :admin} [:maybe [:enum :admin :setup]]]
+       [:settings          {:optional true}  [:maybe ::warehouses.schema/database.local-settings]]
        [:is_stub           {:optional true}  [:maybe :boolean]]]]
   (api/check-superuser)
   (when (true? (:is_stub body))
@@ -756,25 +792,33 @@
     (if valid?
       ;; no error, proceed with creation. If record is inserted successfully, publish a `:database-create` event.
       ;; Throw a 500 if nothing is inserted
-      (u/prog1 (api/check-500 (first (database/create-databases! [(merge
-                                                                   {:name         name
-                                                                    :engine       engine
-                                                                    :details      details-or-error
-                                                                    :is_full_sync is_full_sync
-                                                                    :is_on_demand is_on_demand
-                                                                    :cache_ttl    cache_ttl
-                                                                    :creator_id   api/*current-user-id*}
-                                                                   (when schedules
-                                                                     (sync.schedules/schedule-map->cron-strings schedules))
-                                                                   (when (some? auto_run_queries)
-                                                                     {:auto_run_queries auto_run_queries}))])))
-        (sync/start-initial-sync! <> nil)
-        (analytics/track-event! :snowplow/database
-                                {:event        :database-connection-successful
-                                 :database     (u/qualified-name engine)
-                                 :database-id  (u/the-id <>)
-                                 :source       connection_source
-                                 :dbms-version (:version (driver/dbms-version (keyword engine) (driver.u/lib-database (u/the-id <>))))}))
+      (let [settings         (normalized-database-settings settings)
+            pending-settings (merged-database-settings nil settings)
+            row              (merge
+                              {:name         name
+                               :engine       engine
+                               :details      details-or-error
+                               :is_full_sync is_full_sync
+                               :is_on_demand is_on_demand
+                               :cache_ttl    cache_ttl
+                               :creator_id   api/*current-user-id*}
+                              (when schedules
+                                (sync.schedules/schedule-map->cron-strings schedules))
+                              (when (some? auto_run_queries)
+                                {:auto_run_queries auto_run_queries})
+                              (when (seq pending-settings)
+                                {:settings pending-settings}))]
+        (when (seq settings)
+          (validate-database-settings settings nil row))
+        (u/prog1 (api/check-500 (first (database/create-databases! [row])))
+          (sync/start-initial-sync! <> nil)
+          (analytics/track-event!
+           :snowplow/database
+           {:event        :database-connection-successful
+            :database     (u/qualified-name engine)
+            :database-id  (u/the-id <>)
+            :source       connection_source
+            :dbms-version (:version (driver/dbms-version (keyword engine) (driver.u/lib-database (u/the-id <>))))})))
       ;; failed to connect, return error
       (do
         (analytics/track-event! :snowplow/database
@@ -1012,13 +1056,8 @@
        :body   conn-error}
       ;; no error, proceed with update
       (let [existing-settings (:settings existing-database)
-            ;; Setting names are kebab-case, and readers look them up that way. Normalize once, so a snake_case key
-            ;; can't skip the checks below and land beside the real one.
-            settings          (some-> settings (update-keys #(keyword (u/->kebab-case-en (clojure.core/name %)))))
-            pending-settings  (into {}
-                                    ;; upsert settings with a PATCH-style update. `nil` key means unset the Setting.
-                                    (remove (fn [[_k v]] (nil? v)))
-                                    (merge existing-settings settings))
+            settings          (normalized-database-settings settings)
+            pending-settings  (merged-database-settings existing-settings settings)
             updates           (merge
                                ;; TODO - is there really a reason to let someone change the engine on an existing database?
                                ;;       that seems like the kind of thing that will almost never work in any practical way
@@ -1044,19 +1083,8 @@
                                  {:admin_details admin-details-with-secrets})
                                (when schedules
                                  (sync.schedules/schedule-map->cron-strings schedules)))
-            pending-db        (merge existing-database updates)
-            driver-supports?  (fn [db feature] (driver.u/supports? (driver.u/database->driver db) feature db))]
-        (when (some #(and (setting/registered? %) (setting/admin-write-only? %))
-                    (keys settings))
-          (api/check-superuser))
-        (workspaces/check-database-workspace-schema-write! (:database-workspace-schema existing-settings)
-                                                           (:database-workspace-schema pending-settings))
-        (doseq [setting-kw (database/changed-settings settings existing-settings)]
-          (try
-            (setting/validate-settable setting-kw)
-            (setting/validate-settable-for-db setting-kw pending-db driver-supports?)
-            (catch Exception e
-              (throw (ex-info (ex-message e) (assoc (ex-data e) :status-code 400) e)))))
+            pending-db        (merge existing-database updates)]
+        (validate-database-settings settings existing-settings pending-db)
         (database/update-databases! [(assoc (cond-> updates
                                               (premium-features/enable-cache-granular-controls?) (assoc :cache_ttl cache_ttl)) :id (:id existing-database))] {:databases [existing-database]})
         (let [db (warehouses-rest.db/database id)]

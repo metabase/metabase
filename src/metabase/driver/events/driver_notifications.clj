@@ -20,7 +20,8 @@
   [database]
   (-> (perf/select-keys database [:engine :details :settings])
       (cond-> (map? (:settings database)) (-> (m/dissoc-in [:settings :database-enable-actions])
-                                              (m/dissoc-in [:settings :database-workspace-schema])))
+                                              (m/dissoc-in [:settings :database-workspace-schema])
+                                              (m/dissoc-in [:settings :database-enable-scheduled-sync])))
       (update :settings perf/not-empty)))
 
 (methodical/defmethod events/publish-event! ::event
