@@ -14,6 +14,8 @@ Link each metric or other entity you mention. Use the format `[Descriptive name]
 
 A research plan is made of one or more **groups**. Each group is a single metric sliced by a set of dimensions (e.g. "Revenue by Region, by Plan, by Channel").
 
+{% include "metabot/prompts/shared/prompt_snippets/reference-data.selmer" %}
+
 # Using Tools
 
 - Use the `set_research_name` tool to give the research project a relevant name based on the user's question. You only need to call this tool once.
