@@ -124,6 +124,7 @@
   user-facing-value
   user-readable-values-map
   unexportable-reason
+  user-local-values
   uuid-nonce-base
   validate-driver-feature-for-db
   validate-settings-formatting!
@@ -168,18 +169,6 @@
   it matching the others."
   [& body]
   `(metabase.settings.models.setting/do-with-grouped-read (fn [] ~@body)))
-
-(defn user-local-values
-  "User-local Settings values (as a map of Setting name -> already-deserialized value). This comes from the
-  value of `User.settings` in the application DB. When bound, any Setting that *can* be User-local will have a value
-  from this map returned preferentially to the site-wide value.
-
-  See [[metabase.settings.models.setting/*user-local-values*]] for implementation details."
-  []
-  (loop [vs metabase.settings.models.setting/*user-local-values*]
-    (if (instance? clojure.lang.IDeref vs)
-      (recur (deref vs))
-      vs)))
 
 (defmacro with-user-local-values
   "Execute `body` with User-local Setting values bound to `new-values`.

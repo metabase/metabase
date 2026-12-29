@@ -413,6 +413,18 @@
                     {:status-code 400
                      :setting     (:name setting)}))))
 
+(defn user-local-values
+  "User-local Settings values (as a map of Setting name -> already-deserialized value). This comes from the
+  value of `User.settings` in the application DB. When bound, any Setting that *can* be User-local will have a value
+  from this map returned preferentially to the site-wide value.
+
+  See [[*user-local-values*]] for implementation details."
+  []
+  (loop [vs *user-local-values*]
+    (if (instance? clojure.lang.IDeref vs)
+      (recur (deref vs))
+      vs)))
+
 (defn- user-local-value [setting-definition-or-name]
   (let [{setting-name :name, :as setting} (resolve-setting setting-definition-or-name)]
     (when (allows-user-local-values? setting)
@@ -1817,7 +1829,7 @@
   (if (setting.snapshot/current-snapshot)
     (thunk)
     ;; A future can outlive the grouped read and still share its caller's mutable request settings.
-    (let [local-values (atom @@*user-local-values*)]
+    (let [local-values (atom (user-local-values))]
       (setting.snapshot/do-with-snapshot
        (take-snapshot)
        #(binding [*disable-init*      true

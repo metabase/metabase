@@ -168,6 +168,12 @@
                                 setting.cache/reloaded-values (fn [] (throw (ex-info "cache unavailable" {})))]
       (is (= "env" (setting/with-grouped-read (grouped-read-a)))))))
 
+(deftest grouped-read-user-local-bindings-test
+  (let [values {:grouped-read-local "local"}]
+    (doseq [binding-value [values (atom values) (delay (atom values))]]
+      (setting/with-user-local-values binding-value
+        (is (= "local" (setting/with-grouped-read (grouped-read-local))))))))
+
 (deftest grouped-read-inherited-user-values-test
   (let [values (atom {:grouped-read-local "before"})
         resume (promise)]
