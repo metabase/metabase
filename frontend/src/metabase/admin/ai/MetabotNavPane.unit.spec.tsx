@@ -16,6 +16,8 @@ const setup = ({
   auditAppEnabled = false,
   isConfigured = true,
   mcpEnabled = true,
+  hasTenantsFeature = false,
+  isUsingTenants = false,
   initialRoute = "/admin/metabot",
 }: {
   aiFeaturesEnabled?: boolean;
@@ -23,6 +25,8 @@ const setup = ({
   auditAppEnabled?: boolean;
   isConfigured?: boolean;
   mcpEnabled?: boolean;
+  hasTenantsFeature?: boolean;
+  isUsingTenants?: boolean;
   initialRoute?: string;
 } = {}) => {
   mockSettings({
@@ -30,6 +34,7 @@ const setup = ({
     "token-features": createMockTokenFeatures({
       ai_controls: aiControlsEnabled,
       audit_app: auditAppEnabled,
+      tenants: hasTenantsFeature,
     }),
   });
 
@@ -45,6 +50,7 @@ const setup = ({
           "ai-features-enabled?": aiFeaturesEnabled,
           "llm-metabot-configured?": isConfigured,
           "mcp-enabled?": mcpEnabled,
+          "use-tenants": isUsingTenants,
         }),
       },
     },
@@ -193,6 +199,87 @@ describe("MetabotNavPane", () => {
       screen.getByRole("link", { name: "SQL generation" }),
     ).toHaveAttribute("href", "/admin/metabot/system-prompts/sql-generation");
   });
+
+  it("links the Tenants page after System prompts when tenants are on", async () => {
+    setup({
+      aiControlsEnabled: true,
+      hasTenantsFeature: true,
+      isUsingTenants: true,
+    });
+
+    const tenants = await screen.findByRole("link", { name: /Tenants/ });
+    expect(tenants).toHaveAttribute("href", "/admin/metabot/tenants");
+    expect(tenants).not.toHaveAttribute("data-active");
+    expect(
+      screen.getByText("System prompts").compareDocumentPosition(tenants),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it.each([
+    {
+      condition: "the tenants feature is missing",
+      opts: { hasTenantsFeature: false, isUsingTenants: true },
+    },
+    {
+      condition: "tenants are off",
+      opts: { hasTenantsFeature: true, isUsingTenants: false },
+    },
+    {
+      condition: "the ai controls feature is missing",
+      opts: {
+        aiControlsEnabled: false,
+        hasTenantsFeature: true,
+        isUsingTenants: true,
+      },
+    },
+  ])("does not list Tenants when $condition", async ({ opts }) => {
+    setup({ aiControlsEnabled: true, ...opts });
+
+    expect(await screen.findByText("System prompts")).toBeInTheDocument();
+    expect(screen.queryByText("Tenants")).not.toBeInTheDocument();
+  });
+
+  it("disables Tenants when Metabot is not configured", async () => {
+    setup({
+      aiControlsEnabled: true,
+      hasTenantsFeature: true,
+      isUsingTenants: true,
+      isConfigured: false,
+    });
+
+    expect(
+      await screen.findByText("Tenants", {
+        selector: '[data-disabled="true"] *',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      page: "the list",
+      initialRoute: "/admin/metabot/tenants?page=1&query=ac",
+      expected: "/admin/metabot/tenants",
+    },
+    {
+      page: "a tenant's page",
+      initialRoute: "/admin/metabot/tenants/5?page=1&query=ac",
+      expected: "/admin/metabot/tenants?page=1&query=ac",
+    },
+  ])(
+    "highlights Tenants on $page and links it to $expected",
+    async ({ initialRoute, expected }) => {
+      setup({
+        aiControlsEnabled: true,
+        hasTenantsFeature: true,
+        isUsingTenants: true,
+        initialRoute,
+      });
+
+      const tenants = await screen.findByRole("link", { name: /Tenants/ });
+      expect(tenants).toHaveAttribute("data-active", "true");
+      expect(tenants).toHaveAttribute("href", expected);
+    },
+  );
 
   it("no longer exposes the Auditing folder or CLI analytics with audit_app", async () => {
     setup({ aiControlsEnabled: true, auditAppEnabled: true });

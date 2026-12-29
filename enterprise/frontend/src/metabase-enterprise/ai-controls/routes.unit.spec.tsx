@@ -72,14 +72,14 @@ describe("getAiControlsRoutes", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders the page of a tenant", async () => {
-    setup({
-      initialRoute: "/admin/metabot/tenants/5",
-      isUsingTenants: true,
-    });
+  it.each([
+    { path: "/admin/metabot/tenants", heading: "Tenants" },
+    { path: "/admin/metabot/tenants/5", heading: "Acme" },
+  ])("renders the $heading page at $path", async ({ path, heading }) => {
+    setup({ initialRoute: path, isUsingTenants: true });
 
     expect(
-      await screen.findByRole("heading", { name: "Acme", level: 1 }),
+      await screen.findByRole("heading", { name: heading, level: 1 }),
     ).toBeInTheDocument();
   });
 });

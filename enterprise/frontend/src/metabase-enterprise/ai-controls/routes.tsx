@@ -10,7 +10,7 @@ import { TENANTS_PATH } from "./pages/TenantsPage/urls";
 /**
  * The AI settings pages, each in its own chunk.
  *
- * The eleven loaders below resolve to six page modules, and those six share
+ * The twelve loaders below resolve to six page modules, and those six share
  * little of their weight, so one chunk for the section would make a
  * visit to any single tab pay for all of them.
  *
@@ -81,6 +81,11 @@ const metabotSystemPromptsUpsellPage = () =>
     Component: MetabotSystemPromptsUpsellPage,
   }));
 
+const tenantsPage = () =>
+  import(/* webpackChunkName: "metabot-tenants" */ "./pages/TenantsPage").then(
+    ({ TenantsPage }) => ({ Component: TenantsPage }),
+  );
+
 const tenantPage = () =>
   import(/* webpackChunkName: "metabot-tenants" */ "./pages/TenantsPage").then(
     ({ TenantPage }) => ({ Component: TenantPage }),
@@ -126,6 +131,7 @@ export function registerAiControlsPagePrefetch(): void {
     metabotCustomizationPage,
   );
   registerPagePrefetch(adminAiPath(PATHS.systemPrompts), metabotChatPromptPage);
+  registerPagePrefetch(adminAiPath(PATHS.tenants), tenantsPage);
 }
 
 /**
@@ -180,6 +186,7 @@ export function getAiControlsRoutes() {
         path={PATHS.sqlGenerationPrompt}
         lazy={sqlGenerationPromptPage}
       />
+      <Route key="tenants" path={PATHS.tenants} lazy={tenantsPage} />
       <Route
         key="tenant"
         path={`${PATHS.tenants}/:tenantId`}
