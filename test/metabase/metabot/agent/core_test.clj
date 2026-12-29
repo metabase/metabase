@@ -3407,6 +3407,74 @@
         (is (str/includes? block (str "This is chart chart-2, which you built in this conversation."
                                       " The query is the same as query query-1.")))))))
 
+(defn- equal-queries-state
+  "A state that holds the count of ORDERS under each of `query-ids`, and one chart per `[chart-id query-id chart-type]`
+  of `charts`."
+  [query-ids charts]
+  {:queries (zipmap query-ids (repeat (orders-count-query)))
+   :charts  (into {}
+                  (map (fn [[chart-id query-id chart-type]]
+                         [chart-id {:chart_id               chart-id
+                                    :query_id               query-id
+                                    :queries                [(orders-count-query)]
+                                    :visualization_settings {:chart_type chart-type}}]))
+                  charts)})
+
+(defn- new-query-run
+  "The call `call-id` of `run_query` with a new query, stored as `query-id` (see [[built-history]]). With `chart-id`,
+  the call also showed that chart."
+  ([call-id query-id]
+   (new-query-run call-id query-id nil))
+  ([call-id query-id chart-id]
+   [call-id "run_query"
+    (cond-> (format "<query_results query_id=\"%s\" returned=\"1\" truncated=\"false\">\n</query_results>" query-id)
+      chart-id (str (format "\nThe user is now viewing this query as a chart, with `chart_id` `%s`." chart-id)))
+    (json/encode {:query {:stages []}})]))
+
+(deftest built-query-names-the-chart-of-an-equal-query-test
+  (let [construct ["c1" "construct_notebook_query" (built-result "query-1")]]
+    (testing "`run_query` ran the query of the chart on screen again, as `query-2`, with no chart"
+      (let [history (built-history construct (new-query-run "c2" "query-2"))
+            state   (equal-queries-state ["query-1" "query-2"] [["chart-1" "query-1" "line"]])]
+        (testing "the line names the chart, with the query that it shows"
+          (is (str/includes? (later-turn-block history state) built-line)))
+        (testing "with another type on screen, the line names no chart, and the query named last"
+          (let [block (later-turn-block history state :chart-configs [{:display_type "bar"}])]
+            (is (str/includes? block "This query is the same as query query-2, which you built in this conversation."))
+            (is (not (str/includes? block "chart-1")))))))
+    (testing "`run_query` also showed `query-2` as a bar chart: the line names the chart of the type on screen"
+      (let [history (built-history construct (new-query-run "c2" "query-2" "chart-2"))
+            state   (equal-queries-state ["query-1" "query-2"]
+                                         [["chart-1" "query-1" "line"] ["chart-2" "query-2" "bar"]])]
+        (is (str/includes? (later-turn-block history state) built-line))
+        (is (str/includes? (later-turn-block history state :chart-configs [{:display_type "bar"}])
+                           (str "This is chart chart-2 (bar), which you built in this conversation."
+                                " The query is the same as query query-2.")))))))
+
+(deftest built-query-with-two-equal-charts-of-one-type-test
+  (testing "two equal queries each have a line chart: the line names the one that the history names last"
+    (is (str/includes? (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                                                        (new-query-run "c2" "query-2" "chart-2"))
+                                         (equal-queries-state ["query-1" "query-2"] [["chart-1" "query-1" "line"]
+                                                                                     ["chart-2" "query-2" "line"]]))
+                       (str "This is chart chart-2 (line), which you built in this conversation."
+                            " The query is the same as query query-2.")))))
+
+(deftest built-query-skips-the-chart-of-a-query-that-sql-changed-test
+  (let [history (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                               ["c2" "edit_sql_query" "<query type=\"sql\" id=\"query-1\">SELECT 1</query>"]
+                               (new-query-run "c3" "query-2"))
+        state   (equal-queries-state ["query-1" "query-2"] [["chart-1" "query-1" "line"]])
+        sql     (dissoc (lib/native-query (mt/metadata-provider) "SELECT 1") :lib/metadata)]
+    (doseq [[case-name turn-state] {"the state holds the SQL under the old ID"
+                                    (assoc-in state [:queries "query-1"] sql)
+                                    "only the replayed result of the SQL tool names the old ID"
+                                    state}]
+      (testing case-name
+        (let [block (later-turn-block history turn-state)]
+          (is (str/includes? block "This query is the same as query query-2, which you built in this conversation."))
+          (is (not (str/includes? block "chart-1"))))))))
+
 (deftest built-query-names-no-chart-of-another-type-test
   (testing "the user switched the only built chart from line to bar in the UI: the line names no chart"
     (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")])

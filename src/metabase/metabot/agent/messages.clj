@@ -234,21 +234,30 @@
 
 (defn- built-query
   "`{:query-id :chart-id}` of the query that Metabot built in this conversation and that the ad-hoc `item` views, or
-  nil. The query is in `state` under an ID of `built-ids`. The chart is the one in `state` that shows the query, has
-  the chart type on screen, and that the replayed `texts` name last, or nil."
+  nil.
+
+  `state` can hold that query under more than one ID of `built-ids`. The chart is the one in `state` that shows the
+  query under any of these IDs, has the chart type on screen, and that the replayed `texts` name last, or nil. The
+  query ID is the one that the chart shows. With no chart, it is the one that the `texts` name last."
   [item state built-ids texts]
   (when-let [viewed (and (= "adhoc" (some-> (:type item) name))
                          (user-context/comparable-query (:query item)))]
-    (when-let [query-id (last-named texts (for [[query-id query] (:queries state)
-                                                :when (and (contains? built-ids query-id)
-                                                           (= viewed (user-context/comparable-query query)))]
-                                            query-id))]
-      ;; `save_entity` saves the stored chart's type, so a chart of another type is not named.
-      {:query-id query-id
-       :chart-id (last-named texts (for [[chart-id chart] (:charts state)
-                                         :when (and (= query-id (:query_id chart))
-                                                    (chart-type-matches? item chart))]
-                                     chart-id))})))
+    (let [query-ids (into #{}
+                          (keep (fn [[query-id query]]
+                                  (when (and (contains? built-ids query-id)
+                                             (= viewed (user-context/comparable-query query)))
+                                    query-id)))
+                          (:queries state))
+          ;; `save_entity` saves the stored chart's type, so a chart of another type is not named.
+          chart-id  (last-named texts (for [[chart-id chart] (:charts state)
+                                            :when (and (contains? query-ids (:query_id chart))
+                                                       (chart-type-matches? item chart))]
+                                        chart-id))]
+      (when-let [query-id (if chart-id
+                            (get-in state [:charts chart-id :query_id])
+                            (last-named texts query-ids))]
+        {:query-id query-id
+         :chart-id chart-id}))))
 
 (defn- with-built-queries
   "`context` with `:built_query` (see [[built-query]]) on each viewed item whose query Metabot built in this
