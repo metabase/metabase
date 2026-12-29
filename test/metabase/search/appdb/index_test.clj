@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
@@ -55,6 +56,25 @@
   "A `present-doc-ids` for tests whose documents exist only in the index."
   [_model ids]
   (set ids))
+
+(defn- index-document
+  "A card document that exists only in the index."
+  [id title & {:as attrs}]
+  (merge {:model "card", :id id, :name title, :display_data {}, :legacy_input {}, :archived false} attrs))
+
+(defn- error-with-message
+  "The exception with `message` in the cause chain of what `thunk` throws. Toucan can wrap an exception that escapes a
+  connection's body."
+  [message thunk]
+  (try
+    (thunk)
+    nil
+    (catch Exception e
+      (some #(when (= message (ex-message %)) %) (u/full-exception-chain e)))))
+
+(defn- ambient-connection? [conn]
+  (t2/with-connection [ambient]
+    (identical? ambient conn)))
 
 (deftest ^:parallel lease-and-metadata-identity-test
   (is (= (search.index/index-version)
@@ -194,6 +214,68 @@
                                                                write! entries))))
                 (is (empty? (t2/select-fn-set :model_id pending :model_id [:in ["6" "7" "8"]])))))))))))
 
+(defn- update-with-rejections!
+  "Index `documents` as if the app DB were `db-type`, without a database write. `rejection` returns the exception to
+  throw for an entry, or nil. Returns the result, the ids of each attempted write, the entries written, and the logs."
+  [db-type rejection documents]
+  (let [table    (search.index/active-table)
+        attempts (atom [])
+        written  (atom [])]
+    (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
+      (mt/with-dynamic-fn-redefs [mdb/db-type             (constantly db-type)
+                                  ;; Other app DBs have no text search configurations to read.
+                                  u.search/tsv-language   (constantly "english")
+                                  search.db/table-exists? (constantly true)]
+        ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
+        (with-redefs [specialization/batch-upsert! (fn [conn t entries]
+                                                     (is (ambient-connection? conn))
+                                                     (is (= table t))
+                                                     (swap! attempts conj (mapv :model_id entries))
+                                                     (some-> (some rejection entries) throw)
+                                                     (swap! written into entries))]
+          (let [result (search.engine/update! :search.engine/appdb documents)]
+            {:result   result
+             :attempts @attempts
+             :written  @written
+             :messages (mapv :message (messages))}))))))
+
+(deftest vector-overflow-splits-the-batch-test
+  (search.tu/with-temp-index-table
+    (let [vector-text #(pr-str (:with_native_query_vector %))
+          overflow    (ex-info "Write failed" {} (SQLException. "string is too long for tsvector" "54000"))
+          documents   [(index-document "1" "One")
+                       (index-document "2" "Two" :searchable_text "description" :native_query "SELECT 1")
+                       (index-document "3" "Three")]]
+      (testing "the batch is halved down to the oversized document, whose text is reduced until PostgreSQL accepts it"
+        (let [{:keys [result attempts written messages]}
+              (update-with-rejections! :postgres
+                                       #(when (str/includes? (vector-text %) "description") overflow)
+                                       documents)]
+          (is (= {"card" 3} result))
+          (is (= [["1" "2" "3"] ["1"] ["2" "3"] ["2"] ["2"] ["2"] ["3"]] attempts))
+          (is (= [["card" "1" "One"] ["card" "2" "Two"] ["card" "3" "Three"]]
+                 (map (juxt :model :model_id :name) written)))
+          (is (str/includes? (vector-text (second written)) "Two"))
+          (is (= ["The PostgreSQL text vector of card 2 is too large. Indexing only its text without its SQL."
+                  "The PostgreSQL text vector of card 2 is too large. Indexing only its title."]
+                 messages))))
+      (testing "a document that is too large even when reduced to its title is skipped, with the original error"
+        (let [{:keys [result attempts messages]}
+              (update-with-rejections! :postgres (constantly overflow) [(index-document "1" "One")])]
+          (is (= {} result))
+          (is (= [["1"] ["1"]] attempts))
+          (is (str/ends-with? (last messages) "skipping batch and continuing: Write failed")))))))
+
+(deftest only-a-postgres-vector-overflow-splits-the-batch-test
+  (search.tu/with-temp-index-table
+    (doseq [[label db-type error] [["another error"          :postgres (SQLException. "bad tsvector" "22001")]
+                                   ["another limit"          :postgres (SQLException. "too many columns" "54011")]
+                                   ["another app DB's error" :h2       (SQLException. "tsvector" "54000")]]]
+      (testing label
+        (is (=? {:result {}, :attempts [["1" "2"]]}
+                (update-with-rejections! db-type (constantly error)
+                                         [(index-document "1" "One") (index-document "2" "Two")])))))))
+
 (deftest touch-active-index-outside-transactions-only-test
   (let [touches (atom 0)]
     (mt/with-dynamic-fn-redefs [search.db/touch-active-index-metadata! (fn [& _] (swap! touches inc))]
@@ -249,6 +331,70 @@
                 (search.engine/delete! :search.engine/appdb "card" ["3"]))
               (is (= "Renamed after publication" (:name (search.db/index-row pending "card" "1"))))
               (is (nil? (search.db/index-row pending "card" "3"))))))))))
+
+(deftest incremental-update-uses-one-connection-test
+  (when (search/supports-index?)
+    (testing "An update whose active table is dropped before its write still writes the pending table, on one connection"
+      (with-temp-index-version "incremental-connection-test"
+        (mc/with-bindings {(search.index/indexes-handle) nil}
+          (search.index/reset-index!)
+          (let [active        (search.index/active-table)
+                pending       (search.index/maybe-create-pending!)
+                table-type    #(get {(name active) :active, (name pending) :pending} (u/lower-case-en (name %)))
+                upsert!       specialization/batch-upsert!
+                indexes       (mt/original-fn #'search-index-metadata/indexes)
+                table-exists? (mt/original-fn #'search.db/table-exists?)
+                calls         (atom [])
+                ;; Reads of the tracking state pass no connection.
+                record!       (fn [conn call]
+                                (when (and conn (ambient-connection? conn))
+                                  (swap! calls conj call)))]
+            (mt/with-dynamic-fn-redefs [search-index-metadata/indexes (fn [conn & args]
+                                                                        (record! conn :read-metadata)
+                                                                        (apply indexes conn args))
+                                        search.db/table-exists?       (fn [conn table]
+                                                                        (record! conn [:exists? (table-type table)])
+                                                                        (table-exists? conn table))]
+              (with-redefs [specialization/batch-upsert! (fn [conn table entries]
+                                                           (record! conn [:write (table-type table)])
+                                                           (when (= active table)
+                                                             (#'search.index/drop-table! active))
+                                                           (upsert! conn table entries))]
+                (is (= {"card" 1}
+                       (search.engine/update! :search.engine/appdb [(index-document "1" "One")])))))
+            (is (= "One" (:name (search.db/index-row pending "card" "1"))))
+            (is (= [:read-metadata [:exists? :active] [:exists? :pending]
+                    [:write :active]
+                    ;; The failed write checks its table, then reads the names again.
+                    [:exists? :active] :read-metadata [:exists? :active] [:exists? :pending]
+                    [:write :pending]]
+                   @calls))))))))
+
+(deftest pending-metadata-without-a-table-test
+  (when (search/supports-index?)
+    (with-temp-index-version "missing-pending-table-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (let [active  (search.index/active-table)
+              missing (search.index/gen-table-name)]
+          (search-index-metadata/create-pending! :appdb (search.index/index-version) missing)
+          (testing "the tracking state names the missing table, but not as pending"
+            (is (= {:active active, :pending/not-found missing}
+                   (dissoc (search.index/sync-tracking-atoms!) :next-sync-at))))
+          (testing "an incremental update writes only the active table"
+            (is (= {"card" 1}
+                   (search.engine/update! :search.engine/appdb [(index-document "1" "One")])))
+            (is (= "One" (:name (search.db/index-row active "card" "1"))))))))))
+
+(deftest complete-rebuild-of-a-replaced-table-test
+  (when (search/supports-index?)
+    (with-temp-index-version "complete-replaced-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (let [rebuild (search.index/rebuild-context :not-the-active-table)]
+          (is (=? {:type ::search.index/destination-replaced, :rebuild rebuild}
+                  (ex-data (error-with-message "Rebuild destination is no longer active"
+                                               #(search.index/complete-rebuild! rebuild))))))))))
 
 (deftest leased-activation-classifies-replaced-pending-table-test
   (when (search/supports-index?)
@@ -974,6 +1120,39 @@
         (testing "But eventually we refresh"
           (is (= active-after (active-table-after period))))))))
 
+(deftest tracking-state-is-fresh-until-its-sync-time-passes-test
+  (when (search/supports-index?)
+    (with-temp-index-version "sync-time-test"
+      (mc/with-bindings {(search.index/indexes-handle)
+                         {mdb/default-worktree-id {:active :not-in-the-metadata, :next-sync-at 1000}}}
+        (testing "at the sync time the tracked table is still used"
+          (mt/with-dynamic-fn-redefs [search.index/now (constantly 1000)]
+            (is (= :not-in-the-metadata (search.index/active-table)))))
+        (testing "after it, the state syncs with the metadata"
+          (mt/with-dynamic-fn-redefs [search.index/now (constantly 1001)]
+            (is (nil? (search.index/active-table)))))))))
+
+(deftest active-table-call-is-isolated-only-on-postgres-test
+  (doseq [[db-type rows-left] {:postgres 1, :h2 0}]
+    (testing db-type
+      (search.tu/with-temp-index-table
+        (let [table (search.index/active-table)]
+          (search.tu/index-labelled-documents! {1 {:name "One"}} identity)
+          (mt/with-dynamic-fn-redefs [mdb/db-type (constantly db-type)]
+            (testing "outside a transaction the call gets none"
+              (is (= [table false]
+                     (search.index/do-with-active-table (fn [t] [t (mdb/in-transaction?)])))))
+            (t2/with-transaction [_conn]
+              (testing "inside a transaction the call returns its result"
+                (is (= table (search.index/do-with-active-table identity))))
+              (testing "a failed call loses its own writes only if it ran in a savepoint"
+                (is (some? (error-with-message "Call failed"
+                                               #(search.index/do-with-active-table
+                                                 (fn [t]
+                                                   (t2/query {:delete-from [t]})
+                                                   (throw (ex-info "Call failed" {})))))))
+                (is (= rows-left (t2/count table)))))))))))
+
 (deftest search-reads-the-table-another-node-activated-test
   (when (search/supports-index?)
     (with-temp-index-version "search-current-table-test"
@@ -1320,6 +1499,127 @@
               (testing "\nthe enclosing transaction remains usable"
                 (is (true? (t2/exists? :model/User)))))))))))
 
+(deftest update-stops-tracking-missing-tables-test
+  (search.tu/with-temp-index-table
+    (let [handle (search.index/indexes-handle)]
+      (mc/with-bindings {handle {mdb/default-worktree-id {:active :gone_active, :pending :gone_pending}}}
+        (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
+          (is (= {} (search.engine/update! :search.engine/appdb [(index-document "1" "One")])))
+          (is (= {:active nil, :pending nil} (get @handle mdb/default-worktree-id)))
+          (is (= ["Unable to find table :gone_active and no longer tracking it as active"
+                  "Unable to find table :gone_pending and no longer tracking it as pending"]
+                 (map :message (messages)))))))))
+
+(defn- do-with-skipped-batches!
+  "Call `f` with a function that returns the labels of the skipped batches counted so far."
+  [f]
+  (let [skipped (atom [])]
+    (mt/with-dynamic-fn-redefs [analytics/inc! (fn [metric & [labels]]
+                                                 (when (= :metabase-search/appdb-index-batches-skipped metric)
+                                                   (swap! skipped conj labels)))]
+      (f #(deref skipped)))))
+
+(deftest update-survives-a-failed-write-to-one-table-test
+  (doseq [failing [:active :pending]]
+    (testing failing
+      (search.tu/with-temp-index-table
+        (let [pending (search.index/maybe-create-pending!)
+              tables  {:active (search.index/active-table), :pending pending}
+              upsert! specialization/batch-upsert!]
+          (try
+            (with-redefs [specialization/batch-upsert! (fn [conn table entries]
+                                                         (when (= (tables failing) table)
+                                                           ;; The table that is missing is not the index.
+                                                           (throw (SQLException. "Other table missing" "42S02")))
+                                                         (upsert! conn table entries))]
+              (do-with-skipped-batches!
+               (fn [skipped]
+                 (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :trace]]
+                   (testing "the update counts the documents that reached the other table"
+                     (is (= {"card" 1}
+                            (search.engine/update! :search.engine/appdb [(index-document "1" "One")]))))
+                   (is (= {failing 0, (if (= :active failing) :pending :active) 1}
+                          (update-vals tables t2/count)))
+                   (testing "the skipped batch is counted and logged"
+                     (is (= [{:table-type failing}] (skipped)))
+                     (is (= [(format "Error upserting search index batch into %s table %s; skipping batch and continuing: Other table missing"
+                                     (name failing) (tables failing))
+                             "indexed documents for  {card 1}"]
+                            (map :message (messages)))))))))
+            (finally
+              (#'search.index/drop-table! pending))))))))
+
+(defn- update-while-replaced!
+  "Update the index while another node replaces its active table: the first write finds the table dropped, and
+  `replacement` tracked instead. Calls `before-retry` before the write to `replacement`."
+  [replacement before-retry]
+  (let [retired (search.index/active-table)
+        upsert! specialization/batch-upsert!]
+    (with-redefs [specialization/batch-upsert! (fn [conn table entries]
+                                                 (if (= retired table)
+                                                   (do (#'search.index/drop-table! retired)
+                                                       (mc/swap! (search.index/indexes-handle)
+                                                                 assoc-in [mdb/default-worktree-id :active] replacement))
+                                                   (before-retry))
+                                                 (upsert! conn table entries))]
+      (search.engine/update! :search.engine/appdb [(index-document "1" "One")]))))
+
+(deftest update-retries-on-the-replacement-table-test
+  (let [replacement (search.index/gen-table-name "_temp")]
+    (testing "a replacement that is missing too fails the update, with both failures"
+      (search.tu/with-temp-index-table
+        (let [retired (search.index/active-table)
+              error   (error-with-message "Failed retrying search index batch upsert"
+                                          #(update-while-replaced! replacement (constantly nil)))]
+          (is (=? {:table-type                :active
+                   :table-name-before-refresh retired
+                   :table-name-after-refresh  replacement
+                   :initial-exception-class   some?
+                   :initial-exception-message string?}
+                  (ex-data error)))
+          (is (some? (ex-cause error))))))
+    (testing "a table that nothing replaced fails the update"
+      (search.tu/with-temp-index-table
+        (let [retired (search.index/active-table)
+              error   (error-with-message "Currently tracked index does not exist"
+                                          #(update-while-replaced! retired (constantly nil)))]
+          (is (=? {:table-name retired} (ex-data error)))
+          (is (some? (ex-cause error))))))
+    (search.tu/with-temp-index-table
+      (search.index/create-table! replacement)
+      (try
+        (testing "the batch is written to the replacement"
+          (is (= {"card" 1} (update-while-replaced! replacement (constantly nil))))
+          (is (= 1 (t2/count replacement))))
+        (testing "a batch that the replacement rejects is skipped, counted and logged"
+          (mc/with-bindings {(search.index/indexes-handle) nil}
+            (let [retired (search.index/maybe-create-pending!)]
+              (mc/swap! (search.index/indexes-handle) assoc mdb/default-worktree-id {:active retired})
+              (do-with-skipped-batches!
+               (fn [skipped]
+                 (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :error]]
+                   (is (= {} (update-while-replaced! replacement #(throw (ex-info "Rejected" {})))))
+                   (is (= [{:table-type :active}] (skipped)))
+                   (is (= [(format "Error upserting search index batch into active table %s after refresh; skipping batch and continuing: Rejected"
+                                   replacement)]
+                          (map :message (messages))))))))))
+        (finally
+          (#'search.index/drop-table! replacement))))))
+
+(deftest interrupted-update-stops-test
+  (let [interrupt!   #(throw (ex-info "Wrapped" {} (InterruptedException. "Interrupted")))
+        interrupted? (fn [thunk]
+                       (let [error (error-with-message "Interrupted" thunk)]
+                         ;; Clear the flag that the interruption restored.
+                         (and (Thread/interrupted) (some? error))))]
+    (testing "an interrupt during the first write is not skipped as a failed batch"
+      (search.tu/with-temp-index-table
+        (with-redefs [specialization/batch-upsert! (fn [& _] (interrupt!))]
+          (is (interrupted? #(search.engine/update! :search.engine/appdb [(index-document "1" "One")]))))))
+    (testing "nor is one during the retry on a replacement table"
+      (search.tu/with-temp-index-table
+        (is (interrupted? #(update-while-replaced! (search.index/gen-table-name "_temp") interrupt!)))))))
+
 (deftest delete-index-rows-test
   (search.tu/with-temp-index-table
     (let [table (search.index/active-table)]
@@ -1541,6 +1841,23 @@
         (testing "a strict rebuild aborts on any failed write"
           (is (= (ex-message oversized) (index! true oversized))))))))
 
+(deftest lenient-rebuild-write-failures-test
+  (binding [search.ingestion/*fail-on-error* :except-writes]
+    (testing "a batch that the app DB rejects is counted as skipped for the pending table"
+      (search.tu/with-temp-index-table
+        (let [rebuild (search.index/rebuild-context (search.index/active-table))]
+          (with-redefs [specialization/batch-upsert-unless-newer! (fn [& _] (throw (ex-info "Rejected" {})))]
+            (do-with-skipped-batches!
+             (fn [skipped]
+               (is (= {} (search.index/index-docs! :search/reindexing [(index-document "1" "One")] rebuild)))
+               (is (= [{:table-type :pending}] (skipped)))))))))
+    (testing "a missing destination fails the rebuild"
+      (search.tu/with-temp-index-table
+        (let [rebuild (search.index/rebuild-context :missing_rebuild_destination)]
+          (is (some? (error-with-message
+                      "Currently tracked index does not exist"
+                      #(search.index/index-docs! :search/reindexing [(index-document "1" "One")] rebuild)))))))))
+
 (deftest except-writes-fill-keeps-documents-past-the-failure-budget-test
   (let [records (for [id (range 160)] {:id id, :model "card"})
         build   (fn [m _]
@@ -1651,6 +1968,28 @@
             (is (= {renamed "New name"}
                    (select-keys (t2/select-fn->fn :model_id :name table :model "collection") [renamed deleted])))))))))
 
+(deftest rebuild-queues-the-ids-of-the-rows-it-left-test
+  (search.tu/with-temp-index-table
+    (let [rebuild    (search.index/rebuild-context (search.index/active-table) (search.db/current-timestamp))
+          documents  [(index-document "1" "Card") (index-document "10:1" "Entity" :model "indexed-entity")]
+          upsert!    specialization/batch-upsert-unless-newer!
+          index-keys (mt/original-fn #'search.db/index-keys)
+          reread     (atom [])]
+      (search.index/index-docs! :search/updating documents)
+      (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids     every-id
+                                  search.ingestion/ingest-maybe-async! (fn [updates & _] (swap! reread into updates))
+                                  search.db/index-keys                 (fn [conn & args]
+                                                                         (is (ambient-connection? conn))
+                                                                         (apply index-keys conn args))]
+        (with-redefs [specialization/batch-upsert-unless-newer! (fn [conn & args]
+                                                                  (is (ambient-connection? conn))
+                                                                  (apply upsert! conn args))]
+          (search.index/index-docs! :search/reindexing documents rebuild)))
+      (testing "a numeric id is queued as a number, and a compound id as it is"
+        (is (= #{(search.ingestion/reconcile "card" [1])
+                 (search.ingestion/reconcile "indexed-entity" ["10:1"])}
+               (set @reread)))))))
+
 (deftest rebuild-rereads-nothing-when-it-left-no-row-test
   (search.tu/with-temp-index-table
     (mt/with-temp [:model/Collection {id :id} {}]
@@ -1733,6 +2072,56 @@
           (testing "the row that a restore writes after the check began is kept"
             (rebuild! #(search.index/index-docs! :search/updating docs))
             (is (true? (indexed?)))))))))
+
+(deftest rebuild-delete-check-connection-test
+  (letfn [(rebuild-in-transaction!
+            ;; Rebuild inside a transaction that rolls back. Describes the delete check, and counts the rows kept.
+            []
+            (let [table   (search.index/active-table)
+                  outer   (atom nil)
+                  check   (atom {:isolated? false})
+                  isolate (mt/original-fn #'search.index/isolate-read)]
+              (mt/with-dynamic-fn-redefs [search.index/isolate-read        (fn [f]
+                                                                             (swap! check assoc :isolated? true)
+                                                                             (isolate f))
+                                          search.ingestion/present-doc-ids (fn [_model ids]
+                                                                             (swap! check assoc :callers-connection?
+                                                                                    (ambient-connection? @outer))
+                                                                             (set ids))]
+                (t2/with-transaction [conn nil {:rollback-only true}]
+                  (reset! outer conn)
+                  (search.index/index-docs! :search/reindexing [(index-document "1" "One")]
+                                            (search.index/rebuild-context table))))
+              (assoc @check :rows-kept (t2/count table))))]
+    (testing "a forced-synchronous rebuild joins the caller's transaction, and isolates its check there"
+      (search.tu/with-temp-index-table
+        (is (= {:isolated? true, :callers-connection? true, :rows-kept 0}
+               (rebuild-in-transaction!)))))
+    (testing "another rebuild commits each batch, and checks it, on a connection of its own"
+      (search.tu/with-temp-index-table
+        (binding [search.ingestion/*force-sync* false]
+          (is (= {:isolated? false, :callers-connection? false, :rows-kept 1}
+                 (rebuild-in-transaction!))))))
+    (testing "so does a leased one, also when it is forced to be synchronous"
+      (search.tu/with-temp-index-table
+        (let [coordinate {:engine "appdb", :version (str (random-uuid)), :lang_code "en"}]
+          (try
+            (is (=? {:acquired? true
+                     :result    {:isolated? false, :callers-connection? false, :rows-kept 1}}
+                    (search.lease/do-with-lease coordinate rebuild-in-transaction!)))
+            (finally
+              (t2/delete! :search_index_lease :version (:version coordinate)))))))))
+
+(deftest rebuild-logs-a-failed-delete-check-test
+  (search.tu/with-temp-index-table
+    (let [table (search.index/active-table)]
+      (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids (fn [& _] (throw (ex-info "Check failed" {})))]
+        (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
+          (binding [search.ingestion/*fail-on-error* :except-writes]
+            (search.index/index-docs! :search/reindexing [(index-document "1" "One")]
+                                      (search.index/rebuild-context table)))
+          (is (= [(format "Could not remove deleted card documents from search index table %s: Check failed" table)]
+                 (map :message (messages)))))))))
 
 (deftest rebuild-survives-a-failed-delete-check-test
   (search.tu/with-temp-index-table
