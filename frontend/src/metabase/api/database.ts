@@ -38,6 +38,7 @@ import {
   provideDatabaseTags,
   tag,
 } from "./tags";
+import { rollbackOnError } from "./utils/rollback-on-error";
 
 /**
  * schema names containing slashes, backslashes, or percent signs are rejected
@@ -215,6 +216,24 @@ export const databaseApi = Api.injectEndpoints({
           tag("parameter-values"),
           tag("card"),
         ]),
+      onQueryStarted: async (
+        { id, settings, ...body },
+        { dispatch, getState, queryFulfilled },
+      ) => {
+        const patches = selectCachedDatabaseArgs(getState(), id).map((args) =>
+          dispatch(
+            patchCachedDatabase(args, (database) => {
+              Object.assign(database, body);
+              if (settings) {
+                // the endpoint merges settings into the stored ones
+                database.settings = { ...database.settings, ...settings };
+              }
+            }),
+          ),
+        );
+
+        await rollbackOnError(queryFulfilled, patches);
+      },
     }),
     deleteDatabase: builder.mutation<void, DatabaseId>({
       query: (id) => ({
@@ -319,6 +338,21 @@ export const databaseApi = Api.injectEndpoints({
     }),
   }),
 });
+
+export const patchCachedDatabase = (
+  args: GetDatabaseRequest,
+  recipe: (database: Database) => void,
+) => databaseApi.util.updateQueryData("getDatabase", args, recipe);
+
+/** The arguments of every cached `getDatabase` entry of the database with `id`. */
+export function selectCachedDatabaseArgs(
+  state: Parameters<typeof databaseApi.util.selectCachedArgsForQuery>[0],
+  id: DatabaseId,
+) {
+  return databaseApi.util
+    .selectCachedArgsForQuery(state, "getDatabase")
+    .filter((args) => args.id === id);
+}
 
 export const {
   useListDatabasesQuery,

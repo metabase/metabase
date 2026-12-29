@@ -3,13 +3,20 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import {
+  skipToken,
+  useGetDatabaseAnonymousReachQuery,
   useGetDatabaseQuery,
   useGetDatabaseSettingsAvailableQuery,
+  useListDatabasesQuery,
+  useListEnginesQuery,
+  useListTransformsQuery,
+  useListUserAttributesQuery,
 } from "metabase/api";
 import { Breadcrumbs } from "metabase/common/components/Breadcrumbs";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { GenericError } from "metabase/common/components/ErrorPages";
-import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
+import { canShowDbRouting } from "metabase/common/utils/database";
 import CS from "metabase/css/core/index.css";
 import { getUserIsAdmin } from "metabase/current-user";
 import { ReturnToSetupGuideModal } from "metabase/embedding/components/ReturnToSetupGuideModal";
@@ -49,15 +56,28 @@ const mapDispatchToProps = {
   deleteDatabase,
 };
 
-function DatabaseEditAppInner({
+function DatabaseEditAppInner(props: DatabaseEditAppProps) {
+  const params = useParams();
+  const databaseId = parseInt(params.databaseId ?? "", 10);
+
+  // The key keeps the data of one database off the page of another.
+  return (
+    <DatabaseEditAppBody key={databaseId} databaseId={databaseId} {...props} />
+  );
+}
+
+type DatabaseEditAppBodyProps = DatabaseEditAppProps & {
+  databaseId: DatabaseId;
+};
+
+function DatabaseEditAppBody({
+  databaseId,
   updateDatabase,
   deleteDatabase,
-}: DatabaseEditAppProps) {
-  const params = useParams();
+}: DatabaseEditAppBodyProps) {
   const isAdmin = useSelector(getUserIsAdmin);
   const isModelPersistenceEnabled = useSetting("persisted-models-enabled");
 
-  const databaseId = parseInt(params.databaseId ?? "", 10);
   // The param carries where the guide was opened from. Older links carry the
   // literal "true", which falls back to the default guide path.
   const returnToSetupGuide = new URLSearchParams(window.location.search).get(
@@ -75,14 +95,53 @@ function DatabaseEditAppInner({
 
   const [showReturnModal, setShowReturnModal] = useState(false);
   const [pollingInterval, setPollingInterval] = useState<number>();
-  const {
-    currentData: database,
-    isLoading,
-    error,
-  } = useGetDatabaseQuery({ id: databaseId }, { pollingInterval });
-
-  const { data: settingsAvailable } =
+  const databaseQuery = useGetDatabaseQuery(
+    { id: databaseId },
+    { pollingInterval },
+  );
+  const database = databaseQuery.currentData;
+  const settingsAvailableQuery =
     useGetDatabaseSettingsAvailableQuery(databaseId);
+  const enginesQuery = useListEnginesQuery();
+
+  const showsRouting =
+    PLUGIN_DB_ROUTING.isEnabled &&
+    database != null &&
+    !database.is_stub &&
+    canShowDbRouting(database);
+  const destinationDatabasesQuery = useListDatabasesQuery(
+    showsRouting ? { router_database_id: databaseId } : skipToken,
+  );
+  // Only an admin can change routing, and these endpoints reject anyone else.
+  const canChangeRouting = showsRouting && isAdmin;
+  const userAttributesQuery = useListUserAttributesQuery(
+    canChangeRouting ? undefined : skipToken,
+  );
+  const anonymousReachQuery = useGetDatabaseAnonymousReachQuery(
+    canChangeRouting ? databaseId : skipToken,
+  );
+  const transformsQuery = useListTransformsQuery(
+    canChangeRouting ? { "database-id": databaseId } : skipToken,
+  );
+
+  const isLoading =
+    databaseQuery.isLoading ||
+    settingsAvailableQuery.isLoading ||
+    enginesQuery.isLoading ||
+    destinationDatabasesQuery.isLoading ||
+    userAttributesQuery.isLoading ||
+    anonymousReachQuery.isLoading ||
+    transformsQuery.isLoading;
+  // A failed list of transforms is not a failure of the page: the request is
+  // rejected while transforms are off. Neither are failed engines: not every
+  // user who manages the database can read them, and they only add texts
+  // about the driver. Nor are failed user attributes: the request is rejected
+  // without the sandboxes feature.
+  const error =
+    databaseQuery.error ??
+    settingsAvailableQuery.error ??
+    destinationDatabasesQuery.error ??
+    anonymousReachQuery.error;
 
   useEffect(
     function pollDatabaseWhileSyncing() {
@@ -115,10 +174,13 @@ function DatabaseEditAppInner({
         <Box w="100%" maw="64.25rem" mx="auto" px="2rem">
           <Breadcrumbs className={CS.py4} crumbs={crumbs} />
 
-          <LoadingAndErrorWrapper loading={isLoading} error={error}>
+          <DelayedLoadingAndErrorWrapper loading={isLoading} error={error}>
             {database && (
               <>
-                <ExistingDatabaseHeader database={database} />
+                <ExistingDatabaseHeader
+                  database={database}
+                  engines={enginesQuery.data ?? {}}
+                />
 
                 <Divider mb={{ base: "1.5rem", sm: "3.25rem" }} />
 
@@ -141,19 +203,25 @@ function DatabaseEditAppInner({
 
                       <PLUGIN_TABLE_EDITING.AdminDatabaseTableEditingSection
                         database={database}
-                        settingsAvailable={settingsAvailable?.settings}
+                        settingsAvailable={
+                          settingsAvailableQuery.data?.settings
+                        }
                         updateDatabase={updateDatabase}
                       />
 
                       <PLUGIN_WORKSPACES.WorkspaceDatabaseSection
                         database={database}
-                        settingsAvailable={settingsAvailable?.settings}
+                        settingsAvailable={
+                          settingsAvailableQuery.data?.settings
+                        }
                         updateDatabase={updateDatabase}
                       />
 
                       <PLUGIN_REMOTE_SYNC.DatabaseSection
                         database={database}
-                        settingsAvailable={settingsAvailable?.settings}
+                        settingsAvailable={
+                          settingsAvailableQuery.data?.settings
+                        }
                         updateDatabase={updateDatabase}
                       />
 
@@ -169,6 +237,13 @@ function DatabaseEditAppInner({
 
                       <PLUGIN_DB_ROUTING.DatabaseRoutingSection
                         database={database}
+                        engines={enginesQuery.data ?? {}}
+                        destinationDatabases={
+                          destinationDatabasesQuery.data?.data ?? []
+                        }
+                        userAttributes={userAttributesQuery.data}
+                        transforms={transformsQuery.data}
+                        anonymousReach={anonymousReachQuery.data}
                       />
                     </>
                   )}
@@ -181,7 +256,7 @@ function DatabaseEditAppInner({
                 </Flex>
               </>
             )}
-          </LoadingAndErrorWrapper>
+          </DelayedLoadingAndErrorWrapper>
         </Box>
       </ErrorBoundary>
       <Outlet />

@@ -1,10 +1,10 @@
-import { useState } from "react";
 import { t } from "ttag";
 
-import { findErrorMessage } from "metabase/api/utils/errors";
+import { getErrorMessage } from "metabase/api/utils/errors";
+import { useToast } from "metabase/common/hooks/use-toast";
 import { Alert, Box, Flex, Icon, Switch } from "metabase/ui";
 
-import { Description, Error, Label } from "../../DatabaseFeatureComponents";
+import { Description, Label } from "../../DatabaseFeatureComponents";
 
 export interface DataActionsSectionProps {
   hasDataActionsEnabled: boolean;
@@ -17,14 +17,16 @@ export function DataActionsSection({
   onToggleDataActionsEnabled,
   disabled,
 }: DataActionsSectionProps) {
-  const [error, setError] = useState<string | null>(null);
+  const [sendToast] = useToast();
 
   const handleToggleDataActionsEnabled = async (enabled: boolean) => {
     try {
-      setError(null);
       await onToggleDataActionsEnabled(enabled);
-    } catch (err) {
-      setError(findErrorMessage(err) || t`An error occurred`);
+    } catch (error) {
+      sendToast({
+        message: getErrorMessage(error, t`An error occurred`),
+        variant: "negative",
+      });
     }
   };
 
@@ -44,7 +46,6 @@ export function DataActionsSection({
         </Box>
       </Flex>
       <Box maw="22.5rem">
-        {error ? <Error>{error}</Error> : null}
         <Description>
           {t`Allow data actions that use this database to be run. Actions are able to read, write, and possibly delete data.`}
         </Description>

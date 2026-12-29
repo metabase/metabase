@@ -87,7 +87,10 @@ export const DatabaseList = ({
                   title={database.name}
                   size="lg"
                   description={
-                    <DatabaseEngineAndAddedDate database={database} />
+                    <DatabaseEngineAndAddedDate
+                      database={database}
+                      engines={engines}
+                    />
                   }
                   icon={<EngineLogo database={database} engines={engines} />}
                   className={cx({

@@ -49,6 +49,17 @@ export const hasWritableConnectionDetails = (
   return database.write_data_details != null;
 };
 
+/** Whether the page of the database shows the database routing section. */
+export const canShowDbRouting = (
+  database: Pick<Database, "is_attached_dwh" | "is_sample" | "features">,
+) => {
+  return (
+    !database.is_attached_dwh &&
+    !database.is_sample &&
+    !!database.features?.includes("database-routing")
+  );
+};
+
 export const hasDbRoutingEnabled = (
   database: Pick<Database, "router_user_attribute">,
 ) => {

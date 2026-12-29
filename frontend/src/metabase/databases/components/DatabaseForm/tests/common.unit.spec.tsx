@@ -162,6 +162,58 @@ describe("DatabaseForm", () => {
       await userEvent.click(getRefingerprintToggle());
       await waitFor(() => expect(getSaveButton()).toBeDisabled());
     });
+
+    it("should start from the saved values after a save", async () => {
+      const { onSubmit } = await setup({
+        initialValues: {
+          id: 1,
+          name: "Original name",
+          details: { db: "file:/somewhere" },
+        },
+      });
+      const getSaveButton = () =>
+        screen.getByRole("button", { name: "Save changes" });
+      const getNameInput = () => screen.getByLabelText("Display name");
+
+      await userEvent.clear(getNameInput());
+      await userEvent.type(getNameInput(), "Updated name");
+      await waitFor(() => expect(getSaveButton()).toBeEnabled());
+      await userEvent.click(getSaveButton());
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+      await waitFor(() => expect(getSaveButton()).toBeDisabled());
+      expect(getNameInput()).toHaveValue("Updated name");
+
+      await userEvent.clear(getNameInput());
+      await userEvent.type(getNameInput(), "Original name");
+      await waitFor(() => expect(getSaveButton()).toBeEnabled());
+    });
+
+    it("should keep what was typed and show the error when a save is rejected", async () => {
+      const { onSubmit } = await setup({
+        initialValues: {
+          id: 1,
+          name: "Original name",
+          details: { db: "file:/somewhere" },
+        },
+      });
+      onSubmit.mockRejectedValue({ data: { message: "Can't connect" } });
+      const getSaveButton = () =>
+        screen.getByRole("button", { name: "Save changes" });
+      const getNameInput = () => screen.getByLabelText("Display name");
+
+      await userEvent.clear(getNameInput());
+      await userEvent.type(getNameInput(), "Updated name");
+      await waitFor(() => expect(getSaveButton()).toBeEnabled());
+      await userEvent.click(getSaveButton());
+
+      expect(await screen.findByText(/Can't connect/)).toBeInTheDocument();
+      expect(getNameInput()).toHaveValue("Updated name");
+      // the button says "Failed" for a moment and then offers the save again
+      expect(
+        await screen.findByRole("button", { name: "Save changes" }),
+      ).toBeEnabled();
+    });
   });
 });
 

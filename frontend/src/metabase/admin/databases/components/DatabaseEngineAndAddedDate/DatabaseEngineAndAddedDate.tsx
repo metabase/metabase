@@ -1,8 +1,7 @@
 import { c } from "ttag";
 
-import { useListEnginesQuery } from "metabase/api";
 import { Flex, Text } from "metabase/ui";
-import type { Database } from "metabase-types/api";
+import type { Database, Engine } from "metabase-types/api";
 import { isEngineKey } from "metabase-types/guards";
 
 /**
@@ -10,10 +9,11 @@ import { isEngineKey } from "metabase-types/guards";
  */
 export const DatabaseEngineAndAddedDate = ({
   database,
+  engines,
 }: {
   database: Pick<Database, "engine" | "created_at">;
+  engines: Record<string, Engine>;
 }) => {
-  const { data: engines = {} } = useListEnginesQuery();
   const driverName = isEngineKey(database.engine)
     ? engines[database.engine]?.["driver-name"]
     : undefined;

@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { render, screen, waitFor } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 
 import type { DataActionsSectionProps } from "./DataActionsSection";
 import { DataActionsSection } from "./DataActionsSection";
@@ -27,17 +27,20 @@ function ModelActionSectionWrapper({
   );
 }
 
+type SetupOpts = Partial<DataActionsSectionProps>;
+
 function setup({
   hasDataActionsEnabled = false,
   onToggleDataActionsEnabled = jest.fn(),
   disabled = false,
-}: Partial<DataActionsSectionProps>) {
-  render(
+}: SetupOpts = {}) {
+  renderWithProviders(
     <ModelActionSectionWrapper
       hasDataActionsEnabled={hasDataActionsEnabled}
       onToggleDataActionsEnabled={onToggleDataActionsEnabled}
       disabled={disabled}
     />,
+    { withUndos: true },
   );
 
   const toggle = screen.getByLabelText("Data actions");
@@ -69,7 +72,7 @@ describe("DataActionsSection", () => {
     expect(toggle).toBeDisabled();
   });
 
-  it("should handle errors while toggling actions", async () => {
+  it("should show a failed toggle in a toast and nowhere else", async () => {
     const errorMessage = "Lacking write database permissions";
     const onToggleDataActionsEnabled = jest.fn().mockRejectedValueOnce({
       data: { message: errorMessage },
@@ -82,11 +85,12 @@ describe("DataActionsSection", () => {
 
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
-    expect(await screen.findByText(errorMessage)).toBeInTheDocument();
+    const toast = await screen.findByTestId("toast-undo");
+    expect(within(toast).getByText(errorMessage)).toBeInTheDocument();
+    expect(screen.getAllByText(errorMessage)).toHaveLength(1);
 
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
-    expect(screen.queryByText(errorMessage)).not.toBeInTheDocument();
     expect(onToggleDataActionsEnabled).toHaveBeenLastCalledWith(true);
   });
 });

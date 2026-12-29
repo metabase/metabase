@@ -41,9 +41,24 @@ export function setupListTransformGraphRunsEndpoint(
 
 export function setupListTransformsEndpoint(
   transforms: Transform[],
-  { delay }: { delay?: number } = {},
+  {
+    delay,
+    responseGate,
+  }: {
+    delay?: number;
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
 ) {
-  fetchMock.get(`path:/api/transform`, transforms, { delay });
+  fetchMock.get(
+    `path:/api/transform`,
+    responseGate ? () => responseGate.then(() => transforms) : transforms,
+    { delay },
+  );
+}
+
+export function setupListTransformsEndpointError(status: number) {
+  fetchMock.get(`path:/api/transform`, status);
 }
 
 export function setupGetTransformEndpoint(

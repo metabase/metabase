@@ -76,8 +76,23 @@ export function setupCurrentUserEndpoint(user: User) {
   return fetchMock.get("path:/api/user/current", user);
 }
 
-export function setupUserAttributesEndpoint(attributes: UserAttributeKey[]) {
-  fetchMock.get(`path:/api/mt/user/attributes`, attributes);
+export function setupUserAttributesEndpoint(
+  attributes: UserAttributeKey[],
+  {
+    responseGate,
+  }: {
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
+) {
+  fetchMock.get(
+    `path:/api/mt/user/attributes`,
+    responseGate ? () => responseGate.then(() => attributes) : attributes,
+  );
+}
+
+export function setupUserAttributesEndpointError(status: number) {
+  fetchMock.get(`path:/api/mt/user/attributes`, status);
 }
 
 export function setupUserRecipientsEndpoint({

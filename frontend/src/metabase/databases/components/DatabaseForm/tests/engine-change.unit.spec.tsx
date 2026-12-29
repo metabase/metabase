@@ -87,22 +87,18 @@ describe("DatabaseForm engine change", () => {
     expect(screen.getByLabelText("Connection String")).toHaveValue("");
   });
 
-  it("should follow the engine of the initial data when it arrives after the first render", async () => {
-    // the edit page renders the form before the database record has loaded
-    const LateLoadingForm = () => {
+  it("should keep what was typed when the initial data changes", async () => {
+    // a save of another section of the page changes the database record
+    const ChangingForm = () => {
       const [initialValues, setInitialValues] = useState<Partial<DatabaseData>>(
-        {},
+        { engine: "postgres", name: "Warehouse" },
       );
-      const load = () =>
-        setInitialValues({
-          engine: "mysql",
-          name: "Loaded database",
-          details: { host: "db.example.com", dbname: "birds" },
-        });
+      const change = () =>
+        setInitialValues({ engine: "mysql", name: "Renamed elsewhere" });
 
       return (
         <>
-          <button onClick={load}>Load</button>
+          <button onClick={change}>Change</button>
           <DatabaseForm
             initialValues={initialValues}
             config={{ isAdvanced: true }}
@@ -114,20 +110,18 @@ describe("DatabaseForm engine change", () => {
 
     setupEnginesEndpoint(ENGINES);
 
-    renderWithProviders(<LateLoadingForm />, {
+    renderWithProviders(<ChangingForm />, {
       storeInitialState: createMockState(),
     });
 
     expect(await screen.findByDisplayValue("PostgreSQL")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Host"), "db.example.com");
 
-    await userEvent.click(screen.getByRole("button", { name: "Load" }));
+    await userEvent.click(screen.getByRole("button", { name: "Change" }));
 
-    expect(await screen.findByDisplayValue("MySQL")).toBeInTheDocument();
-    expect(screen.getByLabelText("Display name")).toHaveValue(
-      "Loaded database",
-    );
+    expect(screen.getByDisplayValue("PostgreSQL")).toBeInTheDocument();
+    expect(screen.getByLabelText("Display name")).toHaveValue("Warehouse");
     expect(screen.getByLabelText("Host")).toHaveValue("db.example.com");
-    expect(screen.getByLabelText("Database name")).toHaveValue("birds");
   });
 
   it("should discard the connection string, which is engine specific", async () => {

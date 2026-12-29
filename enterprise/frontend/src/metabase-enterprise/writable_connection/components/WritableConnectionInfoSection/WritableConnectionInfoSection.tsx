@@ -6,8 +6,10 @@ import {
   DatabaseInfoSectionDivider,
 } from "metabase/admin/databases/components/DatabaseInfoSection";
 import { useUpdateDatabaseMutation } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils/errors";
 import { Link } from "metabase/common/components/Link";
 import { useConfirmation } from "metabase/common/hooks/use-confirmation";
+import { useToast } from "metabase/common/hooks/use-toast";
 import {
   hasDbRoutingEnabled,
   isDbModifiable,
@@ -22,6 +24,7 @@ export function WritableConnectionInfoSection({
   const hasWritableConnection = database.write_data_details !== null;
   const [updateDatabase] = useUpdateDatabaseMutation();
   const { modalContent, show: showConfirmation } = useConfirmation();
+  const [sendToast] = useToast();
   const isDbRoutingEnabled = hasDbRoutingEnabled(database);
 
   if (!isDbModifiable(database)) {
@@ -34,10 +37,17 @@ export function WritableConnectionInfoSection({
       message: t`This will remove the writable connection for this database. Any actions that depend on it will stop working.`,
       confirmButtonText: t`Remove`,
       onConfirm: async () => {
-        await updateDatabase({
-          id: database.id,
-          write_data_details: null,
-        }).unwrap();
+        try {
+          await updateDatabase({
+            id: database.id,
+            write_data_details: null,
+          }).unwrap();
+        } catch (error) {
+          sendToast({
+            message: getErrorMessage(error, t`Couldn't update the database`),
+            variant: "negative",
+          });
+        }
       },
     });
   };

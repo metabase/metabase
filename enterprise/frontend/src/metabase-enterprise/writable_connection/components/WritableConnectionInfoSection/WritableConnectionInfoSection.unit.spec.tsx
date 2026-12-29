@@ -1,5 +1,10 @@
-import { setupDatabaseEndpoints } from "__support__/server-mocks/database";
-import { renderWithProviders, screen } from "__support__/ui";
+import userEvent from "@testing-library/user-event";
+
+import {
+  setupDatabaseEndpoints,
+  setupUpdateDatabaseEndpointError,
+} from "__support__/server-mocks/database";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import type { Database } from "metabase-types/api";
 import { createMockDatabase } from "metabase-types/api/mocks";
 
@@ -7,11 +12,21 @@ import { WritableConnectionInfoSection } from "./WritableConnectionInfoSection";
 
 interface SetupOpts {
   database?: Database;
+  updateFails?: boolean;
 }
 
-function setup({ database = createMockDatabase() }: SetupOpts = {}) {
+function setup({
+  database = createMockDatabase(),
+  updateFails = false,
+}: SetupOpts = {}) {
+  if (updateFails) {
+    // the first matching route answers, so this comes before the update route of `setupDatabaseEndpoints`
+    setupUpdateDatabaseEndpointError(database.id);
+  }
   setupDatabaseEndpoints(database);
-  renderWithProviders(<WritableConnectionInfoSection database={database} />);
+  renderWithProviders(<WritableConnectionInfoSection database={database} />, {
+    withUndos: true,
+  });
 }
 
 describe("WritableConnectionInfoSection", () => {
@@ -55,5 +70,27 @@ describe("WritableConnectionInfoSection", () => {
         "Writable connection can't be enabled when Database Routing is enabled.",
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it("should show a toast when the connection could not be removed", async () => {
+    setup({
+      database: createMockDatabase({
+        write_data_details: { host: "localhost" },
+      }),
+      updateFails: true,
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove writable connection" }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Remove",
+      }),
+    );
+
+    expect(
+      await screen.findByText("Couldn't update the database"),
+    ).toBeInTheDocument();
   });
 });

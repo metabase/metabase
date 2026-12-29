@@ -21,9 +21,20 @@ import { parseObjectRequestBody } from "./util";
 
 export function setupGetDatabaseEndpoint(
   db: Database,
-  { delay }: { delay?: number } = {},
+  {
+    delay,
+    responseGate,
+  }: {
+    delay?: number;
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
 ) {
-  fetchMock.get(`path:/api/database/${db.id}`, db, { delay });
+  fetchMock.get(
+    `path:/api/database/${db.id}`,
+    responseGate ? () => responseGate.then(() => db) : db,
+    { delay },
+  );
 }
 
 export function setupDatabaseEndpoints(db: Database) {
@@ -104,13 +115,19 @@ export function setupDatabaseStoreEndpoints(
     updateDatabase: (
       storedDatabase: Database,
       body: Record<string, unknown>,
-    ) => Database | DatabaseRequestError;
+    ) =>
+      | Database
+      | DatabaseRequestError
+      | Promise<Database | DatabaseRequestError>;
   },
 ) {
   let storedDatabase = database;
   fetchMock.get(`path:/api/database/${database.id}`, () => storedDatabase);
-  fetchMock.put(`path:/api/database/${database.id}`, (call) => {
-    const result = updateDatabase(storedDatabase, parseObjectRequestBody(call));
+  fetchMock.put(`path:/api/database/${database.id}`, async (call) => {
+    const result = await updateDatabase(
+      storedDatabase,
+      parseObjectRequestBody(call),
+    );
     if (isRequestError(result)) {
       return { status: result.status, body: { message: result.message } };
     }
@@ -122,6 +139,45 @@ export function setupDatabaseStoreEndpoints(
     /** The database as the store keeps it now. */
     getDatabase: () => storedDatabase,
   };
+}
+
+/**
+ * Serves the database from a store that only the router PUT handler changes:
+ * PUT stores the user attribute and the anonymous access grant of the request,
+ * or answers with `error`.
+ */
+export function setupRouterDatabaseStoreEndpoints(
+  database: Database,
+  {
+    error,
+    responseGate,
+  }: {
+    error?: DatabaseRequestError;
+    /** The answer to PUT waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
+) {
+  let storedDatabase = database;
+  fetchMock.get(`path:/api/database/${database.id}`, () => storedDatabase);
+  fetchMock.put(
+    `path:/api/ee/database-routing/router-database/${database.id}`,
+    async (call) => {
+      await responseGate;
+      if (error) {
+        return { status: error.status, body: { message: error.message } };
+      }
+      const body = parseObjectRequestBody(call);
+      storedDatabase = {
+        ...storedDatabase,
+        router_user_attribute:
+          typeof body.user_attribute === "string" ? body.user_attribute : null,
+        ...(typeof body.anonymous_access_granted === "boolean" && {
+          router_anonymous_access_granted: body.anonymous_access_granted,
+        }),
+      };
+      return 200;
+    },
+  );
 }
 
 /**
@@ -148,7 +204,9 @@ export function setupDatabaseHealthEndpoint(
 
 export function setupDatabaseSettingsAvailableEndpoint(
   databaseId: DatabaseId,
-  response: GetDatabaseSettingsAvailableResponse = { settings: {} },
+  response:
+    | GetDatabaseSettingsAvailableResponse
+    | Promise<GetDatabaseSettingsAvailableResponse> = { settings: {} },
 ) {
   fetchMock.get(
     `path:/api/database/${databaseId}/settings-available`,
@@ -156,8 +214,28 @@ export function setupDatabaseSettingsAvailableEndpoint(
   );
 }
 
+export function setupDatabaseSettingsAvailableEndpointError(
+  databaseId: DatabaseId,
+  { status, message }: DatabaseRequestError,
+) {
+  fetchMock.get(`path:/api/database/${databaseId}/settings-available`, {
+    status,
+    body: { message },
+  });
+}
+
 export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
   fetchMock.put(`path:/api/database/${databaseId}`, { status: 500 });
+}
+
+export function setupPersistDatabaseEndpointError(
+  databaseId: DatabaseId,
+  { status, message }: DatabaseRequestError,
+) {
+  fetchMock.post(`path:/api/persist/database/${databaseId}/persist`, {
+    status,
+    body: { message },
+  });
 }
 
 export function setupDeleteDatabaseEndpointError({
@@ -218,14 +296,48 @@ export function setupDatabaseAnonymousReachEndpoint(
   fetchMock.get(`path:/api/database/${db.id}/anonymous-reach`, anonymousReach);
 }
 
-export function setupEnginesEndpoint(engines: Record<string, Engine>) {
-  fetchMock.get("path:/api/setting/engines", engines);
+export function setupDatabaseAnonymousReachEndpointError(
+  db: Database,
+  { status, message }: DatabaseRequestError,
+) {
+  fetchMock.get(`path:/api/database/${db.id}/anonymous-reach`, {
+    status,
+    body: { message },
+  });
 }
 
-export function setupDatabaseListEndpoint(databases: Database[]) {
+export function setupEnginesEndpoint(
+  engines: Record<string, Engine>,
+  {
+    responseGate,
+  }: {
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
+) {
+  fetchMock.get(
+    "path:/api/setting/engines",
+    responseGate ? () => responseGate.then(() => engines) : engines,
+  );
+}
+
+export function setupEnginesEndpointError(status: number) {
+  fetchMock.get("path:/api/setting/engines", status);
+}
+
+export function setupDatabaseListEndpoint(
+  databases: Database[],
+  {
+    responseGate,
+  }: {
+    /** The response waits until this promise settles. */
+    responseGate?: Promise<unknown>;
+  } = {},
+) {
+  const response = { data: databases, total: databases.length };
   fetchMock.get(
     "path:/api/database",
-    { data: databases, total: databases.length },
+    responseGate ? () => responseGate.then(() => response) : response,
     { name: "database-list" },
   );
 }

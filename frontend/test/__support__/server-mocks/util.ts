@@ -110,3 +110,14 @@ export async function findRequestBodies({
     .filter(({ url }) => url.endsWith(urlSuffix))
     .map(({ body }): unknown => body);
 }
+
+/**
+ * The requests sent so far, each with whether it has been answered. Unlike
+ * `findRequests`, this does not wait for the requests that are pending.
+ */
+export function getSentRequests(): { url: string; isAnswered: boolean }[] {
+  return fetchMock.callHistory.calls().map((call) => ({
+    url: call.url || "",
+    isAnswered: call.response != null,
+  }));
+}

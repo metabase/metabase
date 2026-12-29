@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import type { WorkspaceDatabaseSectionProps } from "metabase/plugins";
 import type {
   Database,
@@ -37,6 +37,7 @@ const setup = ({
       }
       updateDatabase={updateDatabase}
     />,
+    { withUndos: true },
   );
 
   return { updateDatabase };
@@ -137,7 +138,7 @@ describe("WorkspaceDatabaseSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the error when saving the setting fails", async () => {
+  it("shows a toast and no error in the section when saving the setting fails", async () => {
     setup({
       updateDatabase: jest
         .fn<ReturnType<UpdateDatabase>, Parameters<UpdateDatabase>>()
@@ -146,8 +147,14 @@ describe("WorkspaceDatabaseSection", () => {
 
     await userEvent.click(screen.getByLabelText("Enable workspaces"));
 
+    const toast = await screen.findByTestId("toast-undo");
     expect(
-      await screen.findByText("Could not save the setting"),
+      within(toast).getByText("Could not save the setting"),
     ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("workspace-database-section")).queryByText(
+        "Could not save the setting",
+      ),
+    ).not.toBeInTheDocument();
   });
 });

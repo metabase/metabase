@@ -13,6 +13,7 @@ export function initializePlugin() {
     hasPremiumFeature("etl_connections") &&
     hasPremiumFeature("etl_connections_pg")
   ) {
+    PLUGIN_DATABASE_REPLICATION.isEnabled = true;
     PLUGIN_DATABASE_REPLICATION.DatabaseReplicationSection =
       DatabaseReplicationSection;
   }

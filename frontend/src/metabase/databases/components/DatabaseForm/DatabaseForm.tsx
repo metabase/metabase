@@ -1,3 +1,4 @@
+import type { FormikHelpers } from "formik";
 import { type JSX, useCallback, useMemo } from "react";
 
 import { useListEnginesQuery } from "metabase/api";
@@ -90,9 +91,15 @@ export const DatabaseForm = ({
   }, [engines, initialData, initialEngineKey, isAdvanced]);
 
   const handleSubmit = useCallback(
-    (values: DatabaseData) => {
+    async (
+      values: DatabaseData,
+      { resetForm }: FormikHelpers<DatabaseData>,
+    ) => {
       const engine = getEngine(engines, values.engine);
-      return onSubmit?.(getSubmitValues(engine, values, isAdvanced));
+      await onSubmit?.(getSubmitValues(engine, values, isAdvanced));
+      // the form does not follow `initialValues`, so that a rejected save
+      // keeps what was typed; a save that went through is its new start
+      resetForm({ values });
     },
     [engines, isAdvanced, onSubmit],
   );
@@ -105,7 +112,6 @@ export const DatabaseForm = ({
     <FormProvider
       initialValues={initialValues}
       validationSchema={validationSchema}
-      enableReinitialize
       onSubmit={handleSubmit}
     >
       <Form

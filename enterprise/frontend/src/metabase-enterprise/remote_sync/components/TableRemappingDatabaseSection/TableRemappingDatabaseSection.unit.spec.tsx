@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import type { RemoteSyncDatabaseSectionProps } from "metabase/plugins";
 import type {
   DatabaseLocalSettingAvailability,
@@ -296,7 +296,7 @@ describe("TableRemappingDatabaseSection", () => {
     expect(updateDatabase).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a toast when a change was not saved", async () => {
+  it("shows a toast and no error in the section when a change was not saved", async () => {
     setup({
       updateDatabase: jest
         .fn<ReturnType<UpdateDatabase>, Parameters<UpdateDatabase>>()
@@ -305,7 +305,13 @@ describe("TableRemappingDatabaseSection", () => {
 
     await userEvent.click(getToggle());
 
-    expect(await screen.findByText("Not allowed")).toBeInTheDocument();
+    const toast = await screen.findByTestId("toast-undo");
+    expect(within(toast).getByText("Not allowed")).toBeInTheDocument();
+    expect(
+      within(
+        screen.getByTestId("table-remapping-database-section"),
+      ).queryByText("Not allowed"),
+    ).not.toBeInTheDocument();
     expect(getToggle()).not.toBeChecked();
   });
 

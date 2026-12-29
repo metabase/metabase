@@ -3,9 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { getIcon, renderWithProviders, screen } from "__support__/ui";
-import { useListDatabasesQuery } from "metabase/api";
 import type { State } from "metabase/redux/store";
-import type { Database } from "metabase-types/api";
 import { createMockDatabase, createMockUser } from "metabase-types/api/mocks";
 
 import {
@@ -13,42 +11,25 @@ import {
   type DestinationDatabasesListProps,
 } from "./DestinationDatabasesList";
 
-jest.mock("metabase/api", () => ({
-  ...jest.requireActual("metabase/api"),
-  useListDatabasesQuery: jest.fn(),
-}));
-
 interface SetupOpts {
   mockDbCount: number;
-  useListDatabasesQueryMockValue?: (mockDbs: Database[]) => any;
   props?: Partial<DestinationDatabasesListProps>;
   mockState?: State;
   isAdmin?: boolean;
 }
 
-function setup({
-  mockDbCount,
-  useListDatabasesQueryMockValue,
-  props,
-  isAdmin = true,
-}: SetupOpts) {
+function setup({ mockDbCount, props, isAdmin = true }: SetupOpts) {
   const mockDbs = new Array(mockDbCount)
     .fill(null)
     .map((_, i) => createMockDatabase({ id: i + 2 }));
   mockDbs.forEach((db) => setupDatabaseEndpoints(db));
 
-  // Unjustified type cast. FIXME
-  (useListDatabasesQuery as jest.Mock).mockReturnValue(
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    useListDatabasesQueryMockValue?.(mockDbs) ?? {
-      isLoading: false,
-      error: null,
-      data: { data: mockDbs, total: mockDbs.length },
-    },
-  );
-
   renderWithProviders(
-    <DestinationDatabasesList primaryDatabaseId={1} {...props} />,
+    <DestinationDatabasesList
+      primaryDatabaseId={1}
+      destinationDatabases={mockDbs}
+      {...props}
+    />,
     {
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: isAdmin }),
@@ -58,10 +39,6 @@ function setup({
 }
 
 describe("DestinationDatabasesList", () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
   it("should render empty state when no databases found", async () => {
     setup({ mockDbCount: 0 });
     expect(

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -43,7 +43,9 @@ export function WritableConnectionInfoPage() {
     return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
 
-  return <WritableConnectionInfoPageBody database={database} />;
+  return (
+    <WritableConnectionInfoPageBody key={database.id} database={database} />
+  );
 }
 
 type WritableConnectionInfoPageBodyProps = {
@@ -54,7 +56,9 @@ function WritableConnectionInfoPageBody({
   database,
 }: WritableConnectionInfoPageBodyProps) {
   const title = getTitle(database);
-  const initialValues = useMemo(() => getInitialValues(database), [database]);
+  // Saving changes the cached database before the server answers, and new
+  // initial values would reset the form and drop the error of a rejected save.
+  const [initialValues] = useState(() => getInitialValues(database));
   const [isDirty, setIsDirty] = useState(false);
   const [updateDatabase, { isLoading: isSaving }] = useUpdateDatabaseMutation();
   const navigate = useNavigate();

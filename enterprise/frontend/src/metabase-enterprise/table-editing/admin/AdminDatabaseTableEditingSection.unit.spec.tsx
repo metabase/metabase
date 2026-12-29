@@ -1,4 +1,6 @@
-import { renderWithProviders, screen } from "__support__/ui";
+import userEvent from "@testing-library/user-event";
+
+import { renderWithProviders, screen, within } from "__support__/ui";
 import type { DatabaseLocalSettingAvailability } from "metabase-types/api";
 import { createMockDatabase } from "metabase-types/api/mocks";
 
@@ -6,11 +8,21 @@ import { DATABASE_TABLE_EDITING_SETTING } from "../settings";
 
 import { AdminDatabaseTableEditingSection } from "./AdminDatabaseTableEditingSection";
 
-const setup = (options: {
+type UpdateDatabase = Parameters<
+  typeof AdminDatabaseTableEditingSection
+>[0]["updateDatabase"];
+
+type SetupOpts = {
   driverSetting?: DatabaseLocalSettingAvailability;
   engine?: string;
-}) => {
-  const { driverSetting = { enabled: true }, engine = "h2" } = options;
+  updateDatabase?: UpdateDatabase;
+};
+
+const setup = ({
+  driverSetting = { enabled: true },
+  engine = "h2",
+  updateDatabase = () => Promise.resolve(),
+}: SetupOpts = {}) => {
   const mockDatabase = createMockDatabase({ engine });
 
   return renderWithProviders(
@@ -19,8 +31,9 @@ const setup = (options: {
       settingsAvailable={{
         [DATABASE_TABLE_EDITING_SETTING]: driverSetting,
       }}
-      updateDatabase={() => Promise.resolve()}
+      updateDatabase={updateDatabase}
     />,
+    { withUndos: true },
   );
 };
 
@@ -84,6 +97,25 @@ describe("AdminDatabaseTableEditingSection", () => {
       screen.getByTestId("database-table-editing-section"),
     ).toBeInTheDocument();
     expect(screen.getByRole("switch")).toBeDisabled();
+  });
+
+  it("should show a toast and no error in the section when the toggle is not saved", async () => {
+    setup({
+      engine: "postgres",
+      updateDatabase: jest
+        .fn<ReturnType<UpdateDatabase>, Parameters<UpdateDatabase>>()
+        .mockRejectedValue({ data: { message: "Not allowed" } }),
+    });
+
+    await userEvent.click(screen.getByRole("switch"));
+
+    const toast = await screen.findByTestId("toast-undo");
+    expect(within(toast).getByText("Not allowed")).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("database-table-editing-section")).queryByText(
+        "Not allowed",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("should hide section for other disabled reasons", () => {

@@ -17,6 +17,7 @@ export type WorkspaceDatabaseSectionProps = {
 };
 
 const getDefaultWorkspaces = () => ({
+  isEnabled: false,
   WorkspaceDatabaseSection: PluginPlaceholder<WorkspaceDatabaseSectionProps>,
 });
 
