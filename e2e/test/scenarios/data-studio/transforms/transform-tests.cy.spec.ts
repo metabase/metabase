@@ -70,8 +70,7 @@ describe(
   },
 );
 
-// Data tests run on the main connection, and refuse a database without a writable connection of its own or whose main
-// login may change tables.
+// Runs the tests with the recommended setup: a read-only main login and a separate writable connection.
 function useReadOnlyMainConnection() {
   H.queryWritableDB(`
     DO $$

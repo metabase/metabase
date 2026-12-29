@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "Give an agent limited access"
 summary: "Give an agent an API key that reaches only what it needs, and keep All Users from granting it more."
 ---

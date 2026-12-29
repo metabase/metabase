@@ -10,6 +10,20 @@ or PR description so the writers can follow up.
 Exception: engineers maintain `docs/developers-guide/`. Update it alongside code changes when needed, for
 example the driver changelog for new driver multimethods or the API changelog for breaking API changes.
 
+## Pushing and Pull Requests: Conserve CI resources
+
+Every push to a branch with an open PR starts 100+ CI jobs.
+
+- **Push only when you need CI feedback.** Batch your commits and push them together. Do not push each
+  commit as you make it, and do not push small changes every hour or so.
+- **Use the `ci:skip` label to push without CI.** With the label on the PR, a push starts no new test runs.
+  Use it to share or back up work you don't need CI on yet. Remove the label when you want CI to run.
+- **Keep the PR in draft until it is ready for review.** Human and AI reviewers review a PR once it leaves
+  draft. Mark it ready only when you want their feedback.
+- **Stack PRs with GitHub's native PR stacks, not by hand.** In a native stack, CI runs only on the bottom and
+  top PRs. A self-managed stack, where each branch targets the one below it, runs CI on every PR, and a rebase
+  cascade then pushes every branch and starts thousands of jobs.
+
 # Skills
 
 For detailed guidance on writing and reviewing code and documentation, see the skills in [.claude/skills/](.claude/skills/):
@@ -34,7 +48,7 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ### Application database
 
-- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
+- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, rewrite, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
 
 ## TypeScript
 
@@ -75,6 +89,11 @@ For module-scoped runs — useful when validating a branch's blast radius — pa
 ./bin/test-agent :modules '[sql-parsing query-processor]'
 # Driver tests: --drivers=LIST adds the driver aliases and sets DRIVERS=LIST in one step.
 ./bin/test-agent --drivers=mysql,h2,postgres :module enterprise/workspaces
+# --drivers does not change the app DB. For code that reads the app DB (views, logging), start a
+# container and pass the matching --app-db: postgres, mysql or mariadb mean -latest; or name one,
+# e.g. --app-db=postgres-oldest after ./bin/mage start-db postgres oldest.
+./bin/mage start-db postgres latest
+./bin/test-agent --app-db=postgres :only '[metabase.foo-test]'
 ```
 
 Once again, do not use `clj -X:dev:test` directly — its progress-bar output is hard to parse.

@@ -215,6 +215,8 @@ export const getLightTheme = (
     "segmented_control-pressed": baseColors.orionAlpha[20],
     "segmented_control-selected": baseColors.white,
     "shadow-default": baseColors.orionAlpha[20],
+    "stats-fill": baseColors.palm[20],
+    "stats-fill-hover": baseColors.palm[30],
     "switch-checked": brand[60],
     "switch-disabled": baseColors.orionAlpha[20],
     "switch-unchecked": baseColors.orionAlpha[30],

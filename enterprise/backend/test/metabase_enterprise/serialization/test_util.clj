@@ -117,6 +117,14 @@
       (ingest-errors [_] [])
       (ingest-path [_ _k] nil))))
 
+(defn write-files
+  "Writes `files`, a map from path to text or bytes, under the directory `dir`."
+  [dir files]
+  (doseq [[path content] files
+          :let           [file (io/file dir path)]]
+    (io/make-parents file)
+    (io/copy content file)))
+
 (defn post-bytes
   "The response to the bytes `archive` that `user` sends to the SerDes `endpoint`."
   [user status endpoint archive]

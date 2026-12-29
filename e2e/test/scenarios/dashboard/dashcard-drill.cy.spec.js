@@ -87,9 +87,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
       H.filterWidget().should("contain", "2 selections");
 
       cy.findByTestId("dashcard").findByText(questionDetails.name).click();
-      cy.findByTestId("qb-filters-panel")
-        .findByText("Rating is equal to 2 selections")
-        .should("be.visible");
+      H.filterPill("Rating = 5, 4").should("be.visible");
 
       // Sample review body
       H.queryBuilderMain()
@@ -106,8 +104,8 @@ describe("scenarios > dashboard > dashboard drill", () => {
       H.popover().findByText("Is xavier").click();
 
       cy.findByTestId("qb-filters-panel").within(() => {
-        cy.findByText("Reviewer is xavier").should("be.visible");
-        cy.findByText("Rating is equal to 2 selections").should("be.visible");
+        H.filterPill("Reviewer is xavier").should("be.visible");
+        H.filterPill("Rating = 5, 4").should("be.visible");
       });
 
       // xavier's review
@@ -449,7 +447,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
 
       H.assertQueryBuilderRowCount(2);
 
-      postDrillAssertion("ID is 2 selections");
+      H.filterPill("ID = 1, 2").should("be.visible");
 
       cy.log("Products filter (metabase#11503-2)");
       H.visitDashboard(ORDERS_DASHBOARD_ID);
@@ -467,7 +465,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
 
       H.assertQueryBuilderRowCount(191);
 
-      postDrillAssertion("Product → ID is 2 selections");
+      H.filterPill("Product → ID = 1, 2").should("be.visible");
     });
 
     function setFilterValue(filterName) {
@@ -475,19 +473,6 @@ describe("scenarios > dashboard > dashboard drill", () => {
       cy.findByPlaceholderText("Enter an ID").type("1,2,");
       cy.button("Add filter").click();
       cy.findByText("2 selections");
-    }
-
-    function postDrillAssertion(filterName) {
-      cy.findByTestId("qb-filters-panel").findByText(filterName).click();
-      H.popover({ testId: "filter-picker-dropdown" }).within(() => {
-        // eslint-disable-next-line metabase/no-unsafe-element-filtering
-        cy.findAllByRole("combobox")
-          .last()
-          .parent()
-          .should("contain", "1")
-          .and("contain", "2");
-        cy.button("Update filter").should("be.visible");
-      });
     }
   });
 });
@@ -747,9 +732,7 @@ describe("scenarios > dashboard > title drill", () => {
         cy.get("@title").click();
 
         // make sure the query builder filter is present
-        cy.findByTestId("qb-filters-panel")
-          .findByText("Category is Doohickey")
-          .should("be.visible");
+        H.filterPill("Category is Doohickey").should("be.visible");
 
         // make sure the results match
         H.queryBuilderMain().findByText("42").should("be.visible");
@@ -991,9 +974,9 @@ describe("scenarios > dashboard > title drill", () => {
 
       cy.log("make sure the parameter mapping for the second series was used");
       H.queryBuilderFiltersPanel().within(() => {
-        cy.findByText("Birth Date is Jan 1, 1970 – Jan 1, 2025").should(
-          "be.visible",
-        );
+        H.filterPill(
+          "Birth Date between January 1, 1970 - January 1, 2025",
+        ).should("be.visible");
         cy.findByText(/Created At/).should("not.exist");
       });
     });

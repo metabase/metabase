@@ -117,3 +117,11 @@ Filter operator options include:
 - Date range
 - Relative date
 - All options. Metabase will give you a menu where you can choose how they filter dates: by range, relative dates, etc.
+
+## Further reading
+
+- [Field filters](./field-filters.md)
+- [Basic SQL parameters](./basic-sql-parameters.md)
+- [Time grouping parameters](./time-grouping-parameters.md)
+- [Dashboard filters](../../dashboards/filters.md)
+- [Troubleshooting filters](../../troubleshooting-guide/filters.md)

@@ -146,20 +146,20 @@ function getTestTypeDisplay(test: TestFixtureTest): TestTypeDisplay {
 function getTestUrl(test: TestFixtureTest): string | undefined {
   return match(test)
     .with({ test_type: "transform" }, ({ subject_id, id }) =>
-      Urls.transformTest(subject_id, id),
+      Urls.transformTest({ id: subject_id }, id),
     )
     .with({ test_type: "card", card_type: "metric" }, ({ subject_id, id }) =>
-      Urls.dataStudioMetricTest(subject_id, id),
+      Urls.dataStudioMetricTest({ id: subject_id }, id),
     )
     .with({ test_type: "card" }, () => undefined)
     .with({ test_type: "action" }, ({ subject_id, id }) =>
-      Urls.dataStudioActionTest(subject_id, id),
+      Urls.dataStudioActionTest({ id: subject_id }, id),
     )
     .with({ test_type: P.union("segment", "measure") }, (tableItemTest) =>
       getTableItemTestUrlOutsideSubject({
         kind: tableItemTest.test_type,
         table: tableItemTest.table,
-        itemId: tableItemTest.subject_id,
+        item: { id: tableItemTest.subject_id },
         testId: tableItemTest.id,
       }),
     )

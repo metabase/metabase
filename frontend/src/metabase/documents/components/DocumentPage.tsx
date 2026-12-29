@@ -117,6 +117,9 @@ export const DocumentPage = () => {
 
   const documentId =
     paramsDocumentId === "new" ? "new" : extractEntityId(paramsDocumentId);
+  const newDocumentCollectionId = Urls.extractCollectionId(
+    new URLSearchParams(location.search).get("collectionId") ?? undefined,
+  );
 
   const {
     editorInstance,
@@ -149,6 +152,10 @@ export const DocumentPage = () => {
     onDocumentUpdated: (document) =>
       trackDocumentUpdated(document, "standalone"),
   });
+
+  const pickerCollectionId = isNewDocument
+    ? newDocumentCollectionId
+    : documentData?.collection_id;
 
   const { data: bookmarks = [] } = useListBookmarksQuery(undefined, {
     skip: isNewDocument,
@@ -325,7 +332,7 @@ export const DocumentPage = () => {
                 onClose={() => setCollectionPickerMode(null)}
                 entityType="document"
                 value={{
-                  id: documentData?.collection_id ?? "root",
+                  id: pickerCollectionId ?? "root",
                   model: "collection",
                 }}
                 onChange={(collection) => {

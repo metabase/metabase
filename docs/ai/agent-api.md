@@ -51,7 +51,7 @@ The Agent API supports three authentication methods.
 
 ### API key
 
-The simplest option. Create an [API key](../people-and-groups/api-keys.md) in **Admin** > **Settings** > **Authentication** > **API keys**, then pass it in each request:
+The simplest option. Create an [API key](../authentication/api-keys.md) in **Admin** > **Settings** > **Authentication** > **API keys**, then pass it in each request:
 
 ```
 X-API-Key: YOUR_API_KEY
@@ -84,7 +84,7 @@ X-Metabase-Session: SESSION_TOKEN
 
 {% include plans-blockquote.html feature="JWT-based authentication" %}
 
-If you've configured [JWT-based authentication](../people-and-groups/authenticating-with-jwt.md) (**Admin** > **Settings** > **Authentication** > **JWT**), you can pass a signed JWT directly:
+If you've configured [JWT-based authentication](../authentication/jwt.md) (**Admin** > **Settings** > **Authentication** > **JWT**), you can pass a signed JWT directly:
 
 ```
 Authorization: Bearer <jwt>

@@ -49,7 +49,7 @@ function getTabs(
   hasDimensions: boolean,
   canSeeDependencies: boolean,
 ): PillTab[] {
-  const aboutUrl = urls.about(card.id);
+  const aboutUrl = urls.about(card);
   const tabs: PillTab[] = [
     {
       label: t`About`,
@@ -63,50 +63,39 @@ function getTabs(
     if (isNumericMetric(card) && hasDimensions) {
       tabs.push({
         label: t`Overview`,
-        to: urls.overview(card.id),
+        to: urls.overview(card),
       });
     }
 
     tabs.push({
       label: t`Definition`,
-      to: urls.query(card.id),
+      to: urls.query(card),
     });
 
     tabs.push({
       label: t`Dimensions`,
-      to: urls.dimensions(card.id),
+      to: urls.dimensions(card),
     });
   }
 
   if (PLUGIN_DATA_TESTING.isEnabled && urls.tests) {
     tabs.push({
       label: t`Tests`,
-      to: urls.tests(card.id),
+      to: urls.tests(card),
     });
   }
 
   if (PLUGIN_DEPENDENCIES.isEnabled && canSeeDependencies) {
     tabs.push({
       label: t`Dependencies`,
-      to: urls.dependencies(card.id),
+      to: urls.dependencies(card),
     });
   }
 
   tabs.push({
     label: t`History`,
-    to: urls.history(card.id),
+    to: urls.history(card),
   });
 
-  return tabs.map((tab) => ({
-    ...tab,
-    isSelected: (pathname) => stripMetricSlug(pathname, aboutUrl) === tab.to,
-  }));
-}
-
-function stripMetricSlug(pathname: string, metricUrl: string): string {
-  if (!pathname.startsWith(`${metricUrl}-`)) {
-    return pathname;
-  }
-
-  return `${metricUrl}${pathname.slice(metricUrl.length).replace(/^-[^/]+/, "")}`;
+  return tabs;
 }

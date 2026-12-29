@@ -18,6 +18,9 @@
    [metabase-enterprise.search.semantic.repair :as semantic.repair]
    [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.util :as semantic.util]
+   [metabase.search.deadline :as search.deadline]
+   [metabase.search.lease :as search.lease]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [next.jdbc :as jdbc])
   (:import
@@ -58,8 +61,10 @@
         index-id (or (:id metadata-row) (semantic.index-metadata/record-new-index-table! tx index-metadata index))]
     (semantic.index/create-index-table-if-not-exists! tx index)
     (semantic.dlq/create-dlq-table-if-not-exists! tx index-metadata index-id)
+    ;; Check the database-backed lease: a stalled heartbeat may not update the local lost flag.
     (when-not active
       (log/infof "Configured model does not match active index, switching to new index %s" (pr-str index))
+      (search.lease/assert-current!)
       (semantic.index-metadata/activate-index! tx index-metadata index-id))
     index))
 
@@ -120,9 +125,13 @@
   [pgvector index-metadata embedding-model & {:as opts}]
   (let [embedding-model (semantic.embedding/resolve-model embedding-model)]
     (semantic.db.connection/with-migrate-tx [tx pgvector]
+      ;; The deadline can pass while this waits for the migration lock.
+      (search.deadline/check!)
       (semantic.db.migration/maybe-migrate! tx {:index-metadata index-metadata
                                                 :embedding-model embedding-model})
-      (initialize-index! tx index-metadata embedding-model opts))))
+      (u/prog1 (initialize-index! tx index-metadata embedding-model opts)
+        ;; Roll back if the deadline passed during the migration.
+        (search.deadline/check!)))))
 
 ;; query/index-mgmt require an active index to be established first.
 ;; init-semantic-search! must be called on startup
@@ -169,6 +178,7 @@
      (partition-all (min 512 (semantic.settings/ee-search-gate-max-batch-size)))
      (completing
       (fn [acc documents]
+        (search.lease/assert-current!)
         (->> documents
              (mapv #(semantic.gate/search-doc->gate-doc % now))
              (semantic.gate/gate-documents! pgvector index-metadata))

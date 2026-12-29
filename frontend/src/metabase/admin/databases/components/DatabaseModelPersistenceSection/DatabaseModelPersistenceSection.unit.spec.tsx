@@ -97,4 +97,12 @@ describe("DatabaseModelPersistenceSection", () => {
       expect(screen.getByLabelText("Model persistence")).toBeChecked();
     });
   });
+
+  it("has no model persistence alert", () => {
+    setup({ isModelPersistenceEnabled: true });
+    expect(screen.getByLabelText("Model persistence")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/You can also use transforms/),
+    ).not.toBeInTheDocument();
+  });
 });

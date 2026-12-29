@@ -273,3 +273,11 @@ If your table is a result that contains one numeric column and two grouping colu
 ## Table export options
 
 See [Exporting results](../exporting-results.md).
+
+## Further reading
+
+- [Pivot tables](./pivot-table.md)
+- [Detail](./detail.md)
+- [Formatting values on a chart](./visualization-settings/formatting.md)
+- [Dashboard interactivity](../../dashboards/interactive.md)
+- [Table metadata editing](../../data-modeling/metadata/metadata-editing.md)

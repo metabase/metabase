@@ -192,7 +192,7 @@ function MetricToolbarButtons({
             <Menu.Divider role="separator" />
             <Menu.Item
               leftSection={<Icon name="grid_bordered" />}
-              onClick={() => dispatch(openUrl(Urls.dataStudioMetric(card.id)))}
+              onClick={() => dispatch(openUrl(Urls.dataStudioMetric(card)))}
             >
               {t`Open in Data Studio`}
             </Menu.Item>
@@ -233,7 +233,7 @@ function MetricModal({ card, urls, modalType, onClose }: MetricModalProps) {
   const question = useQuestionFromCard(card);
 
   const handleCopy = (newCard: Card) => {
-    navigate(urls.about(newCard.id));
+    navigate(urls.about(newCard));
   };
 
   switch (modalType) {

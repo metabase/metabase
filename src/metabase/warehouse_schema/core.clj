@@ -12,5 +12,6 @@
   field-fk-target-column
   settings-fk-target-column
   table
+  table-locations-by-row-id
   targeting-field-ids-query
   user-renamed-field-names])

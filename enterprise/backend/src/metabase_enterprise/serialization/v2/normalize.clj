@@ -13,7 +13,8 @@
 
 (mu/defn normalize-dir!
   "Rewrites each entity file under the export directory `root-dir` that an import loads with its entity normalized by
-  [[serialization/normalize-all]]. Throws the first [[serialization/read-error]] or [[serialization/schema-error]]."
+  [[serialization/normalize-all]]. Throws the first [[serialization/read-error]],
+  [[serialization/duplicate-entity-error]] or [[serialization/schema-error]]."
   [root-dir :- (ms/InstanceOfClass File)]
   (let [ingestion (v2.ingest/ingest-yaml root-dir)
         path      #(v2.ingest/ingest-path ingestion %)

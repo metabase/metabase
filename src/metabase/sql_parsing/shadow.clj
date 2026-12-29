@@ -69,6 +69,7 @@
     :swap-tables              value
     :ambiguous-comment        value
     :unparsed-commands        value
+    :statement-types          value
     :transpile-sql            (if (= "success" (:status value))
                                 (update value :transpiled_sql sql-tokens)
                                 (select-keys value [:status :reason]))))
@@ -240,12 +241,13 @@
   minute, through `log-difference!` (default: `log/info`), and calls `record-difference!` (default: do nothing) on the
   background thread. The backend keywords label the metrics. A `sample?` that throws means no comparison.
 
-  Each call makes a thread pool, so callers keep the parser for the life of the process."
+  Each call without an `:executor` makes a thread pool, so callers keep the parser for the life of the process. A test
+  passes its own, made with [[executor]], and shuts it down to wait for the comparisons."
   [opts]
   (let [ctx (merge {:log-difference!    #(log/info %)
                     :record-difference! (fn [_])}
                    opts
-                   {:executor    (executor)
+                   {:executor    (or (:executor opts) (executor))
                     :in-flight   (AtomicLong.)
                     :next-logged (atom {})})]
     (reify protocol/SqlParser
@@ -269,6 +271,8 @@
         (run ctx :ambiguous-comment dialect sql [] #(protocol/ambiguous-comment % dialect sql)))
       (unparsed-commands [_ dialect sql]
         (run ctx :unparsed-commands dialect sql [] #(protocol/unparsed-commands % dialect sql)))
+      (statement-types [_ dialect sql]
+        (run ctx :statement-types dialect sql [] #(protocol/statement-types % dialect sql)))
       (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?]
         (run ctx :single-stmt-of-type dialect sql [stmt-type]
              #(protocol/single-stmt-of-type % dialect sql stmt-type check-rebuild?)))

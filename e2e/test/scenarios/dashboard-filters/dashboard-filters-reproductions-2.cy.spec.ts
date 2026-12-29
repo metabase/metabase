@@ -109,8 +109,8 @@ describe("issue 32804", () => {
     H.filterWidget().findByText("4").should("be.visible");
     H.getDashboardCard(0).findByText("Q2").click();
     cy.findByTestId("qb-filters-panel").within(() => {
-      cy.findByText("Category is Gadget").should("be.visible");
-      cy.findByText("Rating is equal to 4").should("be.visible");
+      H.filterPill("Category is Gadget").should("be.visible");
+      H.filterPill("Rating = 4").should("be.visible");
     });
   });
 });
@@ -1195,9 +1195,7 @@ describe("issue 52627", () => {
     H.chartPathWithFillColor("#A989C5").first().click();
     H.popover().findByText("See this month by week").click();
     cy.wait("@dataset");
-    cy.findByTestId("qb-filters-panel").findByText(
-      "Product → Category is Gadget",
-    );
+    H.filterPill("Product → Category is Gadget").should("be.visible");
     H.summarize();
     H.summaryWellItem("values", "Average of Total").should("be.visible");
   });
@@ -1361,9 +1359,9 @@ describe("issue 55678", () => {
       H.cartesianChartCircle().first().click();
     });
     H.popover().findByText("See this Order").click();
-    H.queryBuilderFiltersPanel()
-      .findByText("Created At: Month is Apr 1–30, 2025")
-      .should("be.visible");
+    H.filterPill("Created At between April 1, 2025 - April 30, 2025").should(
+      "be.visible",
+    );
     H.assertQueryBuilderRowCount(1);
   });
 });

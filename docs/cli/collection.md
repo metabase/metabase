@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb collection"
 summary: "Manage collections."
 ---
@@ -9,10 +10,6 @@ summary: "Manage collections."
 Manage collections.
 
 Every command on this page takes the [profile](start.md#profile-flags) and [connection](start.md#connection-flags) flags.
-
-Agent skills:
-
-- `mb skills get core`: collection ref forms and the transforms namespace
 
 `mb collection list` includes the virtual root collection, **Our analytics**, whose id is the string `"root"`, beside the numeric ids of the others.
 
@@ -74,6 +71,8 @@ mb collection get voo1If9y8Sld0lXej6xl0 --json
 ## mb collection items
 
 List items inside a collection.
+
+Reads pages from the server only until the output cap or `--limit` is full.
 
 The items under `root` carry `collection_id: null`.
 

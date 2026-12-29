@@ -52,23 +52,41 @@
   db-type)
 
 (defmulti batch-upsert!
-  "Insert or update multiple entries in the index table."
-  {:arglists '([table-name entries])}
+  "Insert or update multiple entries in the index table, on `conn`."
+  {:arglists '([table-name entries] [conn table-name entries])}
   db-type)
 
 (defmulti batch-delete!
-  "Delete one batch of model IDs and return the number of rows deleted. Call [[delete-rows!]] to handle batching."
-  {:arglists '([table model ids])}
+  "Delete one batch of model IDs, on `conn` when given, and return the number of rows deleted.
+  Given `where`, delete only the rows that match it too. Call [[delete-rows!]] to handle batching."
+  {:arglists '([conn table model ids where])}
   db-type)
 
 (mu/defn delete-rows! :- nat-int?
-  "Delete the search index rows for `model` and `model-ids` and return the number deleted."
-  [table     :- [:or :keyword :string]
-   model     :- [:or :keyword :string]
-   model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size
-                   (partial batch-delete! (keyword table) (name model))
-                   (map str model-ids)))
+  "Delete the search index rows for `model` and `model-ids`, on `conn` when given, and return the number deleted.
+  Given `where`, delete only the rows that match it too."
+  ([table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+   (delete-rows! nil table model model-ids))
+  ([conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
+   (delete-rows! conn table model model-ids nil))
+  ([conn      :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
+    table     :- [:or :keyword :string]
+    model     :- [:or :keyword :string]
+    model-ids :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]
+    where     :- [:maybe vector?]]
+   (mdb/sum-batched mdb/delete-partition-size
+                    #(batch-delete! conn (keyword table) (name model) % where)
+                    (map str model-ids))))
+
+(defmulti batch-upsert-unless-newer!
+  "Like [[batch-upsert!]], but leave a row whose `updated_at` is at or after `since`."
+  {:arglists '([conn table-name entries since])}
+  db-type)
 
 (defmulti extra-entry-fields
   "Populate additional fields only present for this database driver's index table"

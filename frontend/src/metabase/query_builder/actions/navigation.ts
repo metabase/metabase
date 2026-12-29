@@ -7,17 +7,19 @@ import type { Dispatch, State } from "metabase/redux/store";
 import type { Action, Location } from "metabase/router";
 import { isObject, isQuestionCard } from "metabase-types/guards";
 
-import { resetUIControls } from "../store/actions";
+import { resetQuestionHistory, resetUIControls } from "../store/actions";
 import {
   getCard,
   getDatasetEditorTab,
   getQueryBuilderMode,
+  getQuestionHistorySnapshot,
   getZoomedObjectId,
 } from "../store/selectors";
 import { getQueryBuilderModeFromLocation } from "../typed-utils";
 
 import { setCardAndRun } from "./core/core";
 import { type QueryParams, initializeQB } from "./core/initializeQB";
+import { recordQuestionChange } from "./history/record";
 import { resetRowZoom } from "./object-detail";
 import { cancelQuery } from "./querying";
 import { setCurrentState } from "./state";
@@ -80,19 +82,30 @@ export const popState = createThunkAction(
         } else {
           const previousQuestionVisitId =
             getState().qb.currentState?.questionVisitId;
+          const isSameVisit =
+            previousQuestionVisitId !== undefined &&
+            previousQuestionVisitId === historyState.questionVisitId;
+          const snapshotBeforePop = getQuestionHistorySnapshot(getState());
 
           await dispatch(
             setCardAndRun(historyState.card, { shouldUpdateUrl: false }),
           );
           await dispatch(setCurrentState(historyState));
 
-          const isSameVisit =
-            previousQuestionVisitId !== undefined &&
-            previousQuestionVisitId === historyState.questionVisitId;
           const isArchived = getCard(getState())?.archived;
           await dispatch(
             resetUIControls({ keepSummarySidebar: isSameVisit && !isArchived }),
           );
+
+          if (isSameVisit) {
+            dispatch(
+              recordQuestionChange(snapshotBeforePop, {
+                source: "browser-history",
+              }),
+            );
+          } else {
+            dispatch(resetQuestionHistory());
+          }
         }
       } else {
         await dispatch(setCurrentState(historyState));
@@ -174,7 +187,7 @@ export const locationChanged =
     }
   };
 
-const cancelSummaryFormulaRequests =
+export const cancelSummaryFormulaRequests =
   () => (dispatch: ThunkDispatch<State, unknown, UnknownAction>) =>
     dispatch(metabotApi.util.getRunningMutationsThunk())
       .filter(({ arg }) => arg.endpointName === "generateCustomExpression")

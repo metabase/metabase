@@ -2603,6 +2603,14 @@ def unparsed_commands(sql: str, dialect: str = None) -> str:
     )
 
 
+def statement_types(sql: str, dialect: str = None) -> str:
+    """The sqlglot expression type of each statement in `sql`, in order, as a JSON array of names such as "Select",
+    "Insert" and "Drop"; the empty statements of `_nonempty_statements` are left out."""
+    return json.dumps(
+        [type(ast).__name__ for ast in _nonempty_statements(sqlglot.parse(sql, read=dialect))]
+    )
+
+
 def _hidden_sql(sql: str, dialect: str, select: bool):
     """`(reason, detail)` when `sql` holds text its database would run and sqlglot would not parse as a statement of
     its own, else None.

@@ -568,6 +568,13 @@
   [parser dialect sql]
   (vec (protocol/unparsed-commands parser dialect sql)))
 
+(defn statement-types
+  "The sqlglot expression type of each statement in `sql`, in order, as a vector of names such as `\"Select\"`,
+  `\"Insert\"` and `\"Drop\"`. Empty statements, and a comment after the last semicolon, are left out. Throws a
+  parse error when `sql` does not parse."
+  [parser dialect sql]
+  (vec (protocol/statement-types parser dialect sql)))
+
 ;;; --------------------------------------- Single-statement classification ----------------------------------------
 
 ;; Parsing time and memory grow with the length of the SQL, whatever it holds.

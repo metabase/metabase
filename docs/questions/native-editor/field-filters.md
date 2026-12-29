@@ -146,3 +146,11 @@ For more help, see [Troubleshooting SQL error messages](../../troubleshooting-gu
 ## Making a field filter optional
 
 See [optional variables](./optional-variables.md).
+
+## Further reading
+
+- [Filter widgets for SQL questions](./filter-widgets.md)
+- [Time grouping parameters](./time-grouping-parameters.md)
+- [Table variables](./table-variables.md)
+- [Dashboard filters](../../dashboards/filters.md)
+- [Troubleshooting filters](../../troubleshooting-guide/filters.md)

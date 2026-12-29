@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb test"
 summary: "Manage data tests that check an entity's query."
 ---
@@ -15,7 +16,8 @@ Every command on this page needs `transformTests` (v65+, token transforms-testin
 Agent skills:
 
 - `mb skills get data-test`: test a transform, question, model, metric, segment, measure or action
-- `mb skills get data-test-plan`: plan what a test should check
+
+`--id` names the entity under test for `list` and `create`, as &lt;type>:&lt;id>, such as transform:5, the test for `get`, `update`, `delete`, `run` and `runs`, as &lt;type>-test:&lt;id>, such as transform-test:7, and the entity a `coverage` report starts from, as &lt;type>:&lt;id>, such as data-app:1 or card:12. `<type>` is transform, card, segment, measure or action, and for `coverage` any type `mb dependency graph` takes. `create` returns the test\'s numeric `id`; write it as `<type>-test:<id>` for the other commands. No `mb test` command takes a test id as a positional argument; `get-run` takes a run id, not a test id, as one. The commands of an entity under test take its id only as a positional argument, never through `--id`: `mb transform get 5`, `mb card get 12`, `mb segment get 3`. `runs`, `get-run` and `coverage` need `dataTestRuns` (v66+, token transforms-testing). A bare `list` leaves out a type the server is too old to test, and fails on a server that cannot test transforms.
 
 ## mb test list
 
@@ -166,12 +168,13 @@ mb test runs [flags]
 | Flag                   | Description                                                                                                                           |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `--limit <value>`      | Max items to return. Default: `20`.                                                                                                   |
-| `--offset <value>`     | Start at this item index; pass the previous run\'s `next_offset` to continue. Default: `0`.                                           |
 | `--id <value>`         | Only the runs of this test, as &lt;type>-test:&lt;id>, such as transform-test:7.                                                      |
 | `--type <value>`       | The runs of every test of this type: transform, card, segment, measure, action.                                                       |
 | `--statuses <value>`   | Only runs in these states, comma separated: started, passed, failed, error, timeout.                                                  |
 | `--start-time <value>` | Only runs that started in this range, a Metabase date filter such as past7days~ (the last 7 days and today) or 2026-11-01~2026-11-30. |
 | `--end-time <value>`   | Only runs that ended in this range, in the form \--start-time takes.                                                                  |
+
+Also takes the [list](start.md#list-flags) flags.
 
 Also needs `dataTestRuns` (v66+, token transforms-testing).
 

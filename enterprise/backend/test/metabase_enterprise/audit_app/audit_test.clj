@@ -10,6 +10,8 @@
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.core.core :as mbc]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
+   [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
@@ -111,6 +113,25 @@
         (is (= ::ee-audit/updated (ee-audit/ensure-audit-db-installed!)))
         (is (= ::ee-audit/no-op (ee-audit/ensure-audit-db-installed!)))
         (t2/update! :model/Database :is_audit true {:engine "h2"})))))
+
+;; The audit DB is a view of the app DB, so this needs no test warehouse: it runs once in each test job, on that job's
+;; app DB.
+(deftest connection-pool-does-not-cache-audit-db
+  ;; Delete the audit DB the way production does, and reset the checksum so the reinstall loads its content again, as
+  ;; `audit-db-installation-test` does. A raw delete with the checksum left alone reinstalled it without content.
+  (with-audit-db-restoration!
+    (database/delete-databases! (t2/select-pks-vec :model/Database :is_audit true))
+    (audit/last-analytics-checksum! 0)
+    (let [status      (mbc/ensure-audit-db-installed!)
+          audit-db-id (t2/select-one-fn :id :model/Database {:where [:= :is_audit true]})
+          _           (is (= :metabase-enterprise.audit-app.audit/installed status))
+          _           (is (= 13371337 audit-db-id))
+          first-pool  (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))
+          second-pool (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))]
+      (is (= first-pool second-pool))
+      (is (not-any? (fn [[db-id _connection-type]]
+                      (= audit-db-id db-id))
+                    (keys (#'sql-jdbc.conn/pool-cache-key->connection-pool)))))))
 
 (deftest ^:parallel fix-h2-query-test
   (let [field-names ["name" "max" "max_2" "count" "count_2" "count_2_2"]

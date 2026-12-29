@@ -75,7 +75,9 @@
   tools/Tool
   (declaration [_]
     {:name        "edit_chart"
-     :description (str "Change the visualization type of an existing chart.\n\n"
+     :description (str "Change the chart type of an existing chart. Only the type can be set, not the data, colors, "
+                       "labels or number formats. The result is a new chart without the old chart's custom colors or "
+                       "settings. Keep the chart's title and description unless the user asks for new ones.\n\n"
                        "`title` is shown above the chart. `description` says what the chart shows; if the chart is "
                        "saved, the saved question keeps it.")
      :scope       scope/agent-viz-edit

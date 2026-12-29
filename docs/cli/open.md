@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb open"
 summary: "Open Metabase content in the browser, or print its URL."
 ---
@@ -8,7 +9,7 @@ summary: "Open Metabase content in the browser, or print its URL."
 
 Open Metabase content in the browser, or print its URL.
 
-With no type, opens the instance\'s home page. When stdout is a terminal the URL opens in a browser and is printed; under \--no-browser, or when stdout is not a terminal, it is only printed. The URL is built from \--url, MB_URL or the profile\'s stored URL. A card\'s path depends on its type and a table\'s link names its database, so a card or a table is read from the server. Every other type needs no credential and no request.
+With no type, opens the instance\'s home page. When stdout is a terminal the URL opens in a browser and is printed; under \--no-browser, or when stdout is not a terminal, it is only printed. The URL is built from \--url, MB_URL or the profile\'s stored URL. A user and password that URL carries are left out of the URL printed, and kept in the one the browser opens. Percent-encode a `/`, `?` or `#` in that password: a URL with an `@` past its host exits 2 and prints and opens nothing. A card\'s path depends on its type and a table\'s link names its database, so a card or a table is read from the server. Every other type needs no credential and no request.
 
 ```sh
 mb open [type] [id] [flags]

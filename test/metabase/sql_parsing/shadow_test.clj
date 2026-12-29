@@ -1,13 +1,36 @@
 (ns metabase.sql-parsing.shadow-test
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.analytics-interface.core :as analytics]
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.shadow :as shadow]
    [metabase.test :as mt]
-   [metabase.util :as u]))
+   [metabase.util :as u])
+  (:import
+   (java.util.concurrent ThreadPoolExecutor TimeUnit)))
 
 (set! *warn-on-reflection* true)
+
+(def ^:private ^:dynamic ^ThreadPoolExecutor *executor*
+  "The thread pool the current test's shadow parsers compare on."
+  nil)
+
+(defn- drain-comparisons
+  "Wait for every comparison of the current test to finish, its metric and gauge writes included.
+  The parsers drop any comparison after this."
+  []
+  (.shutdown *executor*)
+  ;; throw rather than assert: the fixture has no test var to report under
+  (when-not (.awaitTermination *executor* 10 TimeUnit/SECONDS)
+    (throw (ex-info "Shadow comparisons still running after ten seconds" {}))))
+
+(use-fixtures :each (fn [thunk]
+                      (binding [*executor* (#'shadow/executor)]
+                        (try
+                          (thunk)
+                          (finally
+                            ;; so no comparison writes to the next test's registry
+                            (drain-comparisons))))))
 
 (defn- stub-parser
   "A SqlParser whose every method calls `(f method-keyword args)`."
@@ -23,6 +46,7 @@
     (swap-tables [_ dialect sql replacements] (f :swap-tables [dialect sql replacements]))
     (ambiguous-comment [_ dialect sql] (f :ambiguous-comment [dialect sql]))
     (unparsed-commands [_ dialect sql] (f :unparsed-commands [dialect sql]))
+    (statement-types [_ dialect sql] (f :statement-types [dialect sql]))
     (single-stmt-of-type [_ dialect sql stmt-type check-rebuild?] (f :single-stmt-of-type [dialect sql stmt-type check-rebuild?]))
     (transpile-sql [_ sql from-dialect to-dialect] (f :transpile-sql [sql from-dialect to-dialect]))))
 
@@ -31,7 +55,8 @@
                      :or   {sample? (constantly true), log-difference! (fn [_]), record-difference! (fn [_])}}]
   (shadow/parser {:primary-backend :sqlglot, :primary primary
                   :shadow-backend :sqlglot-java, :shadow shadow
-                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!}))
+                  :sample? sample?, :log-difference! log-difference!, :record-difference! record-difference!
+                  :executor *executor*}))
 
 (defn- comparisons
   [system method outcome]
@@ -65,6 +90,7 @@
    :swap-tables              (protocol/swap-tables parser "postgres" "sql" {})
    :ambiguous-comment        (protocol/ambiguous-comment parser "postgres" "sql")
    :unparsed-commands        (protocol/unparsed-commands parser "postgres" "sql")
+   :statement-types          (protocol/statement-types parser "postgres" "sql")
    :single-stmt-of-type      (protocol/single-stmt-of-type parser "postgres" "sql" "read" false)
    :transpile-sql            (protocol/transpile-sql parser "sql" "postgres" "mysql")})
 
@@ -108,7 +134,7 @@
                                       (stub-parser (fn [_ _] (swap! shadow-calls inc) []))
                                       :sample? (constantly false))]
       (protocol/referenced-tables parser "postgres" "sql")
-      (Thread/sleep 100)
+      (drain-comparisons)
       (is (zero? @shadow-calls))
       (is (zero? (comparisons system "referenced-tables" "match"))))))
 
@@ -124,7 +150,10 @@
           ;; two running, 64 waiting
           (is (== 34 (comparisons system "referenced-tables" "dropped")))
           (finally
-            (deliver release true)))))))
+            (deliver release true)))
+        (testing "the 66 that found room run on the parser's pool"
+          (drain-comparisons)
+          (is (== 66 (.getCompletedTaskCount *executor*))))))))
 
 (deftest comparison-that-throws-is-counted-test
   (mt/with-prometheus-system! [_ system]
@@ -277,7 +306,7 @@
       (is (= :mismatch (shadow/classify :simple-query (outcome {:is_simple false}) (outcome {:is_simple true})))))))
 
 (deftest sampling-failure-answers-with-the-primary-test
-  (mt/with-prometheus-system! [_ system]
+  (mt/with-prometheus-system! [_ _system]
     (let [error  (protocol/call-failed-ex "ParseError: x")
           parser (fn [primary]
                    (shadow-parser (stub-parser primary)
@@ -286,8 +315,8 @@
       (is (= [[nil nil "t"]] (protocol/referenced-tables (parser (fn [_ _] [[nil nil "t"]])) "postgres" "sql")))
       (is (identical? error (try (protocol/referenced-tables (parser (fn [_ _] (throw error))) "postgres" "sql")
                                  (catch Exception e e))))
-      (Thread/sleep 100)
-      (is (zero? (comparisons system "referenced-tables" "match"))))))
+      (drain-comparisons)
+      (is (zero? (.getCompletedTaskCount *executor*))))))
 
 (deftest metric-failure-answers-with-the-primary-test
   (testing "a metric that cannot be written does not replace the primary's value or exception"
@@ -326,8 +355,7 @@
           (is (= 2 @started)))
         (finally
           (deliver release true)))
-      (wait-for-comparisons system "referenced-tables" 5)
-      (Thread/sleep 50)
+      (drain-comparisons)
       (is (zero? (mt/metric-value system :metabase-sql-parsing/shadow-in-flight {:parser "sqlglot-java"}))))))
 
 (deftest ^:parallel log-due?-test

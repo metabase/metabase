@@ -254,9 +254,12 @@
 
 (deftest database-status-destination-database-test
   (testing "a destination database of database routing is found"
-    (mt/with-temp [:model/Database {db-id :id} {:name "Routed" :router_database_id (mt/id)}]
-      (is (str/includes? (run-tool doctor.warehouse/database-status-tool db-id)
-                         (str "Database: Routed (id " db-id ")"))))))
+    (mt/with-temp [:model/Database {db-id :id} {:name "secret-destination" :router_database_id (mt/id)}]
+      (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
+        (is (str/includes? out (str "Database: a destination database of database routing (id " db-id
+                                    ", router database id " (mt/id) ")")))
+        (testing "named only by its id, because its name can be the value of a login attribute"
+          (is (not (str/includes? out "secret-destination"))))))))
 
 (deftest database-overview-limit-and-name-test
   (mt/with-temp [:model/Database {db-id :id} {:name "Doctor Unusual Warehouse" :engine :h2 :details {:db "mem:u"}}]
@@ -268,7 +271,7 @@
             (is (str/includes? out "To find one of them, call database_overview again with a part of its name"))))
         (testing "the name filter finds a database past the limit, case ignored"
           (let [out (run-tool doctor.warehouse/database-overview-tool {:name "unusual WAREHOUSE"})]
-            (is (str/includes? out "whose name contains \"unusual WAREHOUSE\" (1;"))
+            (is (str/includes? out "whose name contains the `name` of the call (1;"))
             (is (str/includes? out (str "- Doctor Unusual Warehouse (id " db-id ")")))
             (is (not (str/includes? out "more databases are not listed")))))))))
 

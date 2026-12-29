@@ -14,8 +14,7 @@
 
   A code with no declaration is not converted and becomes unrecoverable, which is why
   `metabase.metabot.tools.recoverable.pipeline-test` scans the pipeline sources and fails when a
-  code here is missing. Recovery steps start from `metabase.metabot.tools.recovery-hints`, with
-  `tru` removed — these are model-facing, not user-facing. A code whose recovery would be guesswork
+  code here is missing. Recovery steps carry no `tru`: they are model-facing, not user-facing. A code whose recovery would be guesswork
   gets no steps at all: a missing step reads as terse, a wrong one sends the agent at the wrong
   tool."
   (:require
@@ -210,6 +209,33 @@
   [{:uses #{"search"}
     :text (str "Call `search` to find curated tables, models, or metrics and build the query on those instead. "
                "A table related to a curated one may be joined, but not used as the query's source.")}])
+
+;;; Permissions
+
+(def ^:private same-data-advice
+  (str "Do not retry with another query on the same data. "
+       "If the query joins other data, a query without it may still run."))
+
+(defpipeline-error query-not-permitted!
+  "The query reads data that the user cannot access, such as the tables under a model that they can open."
+  [{:uses #{}
+    :text (str "Tell the user that they need access to that data. "
+               same-data-advice)}])
+
+(defpipeline-error query-access-rules-failed!
+  "A sandbox, database routing, connection impersonation or usage analytics rule cannot be applied to the user, for
+  example because a user attribute is missing, two groups conflict or a paid feature is unavailable."
+  [{:uses #{}
+    :text (str "Tell the user to ask an admin to check the access rules for this data: "
+               "the user's groups and attributes, the setup of the rule, and the paid plan. "
+               same-data-advice)}])
+
+(defpipeline-error query-source-unavailable!
+  "The query reads an inactive table, a saved question or model while nested queries are disabled, or one whose SQL
+  connection impersonation refuses."
+  [{:uses #{}
+    :text (str "Tell the user why the query cannot run. "
+               same-data-advice)}])
 
 ;;; Table resolution
 

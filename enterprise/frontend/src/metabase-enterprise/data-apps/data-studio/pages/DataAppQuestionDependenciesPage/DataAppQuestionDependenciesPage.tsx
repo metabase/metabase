@@ -24,10 +24,7 @@ export function DataAppQuestionDependenciesPage() {
       <DataAppQuestionHeader app={app} card={card} />
       <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
         value={{
-          baseUrl: Urls.dataStudioDataAppQuestionDependencies(
-            app.slug,
-            card.id,
-          ),
+          baseUrl: Urls.dataStudioDataAppQuestionDependencies(app.slug, card),
           defaultEntry: { id: card.id, type: "card" },
         }}
       >

@@ -275,10 +275,11 @@
          (map (comp name first)))))
 
 (defn- missing-line
-  "The line for `k`, a name that is not a setting that the tool reads."
-  [settings k]
+  "The line for `k`, a name that is not a setting that the tool reads. It names `k` by its `position` in the `keys` of
+  the call, from 1 on, and does not quote it, as [[doctor.common/tool-output]] tells."
+  [settings [position k]]
   (let [registered (by-key @setting/registered-settings k)]
-    (str "- " (doctor.common/quoted-name k) ": "
+    (str "- name " position " of `keys`: "
          (cond
            (= :only (:user-local registered))
            "a setting of each user, which this tool does not read"
@@ -299,18 +300,21 @@
                   (str ". Near names: " (str/join ", " near))))))))
 
 (defn- found-settings
-  "The title of the result, the [[reading]] of each setting that it has, and the names in `ks` that are not settings
-  that the tool reads."
+  "The title of the result, the [[reading]] of each setting that it has, and for each name in `ks` that is not a
+  setting that the tool reads, its position in `ks`, from 1 on, and the name."
   [settings {ks :keys only-set? :only_set :keys [query]}]
   (if (seq ks)
-    (let [pairs (map (juxt identity (partial by-key settings)) (distinct ks))]
-      ["The settings that you named" (map reading (distinct (keep second pairs))) (map first (remove second pairs))])
+    ["The settings that you named"
+     (map reading (distinct (keep (partial by-key settings) ks)))
+     (->> (map-indexed (fn [i k] [(inc i) k]) ks)
+          (m/distinct-by second)
+          (remove (comp (partial by-key settings) second)))]
     (let [query (u/trimmed-string query)]
       [(str (if only-set?
               "The settings that do not have their default"
               "The settings of this instance")
             (when query
-              (str " that match " (doctor.common/quoted-name query))))
+              " that match the `query` of the call"))
        ;; The settings that are set come first. The sort is stable, so the rest of the order stays.
        (sort-by (complement not-default?)
                 (cond->> (map reading (cond->> (vals settings)

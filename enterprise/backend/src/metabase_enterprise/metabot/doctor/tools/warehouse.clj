@@ -1,11 +1,12 @@
 (ns metabase-enterprise.metabot.doctor.tools.warehouse
   "The doctor tools that read the databases of this instance, the warehouses: `database_overview` for all of them, and
-  `database_status` and `check_database_connection` for one.
+  `database_status` and `check_database_connection` for one. A destination database of database routing is named
+  only by its id, because its name can be the value of a login attribute.
 
   Of the connection details, an output holds only those that [[connection-detail-keys]] names, which are not secret.
   It also holds the error text of failed tasks and connection tests as the driver writes it, which
-  [[doctor.common/error-text]] redacts and shortens; the redaction does not change the text yet. A driver error can
-  quote a connection detail that is not in that list, for example a JDBC URL.
+  [[doctor.common/error-text]] shortens. A driver error can quote a connection detail that is not in that list, for
+  example a JDBC URL; [[doctor.common/tool-output]] replaces each sensitive connection detail in it.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -82,13 +83,6 @@
   [:map {:closed true}
    [:database_id [:int {:min         1
                         :description "The id of the database. Call database_overview to find it."}]]])
-
-(defn- database
-  "The database with `id`, also a destination database of database routing. A missing database is the declared
-  `not-found` tool error."
-  [id]
-  (tools/with-entity {:kind :database :id id}
-    (warehouses/get-database id {:include-destination-databases? true})))
 
 (def ^:private connection-string-credential-options
   "The options of an H2 connection string that hold credentials, in lower case. H2 option names are case-insensitive."
@@ -252,7 +246,7 @@
   (str/join
    "\n"
    (concat
-    [(str "Database: " (doctor.common/label db) (when is_sample ", the Sample Database"))
+    [(str "Database: " (doctor.common/database-label db) (when is_sample ", the Sample Database"))
      (str "Engine: " (name engine))
      "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
     (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
@@ -293,7 +287,7 @@
      :scope       doctor.common/agent-doctor-read
      :args        database-id-arg})
   (handle [_ {:keys [database_id]} _ctx]
-    (doctor.common/tool-output (database-status (database database_id)))))
+    (doctor.common/tool-output (database-status (doctor.common/database database_id)))))
 
 (def database-status-tool
   "The `database_status` tool."
@@ -372,11 +366,11 @@
      :scope       doctor.common/agent-doctor-read
      :args        database-id-arg})
   (handle [_ {:keys [database_id]} _ctx]
-    (let [db (database database_id)]
+    (let [db (doctor.common/database database_id)]
       (doctor.common/tool-output
        (if-let [error (connection-error db)]
-         (str "Metabase cannot connect to " (doctor.common/label db) ": " error)
-         (str "Metabase connects to " (doctor.common/label db) "."))))))
+         (str "Metabase cannot connect to " (doctor.common/database-label db) ": " error)
+         (str "Metabase connects to " (doctor.common/database-label db) "."))))))
 
 (def check-database-connection-tool
   "The `check_database_connection` tool."
@@ -399,7 +393,7 @@
   recent failed tasks."
   [{:keys [engine initial_sync_status metadata_sync_schedule is_sample is_stub] :as db}
    {:keys [last_sync_ended_at newest_failed_at] :as summary}]
-  (str "- " (doctor.common/label db) ", " (name engine)
+  (str "- " (doctor.common/database-label db) ", " (name engine)
        (when is_sample ", the Sample Database")
        (when is_stub ", placeholder connection details")
        ": initial sync " (or initial_sync_status "unknown")
@@ -425,7 +419,7 @@
     (str/join
      "\n"
      (concat
-      [(str "Databases of this instance" (when name-filter (str " whose name contains \"" name-filter "\""))
+      [(str "Databases of this instance" (when name-filter " whose name contains the `name` of the call")
             " (" (count dbs) "; destination databases of database routing are not listed),"
             " the databases with failed tasks first:")]
       (or (seq (for [db listed] (overview-line db (get summaries (:id db)))))

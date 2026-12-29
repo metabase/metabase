@@ -1,5 +1,6 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb test-suite"
 summary: "Manage test suites — sets of data tests run together."
 ---
@@ -15,6 +16,8 @@ Every command on this page needs `testSuites` (v66+, token transforms-testing).
 Agent skills:
 
 - `mb skills get data-test`: build and run test suites, and write the tests they run
+
+`--id` is the suite\'s numeric id, from `mb test-suite list`. A member names its test by `test_type` and `test_id`, the two parts of the `<type>-test:<id>` that `mb test` takes: transform-test:7 is `{"test_type":"transform","test_id":7}`. A member can name its test by `test_type` and `test_entity_id` instead. Test suites need `testSuites` (v66+, token transforms-testing).
 
 ## mb test-suite list
 

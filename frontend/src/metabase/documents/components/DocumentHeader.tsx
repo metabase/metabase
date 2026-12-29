@@ -34,6 +34,7 @@ import type { Document } from "metabase-types/api";
 
 import { trackDocumentPrint } from "../analytics";
 import { DOCUMENT_TITLE_MAX_LENGTH } from "../constants";
+import { useDocumentCommentUrl } from "../hooks/use-document-comment-url";
 
 import S from "./DocumentHeader.module.css";
 import { DocumentPublicLinkPopover } from "./DocumentHeader/DocumentPublicLinkPopover/DocumentPublicLinkPopover";
@@ -95,6 +96,7 @@ export const DocumentHeader = ({
   const hasPublicLink = !!document?.public_uuid;
 
   const { prepareForPrint } = usePrintContext();
+  const allCommentsUrl = useDocumentCommentUrl({ childTargetId: "all" });
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isPreparingForPrint, setIsPreparingForPrint] = useState(false);
@@ -196,7 +198,7 @@ export const DocumentHeader = ({
                 <ActionIcon
                   variant="subtle"
                   component={Link}
-                  to={`/document/${document.id}/comments/all`}
+                  to={allCommentsUrl}
                   size="md"
                   aria-label={t`Show all comments`}
                   data-hide-on-print

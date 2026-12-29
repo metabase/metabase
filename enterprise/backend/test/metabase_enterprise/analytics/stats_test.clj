@@ -4,7 +4,6 @@
    [metabase-enterprise.analytics.stats :as ee-stats]
    [metabase-enterprise.audit-app.audit :as ee-audit]
    [metabase.analytics.stats :as stats]
-   [metabase.app-db.core :as mdb]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -19,8 +18,7 @@
 
 (deftest metabase-analytics-metrics-test
   (testing "Metabase Analytics doesn't contribute to stats"
-    (mt/with-temp-empty-app-db [_conn :h2]
-      (mdb/setup-db! :create-sample-content? false)
+    (mt/with-empty-h2-app-db!
       (is (= ::ee-audit/installed (ee-audit/ensure-audit-db-installed!)))
       (testing "sense check: Collection, Dashboard, and Cards exist"
         (is (true? (t2/exists? :model/Collection)))

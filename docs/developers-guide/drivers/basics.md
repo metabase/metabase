@@ -1,6 +1,7 @@
 ---
 title: Database driver basics
 summary: What a Metabase driver does and how to package one as a plugin, with an example module you can copy.
+nav: false
 ---
 
 # Database driver basics

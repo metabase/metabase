@@ -7,11 +7,14 @@
   messages, Chat Completions messages, OpenAI Responses input items, etc.)."
   (:require
    [clojure.string :as str]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.metabot.agent.described-sections :as described-sections]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.agent.user-context :as user-context]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.skills :as skills]
+   [metabase.metabot.tools :as tools]
    [metabase.util.json :as json]
    [metabase.util.log :as log]))
 
@@ -167,20 +170,113 @@
   [steps]
   (into [] (comp (mapcat step->parts) (filter sent-part?)) steps))
 
+(defn- replayed-texts
+  "The texts of the user messages and tool results that the request replays before this turn's user message, in
+  order. Only these can hold an earlier block or an earlier tool result."
+  [memory]
+  (into []
+        (comp (filter #(#{:user :tool} (normalize-role (:role %))))
+              (map :content)
+              (filter string?))
+        (butlast (memory/get-input-messages memory))))
+
+(def ^:private built-query-pattern
+  "The start of a query in a `construct_notebook_query` result. Group 1 is the query's ID."
+  #"<query type=\"notebook\" id=\"([^\"]+)\"")
+
+(defn- built-query-ids
+  "The IDs of the queries that a `construct_notebook_query` result in the replayed `messages` holds, without the IDs
+  that a later replayed result of a SQL tool names."
+  [messages]
+  ;; A SQL tool can store a changed query under an old ID. Tools that only read or chart a query do not change it.
+  (let [tool-names (into {} (comp (mapcat :tool_calls) (map (juxt :id :name))) messages)]
+    (reduce (fn [ids {:keys [tool_call_id content]}]
+              (let [tool-name (get tool-names tool_call_id)]
+                (cond
+                  (= "construct_notebook_query" tool-name)
+                  (into ids (map second) (re-seq built-query-pattern content))
+
+                  (contains? tools/sql-query-tool-names tool-name)
+                  (into #{} (remove #(str/includes? content %)) ids)
+
+                  :else
+                  ids)))
+            #{}
+            (filter #(and (= :tool (normalize-role (:role %))) (string? (:content %))) messages))))
+
+(defn- last-named
+  "Of the `ids`, the one that the `texts` name last, or nil when they name none."
+  [texts ids]
+  (->> (for [id        ids
+             [i text]  (map-indexed vector texts)
+             :let      [at (str/last-index-of text id)]
+             :when     at]
+         [i at id])
+       sort
+       last
+       peek))
+
+(defn- chart-type-matches?
+  "Whether the stored `chart` has the chart type that the ad-hoc `item` shows on screen. Any chart matches when the
+  item shows no chart."
+  [item chart]
+  (let [on-screen (some-> (:chart_configs item) first :display_type name)]
+    (or (nil? on-screen)
+        (= on-screen (some-> (get-in chart [:visualization_settings :chart_type]) name)))))
+
+(defn- built-query
+  "`{:query-id :chart-id}` of the query that Metabot built in this conversation and that the ad-hoc `item` views, or
+  nil. The query is in `state` under an ID of `built-ids`. The chart is the one in `state` that shows the query, has
+  the chart type on screen, and that the replayed `texts` name last, or nil."
+  [item state built-ids texts]
+  (when-let [viewed (and (= "adhoc" (some-> (:type item) name))
+                         (user-context/comparable-query (:query item)))]
+    (when-let [query-id (last-named texts (for [[query-id query] (:queries state)
+                                                :when (and (contains? built-ids query-id)
+                                                           (= viewed (user-context/comparable-query query)))]
+                                            query-id))]
+      ;; `save_entity` saves the stored chart's type, so a chart of another type is not named.
+      {:query-id query-id
+       :chart-id (last-named texts (for [[chart-id chart] (:charts state)
+                                         :when (and (= query-id (:query_id chart))
+                                                    (chart-type-matches? item chart))]
+                                     chart-id))})))
+
+(defn- with-built-queries
+  "`context` with `:built_query` (see [[built-query]]) on each viewed item whose query Metabot built in this
+  conversation, as `state` and the replayed `messages` show it."
+  [context state messages]
+  (let [built-ids (built-query-ids messages)
+        texts     (into [] (comp (map :content) (filter string?)) messages)]
+    ;; The cache lets each stored query normalize without a new metadata provider.
+    (lib-be/with-metadata-provider-cache
+      (cond-> context
+        (seq built-ids)
+        (update :user_is_viewing (partial mapv (fn [item]
+                                                 (if-let [built (built-query item state built-ids texts)]
+                                                   (assoc item :built_query built)
+                                                   item))))))))
+
 (defn- later-turn-context
-  "The template variables of a later turn's `<context>` block: the current time and what the user is viewing."
-  [context]
+  "The template variables of a later turn's `<context>` block: the current time and what the user is viewing. An item
+  description goes out as one short line when the latest copy in the replayed messages, or an earlier item of this
+  block, has the same text (see [[described-sections/shorten-described-sections]]). So does the query of an item
+  that Metabot built in this conversation, which `state`, the state before this turn, holds."
+  [context memory state]
   ;; The history replays the block of each earlier turn, and that block can name an item that the user no longer
   ;; views. So this block always says something about what the user views now, also when it cannot describe the item:
   ;; the formatted text is blank when every item fails to format or the user cannot read it.
   (let [viewing-text (when (seq (:user_is_viewing context))
-                       (user-context/format-viewing-context context))]
+                       (user-context/format-viewing-context
+                        (with-built-queries context state (butlast (memory/get-input-messages memory)))))]
     (assoc (user-context/time-context context)
            :viewing_context
            (cond
              (empty? (:user_is_viewing context)) "The user is not looking at any item now."
              (str/blank? viewing-text)           "The user is looking at an item that cannot be described now."
-             :else                               viewing-text))))
+             :else                               (described-sections/shorten-described-sections
+                                                  viewing-text
+                                                  (replayed-texts memory))))))
 
 (defn render-context-block
   "The `<context>` block for the most recent input message, rendered from `context`, as `{:block <block> :full?
@@ -192,7 +288,12 @@
   block holds the user information.
 
   When `full?` is false, the block holds only the date lines (see [[user-context/time-context]]) and what the user is
-  viewing. When the user views no item, or no viewed item can be described, it says so.
+  viewing. When the user views no item, or no viewed item can be described, it says so. A table, model, question or
+  metric description, or a column list, goes out as one short line when the latest copy in the replayed messages, or
+  an earlier item of this block, has the same text (see [[described-sections/shorten-described-sections]]).
+
+  `state` is the conversation's state before this turn. When it holds a query that Metabot built in this conversation,
+  and the user views that query, the block names the query and its chart in place of the query text.
 
   The web chat stores and replays the block. It sends a full block on each turn where
   `metabase.metabot.persistence/replays-full-context?` is false, for example on the first turn of a conversation.
@@ -200,6 +301,8 @@
   ([context memory]
    (render-context-block context memory true))
   ([context memory full?]
+   (render-context-block context memory full? nil))
+  ([context memory full? state]
    (when (= :user (:role (last (memory/get-input-messages memory))))
      ;; The history replays the full block of an earlier turn, and the rest of the context does not change
      ;; materially from turn to turn. So a later turn sends less. A full block without the user information does not
@@ -208,7 +311,7 @@
        (let [template-context (user-context/enrich-context-for-template context)]
          {:block (prompts/context-injection template-context)
           :full? (some? (:current_user_info template-context))})
-       {:block (prompts/context-injection (later-turn-context context))
+       {:block (prompts/context-injection (later-turn-context context memory state))
         :full? false}))))
 
 (defn- messages-with-injected-context

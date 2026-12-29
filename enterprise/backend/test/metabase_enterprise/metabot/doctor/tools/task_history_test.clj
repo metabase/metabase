@@ -123,7 +123,7 @@
              (is (str/starts-with? out "2 rows match. The newest 1 follow"))
              (is (= 1 (count (rows out))))))
          (testing "a time that it cannot read gives the form to use"
-           (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z: yesterday"
+           (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z."
                   (run-tool doctor.task-history/task-history-tool {:since "yesterday"}))))
          (testing (str "a notification_id with no run_type of a notification is refused, as an alert and a "
                        "subscription can have the same id")
@@ -139,7 +139,7 @@
                           "No rows match. The task names in the task history: "))))
 
 (deftest task-history-scrubs-secrets-test
-  (testing "task_details do not show the configured SMTP credentials, Slack token and webhook URL and auth info"
+  (testing "task_details do not show the configured SMTP password, Slack token and webhook URL and auth info"
     (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
                                        email-smtp-username "mailer-user"
                                        email-smtp-password "hunter2-smtp"
@@ -165,9 +165,9 @@
                                                            :body "sent Bearer s3cret to hooks.example.com"})))
            (let [out (run-tool doctor.task-history/notification-task-history-tool {:run_type        "alert"
                                                                                    :notification_id 42})]
-             (testing "the SMTP host stays, as notification_channels shows it"
+             (testing "the SMTP host and user name stay: they are not secrets"
                (is (str/includes? out (str "Couldn't connect to host, port: SMTP.example.com, 587; 535 auth failed for "
-                                           "[redacted] with [redacted]"))))
+                                           "mailer-user with [redacted]"))))
              (is (str/includes? out "token [redacted] refused"))
              (testing "the ex-data is redacted too, and the webhook host stays, as notification_channels shows it"
                (is (=? {:url "[redacted]" :body "sent [redacted] to hooks.example.com"}
@@ -175,8 +175,51 @@
              (testing "the start of a secret at the end of a cut error is replaced"
                (is (str/includes? out "x [redacted]..."))
                (is (not (str/includes? out "hunter"))))
-             (doseq [secret ["mailer-user" "hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
+             (doseq [secret ["hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
                (is (not (str/includes? (u/lower-case-en out) (u/lower-case-en secret))) secret)))))))))
+
+(deftest task-history-database-password-test
+  (testing "a database password that a driver error quotes form-encoded in a JDBC URL is replaced"
+    ;; the Snowflake driver puts the key pair passphrase form-encoded in the URL, and its error quotes the URL
+    (mt/with-temp [:model/Database _ {:engine :postgres :details {:password "pg pa55+word&1"}}
+                   :model/TaskHistory _ {:task         "doctor-database-password-test"
+                                         :status       :failed
+                                         :started_at   (t/offset-date-time)
+                                         :ended_at     (t/offset-date-time)
+                                         :task_details {:message (str "Invalid Connect String: jdbc:snowflake://acct."
+                                                                      "snowflakecomputing.com/?private_key_pwd="
+                                                                      "pg+pa55%2Bword%261&user=doctor")}}]
+      (let [out (run-tool doctor.task-history/task-history-tool {:task ["doctor-database-password-test"]})]
+        (is (str/includes? out "private_key_pwd=[redacted]&user=doctor"))
+        (doseq [secret ["pg pa55+word&1" "pg+pa55%2Bword%261" "pa55"]]
+          (is (not (str/includes? out secret)) secret))))))
+
+(deftest task-history-quoted-password-test
+  (testing "a password with a quote and a backslash that the error already quotes with escapes is replaced"
+    (let [password "pa55\"wo\\rd"
+          ;; the message of the outer exception is the `toString` of its cause, which prints the ex-data
+          error    (java.util.concurrent.ExecutionException. (ex-info "refused" {:password password}))]
+      (mt/with-temp [:model/Database _ {:engine :postgres :details {:password password}}
+                     :model/TaskHistory _ {:task         "doctor-quoted-password-test"
+                                           :status       :failed
+                                           :started_at   (t/offset-date-time)
+                                           :ended_at     (t/offset-date-time)
+                                           :task_details {:message (ex-message error)}}]
+        (let [out (run-tool doctor.task-history/task-history-tool {:task ["doctor-quoted-password-test"]})]
+          (is (str/includes? out "{:password \\\"[redacted]\\\"}"))
+          (is (not (str/includes? out "pa55"))))))))
+
+(deftest task-history-number-secret-test
+  (testing "a secret in a number of a row is replaced"
+    (mt/with-temporary-setting-values [email-smtp-password "123456"]
+      (mt/with-temp [:model/TaskHistory _ {:task       "doctor-number-secret-test"
+                                           :status     :success
+                                           :started_at (t/offset-date-time)
+                                           :ended_at   (t/offset-date-time)
+                                           :duration   1234567}]
+        (let [out (run-tool doctor.task-history/task-history-tool {:task ["doctor-number-secret-test"]})]
+          (is (str/includes? out "\"duration\":[redacted]7"))
+          (is (not (str/includes? out "123456"))))))))
 
 (deftest notification-task-history-real-send-test
   (testing (str "the rows of a real send: a failed channel send, and a message that failed before the send, which has "
@@ -350,39 +393,3 @@
               (is (= {["channel-send" "success"] 2, ["notification-send" "success"] 2}
                      (frequencies (map (juxt :task :status) sends))))
               (is (= 1 (count (distinct (map :run_id sends))))))))))))
-
-(deftest ^:parallel url-secrets-test
-  (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"
-    (is (= ["http://u:p%40ss@alert_receiver:9000/hook" "u:p%40ss" "u:p@ss"]
-           (#'doctor.task-history/url-secrets "http://u:p%40ss@alert_receiver:9000/hook"))))
-  (testing "a URL with a bad escape, which the webhook send also refuses, is the only secret"
-    (is (= ["http://u:p%zz@hooks.example.com"]
-           (#'doctor.task-history/url-secrets "http://u:p%zz@hooks.example.com"))))
-  (testing "a URL with no user info is the only secret"
-    (is (= ["https://hooks.example.com/T0K3N"] (#'doctor.task-history/url-secrets "https://hooks.example.com/T0K3N")))))
-
-(deftest ^:parallel auth-info-values-test
-  (testing "the strings and the numbers of a webhook auth info are secrets, also in a nested map or a list"
-    (is (= #{"Bearer s3cret" "Bearer+s3cret" "987654321" "n3sted-s3cret" "l1st-s3cret"}
-           (set (#'doctor.task-history/auth-info-values {"Authorization" "Bearer s3cret"
-                                                         "token"         987654321
-                                                         "creds"         {"secret" "n3sted-s3cret" "on" true}
-                                                         "keys"          ["l1st-s3cret" nil]})))))
-  (testing "a value that the send puts URL-encoded in a query param is also a secret in that form"
-    (is (= ["Zk9+aB/cD=" "Zk9%2BaB%2FcD%3D"] (#'doctor.task-history/auth-info-values {"api_key" "Zk9+aB/cD="})))))
-
-(deftest secret-values-test
-  (testing "the SMTP credentials, also those of the Cloud SMTP server, and the URL, user info and auth values of a webhook"
-    (mt/with-premium-features #{:cloud-custom-smtp}
-      (mt/with-temporary-setting-values [email-smtp-username          "smtp-us3r"
-                                         email-smtp-password          "smtp-pa55"
-                                         email-smtp-username-override "cloud-us3r"
-                                         email-smtp-password-override "cloud-pa55"]
-        (mt/with-temp [:model/Channel _ {:name    "Heron hook"
-                                         :type    :channel/http
-                                         :details {:url         "https://u:p%40ss@hooks.example.com/T0K3N"
-                                                   :auth-method "query-param"
-                                                   :auth-info   {"creds" {"api_key" "n3sted key"}}}}]
-          (is (set/subset? #{"smtp-us3r" "smtp-pa55" "cloud-us3r" "cloud-pa55"
-                             "https://u:p%40ss@hooks.example.com/T0K3N" "u:p%40ss" "u:p@ss" "n3sted key" "n3sted+key"}
-                           (set (#'doctor.task-history/secret-values)))))))))

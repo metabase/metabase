@@ -71,7 +71,10 @@ describe("scenarios > question > new", () => {
     cy.log(
       "**It should display the table with all orders with the selected quantity.**",
     );
-    cy.findByTestId("filter-pill").should("have.text", "Quantity is 2");
+    H.filterPill("Quantity = 2").should("be.visible");
+    H.queryBuilderFiltersPanel()
+      .findAllByTestId("filter-pill")
+      .should("have.length", 1);
     cy.findByTestId("object-detail").should("not.exist");
     H.tableInteractiveBody()
       .find(".test-TableInteractive-cellWrapper--firstColumn")
@@ -101,8 +104,10 @@ describe("scenarios > question > new", () => {
       },
     });
 
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("User ID is 1");
+    H.filterPill("User ID = 1").should("be.visible");
+    H.queryBuilderFiltersPanel()
+      .findAllByTestId("filter-pill")
+      .should("have.length", 1);
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("37.65");
   });
