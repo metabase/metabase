@@ -385,6 +385,47 @@
                                :calculate-available-models? true
                                :limit-int                  2}))
 
+(deftest results-wait-for-pending-index-updates-test
+  (search.tu/with-temp-index-table
+    (let [search-blocking (fn [block? finished?]
+                            (let [timeouts (atom [])]
+                              (mt/with-temp-env-var-value! [mb-experimental-search-block-on-queue block?]
+                                (mt/with-dynamic-fn-redefs [search.ingestion/await-pending-updates! (fn [timeout-ms]
+                                                                                                      (swap! timeouts conj timeout-ms)
+                                                                                                      finished?)]
+                                  (mt/with-log-messages-for-level [messages [metabase.search.appdb.core :warn]]
+                                    (let [results (vec (search.tu/search-results "orders" {:search-engine "appdb"}))]
+                                      {:results  results
+                                       :timeouts @timeouts
+                                       :warnings (map :message (messages))}))))))]
+      (testing "with the env var on, a search first waits up to two seconds for pending index updates"
+        (is (= {:results [], :timeouts [2000], :warnings []}
+               (search-blocking true true))))
+      (testing "when the updates do not finish in time, the search logs a warning and still returns"
+        (is (= {:results  []
+                :timeouts [2000]
+                :warnings ["Returning search results before pending index updates finished."]}
+               (search-blocking true false))))
+      (testing "with the env var off, a search does not wait"
+        (is (= {:results [], :timeouts [], :warnings []}
+               (search-blocking false false)))))))
+
+(deftest results-in-a-worktree-match-the-search-test
+  (when config/ee-available?
+    (search.tu/with-temp-index-table
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "results-test-branch"}
+                     :model/Card               {card-id :id}     {:name "ibis one"}
+                     :model/Card               _                 {:name "heron one"}]
+        (search.engine/reindex! :search.engine/appdb {:in-place? true})
+        (let [ctx   (timing-search-context)
+              table (search.index/active-table)]
+          ;; One table stands in for both indexes. Cards come only from the worktree's.
+          (mc/with-bindings {(search.index/indexes-handle) {mdb/default-worktree-id {:active table}
+                                                            worktree-id             {:active table}}}
+            (mdb/with-worktree-scope worktree-id
+              (is (= [["card" card-id]]
+                     (map (juxt :model :id) (search.engine/results ctx)))))))))))
+
 (deftest missing-active-table-test
   (when (search.engine/supported-engine? :search.engine/appdb)
     (binding [search.spec/*testing-only-index-version-hash* "missing-active-table-test"]
@@ -494,10 +535,11 @@
         (tracing.tu/with-span-exporter [exporter]
           (mt/with-dynamic-fn-redefs [tracing/group-enabled? #(= % :search)]
             (is (= 2 (count (:data (search.impl/search (timing-search-context))))))
-            (is (=? {"search.query"   {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
-                     "search.rank"    {:search.row_count 4, :search.outcome "success"}
-                     "search.page"    {:search.row_count 2, :search.outcome "success"}
-                     "search.execute" {:search.row_count 2, :search.outcome "success"}}
+            (is (=? {"search.query"       {:search.engine "appdb", :search.row_count 4, :search.outcome "success"}
+                     "search.rank"        {:search.row_count 4, :search.outcome "success"}
+                     "search.page"        {:search.row_count 2, :search.outcome "success"}
+                     "search.execute"     {:search.row_count 2, :search.outcome "success"}
+                     "search.appdb.query" {:search.query_length 4}}
                     (into {} (map (fn [{:keys [name attrs]}] [name (update-keys attrs keyword)]))
                           (tracing.tu/finished-spans exporter))))))))))
 
