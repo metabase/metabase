@@ -26,6 +26,7 @@ import {
   normalizeTokens,
   tokensToTrees,
 } from "../model";
+import type { FilterTree } from "../types";
 
 import {
   connectorContent,
@@ -247,4 +248,28 @@ export const getExternalEditorRange = (state: EditorState): Range | null => {
   return node && token?.filter === target.filter
     ? { from: target.pos, to: target.pos + node.nodeSize }
     : null;
+};
+
+/** The trees of a completed document, or undefined when it has an error that the Bar can't fix */
+export const readNormalizedTrees = <F>(doc: PmNode) => {
+  const result = tokensToTrees(normalizeTokens(documentToTokens<F>(doc)));
+  return result.type === "ok" ? result.trees : undefined;
+};
+
+/**
+ * The tree that placing `token` from the open external editor gives. Null when the place
+ * of the filter is gone, or when the Bar has an error that it can't fix.
+ */
+export const previewExternalEditorChange = <F>(
+  state: EditorState,
+  token: PillToken<F>,
+  targetTree: number,
+): FilterTree<F> | null => {
+  const range = getExternalEditorRange(state);
+  if (!range) {
+    return null;
+  }
+  const { tr } = state;
+  insertPill(tr, range, token, targetTree);
+  return readNormalizedTrees<F>(tr.doc)?.at(targetTree) ?? null;
 };

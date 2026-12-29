@@ -1,11 +1,13 @@
 import type { Editor } from "@tiptap/core";
 import { Fragment, createElement, useCallback, useRef, useState } from "react";
+import { useLatest } from "react-use";
 
 import {
   type ExternalEditorRequest,
   getExternalEditorRange,
   getTreeIndexAt,
   placePill,
+  previewExternalEditorChange,
   setExternalEditorTarget,
 } from "../../editor";
 import { pillToken } from "../../model";
@@ -16,6 +18,9 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
   const [session, setSession] = useState<ExternalEditorRequest<F> | null>(null);
   const sessionRef = useRef<ExternalEditorRequest<F> | null>(null);
   const [sessionCount, setSessionCount] = useState(0);
+  const adapterRef = useLatest(adapter);
+  // true while the host asks about another draft, which takes the focus from the Bar
+  const isOpeningRef = useRef(false);
 
   /** Returns whether there was an external editor to close */
   const close = useCallback((editor: Editor, { refocus = true } = {}) => {
@@ -35,20 +40,35 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
 
   const open = useCallback(
     (editor: Editor, request: ExternalEditorRequest<F>) => {
-      sessionRef.current = request;
-      setSession(request);
-      setSessionCount((count) => count + 1);
-      editor.view.dispatch(
-        setExternalEditorTarget(editor.state.tr, {
-          pos: request.pos,
-          filter: request.filter,
-          treeIndex: getTreeIndexAt(editor.state.doc, request.pos),
-          isLost: false,
-        }),
-      );
+      const startSession = () => {
+        isOpeningRef.current = false;
+        sessionRef.current = request;
+        setSession(request);
+        setSessionCount((count) => count + 1);
+        editor.view.dispatch(
+          setExternalEditorTarget(editor.state.tr, {
+            pos: request.pos,
+            filter: request.filter,
+            treeIndex: getTreeIndexAt(editor.state.doc, request.pos),
+            isLost: false,
+          }),
+        );
+      };
+
+      const { inlineEditor } = adapterRef.current;
+      const editorKeys = [sessionRef.current?.editor, request.editor];
+      if (inlineEditor && editorKeys.includes(inlineEditor.editor)) {
+        isOpeningRef.current = true;
+        inlineEditor.beforeOpen(startSession);
+      } else {
+        startSession();
+      }
     },
-    [],
+    [adapterRef],
   );
+
+  const isInline =
+    session !== null && session.editor === adapter.inlineEditor?.editor;
 
   const render = (editor: Editor): ExternalEditorView | null => {
     if (!session) {
@@ -56,17 +76,21 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     }
     const { targetTree, ...request } = session;
     const treeAdapter = adapter.tree(targetTree);
+    const onClose = () => close(editor, { refocus: !isInline });
+    const toToken = (filter: F) =>
+      pillToken(filter, treeAdapter.toPill(filter));
     const content = treeAdapter.renderExternalEditor?.({
       ...request,
+      previewChange: (filter) =>
+        previewExternalEditorChange(editor.state, toToken(filter), targetTree),
       onChange: (filter) => {
         const range = getExternalEditorRange(editor.state);
         if (range) {
-          const token = pillToken(filter, treeAdapter.toPill(filter));
-          placePill(editor, range, token, targetTree);
+          placePill(editor, range, toToken(filter), targetTree);
         }
-        close(editor);
+        onClose();
       },
-      onClose: () => close(editor),
+      onClose,
     });
 
     return { content: createElement(Fragment, { key: sessionCount }, content) };
@@ -74,6 +98,8 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
 
   return {
     isOpen: session !== null,
+    isInline,
+    isOpeningRef,
     open,
     close,
     render,

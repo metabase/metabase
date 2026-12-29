@@ -3,6 +3,7 @@ import { type Ref, useImperativeHandle } from "react";
 import { FilterBar } from "metabase/filter-bar";
 import type * as Lib from "metabase-lib";
 
+import type { CustomExpressionHost } from "./CustomExpression";
 import type { FilterBarLocation } from "./analytics";
 import { useQueryFilterBar } from "./use-query-filter-bar";
 
@@ -16,6 +17,7 @@ type QueryFilterBarProps = {
   location: FilterBarLocation;
   autoFocus?: boolean;
   focusHotkey?: string;
+  customExpressionHost?: CustomExpressionHost;
   ref?: Ref<QueryFilterBarHandle>;
   onChange: (query: Lib.Query) => void;
 };
@@ -26,6 +28,7 @@ export const QueryFilterBar = ({
   location,
   autoFocus,
   focusHotkey,
+  customExpressionHost,
   ref,
   onChange,
 }: QueryFilterBarProps) => {
@@ -38,6 +41,7 @@ export const QueryFilterBar = ({
     query,
     stageIndex,
     location,
+    customExpressionHost,
     onChange,
   });
 

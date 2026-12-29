@@ -571,6 +571,24 @@ describe("QueryFilterBar", () => {
     expect(getPillTexts()).toEqual([]);
   });
 
+  it("keeps the later stage when it removes the only filter of the first stage", async () => {
+    const { query } = createQueryWithNumberFilter({
+      operator: ">",
+      values: [5],
+    });
+    const { getNewQuery } = await setup({
+      query: Lib.limit(Lib.appendStage(query), 1, 10),
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove filter" }),
+    );
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual([]);
+    expect(Lib.currentLimit(getNewQuery(), 0)).toBeNull();
+    expect(Lib.currentLimit(getNewQuery(), 1)).toBe(10);
+  });
+
   it("keeps the typed parentheses after its own change", async () => {
     const { query } = createQueryWithNumberFilter({
       operator: ">",

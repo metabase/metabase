@@ -20,7 +20,8 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
     suggestion,
     popoverKeyHandlerRef,
     dismissPopover,
-    externalEditor,
+    popoverEditor,
+    inlineEditor,
     valuePicker,
     context,
   } = useFilterBarEditor(props);
@@ -51,11 +52,12 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
         editor={editor}
         adapter={adapter}
         suggestion={suggestion}
-        externalEditor={externalEditor}
+        externalEditor={popoverEditor}
         valuePicker={valuePicker}
         keyHandlerRef={popoverKeyHandlerRef}
         onDismiss={dismissPopover}
       />
+      {inlineEditor}
       {hasFilters && (
         <Tooltip label={t`Clear all filters`}>
           <ActionIcon

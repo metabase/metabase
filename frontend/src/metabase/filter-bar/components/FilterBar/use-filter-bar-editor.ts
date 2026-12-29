@@ -1,13 +1,20 @@
 import type { Editor } from "@tiptap/core";
 import { useEditor, useEditorState } from "@tiptap/react";
-import { useImperativeHandle, useMemo, useRef, useState } from "react";
-import { useLatest } from "react-use";
+import {
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useLatest, usePrevious } from "react-use";
 
 import {
   type DraftSuggestion,
   type EditorContext,
   exitDraftAtCaret,
   hasFocusedValuePicker,
+  readNormalizedTrees,
   readTokens,
 } from "../../editor";
 import { isPillToken } from "../../model";
@@ -74,11 +81,34 @@ export const useFilterBarEditor = <F>({
       emit(editor);
       showError(editor);
     },
+    onFocus: () => {
+      externalEditor.isOpeningRef.current = false;
+    },
     onBlur: ({ editor }) => {
-      if (!hasFocusedValuePicker(editor) && !externalEditor.isOpen) {
+      if (hasFocusedValuePicker(editor)) {
+        return;
+      }
+      if (externalEditor.isInline || externalEditor.isOpeningRef.current) {
+        exitDraftAtCaret(editor, "commit");
+        // the document stays incomplete, because the new filter can need its last connector
+        const trees = readNormalizedTrees<F>(editor.state.doc);
+        if (trees) {
+          emit(editor, trees);
+        } else {
+          settleErrors(editor);
+        }
+      } else if (!externalEditor.isOpen) {
         settleDocument(editor);
       }
     },
+  });
+
+  const wasInline = usePrevious(externalEditor.isInline);
+  useEffect(() => {
+    // not in the close itself, which can come with a query change that removes filters
+    if (wasInline && !externalEditor.isOpen) {
+      settleDocument(editor);
+    }
   });
 
   useImperativeHandle(
@@ -91,8 +121,9 @@ export const useFilterBarEditor = <F>({
         editor.view.focus();
         editor.commands.setTextSelection(editor.state.doc.content.size);
       },
+      hasInlineEditor: () => externalEditor.isInline,
     }),
-    [editor, setValue],
+    [editor, setValue, externalEditor.isInline],
   );
 
   const hasFilters = useEditorState({
@@ -108,6 +139,8 @@ export const useFilterBarEditor = <F>({
     [adapter],
   );
 
+  const externalEditorView = externalEditor.render(editor);
+
   return {
     editor,
     error,
@@ -119,7 +152,10 @@ export const useFilterBarEditor = <F>({
     suggestion,
     popoverKeyHandlerRef,
     dismissPopover: ({ refocus }: { refocus: boolean }) => {
-      if (externalEditor.close(editor, { refocus })) {
+      if (
+        !externalEditor.isInline &&
+        externalEditor.close(editor, { refocus })
+      ) {
         if (!refocus) {
           settleDocument(editor);
         }
@@ -135,7 +171,8 @@ export const useFilterBarEditor = <F>({
         settleDocument(editor);
       }
     },
-    externalEditor: externalEditor.render(editor),
+    popoverEditor: externalEditor.isInline ? null : externalEditorView,
+    inlineEditor: externalEditor.isInline ? externalEditorView?.content : null,
     valuePicker: valuePicker.render(editor),
     context,
   };

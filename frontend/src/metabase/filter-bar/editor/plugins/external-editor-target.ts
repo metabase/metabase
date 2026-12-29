@@ -38,11 +38,10 @@ const mapTarget = (
   const isEdit = target.filter !== undefined;
   // an edited pill starts at `pos`, so content inserted there goes before it
   const result = transaction.mapping.mapResult(target.pos, isEdit ? 1 : -1);
-  const isDeleted = isEdit ? result.deletedAfter : result.deleted;
   return {
     ...target,
     pos: result.pos,
-    isLost: target.isLost || isDeleted,
+    isLost: target.isLost || result.deleted,
   };
 };
 

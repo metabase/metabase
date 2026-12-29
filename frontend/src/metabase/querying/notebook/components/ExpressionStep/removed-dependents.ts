@@ -1,5 +1,7 @@
 import * as Lib from "metabase-lib";
 
+import type { NotebookEditorTarget } from "../NotebookEditorProvider";
+
 function getEditableClauses(
   query: Lib.Query,
   stageIndex: number,
@@ -27,11 +29,33 @@ function countClauses(query: Lib.Query) {
  * Looks in every stage, because a removal can merge an empty first stage into the next
  * one, which moves clauses to another stage without changing their identity.
  */
-export function hasEditableClause(query: Lib.Query, clause: Lib.Clause) {
+function hasEditableClause(query: Lib.Query, clause: Lib.Clause) {
   return Lib.stageIndexes(query).some((stageIndex) =>
     getEditableClauses(query, stageIndex).some((otherClause) =>
       Lib.isSameClause(otherClause, clause),
     ),
+  );
+}
+
+function getTargetClauses(
+  query: Lib.Query,
+  target: NotebookEditorTarget,
+): Lib.Clause[] {
+  if (target.type === "edit") {
+    return [target.clause];
+  }
+  return target.filterStageIndex !== undefined
+    ? Lib.filters(query, target.filterStageIndex)
+    : [];
+}
+
+export function removesEditorTarget(
+  query: Lib.Query,
+  nextQuery: Lib.Query,
+  target: NotebookEditorTarget,
+) {
+  return getTargetClauses(query, target).some(
+    (clause) => !hasEditableClause(nextQuery, clause),
   );
 }
 
