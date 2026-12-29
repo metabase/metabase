@@ -781,4 +781,6 @@
           (is (= "library" (root-type)))
           (finally
             (t2/delete! :model/Dashboard :id dashboard)
+            ;; a direct delete publishes no event, so remove the document too
+            (reindex!)
             (t2/query {:delete-from (t2/table-name :model/Collection) :where [:in :id [child root]]})))))))
