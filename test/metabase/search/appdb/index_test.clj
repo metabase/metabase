@@ -1352,7 +1352,8 @@
           (search.index/create-table! stale)
           (try
             ;; A sync that is not due leaves the tracked table as it is.
-            (mc/with-bindings {(search.index/indexes-handle) {mdb/default-worktree-id {:active stale, :next-sync-at Long/MAX_VALUE}}}
+            (mc/with-bindings {(search.index/indexes-handle)
+                               {mdb/default-worktree-id {:active stale, :next-sync-at Long/MAX_VALUE}}}
               (search.engine/reindex! :search.engine/appdb {:in-place? true})
               (is (= active (search.index/active-table))))
             (finally
