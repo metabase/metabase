@@ -16,9 +16,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- venues-count-query
-  "A valid metric query. These rows are inserted raw (no `with-temp` cleanup) and so outlive the test,
-  and `metabase.health-inspector` scores every non-archived card in the app DB against the query
-  schema — an invalid `dataset_query` here would drag that score down for the whole run."
+  "A valid metric query."
   []
   (let [mp (mt/metadata-provider)]
     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))

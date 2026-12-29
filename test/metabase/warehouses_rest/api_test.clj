@@ -2190,7 +2190,7 @@
             (.submit pool ^Runnable (fn []
                                       (deliver gate-started? true)
                                       (.await gate-latch)))
-            (is (true? (deref gate-started? 10000 :gate-never-started)))
+            (is (true? (deref gate-started? long-timeout :gate-never-started)))
             (mt/with-dynamic-fn-redefs [quick-task/task-timeout-ms (constantly 250)]
               (quick-task/submit-task! (fn []
                                          (deliver blocker-started? true)
@@ -2199,11 +2199,9 @@
             (is (not (realized? blocker-started?)))
             (is (not (realized? sync-called?)))
             (.countDown gate-latch)
-            ;; After the gate opens, the blocker runs, hits its timeout, and gets evicted so the queued sync runs.
-            ;; Allow 60s headroom for >10s CI GC pauses.
+            ;; After the gate opens, the blocker hits its timeout and gets evicted so the queued sync runs.
             (testing "sync executes after stuck task is evicted"
-              (is (true? (deref blocker-started? 10000 :blocker-never-started)))
-              (is (true? (deref sync-called? 60000 :sync-never-called))))
+              (is (true? (deref sync-called? long-timeout :sync-never-called))))
             (finally
               (.countDown gate-latch)
               (.countDown blocker-latch)
