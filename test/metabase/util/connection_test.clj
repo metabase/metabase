@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.connection-pool :as connection-pool]
+   [metabase.util :as u]
    [metabase.util.connection :as u.connection])
   (:import
    (com.mchange.v2.c3p0 DataSources)
@@ -64,8 +65,21 @@
       (is (false? (u.connection/set-query-timeout! stmt 7)))
       (is (= [] @timeouts)))))
 
+(defn- sleep-through-interrupts [ms]
+  (let [timer (u/start-timer)]
+    (loop [interrupted? false]
+      (let [left (- ms (u/since-ms timer))]
+        (cond
+          (pos? left)  (recur (or (try
+                                    (Thread/sleep (long (Math/ceil left)))
+                                    false
+                                    (catch InterruptedException _ true))
+                                  interrupted?))
+          interrupted? (.interrupt (Thread/currentThread)))))))
+
 (defn- slow-to-close!
-  "`conn`, taking `close-ms` to close. Like some drivers, it reports that it is closed before it is.
+  "`conn`, taking `close-ms` to close. Like some drivers, it reports that it is closed before it is, and that it is not
+  valid. An interrupt does not stop it from closing, since c3p0 interrupts its helper threads when a pool is destroyed.
   `sockets` is an atom of how many such connections are really open."
   ^Connection [^Connection conn close-ms sockets]
   (let [closed? (atom false)]
@@ -77,8 +91,9 @@
        (invoke [_ _ method args]
          (case (.getName ^Method method)
            "isClosed" @closed?
+           "isValid"  false
            "close"    (when (compare-and-set! closed? false true)
-                        (Thread/sleep (long close-ms))
+                        (sleep-through-interrupts close-ms)
                         (.close conn)
                         (swap! sockets dec)
                         nil)
@@ -110,6 +125,28 @@
       (is (= 3 @sockets))
       (DataSources/destroy pool)
       (is (pos? @sockets) "destroying the pool does not wait by itself")
+      (u.connection/await-connections-closed! pool 10000)
+      (is (= 0 @sockets))))
+  (testing "a connection that a helper thread of c3p0 was already closing has really closed too"
+    (let [sockets  (atom 0)
+          physical (promise)
+          ;; the pool may open another one in its place, which must not hide it by closing as slowly
+          source   (reify DataSource
+                     (getConnection [_]
+                       (u/prog1 (.getConnection (slow-data-source! (if (realized? physical) 0 500) sockets))
+                         (deliver physical <>))))
+          pool     (u.connection/track-connections!
+                    (DataSources/pooledDataSource ^DataSource source
+                                                  (connection-pool/map->properties {"initialPoolSize"         1
+                                                                                    "minPoolSize"             0
+                                                                                    "maxPoolSize"             1
+                                                                                    "testConnectionOnCheckin" true})))
+          conn     (.getConnection ^DataSource pool)]
+      ;; it fails the test on its way back to the pool, so the helper thread that tests it closes it
+      (.close conn)
+      (is (true? (u/poll {:thunk #(.isClosed ^Connection @physical), :done? true?, :timeout-ms 10000, :interval-ms 1})))
+      (DataSources/destroy pool)
+      (is (pos? @sockets))
       (u.connection/await-connections-closed! pool 10000)
       (is (= 0 @sockets))))
   (testing "a connection that is not closed in time is an error"

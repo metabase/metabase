@@ -7,6 +7,7 @@
    [toucan2.core :as t2])
   (:import
    (com.mchange.v2.c3p0 PoolBackedDataSource WrapperConnectionPoolDataSource)
+   (com.mchange.v2.c3p0.impl NewPooledConnection)
    (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData Statement)
    (java.util Collections Set WeakHashMap)
    (java.util.concurrent.atomic AtomicInteger)
@@ -85,17 +86,21 @@
                       (locking connections
                         (vec connections)))))))
 
-(defn- closing-pools?
-  "Whether a c3p0 thread that closes a pool's connections is running."
+(defn- closing-connections?
+  "Whether any thread is closing a connection of any c3p0 pool."
   []
-  (boolean (some #(= "Resource Destroyer in BasicResourcePool.close()" (.getName ^Thread %))
-                 (keys (Thread/getAllStackTraces)))))
+  ;; The thread that destroys a pool does so, and also a helper thread that was checking a connection in at that time.
+  (let [class-name (.getName NewPooledConnection)]
+    (boolean (some (fn [^StackTraceElement frame]
+                     (and (= "close" (.getMethodName frame))
+                          (= class-name (.getClassName frame))))
+                   (mapcat seq (vals (Thread/getAllStackTraces)))))))
 
 (def ^:private close-timeout-ms 10000)
 
 (defn await-connections-closed!
   "Wait until every connection of the c3p0 `pool` is closed, once it has been destroyed.
-  Destroying a pool returns at once and closes its connections on another thread.
+  Destroying a pool returns at once and closes its connections on other threads.
   Throws if some are still open after `timeout-ms`, by default ten seconds, or if [[track-connections!]] was not called
   for `pool`."
   ([pool]
@@ -106,7 +111,7 @@
        (throw (ex-info "This pool's connections are not tracked" {:pool (.getDataSourceName pool)})))
      (when-not (u/poll {;; a driver can report a connection closed just before it closes the socket
                         :thunk       #(and (zero? (open-connection-count data-source))
-                                           (not (closing-pools?)))
+                                           (not (closing-connections?)))
                         :done?       true?
                         :timeout-ms  timeout-ms
                         :interval-ms 5})
