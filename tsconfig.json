@@ -58,6 +58,7 @@
     "enterprise/frontend/test/**/*",
     ".github/scripts/**/*",
     "bin/verify-doc-links/**/*",
+    "bin/custom-expression-compiler/**/*",
     "bin/docs-diagram/**/*"
   ],
   "exclude": [

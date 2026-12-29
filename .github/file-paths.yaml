@@ -90,6 +90,8 @@ frontend_all: &frontend_all
   - *frontend_sources
   - *frontend_specs
   - "frontend/lint/**/!(*.md)"
+  - "bin/custom-expression-compiler/**"
+  - "rspack.custom-expression-compiler.config.js"
 
 frontend_loki_ci: &frontend_loki_ci
   - ".github/workflows/loki.yml"

@@ -88,6 +88,9 @@ jobs:
         name: Compile CLJS
       - run: bun run type-check-pure
         name: Check types
+      # The evals compile formulas with this bundle. It runs here because this job has the compiled CLJS.
+      - run: bun run test-custom-expression-compiler
+        name: Build and test the custom expression compiler
       - name: Check the UI package
         run: |
           bun run frontend/ui-package/scripts/check-css-imports.ts

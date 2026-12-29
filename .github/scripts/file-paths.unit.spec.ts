@@ -67,6 +67,8 @@ describe("file-paths.yaml", () => {
     "frontend/lint/oxlint/rule-map.json",
     "frontend/lint/eslint-plugin-metabase/rules/no-module-side-effects.js",
     "frontend/lint/tests/oxlint-config.test.mjs",
+    "bin/custom-expression-compiler/parity-cases.json",
+    "rspack.custom-expression-compiler.config.js",
   ])(
     "runs frontend checks without forcing full suites when %s changes",
     (file) => {
