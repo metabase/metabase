@@ -13,6 +13,7 @@ import {
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import { typeFormula } from "metabase/querying/notebook/components/Notebook/tests/custom-filter-and-summary-setup";
 import {
   getPreviewHeaders,
@@ -240,19 +241,6 @@ describe("FilterBarStep", () => {
     await userEvent.click(await screen.findByText("Custom expression"));
   };
 
-  it("adds a new filter after a typed OR", async () => {
-    const { getUpdatedQuery } = setup(createQuery({ filters: [TAX_ABOVE_5] }));
-    await findPill("Tax");
-
-    await addFormulaAfterTypedOr();
-    await typeFormula(await findFormula(""), "[Subtotal] + [Tax] > 75");
-    await runAndApply();
-
-    expect(getFilterNames(getUpdatedQuery())).toEqual([
-      "Tax is greater than 5 or Subtotal + Tax is greater than 75",
-    ]);
-  });
-
   it("keeps a typed OR while the user discards the formula of another step", async () => {
     const { getUpdatedQuery } = setup(createQuery({ filters: [TAX_ABOVE_5] }));
     await findPill("Tax");
@@ -267,6 +255,23 @@ describe("FilterBarStep", () => {
     expect(getFilterNames(getUpdatedQuery())).toEqual([
       "Tax is greater than 5 or Subtotal + Tax is greater than 75",
     ]);
+  });
+
+  it("tracks a new custom expression", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    setup(createQuery({ filters: [TAX_ABOVE_5] }));
+    await findPill("Tax");
+
+    await addFormulaAfterTypedOr();
+    await typeFormula(await findFormula(""), "[Subtotal] + [Tax] > 75");
+    await runAndApply();
+
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "filter_bar_custom_expression_created",
+      triggered_from: "notebook",
+    });
   });
 
   it("removes a typed OR when the user cancels the new filter", async () => {
@@ -332,7 +337,7 @@ describe("FilterBarStep", () => {
   });
 
   it("keeps a changed formula when the user returns to it from a date picker", async () => {
-    setup(createQuery({ filters: [TAX_ABOVE_5] }));
+    const { getUpdatedQuery } = setup(createQuery({ filters: [TAX_ABOVE_5] }));
 
     const input = await openFromColumnList("Tax");
     await typeFormula(input, "[Tax] > 7");
@@ -346,6 +351,10 @@ describe("FilterBarStep", () => {
     ).not.toBeInTheDocument();
     expect(input).toBeInTheDocument();
     expect(input).toHaveTextContent("[Tax] > 7");
+    await runAndApply();
+    expect(getFilterNames(getUpdatedQuery())).toEqual([
+      "Tax is greater than 7",
+    ]);
   });
 
   it("does not open over a changed formula of another step that the user keeps", async () => {
@@ -489,5 +498,33 @@ describe("FilterBarStep", () => {
       "Quantity is greater than 1",
       "Tax is greater than 5 or Subtotal + Tax is greater than 75",
     ]);
+  });
+
+  it("removes a filter from the group of an open formula", async () => {
+    const { getUpdatedQuery } = setup(createOrGroupQuery());
+
+    const input = await openFormulaPill();
+    const taxPill = await findPill("Tax>5");
+    await userEvent.click(within(taxPill).getByLabelText("Remove filter"));
+    await waitFor(() => expect(getEditor()).toHaveFocus());
+    await userEvent.click(input);
+
+    expect(getFilterNames(getUpdatedQuery())).toEqual([
+      "Quantity is greater than 1",
+      "Subtotal + Tax is greater than 100",
+    ]);
+  });
+
+  it("shows the error of the bar while a formula is open", async () => {
+    setup(createQuery({ filters: [TAX_ABOVE_5] }));
+
+    const input = await openFromColumnList("Tax");
+    await focusBar();
+    await typeText(")");
+    await userEvent.click(input);
+
+    expect(
+      await screen.findByText("Unexpected closing parenthesis"),
+    ).toBeInTheDocument();
   });
 });

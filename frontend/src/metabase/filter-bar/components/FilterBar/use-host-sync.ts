@@ -53,8 +53,8 @@ export const useHostSync = <F>({
   );
 
   const emit = useCallback(
-    (editor: Editor) => {
-      const result = sync(editor);
+    (editor: Editor, trees?: FilterTrees<F>) => {
+      const result = sync(editor, trees);
       if (result?.isChanged) {
         onChangeRef.current(result.trees);
       }

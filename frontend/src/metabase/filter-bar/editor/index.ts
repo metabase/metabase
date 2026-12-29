@@ -5,6 +5,7 @@ export {
   normalizeDocument,
   placePill,
   previewExternalEditorChange,
+  readNormalizedTrees,
   readTokens,
   readTrees,
   tokensToContent,

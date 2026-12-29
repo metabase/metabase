@@ -14,6 +14,7 @@ import {
   type EditorContext,
   exitDraftAtCaret,
   hasFocusedValuePicker,
+  readNormalizedTrees,
   readTokens,
 } from "../../editor";
 import { isPillToken } from "../../model";
@@ -88,8 +89,14 @@ export const useFilterBarEditor = <F>({
         return;
       }
       if (externalEditor.isInline || externalEditor.isOpeningRef.current) {
-        // the rest of settling can remove a connector that the new filter needs
         exitDraftAtCaret(editor, "commit");
+        // the document stays incomplete, because the new filter can need its last connector
+        const trees = readNormalizedTrees<F>(editor.state.doc);
+        if (trees) {
+          emit(editor, trees);
+        } else {
+          settleErrors(editor);
+        }
       } else if (!externalEditor.isOpen) {
         settleDocument(editor);
       }
