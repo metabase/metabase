@@ -25,10 +25,10 @@ export const useStatsData = (
   const runnableQuery = canAutoRun ? statsQuery : null;
 
   useCustomCompareEffect<
-    [Lib.Query | null, typeof fetchStats, typeof retainStats]
+    [Lib.Query | null, boolean, typeof fetchStats, typeof retainStats]
   >(
     () => {
-      // a slow run only stops new requests: stats already shown stay
+      // after a slow run there are no stats, cached ones included; stats already shown stay
       setIsSkipped(isSlowRun);
       if (!runnableQuery || isSlowRun) {
         return;
@@ -42,8 +42,10 @@ export const useStatsData = (
         request.abort();
       };
     },
-    [runnableQuery, fetchStats, retainStats],
-    ([prevQuery], [nextQuery]) => isSameQuery(prevQuery, nextQuery),
+    [runnableQuery, isSlowRun, fetchStats, retainStats],
+    // react-use passes the new deps first
+    ([nextQuery, nextIsSlowRun], [prevQuery, prevIsSlowRun]) =>
+      isSameQuery(prevQuery, nextQuery) && !(prevIsSlowRun && !nextIsSlowRun),
   );
 
   return runnableQuery && !isSkipped && dataset && !dataset.error

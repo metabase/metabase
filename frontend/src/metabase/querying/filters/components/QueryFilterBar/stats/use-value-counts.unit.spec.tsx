@@ -149,6 +149,23 @@ describe("useValueCounts", () => {
     expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1);
   });
 
+  it("asks for stats once the run is fast again", async () => {
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({ data: { rows: [["Gadget", 53]] } }),
+    );
+    const query = createAutoRunQuery();
+    const { result, sendQuery } = setup({ query, isSlowRun: true });
+    await waitForPendingRequests();
+    expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+
+    sendQuery(query, { isSlowRun: false });
+
+    await waitFor(() =>
+      expect(result.current).toEqual(new Map([["Gadget", 53]])),
+    );
+    expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1);
+  });
+
   it("returns nothing when the stats fail", async () => {
     setupAdhocStatsQueryEndpoint(
       createMockDataset({

@@ -17,7 +17,7 @@ type QueryFilterBarProps = {
   location: FilterBarLocation;
   autoFocus?: boolean;
   focusHotkey?: string;
-  /** The last run of the query was slow, so popovers don't ask for stats */
+  /** The last run took 2 s or more, or the current run has been going that long, so popovers don't ask for new stats */
   isSlowRun?: boolean;
   ref?: Ref<QueryFilterBarHandle>;
   onChange: (query: Lib.Query) => void;

@@ -13,7 +13,7 @@ import type { JsonQuery } from "metabase-types/api";
 
 type Subscription = { unsubscribe: () => void };
 
-/** The last run of the query was slow: stats wouldn't make it in time either */
+/** The query's run is slow (the last one, or the one in progress): stats wouldn't make it in time either */
 export const SlowRunContext = createContext(false);
 
 export const useIsSlowRun = () => useContext(SlowRunContext);
