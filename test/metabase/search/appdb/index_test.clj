@@ -86,6 +86,10 @@
             :table      :rebuild-destination}
            (search.index/rebuild-context :rebuild-destination)))))
 
+(deftest ^:parallel index-version-is-the-version-of-the-lease-test
+  (binding [search.lease/*lease-context* {:claim {:version "leased-version"}}]
+    (is (= "leased-version" (search.index/index-version)))))
+
 (deftest strict-batch-failure-test
   (t2/with-connection [conn]
     (binding [search.ingestion/*fail-on-error* true]
@@ -134,6 +138,47 @@
     (testing "a failure that is not about a document stops the rebuild at once"
       (is (= {:result "rejected", :written []}
              (index! (map document [1 2 3]) #{2} (rejection "40P01")))))))
+
+(deftest strict-rebuild-error-counts-the-documents-left-out-test
+  (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [& _] (throw (SQLException. "rejected" "22001")))]
+    (binding [search.ingestion/*fail-on-error* true]
+      (is (= {:documents 11, :failures 5, :rejected 6}
+             (try
+               (search.index/index-docs! :search/reindexing
+                                         (for [id (range 6)] {:model "card", :id id})
+                                         (search.index/rebuild-context :rebuild-destination)
+                                         (volatile! 5))
+               (catch Exception e
+                 (ex-data e))))))))
+
+(deftest strict-rebuild-writes-the-documents-of-a-rejected-batch-alone-test
+  (let [since    (t/offset-date-time)
+        rejected (SQLException. "rejected" "22001")
+        index!   (fn [error-alone]
+                   (let [writes (atom [])]
+                     (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [table since batch]
+                                                                              (let [ids (map :id batch)]
+                                                                                (swap! writes conj [table since ids])
+                                                                                (condp = ids
+                                                                                  [1 2] (throw rejected)
+                                                                                  [2]   (throw error-alone)
+                                                                                  {"card" 1})))]
+                       (binding [search.ingestion/*fail-on-error* true]
+                         (search.index/index-docs! :search/reindexing
+                                                   [{:model "card", :id 1} {:model "card", :id 2}]
+                                                   (search.index/rebuild-context :rebuild-destination since))))
+                     @writes))]
+    (testing "each document is written to the table of the rebuild, and the one left out is logged"
+      (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
+        (is (= [[:rebuild-destination since [1 2]]
+                [:rebuild-destination since [1]]
+                [:rebuild-destination since [2]]]
+               (index! rejected)))
+        (is (= ["Skipping search document card 2, which the app DB rejected: rejected"]
+               (map :message (messages))))))
+    (testing "a document that fails alone for another reason stops the rebuild"
+      (is (thrown-with-msg? SQLException #"connection lost"
+                            (index! (SQLException. "connection lost" "08006")))))))
 
 (deftest ^:synchronized strict-rebuild-survives-oversized-postgres-document-test
   (when (= :postgres (mdb/db-type))
@@ -287,12 +332,42 @@
         (#'search.index/touch-active-index!)
         (is (= 1 @touches))))))
 
+(deftest reading-the-active-table-records-its-use-test
+  (when (search/supports-index?)
+    (with-temp-index-version "record-use-test"
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (let [active         (search.index/active-table)
+              last-used      #(t2/select-one-fn :updated_at :search_index_metadata :index_name (name active))
+              read-when-due! (fn []
+                               (mc/swap! (search.index/indexes-handle)
+                                         assoc-in [mdb/default-worktree-id :next-sync-at] nil)
+                               (search.index/active-table))
+              refreshed?     (fn [age]
+                               (t2/update! :search_index_metadata {:index_name (name active)}
+                                           {:updated_at (t/minus (t/offset-date-time) age)})
+                               (let [before (last-used)]
+                                 (read-when-due!)
+                                 (not= before (last-used))))]
+          (testing "a record of its use that is over an hour old is refreshed"
+            (is (true? (refreshed? (t/minutes 90)))))
+          (testing "a more recent one is left alone"
+            (is (false? (refreshed? (t/minutes 30)))))
+          (testing "a failure to record the use is logged, and the read still succeeds"
+            (mt/with-dynamic-fn-redefs [search.db/touch-active-index-metadata! (fn [& _]
+                                                                                 (throw (ex-info "Touch failed" {})))]
+              (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
+                (is (= active (read-when-due!)))
+                (is (= ["Failed to record use of the search index: Touch failed"]
+                       (map :message (messages))))))))))))
+
 (deftest activate-exact-populated-table-test
   (search.tu/with-temp-index-table
     (let [active (search.index/active-table)]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Pending index was replaced"
-                            (search.index/activate-table!
-                             (search.index/rebuild-context :not-the-pending-table))))
+      (is (=? {:type ::search.index/pending-replaced, :pending :not-the-pending-table}
+              (ex-data (error-with-message "Pending index was replaced before it could be activated"
+                                           #(search.index/activate-table!
+                                             (search.index/rebuild-context :not-the-pending-table))))))
       (is (= active (search.index/active-table))))))
 
 (deftest incremental-writes-use-current-index-metadata-test
@@ -541,9 +616,111 @@
           (is (nil? @(search.index/indexes-handle)) "the process keeps the state it tracked"))))))
 
 (deftest staged-activation-refuses-caller-transaction-test
-  (t2/with-transaction [_conn]
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"inside a caller transaction"
-                          (search.index/activate-table! (search.index/rebuild-context :not-published))))))
+  (let [rebuild (search.index/rebuild-context :not-published)
+        error   (error-with-message "Cannot activate a staged search rebuild inside a caller transaction"
+                                    #(t2/with-transaction [_conn]
+                                       (search.index/activate-table! rebuild)))]
+    (is (=? {:rebuild rebuild} (ex-data error)))))
+
+(deftest activation-refuses-a-rebuild-of-another-coordinate-test
+  (doseq [[k v] {:version "another-version", :lang-code "another-locale"}]
+    (testing k
+      (let [rebuild (assoc-in (search.index/rebuild-context :not-published) [:coordinate k] v)
+            error   (error-with-message "Rebuild coordinate changed before activation"
+                                        #(search.index/activate-table! rebuild))]
+        (is (=? {:rebuild rebuild} (ex-data error)))))))
+
+(deftest activate-temporary-index-test
+  (testing "A temporary index is activated in the tracking state alone, also inside a caller's transaction"
+    (search.tu/with-temp-index-table
+      (let [pending  (search.index/maybe-create-pending!)
+            analyzed (atom [])]
+        (try
+          (mt/with-dynamic-fn-redefs [search.index/analyze-table! (fn [table] (swap! analyzed conj table))]
+            (t2/with-transaction [_conn]
+              (is (true? (search.index/activate-table! (search.index/rebuild-context pending))))))
+          (is (= {:active pending, :pending nil}
+                 (dissoc (get @(search.index/indexes-handle) mdb/default-worktree-id) :next-sync-at)))
+          (is (= [pending] @analyzed))
+          (testing "\nwith no pending table there is nothing to activate"
+            (is (false? (search.index/activate-table!))))
+          (finally
+            (#'search.index/drop-table! pending)))))))
+
+(defn- do-with-pending-index!
+  "Call `f` with the names of the active and pending tables of a fresh index with its own `version`."
+  [version f]
+  (when (search/supports-index?)
+    (with-temp-index-version version
+      (mc/with-bindings {(search.index/indexes-handle) nil}
+        (search.index/reset-index!)
+        (f (search.index/active-table) (search.index/maybe-create-pending!))))))
+
+(defn- synced-tables!
+  "The index tables that the metadata names, by status."
+  []
+  (dissoc (search.index/sync-tracking-atoms!) :next-sync-at))
+
+(deftest activate-pending-index-test
+  (do-with-pending-index!
+   "activate-pending-test"
+   (fn [_active pending]
+     (let [activate! (mt/original-fn #'search-index-metadata/activate-named-pending!)
+           analyzed  (atom [])]
+       (mt/with-dynamic-fn-redefs [search.index/analyze-table! (fn [table] (swap! analyzed conj table))
+                                   search-index-metadata/activate-named-pending!
+                                   (fn [conn & args]
+                                     (testing "the metadata is written on the fenced connection"
+                                       (is (ambient-connection? conn)))
+                                     (apply activate! conn args))]
+         (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :info]]
+           (is (true? (search.index/activate-table! (search.index/rebuild-context pending))))
+           (is (= [(format "Activating pending index %s" pending)
+                   (format "Activated pending index %s" pending)]
+                  (map :message (messages))))))
+       (is (= [pending] @analyzed))
+       (is (= {:active pending, :pending nil}
+              (dissoc (get @(search.index/indexes-handle) mdb/default-worktree-id) :next-sync-at)))))))
+
+(deftest activation-skips-an-incomplete-pending-index-test
+  (do-with-pending-index!
+   "activate-incomplete-test"
+   (fn [active pending]
+     ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
+     (with-redefs [specialization/table-complete? #(not= pending %)]
+       (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
+         (is (false? (search.index/activate-table! (search.index/rebuild-context pending))))
+         (is (= [(format "Not activating pending index %s: it is missing indexes" pending)]
+                (map :message (messages))))))
+     (is (= {:active active, :pending pending} (synced-tables!))))))
+
+(deftest activation-rolls-back-without-a-completion-time-test
+  (do-with-pending-index!
+   "activate-completion-test"
+   (fn [active pending]
+     (let [rebuild (search.index/rebuild-context pending)]
+       (mt/with-dynamic-fn-redefs [search.db/record-active-completion! (constantly 0)]
+         (is (=? {:rebuild rebuild, :type ::search.index/destination-replaced}
+                 (ex-data (error-with-message "Could not record the completion of the search rebuild"
+                                              #(search.index/activate-table! rebuild))))))
+       (is (= {:active active, :pending pending} (synced-tables!)))))))
+
+(deftest activation-never-activates-the-replacement-of-its-table-test
+  (do-with-pending-index!
+   "activate-replaced-test"
+   (fn [active pending]
+     (let [rebuild     (search.index/rebuild-context pending)
+           replacement (search.index/gen-table-name)
+           sync!       (mt/original-fn #'search.index/sync-tracking-atoms!)
+           replace!    (delay (search-index-metadata/replace-pending!
+                               nil :appdb (search.index/index-version) replacement))]
+       (search.index/create-table! replacement)
+       ;; Another node replaces the pending table just after the activation checks that it is still pending.
+       (mt/with-dynamic-fn-redefs [search.index/sync-tracking-atoms! (fn [] (u/prog1 (sync!) @replace!))]
+         (is (=? {:active active, :pending pending, :type ::search.index/destination-replaced}
+                 (ex-data (error-with-message "Pending index was replaced before it could be activated"
+                                              #(search.index/activate-table! rebuild))))))
+       (is (= {:active active, :pending replacement} (synced-tables!)))))))
 
 (defn- index-hits [term]
   (count (search.index/search term)))
@@ -1248,6 +1425,27 @@
         (testing "a later sweep, outside any transaction, drops it"
           (search.index/delete-obsolete-tables!)
           (is (not (search.index/exists? orphan))))))))
+
+(deftest sweep-reports-dropped-and-failed-orphans-test
+  (when (search/supports-index?)
+    (with-temp-index-version "sweep-report-test"
+      (let [undroppable (search.index/gen-table-name)
+            orphan      (search.index/gen-table-name)
+            drop!       (mt/original-fn #'search.db/drop-search-index-table!)]
+        (search.index/create-table! orphan)
+        (mt/with-dynamic-fn-redefs [search.db/orphan-index-table-names (constantly [{:table_name (name undroppable)}
+                                                                                    {:table_name (name orphan)}])
+                                    search.db/drop-search-index-table! (fn [conn table]
+                                                                         (if (= undroppable table)
+                                                                           (throw (ex-info "Already dropped" {}))
+                                                                           (drop! conn table)))]
+          (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :info]]
+            (testing "the sweep goes on after a failed drop, and returns only the tables it dropped"
+              (is (= [orphan] (search.index/delete-obsolete-tables!)))
+              (is (not (search.index/exists? orphan))))
+            (is (= [(format "Failed to drop orphan index %s: Already dropped" undroppable)
+                    (format "Dropped 1 orphan indexes: [%s]" orphan)]
+                   (map :message (messages))))))))))
 
 (deftest leased-reindex-still-drops-orphans-test
   (when (search/supports-index?)
