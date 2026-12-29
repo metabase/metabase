@@ -1,0 +1,16 @@
+.slot:not(:empty) {
+  flex: none;
+  width: 22.5rem;
+  max-width: 100%;
+  /* a long list must scroll, and not make the page taller */
+  contain: size;
+}
+
+.overlay:not(:empty) {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  box-shadow: var(--mantine-shadow-sm);
+  z-index: 1;
+}

@@ -21,6 +21,10 @@ import CS from "metabase/css/core/index.css";
 import QueryBuilderS from "metabase/css/query_builder.module.css";
 import { HasResultsAlertPrompt } from "metabase/notifications/HasResultsAlertPrompt";
 import { hasPrimarySource } from "metabase/querying/common/utils";
+import {
+  ExpressionListSlotProvider,
+  ExpressionListSlotTarget,
+} from "metabase/querying/components/expressions/ExpressionListSlot";
 import { MetricEditor } from "metabase/querying/metrics/components/MetricEditor";
 import { connect, useDispatch } from "metabase/redux";
 import { updateQuestionCard } from "metabase/redux/cards";
@@ -324,6 +328,7 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
                 <ViewRightSidebarContainer {...props} />
               </ViewSidebar>
             )}
+            <ExpressionListSlotTarget isOverlay={showRightSidebar} />
           </Flex>
         </Flex>
 
@@ -359,7 +364,9 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
     );
     return (
       <QueryBuilderUndoHistory>
-        <FormulaBarSlotProvider>{content}</FormulaBarSlotProvider>
+        <FormulaBarSlotProvider>
+          <ExpressionListSlotProvider>{content}</ExpressionListSlotProvider>
+        </FormulaBarSlotProvider>
       </QueryBuilderUndoHistory>
     );
   },

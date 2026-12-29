@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 
+import { useExpressionListSlot } from "metabase/querying/components/expressions/ExpressionListSlot";
 import { FormulaDraftPopover } from "metabase/querying/components/expressions/FormulaDraftEditor/lazy";
 import * as Lib from "metabase-lib";
 
@@ -13,6 +14,7 @@ export const CustomExpressionPopover = ({
   onApply,
   onClose,
 }: CustomExpressionEditorProps) => {
+  const expressionListContainer = useExpressionListSlot();
   const availableColumns = useMemo(
     () => Lib.expressionableColumns(query, stageIndex),
     [query, stageIndex],
@@ -25,7 +27,7 @@ export const CustomExpressionPopover = ({
       clause={clause}
       availableColumns={availableColumns}
       getDraftQuery={getDraftQuery}
-      hasExpressionList
+      expressionListContainer={expressionListContainer}
       onBack={onClose}
       onApply={(clause) => onApply({ clause })}
       onCancel={onClose}

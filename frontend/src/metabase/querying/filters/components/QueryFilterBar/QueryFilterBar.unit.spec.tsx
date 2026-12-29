@@ -31,6 +31,10 @@ import {
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { selectMetadataProvider } from "metabase/metadata-store";
+import {
+  ExpressionListSlotProvider,
+  ExpressionListSlotTarget,
+} from "metabase/querying/components/expressions/ExpressionListSlot";
 import type { State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -125,7 +129,13 @@ const setup = async ({
     );
   };
 
-  renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState: state });
+  renderWithProviders(
+    <ExpressionListSlotProvider>
+      <Wrapper ref={hostRef} />
+      <ExpressionListSlotTarget />
+    </ExpressionListSlotProvider>,
+    { storeInitialState: state },
+  );
   await act(() => Promise.resolve());
 
   const getNewQuery = () => checkNotNull(onChange.mock.lastCall)[0];
@@ -2355,16 +2365,28 @@ describe("QueryFilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
-    it("shows the list of expressions in the popup", async () => {
-      await setupFormula();
-
+    it("keeps the formula open while the list of expressions is used beside the popup", async () => {
+      const { input } = await setupFormula();
       await userEvent.click(
         await screen.findByRole("button", { name: "Open list of expressions" }),
       );
+      const list = await screen.findByRole("complementary", {
+        name: "List of expressions",
+      });
+      const search = within(list).getByPlaceholderText("Search");
 
+      expect(screen.getByRole("dialog")).toContainElement(input);
+      expect(screen.getByRole("dialog")).not.toContainElement(list);
+
+      await userEvent.click(search);
+      expect(input).toBeInTheDocument();
+
+      await changeFormula(input, "[[Total] > 7");
+      await userEvent.click(search);
       expect(
-        await screen.findByRole("heading", { name: "List of expressions" }),
-      ).toBeInTheDocument();
+        screen.queryByRole("button", { name: "Keep editing" }),
+      ).not.toBeInTheDocument();
+      expect(input).toHaveTextContent("[Total] > 7");
     });
   });
 });

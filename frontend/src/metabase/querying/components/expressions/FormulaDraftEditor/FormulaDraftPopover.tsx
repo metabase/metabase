@@ -8,7 +8,6 @@ import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpre
 import { CloseModal, useCloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
-import S from "./FormulaDraftEditor.module.css";
 import { FormulaPopoverLayout } from "./FormulaPopoverLayout";
 import {
   type FormulaDraft,
@@ -25,7 +24,7 @@ export type FormulaDraftPopoverProps = {
   clause: Lib.Expressionable | undefined;
   availableColumns: Lib.ColumnMetadata[];
   getDraftQuery?: FormulaDraftOptions["getDraftQuery"];
-  hasExpressionList?: boolean;
+  expressionListContainer?: HTMLElement | null;
   onBack: () => void;
   onApply: (clause: Lib.ExpressionClause) => void;
   onCancel: () => void;
@@ -43,7 +42,7 @@ export function FormulaDraftPopover({
   clause,
   availableColumns,
   getDraftQuery = getUnchangedQuery,
-  hasExpressionList = false,
+  expressionListContainer,
   onBack,
   onApply,
   onCancel,
@@ -84,9 +83,6 @@ export function FormulaDraftPopover({
   });
   const [isBackExit, setIsBackExit] = useState(false);
   const rowRef = useRef<HTMLDivElement>(null);
-  const [listContainer, setListContainer] = useState<HTMLDivElement | null>(
-    null,
-  );
 
   const handleBack = () => {
     if (hasUnappliedText) {
@@ -138,13 +134,10 @@ export function FormulaDraftPopover({
               isNewClause: clause === undefined,
             }}
             variant="popover"
-            expressionListContainer={listContainer}
+            expressionListContainer={expressionListContainer}
             onCancel={onCancel}
             setHasPendingPrompt={setHasPendingPrompt}
           />
-          {hasExpressionList && (
-            <Box ref={setListContainer} className={S.popoverExpressionList} />
-          )}
         </FormulaPopoverLayout>
       </Box>
       {showModal && (
