@@ -241,6 +241,8 @@
   (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
         [;; Lets the server read local files with `LOAD DATA LOCAL INFILE`
          "allowLocalInfile"
+         ;; Lets the server send the connection to another host
+         "permitRedirect"
          ;; Lets the server read local files with `LOAD DATA LOCAL INFILE`
          "allowLoadLocalInfile"
          ;; Lets `LOAD DATA LOCAL INFILE` fetch URLs
@@ -810,12 +812,11 @@
 
 (defn- ensure-ssl-cert-readable!
   "Throw unless `readable-paths` allows what the client reads for `ssl-cert`. Mirrors the client's own reading of
-  `serverSslCert`: inline PEM only when it starts with exactly `-----BEGIN CERTIFICATE-----`, a classpath resource
-  with `classpath:`, then a URL if it parses as one, and only otherwise a file on the Metabase host. A `file:` URL
-  reads its local path; any other URL reads from outside the allowlist, so is allowed only if every path is."
+  `serverSslCert`: inline PEM only when it starts with exactly `-----BEGIN CERTIFICATE-----`, then a URL if it parses
+  as one, and only otherwise a file on the Metabase host. A `file:` URL reads its local path; any other URL reads from
+  outside the allowlist, so is allowed only if every path is."
   [^String ssl-cert]
-  (when-not (or (str/starts-with? ssl-cert "-----BEGIN CERTIFICATE-----")
-                (str/starts-with? ssl-cert "classpath:"))
+  (when-not (str/starts-with? ssl-cert "-----BEGIN CERTIFICATE-----")
     (if-let [url (try (URL. ssl-cert) (catch MalformedURLException _ nil))]
       (when-not (driver-api/readable-path? (or (ssl-cert-url-local-path url) "/"))
         (throw (ex-info (tru "Reading from path is disallowed: {0}" ssl-cert)
@@ -986,6 +987,44 @@
   (fn read-long-text-thunk []
     (.getString rs i)))
 
+;; The type of a MariaDB `UUID`, which [[sql-jdbc.execute/db-type-name]] calls a `CHAR`.
+(defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/OTHER]
+  [_driver ^ResultSet rs _rsmeta ^Integer i]
+  (fn read-uuid-thunk []
+    (.getString rs i)))
+
+(defn- json-bytes->str [value]
+  (if (bytes? value)
+    (String. ^bytes value "UTF-8")
+    value))
+
+(defmethod driver/query-on-connection :mysql
+  [driver conn query opts]
+  (let [{:keys [columns], :as result} ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts)
+        json?                         (mapv #(= "JSON" (:database_type %)) columns)]
+    (update result :rows (fn [rows]
+                           (mapv (fn [row]
+                                   (mapv #(if %1 (json-bytes->str %2) %2) json? row))
+                                 rows)))))
+
+(defn- drop-client-side-row-limit!
+  "Clear the max rows of `stmt` if the MariaDB client would apply it itself, which it does on a MySQL server.
+  At the limit it reads the rest of the result before it returns, however large that is. Without it, the query processor
+  stops at the same number of rows and cancels the statement."
+  [^Statement stmt]
+  (when-not (mariadb-connection? (.getConnection stmt))
+    (.setMaxRows stmt 0)))
+
+(defmethod sql-jdbc.execute/execute-statement! :mysql
+  [driver stmt sql]
+  (drop-client-side-row-limit! stmt)
+  ((get-method sql-jdbc.execute/execute-statement! :sql-jdbc) driver stmt sql))
+
+(defmethod sql-jdbc.execute/execute-prepared-statement! :mysql
+  [driver stmt]
+  (drop-client-side-row-limit! stmt)
+  ((get-method sql-jdbc.execute/execute-prepared-statement! :sql-jdbc) driver stmt))
+
 ;; The MariaDB client's `.executeUpdate` throws when the statement returns rows, as a `CALL` can, and by then its writes
 ;; are done.
 (defmethod sql-jdbc.execute/execute-update! :mysql
@@ -1003,9 +1042,11 @@
 (defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/DATE]
   [driver ^ResultSet rs ^ResultSetMetaData rsmeta ^Integer i]
   (if (= "YEAR" (.getColumnTypeName rsmeta i))
-    (fn read-time-thunk []
-      (when-let [x (.getObject rs i)]
-        (.getYear (.toLocalDate ^java.sql.Date x))))
+    ;; `.getObject` makes a date of the year, and throws for the year 0
+    (fn read-year-thunk []
+      (let [year (.getInt rs i)]
+        (when-not (.wasNull rs)
+          year)))
     (let [parent-thunk ((get-method sql-jdbc.execute/read-column-thunk [:sql-jdbc Types/DATE]) driver rs rsmeta i)]
       parent-thunk)))
 
@@ -1469,7 +1510,8 @@
 
 ;; Override db-type-name to handle tinyint(1) as boolean
 ;; During sync, tinyint(1) is mapped to BIT (boolean) unless tinyInt1isBit=false is set
-;; We need to do the same during query execution to ensure type consistency
+;; We need to do the same during query execution to ensure type consistency. The MariaDB client calls a tinyint(1)
+;; BOOLEAN, or TINYINT if its own tinyInt1isBit is false.
 (defmethod sql-jdbc.execute/db-type-name :mysql
   [_driver ^ResultSetMetaData rsmeta column-index]
   (let [db (try
@@ -1480,10 +1522,17 @@
         precision    (try
                        (.getPrecision rsmeta column-index)
                        (catch Throwable _ nil))]
-    (if (and (= "TINYINT" db-type-name)
-             (= precision 1)
-             tiny-int-1-is-bit?)
+    (cond
+      (and (contains? #{"BOOLEAN" "TINYINT"} db-type-name)
+           (= precision 1)
+           tiny-int-1-is-bit?)
       "BIT"
+
+      ;; MariaDB's type, read as a string
+      (= "uuid" db-type-name)
+      "CHAR"
+
+      :else
       db-type-name)))
 
 (defmethod driver/extra-info :mysql

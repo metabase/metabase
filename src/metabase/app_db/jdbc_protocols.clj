@@ -106,6 +106,14 @@
   (result-set-read-column [^java.sql.Blob blob _ _]
     (.getBytes blob 1 (int (.length blob)))))
 
+;; The MariaDB client returns a MySQL `JSON` value as a byte array. Other byte arrays are binary values, so keep them.
+(extend (Class/forName "[B")
+  jdbc/IResultSetReadColumn
+  {:result-set-read-column (fn [^bytes value ^ResultSetMetaData rsmeta i]
+                             (if (= "JSON" (.getColumnTypeName rsmeta i))
+                               (String. value "UTF-8")
+                               value))})
+
 (defmulti ^:private read-column
   {:arglists '([rs rsmeta i])}
   (fn [_ ^ResultSetMetaData rsmeta ^Integer i]

@@ -58,19 +58,21 @@
 (set! *warn-on-reflection* true)
 
 (deftest ssl-cert-path-must-be-readable-test
-  ;; the "Server SSL certificate chain" field takes inline PEM, a `classpath:` resource, or a path to a file on the
-  ;; Metabase host -- and a path has to be somewhere `readable-paths` allows
+  ;; the "Server SSL certificate chain" field takes inline PEM or a path to a file on the Metabase host -- and a path
+  ;; has to be somewhere `readable-paths` allows
   (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
     (let [details {:host "h" :port 3306 :dbname "db" :user "u" :ssl true}
           spec    #(sql-jdbc.conn/connection-details->spec :mysql (merge details %))]
       (testing "a certificate path outside the allowed directories is refused"
-        (doseq [cert ["/etc/server-ca.pem" "/allowed-dir/../etc/server-ca.pem"]]
+        (doseq [cert ["/etc/server-ca.pem"
+                      "/allowed-dir/../etc/server-ca.pem"
+                      ;; the client reads this as a file name
+                      "classpath:server-ca.pem"]]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
                                 (spec {:ssl-cert cert}))
               cert)))
-      (testing "inline PEM, a classpath resource, an allowed path, or a certificate SSL does not use, are accepted"
+      (testing "inline PEM, an allowed path, or a certificate SSL does not use, are accepted"
         (doseq [extra [{:ssl-cert "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"}
-                       {:ssl-cert "classpath:server-ca.pem"}
                        {:ssl-cert "/allowed-dir/server-ca.pem"}
                        {:ssl false :ssl-cert "/etc/server-ca.pem"}]]
           (is (map? (spec extra)) (pr-str extra)))))))
@@ -503,7 +505,10 @@
                  "hostnameverifier=evil.Verifier"
                  ;; the driver's own denylist still applies too
                  "autoDeserialize=true"
-                 "allowLoadLocalInfile=true"]]
+                 "allowLoadLocalInfile=true"
+                 ;; the client reads option names in any case, so another spelling can beat the one we append
+                 "permitRedirect=true"
+                 "PERMITREDIRECT=true"]]
       (testing opt
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo #"dangerous"
@@ -577,18 +582,24 @@
   (testing "A write query can call a procedure that returns rows"
     (mt/test-driver :mysql
       (let [spec  (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
-            write (fn [sql]
+            write (fn [sql & [params]]
                     (qp.store/with-metadata-provider (mt/id)
-                      (driver/execute-write-query! :mysql (lib/native-query (mt/metadata-provider) sql))))]
+                      (driver/execute-write-query! :mysql (cond-> (lib/native-query (mt/metadata-provider) sql)
+                                                            params (assoc-in [:stages 0 :params] params)))))]
         (try
           (jdbc/execute! spec ["CREATE TABLE write_query_rows (a INT)"])
           (jdbc/execute! spec [(str "CREATE PROCEDURE write_query_proc() "
                                     "BEGIN INSERT INTO write_query_rows VALUES (1); SELECT 1; END")])
+          (jdbc/execute! spec [(str "CREATE PROCEDURE write_query_param_proc(IN x INT) "
+                                    "BEGIN INSERT INTO write_query_rows VALUES (x); SELECT x; END")])
           (is (= {:rows-affected 0} (write "CALL write_query_proc()")))
+          (testing "with parameters, which makes it a prepared statement"
+            (is (= {:rows-affected 0} (write "CALL write_query_param_proc(?)" [4]))))
           (is (= {:rows-affected 2} (write "INSERT INTO write_query_rows VALUES (2), (3)")))
-          (is (= [{:n 3}] (jdbc/query spec ["SELECT count(*) AS n FROM write_query_rows"])))
+          (is (= [1 2 3 4] (map :a (jdbc/query spec ["SELECT a FROM write_query_rows ORDER BY a"]))))
           (finally
             (jdbc/execute! spec ["DROP PROCEDURE IF EXISTS write_query_proc"])
+            (jdbc/execute! spec ["DROP PROCEDURE IF EXISTS write_query_param_proc"])
             (jdbc/execute! spec ["DROP TABLE IF EXISTS write_query_rows"])))))))
 
 (deftest read-timediffs-test
@@ -828,11 +839,74 @@
                        (qp/process-query)
                        (mt/rows))))))))))
 
-(deftest native-json-value-is-text-test
-  (testing "A native query returns a JSON value as text, not as bytes"
+(deftest json-value-is-text-test
+  (testing "The value of a JSON column is read as text, not as bytes"
     (mt/test-driver :mysql
-      (is (= [["{\"a\": 1}"]]
-             (mt/rows (qp/process-query (mt/native-query {:query "SELECT JSON_OBJECT('a', 1) AS j"}))))))))
+      (let [sql  "SELECT j FROM json_value_is_text"
+            json "{\"a\": 1}"
+            db   (lib.metadata/database (mt/metadata-provider))
+            spec (sql-jdbc.conn/db->pooled-connection-spec db)]
+        (try
+          (jdbc/execute! spec ["CREATE TABLE json_value_is_text (j JSON, b VARBINARY(2))"])
+          (jdbc/execute! spec ["INSERT INTO json_value_is_text VALUES (?, X'0102')" json])
+          (testing "by a native query"
+            (is (= [[json]]
+                   (mt/rows (qp/process-query (mt/native-query {:query sql}))))))
+          (testing "by clojure.java.jdbc, as in row actions"
+            (is (= [{:j json}]
+                   (jdbc/query spec [sql]))))
+          (testing "on a connection of a data test"
+            (is (= [[json]]
+                   (:rows (qp.store/with-metadata-provider (mt/id)
+                            (driver/do-with-test-connection
+                             :mysql db
+                             #(driver/query-on-connection :mysql % [sql] {:max-rows 10})))))))
+          (testing "other binary values stay bytes"
+            (is (bytes? (:b (first (jdbc/query spec ["SELECT b FROM json_value_is_text"]))))))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS json_value_is_text"])))))))
+
+(deftest row-limit-is-not-applied-by-the-client-test
+  (testing "the client would read the rest of the result at its row limit, so only a server that applies it gets one"
+    (mt/test-driver :mysql
+      (sql-jdbc.execute/do-with-connection-with-options
+       :mysql (mt/id) nil
+       (fn [^Connection conn]
+         (let [sql      "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3"
+               row-count (fn [^java.sql.ResultSet rs]
+                           (loop [n 0]
+                             (if (.next rs) (recur (inc n)) n)))
+               expected (if (mysql/mariadb? (mt/db)) 2 3)]
+           (with-open [stmt (doto (.createStatement conn) (.setMaxRows 2))
+                       rs   (sql-jdbc.execute/execute-statement! :mysql stmt sql)]
+             (is (= expected (row-count rs))))
+           (with-open [stmt (doto (.prepareStatement conn sql) (.setMaxRows 2))
+                       rs   (sql-jdbc.execute/execute-prepared-statement! :mysql stmt)]
+             (is (= expected (row-count rs))))))))))
+
+(deftest native-column-types-test
+  (mt/test-driver :mysql
+    (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+          run  (fn [sql]
+                 (qp/process-query (mt/native-query {:query sql})))]
+      (try
+        (jdbc/execute! spec ["CREATE TABLE native_column_types (b TINYINT(1), y YEAR)"])
+        (testing "TINYINT(1) is a Boolean even when there are no values to tell from"
+          (is (=? [{:base_type :type/Boolean, :database_type "BIT"}]
+                  (mt/cols (run "SELECT b FROM native_column_types")))))
+        (testing "YEAR is a number, and the year 0 is a value"
+          (jdbc/execute! spec ["INSERT INTO native_column_types (y) VALUES (0), (2020), (NULL)"])
+          (is (= [[nil] [0] [2020]]
+                 (mt/rows (run "SELECT y FROM native_column_types ORDER BY y")))))
+        (finally
+          (jdbc/execute! spec ["DROP TABLE IF EXISTS native_column_types"]))))
+    (when (and (mysql/mariadb? (mt/db))
+               (driver.u/semantic-version-gte (get-in (mt/db) [:dbms_version :semantic-version]) [10 7]))
+      (testing "a MariaDB UUID is text"
+        (is (=? {:data {:rows [["123e4567-e89b-12d3-a456-426614174000"]]
+                        :cols [{:base_type :type/Text}]}}
+                (qp/process-query
+                 (mt/native-query {:query "SELECT CAST('123e4567-e89b-12d3-a456-426614174000' AS UUID) AS u"}))))))))
 
 (tx/defdataset json-datetime-test
   [["json_datetime_test"

@@ -19,7 +19,6 @@
    [toucan2.core :as t2])
   (:import
    (java.sql Connection)
-   (java.util Properties)
    (metabase.app_db.data_source DataSource)))
 
 (set! *warn-on-reflection* true)
@@ -302,11 +301,13 @@
 (defn- connection-with-rewrite
   "A new app DB connection with the driver option `rewriteBatchedStatements` set to `rewrite?`."
   ^Connection [rewrite?]
+  ;; in the URL, since an option there beats one in the properties, and the last one wins
   (let [^DataSource data-source mdb.env/data-source
-        properties              (doto (Properties.)
-                                  (.putAll (or (.-properties data-source) {}))
-                                  (.setProperty "rewriteBatchedStatements" (str rewrite?)))]
-    (.getConnection ^DataSource (#'mdb.data-source/->DataSource (.-url data-source) properties))))
+        url                     (.-url data-source)
+        separator               (if (str/includes? url "?") "&" "?")]
+    (.getConnection ^DataSource (#'mdb.data-source/->DataSource
+                                 (str url separator "rewriteBatchedStatements=" rewrite?)
+                                 (.-properties data-source)))))
 
 (deftest upserted-documents-stay-searchable-test
   (doseq [rewrite? [false true]]

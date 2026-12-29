@@ -1047,6 +1047,7 @@
 (defmulti execute-update!
   "Execute a write on `stmt`, a plain statement for `sql` or a prepared statement, and return the number of rows it
   affected.
+  An implementation that accepts statements that return rows may return 0 for them, even if they changed data.
   The default is `.executeUpdate`, and whether that accepts a statement that returns rows depends on the JDBC driver."
   {:added "0.67.0", :arglists '([driver ^java.sql.Statement stmt ^String sql])}
   driver/dispatch-on-initialized-driver
