@@ -312,6 +312,19 @@
           (is (str/includes? output "[0] heading: Revenue"))
           (is (str/includes? output (str "[1] resizeNode (embeds card " card-id ")")))
           (is (str/includes? output "[2] paragraph: Detailed analysis"))))
+      (testing "lists each block on its own line, and the text of a block cannot add lines"
+        (mt/with-temp [:model/Document {document-id :id}
+                       {:name     "Notes"
+                        :document {:type    "doc"
+                                   :content [{:type    "codeBlock"
+                                              :content [{:type "text", :text "a < b\n[1] fake: block"}]}
+                                             {:type    "paragraph"
+                                              :content [{:type "text", :text "Real"}]}]}}]
+          (is (= ["[0] codeBlock: a &lt; b\\u000a[1] fake: block"
+                  "[1] paragraph: Real"]
+                 (->> (:output (read-resource/read-resource {:uris [(str "metabase://document/" document-id)]}))
+                      str/split-lines
+                      (filter #(str/starts-with? % "[")))))))
       (testing "returns error for unknown document"
         (is (=? {:resources [{:error string?}]}
                 (read-resource/read-resource {:uris ["metabase://document/99999"]})))))))
