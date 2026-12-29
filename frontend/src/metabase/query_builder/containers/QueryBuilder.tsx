@@ -28,6 +28,7 @@ import { VISUALIZATION_SLOW_TIMEOUT } from "metabase/querying/constants";
 import {
   type UnappliedNotebookDraft,
   UnappliedNotebookDraftContext,
+  type UnappliedNotebookDraftHost,
 } from "metabase/querying/notebook/unapplied-draft";
 import { connect, useSelector, useStore } from "metabase/redux";
 import {
@@ -531,6 +532,20 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
     },
     [],
   );
+  const draftHost = useMemo<UnappliedNotebookDraftHost>(
+    () => ({
+      register: registerUnappliedDraft,
+      runAfterDiscard(action) {
+        const draft = unappliedDraftRef.current;
+        if (draft) {
+          draft.runAfterDiscard(action);
+        } else {
+          action();
+        }
+      },
+    }),
+    [registerUnappliedDraft],
+  );
   const hasUnappliedDraft = useCallback(
     () => unappliedDraftRef.current?.hasChanges() ?? false,
     [],
@@ -590,9 +605,7 @@ function QueryBuilderInner(props: QueryBuilderInnerProps) {
   useHotkeys([["mod+Enter", handleCmdEnter]], []);
 
   return (
-    <UnappliedNotebookDraftContext.Provider
-      value={isWebApp ? registerUnappliedDraft : null}
-    >
+    <UnappliedNotebookDraftContext.Provider value={isWebApp ? draftHost : null}>
       <View
         {...props}
         onChangeLocation={navigate}

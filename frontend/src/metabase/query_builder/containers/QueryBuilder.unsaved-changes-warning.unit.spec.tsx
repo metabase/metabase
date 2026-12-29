@@ -1078,6 +1078,31 @@ describe("QueryBuilder - unsaved changes warning", () => {
       await expectToLeaveWithoutAsking(router);
     });
 
+    it("keeps the formula until the user confirms switching to Visualization", async () => {
+      const { router } = await setupSavedQuestionNotebook();
+      const input = await typeNewColumnFormula("123 + 45");
+
+      await userEvent.click(screen.getByTestId("notebook-button"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Keep editing" }),
+      );
+      expect(router.location.pathname).toBe(SAVED_QUESTION_NOTEBOOK_ROUTE);
+      expect(input).toHaveValue("123 + 45");
+      await waitFor(() => expect(input).toHaveFocus());
+
+      await userEvent.click(screen.getByTestId("notebook-button"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+      await waitFor(() =>
+        expect(router.location.pathname).toBe(SAVED_QUESTION_VIEW_PATHNAME),
+      );
+      expect(screen.getByTestId("notebook-button")).toHaveTextContent("Editor");
+      expect(
+        screen.queryByTestId("leave-confirmation"),
+      ).not.toBeInTheDocument();
+    });
+
     it("asks once before the bottom Visualize button leaves a draft", async () => {
       const { router } = await setupSavedQuestionNotebook();
       await typeNewColumnFormula("123 + 45");
