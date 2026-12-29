@@ -8,6 +8,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.collections.curation :as collections.curation]
    [metabase.collections.test-utils :as collections.tu]
+   [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -864,3 +865,52 @@
                 (is (= (if (= mine (:id result)) 1 0)
                        (some (fn [{:keys [name score]}] (when (= name :bookmarked) score))
                              (:all-scores result))))))))))))
+
+(defn- check-known-item-order
+  "Check retrieval separately so a missing candidate is distinguishable from a ranking change."
+  [query ctx expected]
+  (let [actual (mapv second (search-results* query ctx))]
+    (is (= (set expected) (set actual)))
+    (is (= expected actual))))
+
+(deftest known-title-prefix-test
+  (with-index-contents
+    [{:model "card" :id 1 :name "Revenue, Regional"}
+     {:model "card" :id 2 :name "Annual Revenue Regional"}]
+    (doseq [query ["revenue" "revenue reg" "revenue regional"]]
+      (testing query
+        (check-known-item-order query {:weights {:prefix 10}} [1 2])))))
+
+(deftest known-table-display-name-test
+  (with-index-contents
+    [{:model "table" :id 1 :name "activity" :display_name "Visitor Events"}
+     {:model "table" :id 2 :name "accounts" :display_name "Customers"}]
+    (check-known-item-order "visitor events" {} [1])
+    (check-known-item-order "activity" {} [1])))
+
+(deftest known-duplicate-title-test
+  (search.tu/with-temp-index-table
+    (let [user-id (mt/user->id :crowberto)
+          ctx     {:current-user-id user-id}]
+      (mt/with-temp [:model/Card         {recent :id} {}
+                     :model/Card         {saved :id}  {}
+                     :model/RecentViews  _ {:model "card" :model_id recent :user_id user-id :timestamp (Instant/now)}
+                     :model/CardBookmark _ {:card_id saved :user_id user-id}]
+        (with-index-contents
+          [{:model "card" :id recent :name "Renewal Forecast"}
+           {:model "card" :id saved :name "Renewal Forecast"}]
+          (check-known-item-order "renewal forecast" ctx [recent saved])
+          (check-known-item-order "renewal forecast" (assoc ctx :weights {:bookmarked 8}) [saved recent]))))))
+
+(deftest known-title-versus-curation-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:content-verification}
+      (search.tu/with-temp-index-table
+        (mt/with-temp [:model/Collection lib {:name "Library" :type "library" :location "/"}]
+          (with-index-contents
+            [{:model "card" :id 1 :name "Inventory Forecast"}
+             {:model "card" :id 2 :name "Inventory Forecast Quarterly" :verified true
+              :collection_id (:id lib) :collection_location (:location lib) :collection_type "library"}]
+            ;; Record the current ordering and a comparison without changing production weights.
+            (check-known-item-order "inventory forecast" {:context :data-picker} [2 1])
+            (check-known-item-order "inventory forecast" {:context :data-picker :weights {:exact 150}} [1 2])))))))
