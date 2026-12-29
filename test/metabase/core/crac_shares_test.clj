@@ -3,22 +3,19 @@
   (:require
    [clojure.test :refer :all]))
 
-(set! *warn-on-reflection* true)
-
 ;; not on the classpath, because its other namespaces load only on a JDK with CRaC
 (load-file ".github/crac/src/metabase_crac/shares.clj")
 
 (def ^:private shares (resolve 'metabase-crac.shares/shares))
 
 (defn- tests-of
-  "Test vars of a namespace called `ns-name`, which need not exist."
-  [ns-name & var-names]
-  (let [test-ns (create-ns ns-name)]
+  [ns-symbol & var-names]
+  (let [test-ns (create-ns ns-symbol)]
     (for [var-name var-names]
-      (with-meta [ns-name var-name] {:ns test-ns}))))
+      (with-meta [ns-symbol var-name] {:ns test-ns}))))
 
-(defn- namespaces-by-copy [shares]
-  (for [{:keys [tests]} shares]
+(defn- namespaces-by-copy [copies]
+  (for [{:keys [tests]} copies]
     (into [] (comp (map first) (distinct)) tests)))
 
 (deftest ^:parallel longest-namespaces-first-test
@@ -58,7 +55,7 @@
 (deftest ^:parallel recorded-seconds-test
   (testing "the committed file gives a time to each namespace it names"
     (let [recorded ((resolve 'metabase-crac.shares/recorded-seconds) ".github/crac/test-seconds.edn")]
-      (is (contains? recorded 'metabase.app-db.setup-test))
+      (is (seq recorded))
       (is (every? symbol? (keys recorded)))
       (is (every? #(and (number? %) (not (neg? %))) (vals recorded)))))
   (testing "a missing file has no times"

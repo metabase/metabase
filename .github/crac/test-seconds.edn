@@ -1,6 +1,5 @@
-;; Seconds that each test namespace takes, by which a CI job divides its tests between copies of one JVM.
-;; Only the proportions matter. A namespace that is missing here still runs.
-;; Written by .github/scripts/backend-test-seconds.ts.
+;; Seconds that each test namespace takes. Only the proportions matter, and a missing namespace still runs.
+;; Written by .github/scripts/backend-test-seconds.ts, which says how to refresh it.
 {hooks.clojure.core.def-test 1.1
  hooks.clojure.core.defmulti-test 0.1
  hooks.clojure.core.let-test 0.5

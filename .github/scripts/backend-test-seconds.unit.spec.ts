@@ -55,6 +55,10 @@ describe("backend-test-seconds", () => {
     expect(backendTestSeconds([dir])).toMatch(/\{metabase\.a-test 1\.0\}\n$/);
   });
 
+  it("refuses to write an empty map when no directory is named", () => {
+    expect(() => backendTestSeconds([])).toThrow(/at least one directory/i);
+  });
+
   it("refuses directories without reports", () => {
     expect(() => backendTestSeconds([dir])).toThrow(/no test reports/i);
   });

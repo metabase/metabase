@@ -146,7 +146,7 @@ describeOnLinux("run-backend-test-copies.sh", () => {
     expect(read("workspace/logs/test-log-copy-2.json")).toBe("log 2\n");
     expect(read("github-output")).toBe("");
     expect(read("github-summary")).toMatch(
-      /Start of the JVM: .* s\n- Load: .* s\n- Suspend and checkpoint: .* s\n(.*\n)*- Copy 2 ran its tests in .* s\. They took 42 s when recorded\..*\n(.*\n)*- Total: .* s\n/,
+      /Start of the JVM: .* s\n- Load: .* s\n- Suspend and checkpoint: .* s\n(.*\n)*- Copy 2 ran its tests in .* s\. Expected: 42 s\..*\n(.*\n)*- Total: .* s\n/,
     );
     expect(read("temp/clojure-args")).toContain(":only\n[a-test]\n");
     expect(leftovers()).toEqual(nothing);

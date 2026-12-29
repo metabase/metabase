@@ -22,8 +22,7 @@
 
   - `:crac/copies` is how many copies the tests are for.
   - `:crac/loaded-file` is a file to create when everything is loaded, just before the checkpoint. Its first line is
-    how many milliseconds this JVM has run. A line for each copy follows, with the seconds that its tests took when
-    their times were recorded.
+    how many milliseconds this JVM has run. A line for each copy follows, with the seconds its tests are expected to take.
 
   The settings of each copy (see [[metabase-crac.launcher]]) have two more keys. `:junit-dir` is where the copy writes
   its test reports, and `:running-file` is a file that it creates once it has resumed. Both paths must be absolute."
