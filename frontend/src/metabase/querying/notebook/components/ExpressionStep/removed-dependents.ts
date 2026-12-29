@@ -1,6 +1,11 @@
 import * as Lib from "metabase-lib";
 
-import type { NotebookEditorTarget } from "../NotebookEditorProvider";
+import type { NotebookStep } from "../../types";
+import { getQuestionSteps } from "../../utils/steps";
+import type {
+  NotebookEditor,
+  NotebookEditorTarget,
+} from "../NotebookEditorProvider";
 
 function getEditableClauses(
   query: Lib.Query,
@@ -56,6 +61,26 @@ export function removesEditorTarget(
 ) {
   return getTargetClauses(query, target).some(
     (clause) => !hasEditableClause(nextQuery, clause),
+  );
+}
+
+export function removesEditorStep(
+  step: NotebookStep,
+  nextQuery: Lib.Query,
+  editor: NotebookEditor,
+) {
+  // A stage merge can keep the clause but unmount the editor keyed by its old step.
+  const nextStep = getQuestionSteps(
+    step.question.setQuery(nextQuery),
+    Lib.databaseDisplayInfo(nextQuery) ?? undefined,
+    { [editor.stepId]: true },
+  ).find(({ id }) => id === editor.stepId);
+  if (!nextStep) {
+    return true;
+  }
+  const clauses = getEditableClauses(nextStep.query, nextStep.stageIndex);
+  return getTargetClauses(step.query, editor.target).some(
+    (clause) => !clauses.some((other) => Lib.isSameClause(other, clause)),
   );
 }
 
