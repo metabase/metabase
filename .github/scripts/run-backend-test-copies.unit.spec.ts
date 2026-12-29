@@ -25,7 +25,7 @@ for arg in "$@"; do
   esac
 done
 sleep 987 &
-loaded() { printf '%s\\n' "$(date +%s%3N)" 41 42 > "$loaded"; }
+loaded() { printf '%s\\n' 0 41 42 > "$loaded"; }
 checkpoint() { loaded; mkdir "$image"; echo secret > "$image/core"; kill -KILL $$; }
 eval "\${LOADING:-checkpoint}"
 `;
@@ -95,6 +95,21 @@ describeOnLinux("run-backend-test-copies.sh", () => {
   };
 
   const run = (env: Record<string, string> = {}) => start(env).exited;
+
+  it("measures and limits time without the wall clock, which can jump", async () => {
+    // A clock that jumps an hour ahead at every reading.
+    const date = join(dir, "bin", "date");
+    writeFileSync(
+      date,
+      `#!/usr/bin/env bash\necho $(($(wc -c < "${dir}/hours") * 3600000)); printf x >> "${dir}/hours"\n`,
+    );
+    chmodSync(date, 0o755);
+    writeFileSync(join(dir, "hours"), "");
+    const { code, output } = await run();
+    expect(output).not.toContain("::error::");
+    expect(code).toBe(0);
+    expect(read("github-summary")).toMatch(/- Total: \d\.\d s\n/);
+  });
 
   const leftovers = () => {
     const processes = readdirSync("/proc")

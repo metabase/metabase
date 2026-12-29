@@ -22,8 +22,8 @@
 
   - `:crac/copies` is how many copies the tests are for.
   - `:crac/loaded-file` is a file to create when everything is loaded, just before the checkpoint. Its first line is
-    the time at which this JVM started, in milliseconds since the epoch. A line for each copy follows, with the seconds
-    that its tests took when their times were recorded.
+    how many milliseconds this JVM has run. A line for each copy follows, with the seconds that its tests took when
+    their times were recorded.
 
   The settings of each copy (see [[metabase-crac.launcher]]) have two more keys. `:junit-dir` is where the copy writes
   its test reports, and `:running-file` is a file that it creates once it has resumed. Both paths must be absolute."
@@ -35,7 +35,7 @@
                                (shares/recorded-seconds recorded-seconds-file))]
     (when-let [idle (seq (filter #(empty? (:tests (nth shares %))) (range copies)))]
       (throw (ex-info "There are fewer namespaces than copies" {:copies-without-tests (map inc idle)})))
-    (spit loaded-file (str/join "\n" (cons (.getStartTime (ManagementFactory/getRuntimeMXBean))
+    (spit loaded-file (str/join "\n" (cons (.getUptime (ManagementFactory/getRuntimeMXBean))
                                            (map (comp math/round :seconds) shares))))
     (launcher/checkpoint!)
     (let [{:keys [number junit-dir running-file]} (launcher/copy-settings)]

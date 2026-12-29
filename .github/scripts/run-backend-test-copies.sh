@@ -52,12 +52,18 @@ IMAGE_LEFT=0
 MEASUREMENTS=()
 # name -> process ID, which is also the ID of its process group
 declare -A PIDS=() READERS=() PEAK_MB=()
+# copy number -> when it was seen to run
+declare -A RUNNING_SINCE=()
 PEAK_TOTAL_MB=0
 LEAST_AVAILABLE_MB=""
 LAST_SAMPLE=0
 
-now_ms() { date +%s%3N; }
-file_ms() { date -r "$1" +%s%3N; }
+# Milliseconds since the machine started. Unlike the wall clock, which runners correct, this never jumps.
+now_ms() {
+  local uptime
+  read -r uptime _ < /proc/uptime
+  echo $((10#${uptime/./} * 10))
+}
 seconds() { printf '%d.%01d s' $(($1 / 1000)) $(($1 % 1000 / 100)); }
 
 say() { echo "[job] $1"; }
@@ -174,6 +180,7 @@ JAVA_CMD="$JAVA_HOME/bin/java" start loading \
   "-X:$CLOJURE_ALIASES:crac" metabase-crac.tests/run "${TEST_ARGS[@]}" \
   :crac/copies "$TEST_COPIES" :crac/loaded-file "\"$WORK/loaded\""
 
+loaded_at=""
 while running loading; do
   sample_memory
   if [ ! -e "$WORK/loaded" ]; then
@@ -181,7 +188,9 @@ while running loading; do
       stop_hung loading "The tests were not loaded within $LOAD_LIMIT_SECONDS seconds"
       exit 1
     fi
-  elif (($(now_ms) - $(file_ms "$WORK/loaded") > CHECKPOINT_LIMIT_SECONDS * 1000)); then
+  elif [ -z "$loaded_at" ]; then
+    loaded_at="$(now_ms)"
+  elif (($(now_ms) - loaded_at > CHECKPOINT_LIMIT_SECONDS * 1000)); then
     stop_hung loading "The checkpoint did not finish within $CHECKPOINT_LIMIT_SECONDS seconds"
     exit 1
   fi
@@ -201,15 +210,15 @@ if [ "$EXIT_CODE" != 137 ]; then
   error "The checkpoint failed, with exit code $EXIT_CODE. The output above names what blocked it."
   exit 1
 fi
-# when the JVM started, then the recorded time of each copy's tests
+loaded_at="${loaded_at:-$ended}"
+# how long the JVM had run, then the recorded time of each copy's tests
 mapfile -t loaded < "$WORK/loaded"
-jvm_started="${loaded[0]}"
 for ((number = 1; number <= TEST_COPIES; number++)); do
   say "The tests of copy $number took ${loaded[number]:-unknown} s when recorded"
 done
-MEASUREMENTS+=("Start of the JVM: $(seconds $((jvm_started - started)))"
-  "Load: $(seconds $(($(file_ms "$WORK/loaded") - jvm_started)))"
-  "Suspend and checkpoint: $(seconds $((ended - $(file_ms "$WORK/loaded"))))"
+MEASUREMENTS+=("Start of the JVM: $(seconds $((loaded_at - loaded[0] - started)))"
+  "Load: $(seconds "${loaded[0]}")"
+  "Suspend and checkpoint: $(seconds $((ended - loaded_at)))"
   "Image: $(du -sm "$IMAGE" 2>/dev/null | cut -f1) MB. Free disk beside it: $(df -m --output=avail "$WORK" | tail -1 | tr -d ' ') MB"
   "Peak memory while loading: ${PEAK_MB[loading]:-unknown} MB. Least memory available: ${LEAST_AVAILABLE_MB:-unknown} MB")
 unset 'PIDS[loading]'
@@ -231,8 +240,9 @@ done
 all_running() {
   local number
   for ((number = 1; number <= TEST_COPIES; number++)); do
-    [ -e "$WORK/running-$number" ] || return 1
+    [ -n "${RUNNING_SINCE[$number]:-}" ] || [ ! -e "$WORK/running-$number" ] || RUNNING_SINCE[$number]="$(now_ms)"
   done
+  [ "${#RUNNING_SINCE[@]}" = "$TEST_COPIES" ]
 }
 
 until all_running; do
@@ -262,7 +272,7 @@ done
 rm -rf "$IMAGE" || { error "The image was not deleted"; exit 1; }
 say "All copies are running, and the image is deleted"
 for ((number = 1; number <= TEST_COPIES; number++)); do
-  MEASUREMENTS+=("Copy $number was restored after $(seconds $(($(file_ms "$WORK/running-$number") - restored)))")
+  MEASUREMENTS+=("Copy $number was restored after $(seconds $((RUNNING_SINCE[$number] - restored)))")
 done
 
 ### Run the tests
@@ -275,7 +285,7 @@ while [ "$finished_copies" -lt "$TEST_COPIES" ]; do
     name="copy-$number"
     [ -z "${DONE[$name]:-}" ] || continue
     if ! running "$name"; then
-      took="$(seconds $(($(now_ms) - $(file_ms "$WORK/running-$number"))))"
+      took="$(seconds $(($(now_ms) - RUNNING_SINCE[$number])))"
       collect "$name"
       DONE[$name]=1
       finished_copies=$((finished_copies + 1))
