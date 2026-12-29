@@ -268,7 +268,9 @@
 
 (mu/defn mysql-batch-upsert!
   "Upsert search index entries by `(model, model_id)`, replacing every other supplied column.
-  Call this in a transaction, since a failure can leave some of the entries written."
+  Call this in a transaction, since a failure can leave some of the entries written.
+  Interrupting the thread fails the write. Each entry waits for its row lock in turn, so a blocked write can take many
+  times `innodb_lock_wait_timeout` to fail."
   [conn    :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
    table   :- [:or :keyword :string]
    entries :- [:sequential SearchIndexRow]]
