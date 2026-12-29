@@ -516,6 +516,17 @@
                [search-model (insert-values where :updated @raw-values)])))
           (get (model-hooks) (t2/model instance)))))
 
+(defn collection-location-columns
+  "The `[search-model column]` pairs of every search model whose index query reads a Collection, with the column that
+  holds that Collection's `location` there: the model's own for Collections, its joined Collection's otherwise."
+  []
+  (for [[search-model {:keys [model joins]}] (specifications)
+        column (concat (when (= :model/Collection model) [:this.location])
+                       (for [[join-alias [join-model]] joins
+                             :when (= :model/Collection join-model)]
+                         (add-table join-alias :location)))]
+    [search-model column]))
+
 (comment
   (methods spec)
   (model-hooks)
