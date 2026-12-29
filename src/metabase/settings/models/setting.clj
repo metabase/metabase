@@ -626,10 +626,12 @@
 
 (defn- db-or-cache-value*
   "Look up a single setting key in the grouped read's snapshot, or with [[stored-value]] outside one."
-  ^String [setting-name-str]
-  (if-some [values (when-not config/*disable-setting-cache*
-                     (setting.snapshot/current-snapshot))]
-    (core/get values setting-name-str)
+  ^String [setting setting-name-str]
+  (if-some [values (setting.snapshot/current-snapshot)]
+    ;; Disabling the cache chooses the DB for the whole snapshot. Only an explicit opt-out reads past it.
+    (if (:cache? setting)
+      (core/get values setting-name-str)
+      (settings.db/setting-value setting-name-str))
     (stored-value setting-name-str)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
@@ -644,9 +646,9 @@
   (let [setting (resolve-setting setting-definition-or-name)]
     ;; cannot use db (and cache populated from db) if db is not set up
     (when (and (app-db/db-is-set-up?) (allows-site-wide-values? setting))
-      (or (not-empty (db-or-cache-value* (setting-name setting)))
+      (or (not-empty (db-or-cache-value* setting (setting-name setting)))
           (when-let [deprecated-name (:deprecated-name setting)]
-            (when-let [v (not-empty (db-or-cache-value* (setting-name deprecated-name)))]
+            (when-let [v (not-empty (db-or-cache-value* setting (setting-name deprecated-name)))]
               (let [dep-key (setting-name deprecated-name)
                     [old-warned _] (swap-vals! *deprecated-db-key-warned* conj dep-key)]
                 (when-not (contains? old-warned dep-key)
@@ -1073,6 +1075,10 @@
               (when cached?
                 (setting.cache/update-settings-last-updated!)))))))))
 
+(defn- check-write-allowed! [setting]
+  (when (setting.snapshot/current-snapshot)
+    (throw (ex-info "Settings can't be written during a grouped read" {:setting (:name setting)}))))
+
 (mu/defmethod set-value-of-type! :string
   [_setting-type setting-definition-or-name new-value :- [:maybe :string]]
   (let [new-value                         (when (seq new-value)
@@ -1092,8 +1098,8 @@
                (= :only (:user-local setting))
                (not (should-set-user-local-value? setting)))
           (log/warnf "Setting %s can only be set in a user-local way, but there are no *user-local-values*." setting-name))
-        (when (setting.snapshot/current-snapshot)
-          (throw (ex-info "Settings can't be written during a grouped read" {:setting (:name setting)})))
+        ;; Some callers use set-value-of-type! directly.
+        (check-write-allowed! setting)
         (if (should-set-user-local-value? setting)
           ;; If this is user-local and this is being set in the context of an API call, we don't want to update the
           ;; site-wide value or write or read from the cache
@@ -1326,6 +1332,8 @@
         new-value                    (cond-> new-value
                                        (and (= (:type setting) :json) (coll? new-value))
                                        walk/keywordize-keys)]
+    ;; Custom setters can have side effects before they reach the storage layer.
+    (check-write-allowed! setting)
     (validate-settable setting bypass-read-only?)
     (binding [config/*disable-setting-cache* (not cache?)]
       (set-with-audit-logging! setting new-value bypass-read-only?))))

@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase.channel.email :as email]
    [metabase.channel.settings :as channel.settings]
+   [metabase.config.core :as config]
    [metabase.premium-features.token-check :as token-check]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.settings.db :as settings.db]
@@ -70,6 +71,30 @@
     (t2/with-transaction [_conn]
       (grouped-read-a! "mine")
       (is (= ["mine" "new"] (grouped-ab)) "it sees the transaction's own writes"))))
+
+(deftest grouped-read-before-first-write-test
+  (with-ab
+    (setting.cache/restore-cache!)
+    (t2/update! :model/Setting :key "grouped-read-a" {:value "external"})
+    (is (= "old" (get (setting.cache/cache) "grouped-read-a")))
+    (t2/with-transaction [_conn]
+      (is (= ["external" "old"] (grouped-ab))))))
+
+(deftest grouped-read-with-cache-disabled-test
+  (with-ab
+    (binding [config/*disable-setting-cache* true]
+      (setting/with-grouped-read
+        (is (= "old" (grouped-read-a)))
+        (is (= "new" (on-other-thread #(grouped-read-b! "new"))))
+        (is (= "old" (grouped-read-b))))
+      (is (= "new" (grouped-read-b))))))
+
+(defsetting grouped-read-custom "custom" :type :string :encryption :no
+            :setter (fn [_] (throw (ex-info "custom setter ran" {}))))
+
+(deftest grouped-read-refuses-custom-setters-test
+  (is (thrown-with-msg? Exception #"grouped read"
+                        (setting/with-grouped-read (grouped-read-custom! "new")))))
 
 (deftest grouped-read-after-intervening-commit-test
   (with-ab
@@ -164,21 +189,29 @@
         (is (= "old" (get (setting.cache/cache) "grouped-read-uncached")) "premise: the cache is out of date")
         (is (= ["old" "new"] (setting/with-grouped-read [(grouped-read-a) (grouped-read-uncached)])))))))
 
+(deftest smtp-digest-features-test
+  (let [calls (atom 0)]
+    (binding [token-check/*token-features* (fn [] (swap! calls inc) #{})]
+      (email/smtp-settings-digest))
+    (is (= 1 @calls))))
+
 (deftest smtp-batching-test
-  (mt/with-temporary-setting-values [email-smtp-host "smtp.example.com"
-                                     email-max-recipients-per-message 1]
-    (let [calls   (atom 0)
-          batches (atom [])]
-      (binding [token-check/*token-features* (fn [] (swap! calls inc) #{})]
-        (mt/with-dynamic-fn-redefs [email/check-email-throttle (fn [_]
-                                                                 (is (= 1 @calls))
-                                                                 (channel.settings/email-max-recipients-per-message! 2))
-                                    email/send-email! (fn [_ message] (swap! batches conj (:to message)))]
-          (email/send-message-or-throw! {:subject      "s"
-                                         :recipients   ["a@metabase.com" "b@metabase.com"]
-                                         :message-type :text
-                                         :message      "m"})))
-      (is (= [["a@metabase.com"] ["b@metabase.com"]] @batches)))))
+  (mt/with-temp-env-var-value! [mb-email-max-recipients-per-message nil]
+    (mt/with-temporary-setting-values [email-smtp-host "smtp.example.com"
+                                       email-max-recipients-per-message 1]
+      (let [calls   (atom 0)
+            batches (atom [])]
+        (binding [token-check/*token-features* (fn [] (swap! calls inc) #{})]
+          (mt/with-dynamic-fn-redefs [email/check-email-throttle (fn [_]
+                                                                   (is (= 1 @calls))
+                                                                   (channel.settings/email-max-recipients-per-message! 2))
+                                      email/send-email! (fn [_ message] (swap! batches conj (:to message)))]
+            (email/send-message-or-throw! {:subject      "s"
+                                           :recipients   ["a@metabase.com" "b@metabase.com"]
+                                           :message-type :text
+                                           :message      "m"})))
+        (is (= 2 (channel.settings/email-max-recipients-per-message)))
+        (is (= [["a@metabase.com"] ["b@metabase.com"]] @batches))))))
 
 (deftest smtp-test
   (testing "the SMTP settings a send uses, when a save lands between two of its reads"

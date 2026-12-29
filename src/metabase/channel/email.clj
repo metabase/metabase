@@ -160,15 +160,18 @@
          {:reply-to  (channel.settings/email-reply-to)
           :from-name (channel.settings/email-from-name)}))
 
+(defn- do-with-smtp-settings [thunk]
+  (setting/with-grouped-read
+    (premium-features/do-with-current-features thunk)))
+
 (defn- configured-smtp-settings
   "The SMTP settings that send email, all read at one moment. Throws when no SMTP host is set."
   []
-  (setting/with-grouped-read
-    (premium-features/do-with-current-features
-     (fn []
-       (when-not (channel.settings/email-configured?)
-         (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
-       (smtp-settings)))))
+  (do-with-smtp-settings
+   (fn []
+     (when-not (channel.settings/email-configured?)
+       (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
+     (smtp-settings))))
 
 (def ^:private EmailAttachment
   "A postal attachment: an inline HTML body part, an inline image/logo attachment, or a CSV/XLS result attachment."
@@ -360,8 +363,8 @@
 (defn smtp-settings-digest
   "A digest of the SMTP settings that [[check-smtp-connection]] uses, to tell when they change."
   []
-  (-> (setting/with-grouped-read
-        (cond-> (dissoc (smtp-settings) :reply-to :from-name)
+  (-> (do-with-smtp-settings
+       #(cond-> (dissoc (smtp-settings) :reply-to :from-name)
           (and (not (encryption/default-encryption-enabled?))
                (= :env (setting/get-raw-value-source (if (channel.settings/smtp-override-active?)
                                                        :email-smtp-password-override
