@@ -23,10 +23,14 @@
     ;; classloader/require for thread safety
     (classloader/require nspace)))
 
-(deftest all-models-are-accounted-for-test
+(defn- all-models
+  "Every `:model/` keyword, with all Metabase namespaces loaded."
+  []
   (load-every-metabase-namespace)
-  (doseq [model (descendants :metabase/model)
-          :when (= (namespace model) "model")]
+  (filter #(= (namespace %) "model") (descendants :metabase/model)))
+
+(deftest all-models-are-accounted-for-test
+  (doseq [model (all-models)]
     (testing model
       (is (models.resolution/model->namespace model)
           (format "%s should have a mapping for %s" `models.resolution/model->namespace model)))))
@@ -68,10 +72,8 @@
           "should not call classloader/require (which would blow up on a nil namespace) for unknown models"))))
 
 (deftest every-model-has-a-serialization-spec-test
-  (load-every-metabase-namespace)
   (testing "every model says whether it is exported"
-    (doseq [model (descendants :metabase/model)
-            :when (= (namespace model) "model")]
+    (doseq [model (all-models)]
       (testing model
         (is (contains? (methods serialization.spec/spec) model)
             (format "%s should define %s, returning nil if it is not exported" model `serialization.spec/spec))))))
