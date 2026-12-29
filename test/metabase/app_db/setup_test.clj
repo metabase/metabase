@@ -241,19 +241,20 @@
                                        versions/dev-version :newer}]
             (testing (str "recorded as migrated by " recorded)
               (jdbc/execute! {:connection conn}
-                             (mdb.test-util/format-sql {:update (keyword (versions/versions-table-name))
+                             (mdb.test-util/format-sql {:update (versions/table-key (versions/versions-table-name))
                                                         :set    {:metabase_version recorded}}))
               (is (= expected (mdb/schema-mismatch))))))
         (testing "a newer version's migrations count after an older one runs a later deployment"
           (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag "v0.66.1")]
             (jdbc/execute! {:connection conn}
-                           (mdb.test-util/format-sql {:update (keyword (versions/versions-table-name))
+                           (mdb.test-util/format-sql {:update (versions/table-key (versions/versions-table-name))
                                                       :set    {:metabase_version "x.66.2"}}))
-            (let [{:keys [id author filename]} (t2/query-one conn {:select   [:id :author :filename]
-                                                                   :from     [:databasechangelog]
+            (let [changelog                    (versions/table-key "DATABASECHANGELOG")
+                  {:keys [id author filename]} (t2/query-one conn {:select   [:id :author :filename]
+                                                                   :from     [changelog]
                                                                    :order-by [[:orderexecuted :asc]]
                                                                    :limit    1})]
-              (t2/query conn {:update :databasechangelog
+              (t2/query conn {:update changelog
                               :set    {:deployment_id "later" :dateexecuted #t "2099-01-01T00:00:00"}
                               :where  [:and [:= :id id] [:= :author author] [:= :filename filename]]}))
             (versions/record-deployment-version! conn "later" "x.66.1" true)
@@ -262,9 +263,16 @@
           (with-redefs [config/mb-version-info       (assoc config/mb-version-info :tag "v0.66.1")
                         liquibase/unrun-migrations   (constantly [:some-migration])]
             (is (= :newer (mdb/schema-mismatch)))))
-        (testing "with no record of the version that ran it"
+        (testing "with no record of the version that ran the latest deployment"
+          (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag "v0.66.2")]
+            (is (nil? (mdb/schema-mismatch)))
+            (jdbc/execute! {:connection conn}
+                           (mdb.test-util/format-sql {:delete-from (versions/table-key (versions/versions-table-name))
+                                                      :where       [:= :deployment_id "later"]}))
+            (is (= :unknown (mdb/schema-mismatch)))))
+        (testing "with no record of any version"
           (jdbc/execute! {:connection conn}
-                         (mdb.test-util/format-sql {:delete-from (keyword (versions/versions-table-name))}))
+                         (mdb.test-util/format-sql {:delete-from (versions/table-key (versions/versions-table-name))}))
           (is (= :unknown (mdb/schema-mismatch))))))))
 
 (deftest noop-boot-of-newer-binary-preserves-downgrade-test

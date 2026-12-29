@@ -234,26 +234,26 @@
   - `:none`: there is no Metabase schema
   - `:newer`: a later version ran migrations on it
   - `:older`: migrations this version ships have not run
-  - `:unknown`: nothing records which versions ran its migrations
+  - `:unknown`: nothing records which version ran the latest migrations
 
   All development builds count as the same version, the latest, so one of them never gets `:newer`.
   Runs no migrations and doesn't bring version tracking up to date."
   [^DataSource data-source]
   ;; Reads the changelog table before opening Liquibase, which creates its tables in a database without them.
-  (let [[fresh? newest-version]
+  (let [deployments
         (with-open [conn           (.getConnection data-source)
                     liquibase-conn (liquibase-connection conn)
                     database       (database liquibase-conn)]
-          (if (fresh-install? conn database)
-            [true nil]
-            ;; Every deployment counts, since an older version can run a changed `runOnChange` changeset after a newer
-            ;; version ran its migrations.
-            [false (->> (versions/recorded-deployments conn database)
-                        (keep :ran-version)
-                        (sort versions/compare-versions)
-                        last)]))]
+          (when-not (fresh-install? conn database)
+            (vec (versions/recorded-deployments conn database))))
+        ;; Every deployment counts, since an older version can run a changed `runOnChange` changeset after a newer
+        ;; version ran its migrations.
+        newest-version (->> deployments
+                            (keep :ran-version)
+                            (sort versions/compare-versions)
+                            last)]
     (cond
-      fresh?
+      (nil? deployments)
       :none
 
       (and newest-version
@@ -263,7 +263,7 @@
       (seq (unrun-migrations data-source))
       :older
 
-      (nil? newest-version)
+      (nil? (:ran-version (first deployments)))
       :unknown)))
 
 (defn- migration-lock-exists?
