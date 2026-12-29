@@ -22,6 +22,12 @@
    [:email      ms/Email]
    [:groups     [:maybe [:sequential ms/NonBlankString]]]])
 
+(def LDAPLookupPolicy
+  "The parts of [[LDAPSettings]] that [[lookup-policy]] returns."
+  [:map {:closed true}
+   [:membership-filter ms/NonBlankString]
+   [:sync-attributes   [:maybe [:set :string]]]])
+
 (def LDAPSettings
   "Options passed to LDAP integration implementations. These are just the various LDAP Settings from
   [[metabase.sso.ldap]], packaged up as a single map so implementations don't need to fetch Setting values directly."
@@ -43,17 +49,13 @@
 (def ^:private filter-placeholder
   "{login}")
 
-(defenterprise-schema sync-attribute-names :- [:maybe [:set :string]]
-  "The names of directory attributes allowed to sync, or nil if attribute sync is disabled."
+(defenterprise-schema lookup-policy :- LDAPLookupPolicy
+  "The parts of [[LDAPSettings]] that only the Enterprise version can configure: the filter that finds a user's groups,
+  and the lower-case names of the directory attributes to sync, or nil to sync none."
   metabase-enterprise.sso.integrations.ldap
   []
-  nil)
-
-(defenterprise-schema group-membership-filter :- ms/NonBlankString
-  "The filter to use for group lookups on the configured LDAP server."
-  metabase-enterprise.sso.integrations.ldap
-  []
-  "(member={dn})")
+  {:membership-filter "(member={dn})"
+   :sync-attributes   nil})
 
 (mu/defn search :- [:maybe :map]
   "Search for a LDAP user with `username`."

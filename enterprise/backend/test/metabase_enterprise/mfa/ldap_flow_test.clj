@@ -10,6 +10,7 @@
    [metabase-enterprise.mfa.totp :as totp]
    [metabase.session.api :as api.session]
    [metabase.sso.core :as sso]
+   [metabase.sso.ldap :as ldap]
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -80,6 +81,10 @@
             (is (false? (#'mfa.management/verify-user-password user-id nil)))
             (is (true?  (#'mfa.management/verify-user-password user-id sally-directory-password))
                 "sanity: a real directory password still binds"))
+          (testing "LDAP turned off after the first check, but before the lookup, denies the directory password"
+            (mt/with-temporary-raw-setting-values [ldap-enabled "false"]
+              (mt/with-dynamic-fn-redefs [sso/ldap-enabled (constantly true)]
+                (is (false? (#'mfa.management/verify-user-password user-id sally-directory-password))))))
           (testing "the enroll endpoint's schema also refuses a blank password"
             (mt/client session-key :post 400 "ee/mfa/enroll" {:password ""})))))))
 
@@ -99,7 +104,8 @@
                                              :provider    "totp"
                                              :confirmed_at (t/instant)
                                              :credentials  {:secret secret}})
-            (mt/with-dynamic-fn-redefs [sso/ldap-directory-user (fn [& _] (throw (ex-info "connection refused" {})))]
+            (mt/with-dynamic-fn-redefs [ldap/do-with-ldap-connection (fn [& _]
+                                                                       (throw (ex-info "connection refused" {})))]
               (testing "enroll re-auth with the directory down is a 400, not a 500"
                 (is (=? {:errors {:password some?}}
                         (mt/client session-key :post 400 "ee/mfa/enroll"

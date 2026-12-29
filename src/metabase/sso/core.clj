@@ -22,6 +22,7 @@
   find-user
   verify-password]
  [metabase.sso.ldap.default-implementation
+  LDAPLookupPolicy
   LDAPSettings
   ldap-search-result->user-info]
  [metabase.sso.oidc.check

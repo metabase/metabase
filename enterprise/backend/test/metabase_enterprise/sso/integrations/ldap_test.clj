@@ -9,7 +9,12 @@
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [metabase.test.util :as tu]
+   [toucan2.core :as t2])
+  (:import
+   (com.unboundid.ldap.sdk LDAPConnectionPool)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
@@ -21,12 +26,41 @@
           (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
             (mt/with-dynamic-fn-redefs
               [ldap/do-with-ldap-connection (fn [options f]
-                                              (ldap.test/on-other-thread #(mt/with-premium-features #{:sso-ldap}
-                                                                            (sso-settings/ldap-group-membership-filter! "(member={dn})")))
+                                              (tu/on-other-thread
+                                               #(mt/with-premium-features #{:sso-ldap}
+                                                  (sso-settings/ldap-group-membership-filter! "(member={dn})")))
                                               (connect options f))]
               (is (= ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
                      (:groups (ldap/find-user "sbrown20")))))
             (is (= "(member={dn})" (sso-settings/ldap-group-membership-filter)))))))))
+
+(deftest find-user-uses-the-given-settings-test
+  (testing "a lookup with explicit settings ignores the current ones"
+    (mt/with-premium-features #{:sso-ldap}
+      (ldap.test/with-ldap-server!
+        (let [settings (mt/with-temporary-setting-values [ldap-group-membership-filter        "memberUid={uid}"
+                                                          ldap-sync-user-attributes           true
+                                                          ldap-sync-user-attributes-allowlist ["uid"]]
+                         (ldap/ldap-settings))]
+          (mt/with-temporary-setting-values [ldap-group-membership-filter        "(member={dn})"
+                                             ldap-sync-user-attributes-allowlist ["mail"]
+                                             ldap-user-base                      "dc=example,dc=com"]
+            (with-open [conn ^LDAPConnectionPool (#'ldap/get-connection)]
+              (is (=? {:groups     ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
+                       :attributes {"uid" "sbrown20"}}
+                      (ldap/find-user conn "sbrown20" settings))))))))))
+
+(deftest lookup-policy-needs-the-feature-test
+  (testing "without the :sso-ldap feature, a lookup uses the default group filter and syncs no attributes"
+    (mt/with-premium-features #{:sso-ldap}
+      (mt/with-temporary-setting-values [ldap-group-membership-filter        "memberUid={uid}"
+                                         ldap-sync-user-attributes           true
+                                         ldap-sync-user-attributes-allowlist ["uid"]]
+        (is (=? {:membership-filter "memberUid={uid}", :sync-attributes #{"uid"}}
+                (ldap/ldap-settings)))
+        (mt/with-premium-features #{}
+          (is (=? {:membership-filter "(member={dn})", :sync-attributes nil}
+                  (ldap/ldap-settings))))))))
 
 (deftest find-test
   ;; No attribute allowlist is configured, so `:attributes` is empty for every user.
@@ -94,8 +128,9 @@
           (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
             (mt/with-dynamic-fn-redefs
               [ldap/do-with-ldap-connection (fn [options f]
-                                              (ldap.test/on-other-thread #(mt/with-premium-features #{:sso-ldap}
-                                                                            (sso-settings/ldap-sync-user-attributes-allowlist! ["mail"])))
+                                              (tu/on-other-thread
+                                               #(mt/with-premium-features #{:sso-ldap}
+                                                  (sso-settings/ldap-sync-user-attributes-allowlist! ["mail"])))
                                               (connect options f))]
               (is (= {"uid" "lucky"} (:attributes (ldap/find-user "lucky")))))
             (is (= {"mail" "lucky@metabase.com"} (:attributes (ldap/find-user "lucky"))))))))))

@@ -126,7 +126,9 @@
   (u/prog1 result
     (when (and (:success? result)
                (:user result))
-      (let [settings (ldap/ldap-settings)
+      (let [;; These can be newer than the settings the login used: whether and how to sync groups doesn't depend on the
+            ;; server that found the user.
+            settings (ldap/ldap-settings)
             groups (get-in result [:user-data :groups])]
         (when (and (:sync-groups? settings) groups)
           (log/debugf "Syncing LDAP groups for user %s: %s" (get-in result [:user :id]) groups)

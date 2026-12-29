@@ -15,18 +15,6 @@
   "An in-memory LDAP testing server."
   nil)
 
-(defn on-other-thread
-  "Run a write outside the grouped read and wait for it to finish before restoring fixtures."
-  [thunk]
-  (let [task   (java.util.concurrent.FutureTask. ^java.util.concurrent.Callable thunk)
-        worker (Thread. task)]
-    (.start worker)
-    (try
-      (.get task 10 java.util.concurrent.TimeUnit/SECONDS)
-      (finally
-        (.interrupt worker)
-        (.join worker)))))
-
 (defn- get-server-config
   ^InMemoryDirectoryServerConfig [schema]
   (doto (InMemoryDirectoryServerConfig. (u/varargs String ["dc=metabase,dc=com"]))

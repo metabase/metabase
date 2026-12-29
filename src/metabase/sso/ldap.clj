@@ -177,8 +177,9 @@
                                      [v (setting/get k)])))))
 
 (defn verify-password
-  "Verifies if the supplied password is valid for the `user-info` (from `find-user`) or DN.
-  A `user-info` is checked on the server that `find-user` found it on, also when the settings have changed since."
+  "Verifies if the supplied password is valid for the `user-info` (from [[find-user]]) or DN.
+  A `user-info` found by username alone is checked on the server that it was found on, also when the settings have
+  changed since. Any other one, or a DN, is checked with the current settings."
   ([user-info password]
    (let [connection-options (or (::connection-options (meta user-info)) settings->ldap-options)]
      (do-with-ldap-connection (connection-options) #(verify-password % user-info password))))
@@ -194,20 +195,21 @@
   "A map of all ldap settings"
   []
   (setting/with-grouped-read
-    {:timeout-seconds      (sso.settings/ldap-timeout-seconds)
-     :first-name-attribute (sso.settings/ldap-attribute-firstname)
-     :last-name-attribute  (sso.settings/ldap-attribute-lastname)
-     :email-attribute      (sso.settings/ldap-attribute-email)
-     :sync-groups?         (sso.settings/ldap-group-sync)
-     :user-base            (sso.settings/ldap-user-base)
-     :user-filter          (sso.settings/ldap-user-filter)
-     :group-base           (sso.settings/ldap-group-base)
-     :membership-filter    (default-impl/group-membership-filter)
-     :sync-attributes      (default-impl/sync-attribute-names)
-     :group-mappings       (sso.settings/ldap-group-mappings)}))
+    (merge
+     {:timeout-seconds      (sso.settings/ldap-timeout-seconds)
+      :first-name-attribute (sso.settings/ldap-attribute-firstname)
+      :last-name-attribute  (sso.settings/ldap-attribute-lastname)
+      :email-attribute      (sso.settings/ldap-attribute-email)
+      :sync-groups?         (sso.settings/ldap-group-sync)
+      :user-base            (sso.settings/ldap-user-base)
+      :user-filter          (sso.settings/ldap-user-filter)
+      :group-base           (sso.settings/ldap-group-base)
+      :group-mappings       (sso.settings/ldap-group-mappings)}
+     (default-impl/lookup-policy))))
 
 (mu/defn find-user :- [:maybe default-impl/UserInfo]
-  "Get user information for the supplied username."
+  "Get user information for the supplied username, using the current settings, or only the `ldap-connection` and
+  `settings` given."
   ([username :- ms/NonBlankString]
    ;; the server and where to search on it have to come from the same configuration
    (setting/with-grouped-read
@@ -220,10 +222,6 @@
                   (vary-meta assoc
                              ::connection-options (constantly options)
                              ::timeout-seconds (:timeout-seconds settings))))))))
-
-  ([ldap-connection :- (ms/InstanceOfClass LDAPConnectionPool)
-    username        :- ms/NonBlankString]
-   (find-user ldap-connection username (ldap-settings)))
 
   ([ldap-connection :- (ms/InstanceOfClass LDAPConnectionPool)
     username        :- ms/NonBlankString

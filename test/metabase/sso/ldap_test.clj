@@ -12,6 +12,7 @@
    [metabase.sso.ldap.settings :as ldap.settings]
    [metabase.sso.settings :as sso.settings]
    [metabase.test :as mt]
+   [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs])
   (:import
    (com.unboundid.ldap.sdk DN LDAPConnectionPool)))
@@ -81,7 +82,7 @@
     (mt/with-temporary-setting-values [ldap-security :ssl ldap-trust-store "old"]
       (mt/with-dynamic-fn-redefs [ldap/test-ldap-connection
                                   (fn [details]
-                                    (is (= "new" (ldap.test/on-other-thread #(sso.settings/ldap-trust-store! "new"))))
+                                    (is (= "new" (tu/on-other-thread #(sso.settings/ldap-trust-store! "new"))))
                                     (:trust-store (#'ldap/details->ldap-options details)))]
         (is (= "old" (ldap/test-current-ldap-details)))
         (is (= "new" (sso.settings/ldap-trust-store)))))))
@@ -94,7 +95,7 @@
         (mt/with-dynamic-fn-redefs [ldap.settings/ldap-enabled
                                     (fn []
                                       (let [enabled (enabled?)]
-                                        (ldap.test/on-other-thread #(setting/set-many! {:ldap-enabled false :ldap-host "new"}))
+                                        (tu/on-other-thread #(setting/set-many! {:ldap-enabled false :ldap-host "new"}))
                                         enabled))
                                     ldap/find-user (fn [_] (reset! host (sso.settings/ldap-host)) nil)]
           (common/ldap-directory-user "someone"))
@@ -122,8 +123,8 @@
       (mt/with-temp-env-var-value! [mb-ldap-host nil mb-ldap-user-base nil]
         (mt/discard-setting-changes [ldap-host ldap-user-base]
           (setting/set-many! {:ldap-host "old" :ldap-user-base "old"})
-          (let [user-base (dynamic-redefs/original-fn #'sso.settings/ldap-user-base)
-                used      (atom {})]
+          (let [ldap-settings (dynamic-redefs/original-fn #'ldap/ldap-settings)
+                used          (atom {})]
             (mt/with-dynamic-fn-redefs
               [ldap/do-with-ldap-connection (fn [options f]
                                               (swap! used assoc :host (get-in options [:host :address]))
@@ -134,10 +135,10 @@
                                                 ([_conn _username settings]
                                                  (swap! used assoc :user-base (:user-base settings))
                                                  nil)))
-               sso.settings/ldap-user-base  (fn []
-                                              (ldap.test/on-other-thread
+               ldap/ldap-settings           (fn []
+                                              (tu/on-other-thread
                                                #(setting/set-many! {:ldap-host "new" :ldap-user-base "new"}))
-                                              (user-base))]
+                                              (ldap-settings))]
               (ldap/find-user "someone")
               (is (= {:host "old" :user-base "old"} @used))
               (is (= "new" (setting/get :ldap-user-base)) "the save landed"))))))))

@@ -14,28 +14,25 @@
   [:merge sso/LDAPUserInfo
    [:map [:attributes [:maybe [:map-of :string :any]]]]])
 
-(defn- allowed-attribute-names []
+(defn- allowed-attribute-names
+  "The lower-case names of the directory attributes to sync, or nil when attribute sync is off."
+  []
   (when (ee.sso.settings/ldap-sync-user-attributes)
     (let [blocked (into #{"objectclass"} (map u/lower-case-en) (ee.sso.settings/ldap-sync-user-attributes-blacklist))]
       (into #{} (comp (map u/lower-case-en) (remove blocked)) (ee.sso.settings/ldap-sync-user-attributes-allowlist)))))
 
-(defenterprise-schema sync-attribute-names :- [:maybe [:set :string]]
-  "Capture the attribute policy with the directory it applies to."
+(defenterprise-schema lookup-policy :- sso/LDAPLookupPolicy
+  "The configured group membership filter, and the directory attributes that the attribute sync settings allow."
   :feature :sso-ldap
   []
-  (allowed-attribute-names))
+  {:membership-filter (ee.sso.settings/ldap-group-membership-filter)
+   :sync-attributes   (allowed-attribute-names)})
 
 (defn- syncable-user-attributes [allowed attributes]
   (when allowed
     (->> attributes
          (filter (fn [[k _]] (contains? allowed (u/lower-case-en (name k)))))
          sso-utils/stringify-valid-attributes)))
-
-(defenterprise-schema group-membership-filter :- ms/NonBlankString
-  "Read the enterprise filter alongside the connection and search settings."
-  :feature :sso-ldap
-  []
-  (ee.sso.settings/ldap-group-membership-filter))
 
 (defenterprise-schema find-user :- [:maybe EEUserInfo]
   "Get user information for the supplied username."
