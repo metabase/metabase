@@ -2302,7 +2302,6 @@
 (deftest rows-by-refs-match-keys-exactly-test
   (testing "a Setting that the query returns for a key in another case is left out"
     (let [rows-by-refs (:rows-by-refs (serialization.spec/spec :model/Setting))]
-      (mt/with-dynamic-fn-redefs [settings.db/settings-by-keys (fn [_keys _columns]
-                                                                 [{:key "site-name"} {:key "site-url"}])]
+      (mt/with-dynamic-fn-redefs [settings.db/settings-by-keys (constantly [{:key "site-name"} {:key "site-url"}])]
         (is (= {"site-url" {:key "site-url"}}
                (rows-by-refs #{"SITE-NAME" "site-url"} nil)))))))

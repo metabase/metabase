@@ -2021,13 +2021,12 @@
    :sequence  false})
 
 (defn- rows-by-keys
-  "The map from each of the set `setting-keys` to its Setting, with only the key and `columns` unless nil."
-  [setting-keys columns]
-  (let [columns (when columns
-                  (into [:key] (remove #{:key}) columns))]
-    ;; MySQL compares keys without case, so a query can return a Setting that was not asked for.
-    (select-keys (u/index-by :key (settings.db/settings-by-keys (filterv some? setting-keys) columns))
-                 setting-keys)))
+  "The map from each of the set `setting-keys` to its Setting, always with every column."
+  ;; The columns are ignored because reading `:value` needs `:value_with_aad` too.
+  [setting-keys _columns]
+  ;; MySQL compares keys without case, so a query can return a Setting that was not asked for.
+  (select-keys (u/index-by :key (settings.db/settings-by-keys (filterv some? setting-keys)))
+               setting-keys))
 
 (defmethod serialization.spec/spec :model/Setting [_]
   {:schema       ::settings.schema/external-setting

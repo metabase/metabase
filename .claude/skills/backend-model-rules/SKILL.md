@@ -392,7 +392,8 @@ What the shared keys mean, wherever they appear:
 ### Adding or changing a model
 
 - **A new model.** Give it `app-db-copy/spec` and `serialization.spec/spec` (nil when it is not exported), then each
-  spec whose feature it takes part in, a `Writes` section, and a require of its model file in its module's `init.clj`. Failing until then:
+  spec whose feature it takes part in, a `Writes` section, and a require of its model file in its module's `init.clj`.
+  Failing until then:
   `all-models-accounted-for-test` in `metabase.cmd.copy-test`, `every-model-has-a-serialization-spec-test` in
   `metabase.models.resolution-test`, `tracked-models-test` in `metabase.change-log.events-test`, `spec-models-test` in
   `metabase.eid-translation.util-test` (entity ids need `:names` or a place in its not-translated list).
