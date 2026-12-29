@@ -4,6 +4,7 @@ import { FilterBar } from "metabase/filter-bar";
 import type * as Lib from "metabase-lib";
 
 import type { FilterBarLocation } from "./analytics";
+import { SlowRunContext } from "./stats/StatsContext";
 import { useQueryFilterBar } from "./use-query-filter-bar";
 
 export type QueryFilterBarHandle = {
@@ -16,6 +17,8 @@ type QueryFilterBarProps = {
   location: FilterBarLocation;
   autoFocus?: boolean;
   focusHotkey?: string;
+  /** The last run of the query was slow, so popovers don't ask for stats */
+  isSlowRun?: boolean;
   ref?: Ref<QueryFilterBarHandle>;
   onChange: (query: Lib.Query) => void;
 };
@@ -26,6 +29,7 @@ export const QueryFilterBar = ({
   location,
   autoFocus,
   focusHotkey,
+  isSlowRun = false,
   ref,
   onChange,
 }: QueryFilterBarProps) => {
@@ -46,13 +50,15 @@ export const QueryFilterBar = ({
   ]);
 
   return (
-    <FilterBar
-      ref={barRef}
-      defaultValue={defaultValue}
-      adapter={adapter}
-      autoFocus={autoFocus}
-      focusHotkey={focusHotkey}
-      onChange={handleChange}
-    />
+    <SlowRunContext value={isSlowRun}>
+      <FilterBar
+        ref={barRef}
+        defaultValue={defaultValue}
+        adapter={adapter}
+        autoFocus={autoFocus}
+        focusHotkey={focusHotkey}
+        onChange={handleChange}
+      />
+    </SlowRunContext>
   );
 };
