@@ -56,6 +56,11 @@
   [:map {:closed true}
    [:allow-unused? {:optional true} :boolean]])
 
+(mr/def ::swap-tables-opts
+  "Schema for swap-tables options."
+  [:map {:closed true}
+   [:alias? {:optional true} :boolean]])
+
 (mr/def ::simple-query-result
   "Schema for simple-query? return value."
   [:map
@@ -239,3 +244,21 @@
   See [[metabase.sql-parsing.core/validate-executable-stmt]] for the verdict shape."
   [driver sql stmt-type]
   (sql-parsing/validate-executable-stmt (sqlglot/driver->dialect driver) sql stmt-type))
+
+(mu/defn swap-tables :- [:or
+                         [:map {:closed true} [:sql :string]]
+                         [:map {:closed true} [:reason :string] [:detail [:maybe :string]]]]
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
+  its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
+  a reference cannot be replaced in the text. `opts` takes `:alias?`, true by default. See
+  [[metabase.sql-parsing.core/swap-tables]] for what changes and the reasons."
+  ([driver :- :keyword
+    sql    :- :string
+    tables :- [:map-of ::table-spec ::table-replacement-value]]
+   (swap-tables driver sql tables {}))
+  ([driver :- :keyword
+    sql    :- :string
+    tables :- [:map-of ::table-spec ::table-replacement-value]
+    opts   :- ::swap-tables-opts]
+   (sql-parsing/swap-tables (sqlglot/driver->dialect driver) sql
+                            {:tables (vec tables), :alias? (:alias? opts true)})))
