@@ -199,7 +199,7 @@
   (let [unfiltered-context (assoc search-ctx :models search.config/all-models)
         applicable-models  (search.filter/search-context->applicable-models unfiltered-context)
         search-ctx         (assoc search-ctx :models (set applicable-models))]
-    (if-let [index-table (search.index/active-table)]
+    (if-let [index-table (search.index/queryable-table)]
       (into #{}
             (map :model)
             (concat (search.db/distinct-model-rows index-table search-ctx nil)
@@ -234,8 +234,8 @@
 (defn- appdb-diagnose
   [search-ctx model id]
   (let [active (if (and (mdb/non-default-worktree?) (shared-document? model id))
-                 (mdb/with-default-worktree-scope (search.index/active-table))
-                 (search.index/active-table))]
+                 (mdb/with-default-worktree-scope (search.index/queryable-table))
+                 (search.index/queryable-table))]
     (if (nil? active)
       {:type :missing-from-index :details {:reason :no-active-index}}
       (let [index-row (search.db/index-row active model (str id))]
@@ -265,29 +265,43 @@
   [search-ctx model id]
   (appdb-diagnose search-ctx model id))
 
-(defn- populate-index!
-  [context rebuild failure-policy]
+(defn- populate-index! [rebuild failure-policy]
   (binding [search.ingestion/*fail-on-error* failure-policy]
     (let [build-failures (volatile! 0)]
-      (search.index/index-docs! context (search.ingestion/searchable-documents build-failures) rebuild build-failures))))
+      (search.index/index-docs! :search/reindexing (search.ingestion/searchable-documents build-failures)
+                                rebuild build-failures))))
 
 (defmethod search.engine/init! :search.engine/appdb
-  [_ {:keys [re-populate?] :as opts}]
+  [_ {:keys [force-reset? re-populate?] :as opts}]
   (let [index-created (search.index/when-index-created)]
-    (if (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
+    (cond
+      (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
       (do
         (log/info "Forcing early reindex because existing index is old")
         (search.engine/reindex! :search.engine/appdb {}))
+
+      (search.lease/leased?)
+      (when (or force-reset? re-populate? (not (search.index/reusable?)))
+        (search.engine/reindex! :search.engine/appdb {}))
+
+      :else
       (let [created? (search.index/ensure-ready! opts)]
         (when created?
           ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
           ;; writing to it finds it gone.
           (search.index/delete-obsolete-tables!))
-        (when (or created? re-populate?)
+        (when (or created? re-populate? (not (search.index/active-index-complete?)))
           (log/info "Populating index")
-          ;; The table is already active, so aborting on a batch that can never be written would only leave search on
-          ;; a partly filled index.
-          (populate-index! (if created? :search/reindexing :search/updating) nil :except-writes))))))
+          ;; Every production caller holds a lease, so only tests and `dev.search-perf` get here.
+          ;; Skip a batch that can never be written, so the later batches are indexed and completion is recorded; the
+          ;; skipped-batch counter reports the gap. Aborting would leave search querying a partly filled active table,
+          ;; and each later initialization would retry and stop at the same batch.
+          (let [rebuild (search.index/rebuild-context (search.index/active-table))]
+            (search.index/invalidate-completion! rebuild)
+            (when-not created?
+              (search.index/clear-active-table! (:table rebuild)))
+            (u/prog1 (populate-index! rebuild :except-writes)
+              (search.index/complete-rebuild! rebuild))))))))
 
 (defmethod search.engine/indexes-worktree? :search.engine/appdb [_]
   (search.index/tracks-a-table?))
@@ -306,7 +320,7 @@
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.
   (when-not (search.index/maybe-create-pending!)
     (throw (ex-info "Could not create a pending worktree search index" {:worktree-id (mdb/worktree-id)})))
-  (u/prog1 (populate-index! :search/reindexing nil nil)
+  (u/prog1 (populate-index! nil nil)
     (when-not (search.index/activate-table!)
       (throw (ex-info "Could not activate the worktree search index" {:worktree-id (mdb/worktree-id)})))))
 
@@ -316,22 +330,37 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (search.index/ensure-ready!)
+    (when-not (and (search.lease/leased?) (not in-place?))
+      (search.index/ensure-ready!))
     (let [table (if in-place?
                   (search.index/active-table)
-                  (search.index/maybe-create-pending!))]
+                  (search.index/maybe-create-pending!))
+          ;; With no index to serve searches meanwhile, activate the table before filling it, so that they return what
+          ;; is indexed so far instead of failing. A failed build leaves the partial index active, with no completion
+          ;; time, and later rebuilds replace it once they are full.
+          activate-first? (and (not in-place?)
+                               (not (search.index/exists? (search.index/active-table))))]
       (when-not table
         (throw (ex-info "No destination for search rebuild" {})))
+      (when (and activate-first? (not (search.index/activate-table!)))
+        (throw (ex-info "Search rebuild destination could not be activated" {:table table})))
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.
       ;; Drop it before populating, so a node still writing to it finds it gone.
       (search.index/delete-obsolete-tables!)
-      (when in-place?
-        (search.index/clear-active-table! table))
       (let [rebuild (search.index/rebuild-context table)]
-        (u/prog1 (populate-index! :search/reindexing rebuild true)
-          (when-not in-place?
-            (search.index/activate-table! rebuild)
-            (search.index/delete-obsolete-tables!)))))
+        (when in-place?
+          (search.index/invalidate-completion! rebuild)
+          (search.index/clear-active-table! table))
+        (u/prog1 (populate-index! rebuild true)
+          (when activate-first?
+            ;; its activation analyzed an empty table
+            (search.index/analyze-table! table))
+          (if (or in-place? activate-first?)
+            (search.index/complete-rebuild! rebuild)
+            (do
+              (when-not (search.index/activate-table! rebuild)
+                (throw (ex-info "Search rebuild destination could not be activated" {:rebuild rebuild})))
+              (search.index/delete-obsolete-tables!))))))
     (catch Throwable e
       (if (search.lease/expected-abort? e)
         (log/infof "App-db reindex stopped safely: %s" (ex-message e))
