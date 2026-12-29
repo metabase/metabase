@@ -130,17 +130,69 @@
                            :display_data {}, :legacy_input {}, :archived false})
               documents [(document "1" "small") (document "2" text) (document "3" "small")]
               pending   (search.index/maybe-create-pending!)
-              rebuild   (search.index/rebuild-context pending)]
-          ;; The stemmed copy needs an English configuration, and the setting takes precedence over the locale.
+              rebuild   (search.index/rebuild-context pending)
+              matches   (fn [q native?]
+                          (set (map :model_id (search.db/search-index-rows pending q native? [:model_id]))))]
           (mt/with-temporary-setting-values [search-language "english"]
+            (testing "PostgreSQL rejects the document"
+              (is (thrown-with-msg? Exception #"too long for tsvector"
+                                    (specialization/batch-upsert!
+                                     pending [(#'search.index/document->entry (second documents))]))))
             (binding [search.ingestion/*fail-on-error* true]
-              (testing "PostgreSQL rejects the document"
-                (is (thrown-with-msg? Exception #"too long for tsvector"
-                                      (#'search.index/batch-update! pending (search.db/current-timestamp)
-                                                                    [(second documents)]))))
               (mt/with-dynamic-fn-redefs [search.ingestion/present-doc-ids every-id]
-                (is (= {"card" 2} (search.index/index-docs! :search/reindexing documents rebuild))))
-              (is (= #{"1" "3"} (t2/select-fn-set :model_id pending))))))))))
+                (is (= {"card" 3} (search.index/index-docs! :search/reindexing documents rebuild)))))
+            (doseq [native? [false true]]
+              (testing "The neighboring documents keep their searchable text"
+                (is (= #{"1" "3"} (matches "small" native?))))
+              (testing "The oversized document remains searchable by title"
+                (is (= #{"2"} (matches "Document 2" native?)))))
+            (testing "An incremental update still writes the neighbors and replaces the oversized title"
+              (search.index/index-docs! :search/updating
+                                        [(document "1" "updated")
+                                         (assoc (second documents) :name "Renamed")
+                                         (document "3" "updated")])
+              (is (= #{"1" "3"} (matches "updated" false)))
+              (is (= #{"2"} (matches "Renamed" false))))
+            (testing "A card whose SQL is too large keeps the rest of its text"
+              ;; PostgreSQL indexes a hyphenated word whole and in parts, so this SQL is over the limit by itself.
+              (let [sql  (->> (for [a letters, b letters, c letters, d letters] (str "q" a b c d))
+                              (partition 2)
+                              (take 40000)
+                              (map #(str/join "-" %))
+                              (str/join " "))
+                    card (assoc (document "4" "enterprise accounts") :native_query sql)]
+                (is (thrown-with-msg? Exception #"too long for tsvector"
+                                      (specialization/batch-upsert! pending [(#'search.index/document->entry card)])))
+                (search.index/index-docs! :search/updating [card])
+                (doseq [native? [false true]]
+                  (is (= #{"4"} (matches "enterprise accounts" native?))))
+                (is (= #{} (matches "qaaaa" true)))))
+            (testing "An oversized table keeps its display name and the words of its physical name"
+              (search.index/index-docs! :search/updating
+                                        [(#'search.ingestion/->document
+                                          {:model "table", :id "5", :name "OrderHdr", :display_name "Purchase Header"
+                                           :description text})])
+              (is (= #{"5"} (matches "purchase header" false)))
+              (is (= #{"5"} (matches "hdr" false))))
+            (testing "A title over the limit by itself is found by its first words, and its neighbors are written"
+              (search.index/index-docs! :search/updating
+                                        [(document "9" "beside")
+                                         {:model "indexed-entity", :id "10:1", :name text, :searchable_text text
+                                          :display_data {}, :legacy_input {}, :archived false}
+                                         (document "11" "beside")])
+              (is (= #{"9" "11"} (matches "beside" false)))
+              (is (= #{"10:1"} (matches "qaaaaings" false)))
+              (is (= text (t2/select-one-fn :name pending :model_id "10:1"))))
+            (testing "A failure after the batch was split leaves none of its rows"
+              (let [entries (map #(#'search.index/document->entry (assoc %1 :id %2)) documents ["6" "7" "8"])
+                    write!  (fn [conn table rows]
+                              (when (= ["8"] (map :model_id rows))
+                                (throw (ex-info "rejected" {})))
+                              (specialization/batch-upsert! conn table rows))]
+                (t2/with-connection [conn]
+                  (is (nil? (#'search.index/safe-batch-upsert! conn :pending pending (constantly pending)
+                                                               write! entries))))
+                (is (empty? (t2/select-fn-set :model_id pending :model_id [:in ["6" "7" "8"]])))))))))))
 
 (deftest touch-active-index-outside-transactions-only-test
   (let [touches (atom 0)]

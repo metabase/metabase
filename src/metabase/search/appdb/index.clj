@@ -741,6 +741,20 @@
   [v]
   (cond-> v (string? v) (str/replace #"(?U)[\p{Cc}\p{Cs}]" " ")))
 
+(def ^:private max-fallback-title-bytes
+  "The most title text to index after a vector overflow. The vector holds up to three copies of it, and PostgreSQL adds
+  the parts of compound words, so this is far below the 1 MB limit."
+  50000)
+
+(defn- overflow-fallbacks
+  "The reductions of `entity`'s text to try in turn when PostgreSQL rejects its text vectors as too large."
+  [{:keys [name native_query] :as entity}]
+  (let [limit #(string/limit-bytes (or % "") max-fallback-title-bytes)]
+    (cond->> [{:kept "title"
+               :text {:name            (limit name)
+                      :searchable_text (limit (strip-junk-chars (search.ingestion/title-text entity)))}}]
+      native_query (cons {:kept "text without its SQL", :text (select-keys entity [:name :searchable_text])}))))
+
 (defn- document->entry [entity]
   (let [entity (update-vals entity strip-junk-chars)]
     (-> entity
@@ -755,7 +769,9 @@
         ;; legacy_input is already JSON-encoded in ->document; encode only if it's still a map (e.g., in tests)
         (update :legacy_input #(if (string? %) % (json/encode %)))
         (dissoc :native_query)
-        (merge (specialization/extra-entry-fields entity)))))
+        (merge (specialization/extra-entry-fields entity))
+        ;; The entry holds only the vector expressions, so keep the text needed to build smaller ones.
+        (vary-meta assoc ::overflow-fallbacks (overflow-fallbacks entity)))))
 
 (defn- retry-upsert-ex [table-type table-name-before table-name-after e-before e-after]
   (ex-info "Failed retrying search index batch upsert"
@@ -779,6 +795,39 @@
         (and active (not (exists? conn active)))   (dissoc :active)
         (and pending (not (exists? conn pending))) (dissoc :pending)))))
 
+(defn- upsert-entries!
+  "Isolate a PostgreSQL vector overflow by halving the batch. Retry only the offending row with less text."
+  [conn table write-batch! entries]
+  ;; PostgreSQL aborts the transaction on failure. Roll back each attempt before retrying on the same connection.
+  (let [write! (fn [rows]
+                 (t2.conn/do-with-transaction
+                  conn {}
+                  (fn [_] (write-batch! conn table rows))))]
+    (try
+      (write! entries)
+      (catch Exception e
+        (when-not (and (= :postgres (mdb/db-type))
+                       (sql-errors/program-limit-exceeded? e)
+                       (some #(str/includes? (or (ex-message %) "") "tsvector")
+                             (take-while some? (iterate ex-cause e))))
+          (throw e))
+        (if (next entries)
+          (let [[left right] (split-at (quot (count entries) 2) entries)]
+            ;; Without this transaction, a failure in the right half would leave the left half's rows.
+            (t2.conn/do-with-transaction
+             conn {}
+             (fn [_]
+               (upsert-entries! conn table write-batch! left)
+               (upsert-entries! conn table write-batch! right))))
+          (let [{:keys [model model_id] :as entry} (first entries)
+                [{:keys [kept text]} & fallbacks]  (::overflow-fallbacks (meta entry))]
+            (when-not text
+              (throw e))
+            (log/warnf "The PostgreSQL text vector of %s %s is too large. Indexing only its %s." model model_id kept)
+            (upsert-entries! conn table write-batch!
+                             [(-> (merge entry (specialization/extra-entry-fields text))
+                                  (vary-meta assoc ::overflow-fallbacks fallbacks))])))))))
+
 (defn- safe-batch-upsert!
   "Upsert a batch into `table-name` with `write-batch!`, calling `refresh-table-name!` once if that table is missing.
 
@@ -789,14 +838,7 @@
   [conn table-type table-name refresh-table-name! write-batch! entries]
   (when table-name
     (let [upsert! (fn [t]
-                    ;; A failed statement aborts the surrounding transaction on PostgreSQL. Isolate every attempt in
-                    ;; a savepoint so catching a skippable failure here does not roll back a successful write to the
-                    ;; other index table, and so a stale-table retry can still issue SQL on the same connection.
-                    (t2.conn/do-with-transaction
-                     conn
-                     {}
-                     (fn [_]
-                       (write-batch! conn t entries)))
+                    (upsert-entries! conn t write-batch! entries)
                     t)]
       (try
         (upsert! table-name)
