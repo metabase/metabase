@@ -373,6 +373,55 @@
           (finally
             (run! search.lease/release! [claim other-claim])))))))
 
+(deftest ^:synchronized locale-change-reindexes-under-the-lease-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
+      (let [test-thread       (Thread/currentThread)
+            orig-reindex!     search.engine/reindex!
+            orig-try-acquire! (mt/original-fn #'search.lease/try-acquire!)
+            started           "Reindexing appdb index because the site locale changed."
+            reindexes         (atom [])
+            attempts          (atom 0)
+            change-locale!    (fn []
+                                (reset! reindexes [])
+                                (reset! attempts 0)
+                                (mt/with-log-messages-for-level [messages [metabase.search.appdb.core :info]]
+                                  ;; an unchanged locale, since a new one discards the leases of its rebuilds
+                                  (events/publish-event! :event/setting-update
+                                                         {:details {:key            :site-locale
+                                                                    :previous-value "en"
+                                                                    :new-value      "en"}})
+                                  {:reindexes @reindexes
+                                   :attempts  @attempts
+                                   :messages  (map :message (messages))}))]
+        (with-redefs [search.engine/reindex! (fn [& args]
+                                               (if (identical? test-thread (Thread/currentThread))
+                                                 (swap! reindexes conj {:leased? (search.lease/leased?)})
+                                                 (apply orig-reindex! args)))]
+          (mt/with-dynamic-fn-redefs [quick-task/submit-task-on!            (fn [_executor _opts f] (f))
+                                      search.worktree/request-index-builds! (constantly nil)
+                                      search.lease/try-acquire!             (fn [& args]
+                                                                              (swap! attempts inc)
+                                                                              (apply orig-try-acquire! args))]
+            (testing "a free lease is held for the reindex"
+              (is (= {:reindexes [{:leased? true}], :attempts 1, :messages [started]}
+                     (change-locale!))))
+            (testing "a forced-synchronous reindex takes no lease"
+              (search.tu/with-sync-search-indexing
+                (is (= {:reindexes [{:leased? false}], :attempts 0, :messages [started]}
+                       (change-locale!)))))
+            (testing "while another rebuild holds the lease, the reindex is skipped after one attempt"
+              (let [claim (orig-try-acquire! (search.lease/coordinates :search.engine/appdb))]
+                (try
+                  (is (= {:reindexes []
+                          :attempts  1
+                          :messages  [started
+                                      (str "Skipping appdb search locale-change reindex; "
+                                           "a rebuild is already running")]}
+                         (change-locale!)))
+                  (finally
+                    (search.lease/release! claim)))))))))))
+
 (defn- timing-search-context []
   (search.impl/search-context {:current-user-id             (mt/user->id :crowberto)
                                :is-superuser?               true
