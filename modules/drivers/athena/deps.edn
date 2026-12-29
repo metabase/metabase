@@ -5,14 +5,14 @@
  {"metabase-maven-downloads" {:url "https://s3.amazonaws.com/metabase-maven-downloads"}}
 
  :deps
- ;; use this action to publish new version of athena-jdbc:
- ;; https://github.com/metabase/metabase/actions/workflows/athena.yml
- ;; new versions of athena-jdbc appear here:
- ;; https://docs.aws.amazon.com/athena/latest/ug/jdbc-v3-driver.html#jdbc-v3-driver-download-uber-jar
- {com.metabase/athena-jdbc-thin {:mvn/version "3.8.2"
-                                 :exclusions [software.amazon.awssdk/athena-streaming]}
-  ;; not on Maven Central; published to our private maven by the athena workflow
-  com.metabase/athena-streaming {:mvn/version "2.0"}
+ ;; athena-jdbc 4.x is published to Maven Central (software.amazon.athena/athena-jdbc) and bundles the
+ ;; athena-streaming client classes itself; new versions appear at
+ ;; https://central.sonatype.com/artifact/software.amazon.athena/athena-jdbc
+ {software.amazon.athena/athena-jdbc {:mvn/version "4.0.0"}
+
+  ;; Keep the whole AWS SDK v2 family on athena-jdbc's version (2.59.12) in the uberjar; snowflake-jdbc-thin
+  ;; otherwise pulls s3-transfer-manager 2.45.1. Root deps.edn pins s3/sts to the same version.
+  software.amazon.awssdk/s3-transfer-manager {:mvn/version "2.59.12"}
 
   ;; Netty — pinned at latest 4.1.x patched release. The Athena JDBC driver's
   ;; async AWS SDK path requires the 4.1 API; 4.2.x is not binary-compatible

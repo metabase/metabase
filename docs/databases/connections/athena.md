@@ -49,6 +49,10 @@ See also our [notes on connecting to Athena](#notes-on-connecting-to-athena).
 
 Part of IAM credentials for AWS. Metabase will encrypt these credentials.
 
+### IAM role ARN
+
+Optional. Metabase assumes this IAM role, using its own AWS credentials (the [AWS Default Credentials Chain](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/credentials-chain.html)), to query Athena in the role's account; leave the access and secret keys empty, and set an **External ID** if the role's trust policy requires one. Not available on Metabase Cloud.
+
 ### Additional Athena connection string options
 
 You can specify [additional options](https://docs.aws.amazon.com/athena/latest/ug/jdbc-v3-driver-advanced-connection-parameters.html) as a string, like `ResultFetcher=S3;`.
