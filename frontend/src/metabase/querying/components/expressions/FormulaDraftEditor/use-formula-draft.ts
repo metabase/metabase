@@ -272,22 +272,16 @@ export function useFormulaDraft({
 
   const run = useCallback(
     async (source: string, generated?: { suggestedName?: string }) => {
-      const run = await check(source, generated);
-      if (run === null || isExpressionError(run)) {
-        return false;
+      const result = await check(source, generated);
+      if (result && !isExpressionError(result) && result.previewQuery) {
+        draftPreview?.show(result.previewQuery);
       }
-      if (run.previewQuery != null) {
-        draftPreview?.show(run.previewQuery);
-      }
-      return true;
+      return result;
     },
     [check, draftPreview],
   );
 
-  /**
-   * Returns why the formula didn't run, or null. A formula that doesn't compile in this
-   * step, or that AI made for a question that has changed since, leaves the draft as it is.
-   */
+  /** A generated formula that compiles stays editable even if the host rejects the preview. */
   const runGenerated = useCallback(
     async (source: string, name?: string): Promise<string | null> => {
       const questionChangedMessage = t`The question changed while AI was answering. Try again.`;
@@ -299,10 +293,13 @@ export function useFormulaDraft({
         return t`The generated expression doesn't work here: ${error.message}`;
       }
       handleSourceChange(source);
-      const hasRun = await run(source, {
+      const result = await run(source, {
         suggestedName: name?.trim() || undefined,
       });
-      return hasRun ? null : questionChangedMessage;
+      if (result === null) {
+        return questionChangedMessage;
+      }
+      return isExpressionError(result) ? result.message : null;
     },
     [query, compile, handleSourceChange, run],
   );

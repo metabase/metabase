@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import {
   setupAdhocQueryEndpoint,
@@ -152,8 +152,15 @@ function createAiGenerator() {
   return { generator, requests, answer };
 }
 
-export function setup({ hasAi = false }: { hasAi?: boolean } = {}) {
-  const query = createQuery();
+export function setup({
+  hasAi = false,
+  query = createQuery(),
+  FilterBarStep,
+}: {
+  hasAi?: boolean;
+  query?: Lib.Query;
+  FilterBarStep?: ComponentProps<typeof Notebook>["FilterBarStep"];
+} = {}) {
   const ai = createAiGenerator();
   const onUpdateQuestion = jest.fn<void, [Question]>();
   let setHostQuestion: (
@@ -170,6 +177,7 @@ export function setup({ hasAi = false }: { hasAi?: boolean } = {}) {
     setHostQuestion = setQuestion;
     return (
       <Notebook
+        FilterBarStep={FilterBarStep}
         question={question}
         reportTimezone="UTC"
         isDirty={false}

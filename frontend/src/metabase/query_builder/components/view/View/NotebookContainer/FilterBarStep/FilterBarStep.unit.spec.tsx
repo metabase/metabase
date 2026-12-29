@@ -14,7 +14,11 @@ import {
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
-import { typeFormula } from "metabase/querying/notebook/components/Notebook/tests/custom-filter-and-summary-setup";
+import {
+  askAi,
+  setup as setupNotebook,
+  typeFormula,
+} from "metabase/querying/notebook/components/Notebook/tests/custom-filter-and-summary-setup";
 import {
   getPreviewHeaders,
   renderPreviewNotebook,
@@ -526,5 +530,26 @@ describe("FilterBarStep", () => {
     expect(
       await screen.findByText("Unexpected closing parenthesis"),
     ).toBeInTheDocument();
+  });
+
+  it("shows the filter error when the bar cannot preview an AI answer", async () => {
+    const { answerAi } = setupNotebook({
+      hasAi: true,
+      FilterBarStep,
+      query: createOrGroupQuery(),
+    });
+    await openFormulaPill();
+    await focusBar();
+    await typeText(")");
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+    await askAi("tax above five");
+    await answerAi({ status: "generated", expression: "[Tax] > 5" });
+
+    expect(
+      await screen.findByText(/The filters in the bar have changed/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/The question changed while AI/),
+    ).not.toBeInTheDocument();
   });
 });
