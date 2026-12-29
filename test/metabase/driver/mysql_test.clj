@@ -537,6 +537,21 @@
                   (assoc sample-connection-details :additional-options "allowLocalInfile=false"))
                  true))))))
 
+(deftest primary-keys-of-table-in-other-database-test
+  (testing "The keys of a table qualified with a database come from that database"
+    (mt/test-driver :mysql
+      (let [spec         (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+            primary-keys #(#'mysql.actions/primary-keys :mysql spec %)]
+        (try
+          (jdbc/execute! spec ["CREATE DATABASE primary_keys_other"])
+          (jdbc/execute! spec ["CREATE TABLE primary_keys_other.primary_keys_table (other_id INT PRIMARY KEY)"])
+          (jdbc/execute! spec ["CREATE TABLE primary_keys_table (id INT PRIMARY KEY)"])
+          (is (= ["id"] (primary-keys ["primary_keys_table"])))
+          (is (= ["other_id"] (primary-keys ["primary_keys_other" "primary_keys_table"])))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS primary_keys_table"])
+            (jdbc/execute! spec ["DROP DATABASE IF EXISTS primary_keys_other"])))))))
+
 (deftest write-query-that-returns-rows-test
   (testing "A write query can call a procedure that returns rows"
     (mt/test-driver :mysql
