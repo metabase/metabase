@@ -25,8 +25,12 @@ export const ClickBehaviorLink = ({
   const updateHref = () => setHref(getHref());
 
   const handleMouseDown = (event: MouseEvent) => {
+    // The href set on hover may not have rendered yet, so compute it again.
+    const currentHref = getHref();
+    setHref(currentHref);
+
     // Opening a new tab must not also change the grid's cell selection.
-    if (href !== undefined && opensInNewTab(event)) {
+    if (currentHref !== undefined && opensInNewTab(event)) {
       event.stopPropagation();
     }
   };

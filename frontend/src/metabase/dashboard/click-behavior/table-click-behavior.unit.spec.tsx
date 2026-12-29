@@ -210,6 +210,15 @@ describe("table column click behavior (metabase#72467)", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("still selects a cell on cmd+click when its link target is unavailable", async () => {
+    setup({ clickBehavior: { ...QUESTION_BEHAVIOR, targetId: 999 } });
+    const cell = await screen.findByText("1,112");
+
+    clickWith(cell, { metaKey: true });
+
+    expect(isSelected()).toBe(true);
+  });
+
   it("does not render a native link in the embedding SDK", async () => {
     await mockIsEmbeddingSdk();
     setup({ clickBehavior: URL_BEHAVIOR });
