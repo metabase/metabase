@@ -955,16 +955,17 @@
 (defn- set-new-setting!
   "Insert a new row for a Setting. Used internally by [[set-value-of-type!]] for `:string` below; do not use directly."
   [setting-name new-value]
-  (try (create-setting! setting-name new-value)
-       ;; if for some reason inserting the new value fails it almost certainly means the cache is out of date
-       ;; and there's actually a row in the DB that's not in the cache for some reason. Go ahead and update the
-       ;; existing value and log a warning
-       (catch Throwable e
-         (log/warnf "Error inserting a new Setting: %s. Assuming Setting already exists in DB and updating existing value."
-                    (ex-message e))
-         (when-not (and (settings.db/setting-exists? setting-name)
-                        (update-existing-setting! setting-name new-value))
-           (throw e)))))
+  (try
+    ;; A concurrent insert can win after the batch reads its first snapshot. On Postgres a failed statement
+    ;; aborts the transaction, so roll back to a savepoint before trying the update.
+    (if (app-db/in-transaction?)
+      (t2/with-transaction [_conn]
+        (create-setting! setting-name new-value))
+      (create-setting! setting-name new-value))
+    (catch Throwable e
+      (when-not (and (sql-errors/duplicate-key? e)
+                     (update-existing-setting! setting-name new-value))
+        (throw e)))))
 
 (defn obfuscated-value?
   "Whether `v` looks like a value already obfuscated by [[obfuscate-value]], i.e. the client echoed back a masked

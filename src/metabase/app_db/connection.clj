@@ -339,7 +339,7 @@
   (when-not (inherited-transaction-ended?)
     *transaction-state*))
 
-(defn- call-outside-transaction
+(defn call-outside-transaction
   "Call `thunk` with every transaction-scoped binding cleared, and return its result."
   [thunk]
   ;; A callback may start async work, such as a `future`, and that work must not inherit this transaction.

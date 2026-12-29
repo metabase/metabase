@@ -44,6 +44,7 @@
   db-type
   do-with-application-db
   with-application-db
+  call-outside-transaction
   do-before-commit
   do-after-commit
   do-after-rollback

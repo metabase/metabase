@@ -356,16 +356,13 @@
 ;; This process was causing the updated `:toucan-name` to never be read on Server 1 because Server 1 "thought" it had
 ;; the latest values and didn't restore the cache from the db
 (deftest sync-test-2
-  (let [external-cache (constantly (atom nil))]
-    (clear-cache!)
-    (reset-last-update-check!)
-    (setting-test/test-setting-1! "Starfish")
-    ;; 1. User writes
-    (mt/with-dynamic-fn-redefs [setting.cache/cache* external-cache]
-      (setting-test/toucan-name! "Batman Toucan"))
+  (mt/discard-setting-changes [test-setting-1 toucan-name]
+    (setting-test/toucan-name! "original")
+    (with-open [conn (open-another-instance-connection)]
+      (write-as-another-instance! conn {"toucan-name" "Batman Toucan"}))
+    (is (= "original" (get (setting.cache/cache) "toucan-name")))
     (setting-test/test-setting-1! "Batman")
-    (is (= "Batman Toucan"
-           (setting-test/toucan-name)))))
+    (is (= "Batman Toucan" (setting-test/toucan-name)))))
 
 (deftest sync-test-3
   ;; On Postgres a `site-locale` change reindexes search in a future that reads settings; if that future holds the

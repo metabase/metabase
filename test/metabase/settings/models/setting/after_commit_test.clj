@@ -63,6 +63,56 @@
             b (future (after-commit-b! "two"))]
         (is (= ["one" "two"] [@a @b] (ab)))))))
 
+(deftest write-after-concurrent-insert-test
+  (with-ab
+    (after-commit-b! nil)
+    (t2/with-transaction [_conn]
+      (after-commit-a! "mine")
+      (is (= :inserted (on-other-thread #(do (t2/insert! :model/Setting {:key "after-commit-b" :value "theirs"})
+                                             :inserted))))
+      (after-commit-b! "mine"))
+    (is (= ["mine" "mine"] (mapv settings.db/setting-value ["after-commit-a" "after-commit-b"])))))
+
+(deftest reload-while-handler-pending-test
+  (with-ab
+    (let [handlers (:handlers (setting.cache/current-state))
+          release  (promise)]
+      (send-off handlers (fn [_] (deref release 10000 nil)))
+      (try
+        (setting/set-many! {:after-commit-a "first"})
+        (t2/update! :model/Setting :key "after-commit-a" {:value "second"})
+        (t2/with-transaction [_conn]
+          (setting.cache/restore-cache!)
+          (is (empty? @changes))
+          (deliver release true)
+          (is (= [["old" "first"] ["first" "second"]] (await-changes 2))))
+        (finally
+          (deliver release true))))))
+
+(deftest reload-during-a-private-write-test
+  (with-ab
+    (t2/with-transaction [_conn]
+      (let [written (promise)
+            resume  (promise)
+            writer  (future
+                      (setting.cache/write-in-transaction!
+                       (fn [_]
+                         (t2/update! :model/Setting :key "after-commit-b" {:value "private"})
+                         (deliver written true)
+                         (deref resume 10000 nil)
+                         {"after-commit-b" "private"})
+                       true))]
+        (is (true? (deref written 5000 false)))
+        (let [reload (future (setting.cache/restore-cache!))]
+          (try
+            (is (= ::waiting (deref reload 200 ::waiting)))
+            (finally
+              (deliver resume true)))
+          @writer
+          @reload
+          (is (= "old" (get (setting.cache/cache) "after-commit-b")))
+          (is (= "private" (after-commit-b))))))))
+
 (deftest write-after-concurrent-delete-test
   (with-ab
     (t2/with-transaction [_conn]
@@ -162,29 +212,31 @@
               (is (= expected (ab))))))))))
 
 (deftest commit-during-a-reload-test
-  (testing "a reload that read its values before a commit, and lands after it, doesn't hide the commit"
-    (with-ab
-      ;; Two transactions that begin in the same microsecond store the same marker.
-      (mt/with-dynamic-fn-redefs [settings.db/current-timestamp-string (constantly "2000-01-01 00:00:00")]
-        (setting/set-many! {:after-commit-a "first" :after-commit-b "first"})
-        (let [load-values (mt/original-fn #'settings.db/setting-values-by-key)
-              loaded      (promise)
-              committed   (promise)
-              reload      (future
-                            (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
-                                                        (fn []
-                                                          (let [values (load-values)]
-                                                            (deliver loaded true)
-                                                            (deref committed 10000 ::timeout)
-                                                            values))]
-                              (t2/with-transaction [_conn]
-                                (setting.cache/restore-cache!))))]
-          (is (true? (deref loaded 10000 ::timeout)))
-          (setting/set-many! {:after-commit-a "second" :after-commit-b "second"})
-          (deliver committed true)
-          (is (map? (deref reload 10000 ::timeout)))
-          (is (= "second" (get (setting.cache/cache) "after-commit-a")))
-          (is (= ["second" "second"] (ab))))))))
+  (doseq [write! [#(setting/set-many! {:after-commit-a "second" :after-commit-b "second"})
+                  #(do (after-commit-a! "second") (after-commit-b! "second"))]]
+    (testing "a reload that read its values before a commit, and lands after it, doesn't hide the commit"
+      (with-ab
+        ;; Two transactions that begin in the same microsecond store the same marker.
+        (mt/with-dynamic-fn-redefs [settings.db/current-timestamp-string (constantly "2000-01-01 00:00:00")]
+          (setting/set-many! {:after-commit-a "first" :after-commit-b "first"})
+          (let [load-values (mt/original-fn #'settings.db/setting-values-by-key)
+                loaded      (promise)
+                committed   (promise)
+                reload      (future
+                              (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
+                                                          (fn []
+                                                            (let [values (load-values)]
+                                                              (deliver loaded true)
+                                                              (deref committed 10000 ::timeout)
+                                                              values))]
+                                (t2/with-transaction [_conn]
+                                  (setting.cache/restore-cache!))))]
+            (is (true? (deref loaded 10000 ::timeout)))
+            (write!)
+            (deliver committed true)
+            (is (map? (deref reload 10000 ::timeout)))
+            (is (= "second" (get (setting.cache/cache) "after-commit-a")))
+            (is (= ["second" "second"] (ab)))))))))
 
 (deftest ldap-save-test
   (testing "PUT /api/ldap/settings saves a batch and then `ldap-enabled`: no reader sees the first without the second"

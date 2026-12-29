@@ -13,11 +13,6 @@
   ;; convert it.
   (t2/select-one-fn :value :model/Setting :key (name setting-key)))
 
-(mu/defn setting-exists? :- :boolean
-  "Whether a Setting row with `setting-key` is stored."
-  [setting-key :- [:or :keyword :string]]
-  (t2/exists? :model/Setting :key (name setting-key)))
-
 (mu/defn setting-values-by-key
   "A map of key to stored value for every Setting."
   []

@@ -12,7 +12,6 @@
    [metabase.util.encryption :as encryption]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [toucan2.connection :as t2.conn]
    [toucan2.pipeline :as t2.pipeline])
   (:import
    (java.util.concurrent TimeUnit)
@@ -34,8 +33,8 @@
 (defn- enqueue-change! [{:keys [handlers pending]} old new]
   (swap! pending inc)
   ;; The handler needs its own connection. The writer may still hold the transaction's connection.
-  (binding [t2.conn/*current-connectable* nil]
-    (send-off handlers (fn [_]
+  (mdb/call-outside-transaction
+   #(send-off handlers (fn [_]
                          (try
                            (call-on-change old new)
                            (catch Throwable e
@@ -50,7 +49,8 @@
   [{:keys [cache pending] :as state} committed? f]
   (let [[old new queued?] (locking cache
                             (let [[old new] (swap-vals! cache f)
-                                  queued?   (or committed? (and (pos? @pending) (not (mdb/in-transaction?))))]
+                                  queued?   (or committed? (pos? @pending))]
+                              (.incrementAndGet ^AtomicLong (:generation state))
                               (when queued?
                                 (enqueue-change! state old new))
                               [old new queued?]))]
@@ -65,7 +65,7 @@
    :handlers          (agent nil)
    :pending           (atom 0)
    :last-update-check (AtomicLong. 0)
-   :commits           (AtomicLong. 0) ; how many commits have been published
+   :generation        (AtomicLong. 0) ; changes on every shared cache swap
    :last-success      (volatile! nil) ; accessed only under the restore lock
    :restore-lock      (ReentrantLock.)})
 
@@ -139,29 +139,36 @@
   "Internal key used to store the last updated timestamp for Settings."
   "settings-last-updated")
 
+(defn- load-shared-values
+  "Refresh a private transaction view, or return the loaded values for publication if the transaction has no writes."
+  []
+  (if-let [txn (mdb/transaction-state)]
+    ;; A future sharing this transaction must not see a write between its SQL and the installation of its view.
+    (locking txn
+      (let [loaded (settings.db/setting-values-by-key)]
+        (if (transaction-view)
+          (do (swap! txn assoc-in [::view :values] loaded) nil)
+          loaded)))
+    (settings.db/setting-values-by-key)))
+
 (defn restore-cache!
-  "Load every setting into the cache in `state`, on this thread's connection. Inside a transaction the cache keeps the
-  marker it holds, since the one this connection reads may never commit. When a commit is published during the load,
-  the cache keeps the published values, and the next check reloads it."
+  "Reload on this connection. If a write or another reload published while we read, keep its values and force a check.
+  Never attach a transaction's marker to the shared cache."
   ([] (restore-cache! (current-state)))
-  ([{:keys [^AtomicLong commits] :as state}]
+  ([{:keys [^AtomicLong generation] :as state}]
    (log/debug "Refreshing Settings cache...")
-   (let [commits-before (.get commits)
-         loaded         (settings.db/setting-values-by-key)]
-     (if (transaction-view)
-       ;; this connection sees writes that haven't committed, so they go to the transaction's own view
-       (swap! (mdb/transaction-state) assoc-in [::view :values] loaded)
+   (let [before (.get generation)]
+     (when-let [loaded (load-shared-values)]
        (swap-cache! state false
                     (fn [cache]
                       (cond
-                        ;; Even a read-only transaction can finish loading after a concurrent commit.
-                        (not= commits-before (.get commits))
+                        (not= before (.get generation))
                         (dissoc (or cache loaded) settings-last-updated-key)
 
-                        (mdb/in-transaction?)
-                        (if-let [marker (core/get cache settings-last-updated-key)]
-                          (assoc loaded settings-last-updated-key marker)
-                          (dissoc loaded settings-last-updated-key))
+                        (and (mdb/in-transaction?)
+                             (not= (core/get cache settings-last-updated-key)
+                                   (core/get loaded settings-last-updated-key)))
+                        (dissoc loaded settings-last-updated-key)
 
                         :else loaded)))))))
 
@@ -191,8 +198,6 @@
   "Put the committed `writes`, a map of setting name to string or nil, in the cache in `state`, all at once.
   Runs after a commit, so it may not query the app DB."
   [state writes]
-  ;; before the cache changes, so that a reload under way either sees the new count or is overwritten below
-  (.incrementAndGet ^AtomicLong (:commits state))
   ;; Commits can publish in another order than they committed, and over a reload that already has a later one. So drop
   ;; the marker, which makes the next check, due now, reload the committed values.
   (swap-cache! state true #(some-> % (apply-writes writes) (dissoc settings-last-updated-key)))
