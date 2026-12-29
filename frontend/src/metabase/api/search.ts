@@ -13,6 +13,9 @@ export const searchApi = Api.injectEndpoints({
         url: "/api/search",
         params,
       }),
+      // A remote sync worktree answers 503 until its search index is built, and
+      // the client's retries of a 503 would keep a search waiting for minutes.
+      extraOptions: { retry: false },
       providesTags: (response, error, { models }) =>
         provideSearchItemListTags(response?.data ?? [], models),
       onQueryStarted: (args, { queryFulfilled, requestId }) => {

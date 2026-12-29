@@ -7,7 +7,7 @@
    [dev.module-history :as module-history]
    [dev.module-source :as module-source]
    [hooks.common.modules]
-   [metabase.test :as mt]))
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]))
 
 (set! *warn-on-reflection* true)
 
@@ -293,7 +293,7 @@
 (deftest commits-to-measure-test
   (testing "an explicit revision is measured once when the sample also picks it"
     ;; Stubbed, because the sample walks git history, which a shallow CI checkout does not have.
-    (mt/with-dynamic-fn-redefs [module-history/resolve-commit (fn [commit] (get {"HEAD" "abc"} commit commit))
+    (dynamic-redefs/with-dynamic-fn-redefs [module-history/resolve-commit (fn [commit] (get {"HEAD" "abc"} commit commit))
                                 module-history/sample-commits (constantly ["abc" "def"])]
       (is (= ["abc" "def"]
              (#'module-history/commits-to-measure {:commits ["HEAD"], :since "2026-01-01"}))))))

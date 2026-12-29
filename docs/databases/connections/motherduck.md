@@ -130,19 +130,19 @@ Text columns in uploaded tables have no length limit.
 
 ## Transforms
 
-Metabase supports query-based and Python [transforms](../../data-modeling/transforms/transforms-overview.md) on MotherDuck, and [transform tests](../../data-modeling/transforms/tests.md). Python transforms require the [Advanced transforms add-on](../../data-modeling/transforms/addons.md). Like uploads, transforms need a token that can write. Each run of a query-based transform replaces the target table in one step, so if a run fails, the previous table stays in place.
+Metabase supports query-based and Python [transforms](../../data-modeling/transforms/transforms-overview.md) on MotherDuck, and [transform tests](../../data-modeling/tools/tests.md). Python transforms require the [Advanced transforms add-on](../../data-modeling/transforms/addons.md). Like uploads, transforms need a token that can write. Each run of a query-based transform replaces the target table in one step, so if a run fails, the previous table stays in place.
 
 ## Database routing
 
 {% include plans-blockquote.html feature="Database routing" %}
 
-Metabase supports [database routing](../../permissions/database-routing.md) on MotherDuck, so a question can run against a different database with the same schema, depending on who's viewing it.
+Metabase supports [database routing](../database-routing.md) on MotherDuck, so a question can run against a different database with the same schema, depending on who's viewing it.
 
 ## Features MotherDuck doesn't support
 
 Metabase doesn't support these features on MotherDuck:
 
-- [Data actions](../../data-modeling/data-actions.md) and [editable tables](../../data-modeling/editable-tables.md)
+- [Data actions](../../data-modeling/data-actions.md) and [editable tables](../editable-tables.md)
 - [Model persistence](../../data-modeling/models/model-persistence.md)
 - [Connection impersonation](../../permissions/impersonation.md)
 

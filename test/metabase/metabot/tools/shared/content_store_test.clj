@@ -28,11 +28,16 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.metabot.agent.user-context :as user-context]
+   [metabase.metabot.query-export :as query-export]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.queries.models.card :as card]
+   [metabase.query-processor.middleware.permissions :as qp.perms]
+   [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.serialization.resolve :as serialization.resolve]
    [metabase.test :as mt]
@@ -336,19 +341,132 @@
                    :type     :query
                    :query    {:source-table (str "card__" card-id)}}]
         (mt/with-no-data-perms-for-all-users!
-          (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/manage-table-metadata :yes)
+          (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
           (mt/with-test-user :rasta
             (is (not (mi/can-query? (t2/hydrate (t2/select-one :model/Database :id (mt/id)) :can_query)))
                 "precondition: nothing grants query access to the database")
             (doseq [audited? [true false]]
               (is (some? (shared.content-store/query-for-export query audited?))))))
-        (testing "and with no permission on that database at all, since running the card is what authorizes it"
+        (testing "but not without view-data access to the card's table, since the query processor needs it too"
           (mt/with-no-data-perms-for-all-users!
             (mt/with-test-user :rasta
               (is (not (mi/can-read? (t2/hydrate (t2/select-one :model/Database :id (mt/id)) :can_read)))
                   "precondition: the database is not even readable")
               (doseq [audited? [true false]]
-                (is (some? (shared.content-store/query-for-export query audited?)))))))))))
+                (is (nil? (shared.content-store/query-for-export query audited?)))))))))))
+
+(deftest card-source-check-preprocesses-only-a-card-query-for-a-non-admin-test
+  (testing "the query processor check on a saved question preprocesses only a query on a saved question,
+            and only for a non-admin"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (let [query-on (fn [source-table]
+                       {:database (mt/id) :type :query :query {:source-table source-table}})
+            calls    (fn [user query]
+                       (let [n    (atom 0)
+                             orig (mt/original-fn #'qp.perms/check-query-permissions*)]
+                         (mt/with-dynamic-fn-redefs [qp.perms/check-query-permissions*
+                                                     (fn [q] (swap! n inc) (orig q))]
+                           (mt/with-test-user user
+                             (is (some? (:mp (shared.content-store/query-for-export query false)))
+                                 "precondition: the query is cleared")))
+                         @n))]
+        (is (= 0 (calls :rasta (query-on (mt/id :venues)))))
+        (is (= 1 (calls :rasta (query-on (str "card__" card-id)))))
+        (is (= 0 (calls :crowberto (query-on (str "card__" card-id)))))))))
+
+(deftest card-source-check-refuses-a-wrapped-refusal-test
+  (testing "a permission refusal in the cause chain of the query processor's check is a refusal, not an unchecked query"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (let [query       {:database (mt/id) :type :query :query {:source-table (str "card__" card-id)}}
+            normalized  (lib-be/normalize-query nil query {:strict? true})
+            check-fails (fn [cause]
+                          (fn [_] (throw (ex-info "Error preprocessing query" {:type :qp} cause))))]
+        (mt/with-test-user :rasta
+          (is (some? (:mp (shared.content-store/query-for-export query false)))
+              "precondition: the query is cleared")
+          (mt/with-dynamic-fn-redefs [qp.perms/check-query-permissions*
+                                      (check-fails (ex-info "Denied" {:status-code 403}))]
+            (is (false? (shared.content-store/card-sources-accessible? normalized)))
+            (is (nil? (shared.content-store/query-for-export query false))))
+          (testing "a wrapped error that is not a permission refusal is thrown, not read as a refusal"
+            (mt/with-dynamic-fn-redefs [qp.perms/check-query-permissions*
+                                        (check-fails (ex-info "boom" {:type :invalid-query}))]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error preprocessing query"
+                                    (shared.content-store/card-sources-accessible? normalized))))))))))
+
+(deftest card-source-over-an-inactive-table-is-refused-test
+  (testing "a query on a saved question over an inactive table is refused, not rendered unchecked: the query
+            processor rejects the inactive table before it checks any permission"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (let [query {:database (mt/id)
+                   :type     :query
+                   :query    {:source-table (str "card__" card-id)
+                              :filter       [:= [:field "NAME" {:base-type :type/Text}] "a filter value"]}}]
+        (mt/with-no-data-perms-for-all-users!
+          (mt/with-test-user :rasta
+            (is (nil? (shared.content-store/query-for-export query false))
+                "precondition: with the table active, a user with no data access is refused"))
+          (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
+            (testing "for a user with no data access"
+              (mt/with-test-user :rasta
+                (doseq [audited? [true false]]
+                  (is (nil? (shared.content-store/query-for-export query audited?))))))
+            (testing "and for a user with view-data access too, since no check clears the card's sources"
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (mt/with-test-user :rasta
+                (doseq [audited? [true false]]
+                  (is (nil? (shared.content-store/query-for-export query audited?))))))))))))
+
+(deftest card-source-that-does-not-preprocess-renders-unchecked-test
+  (testing "a query on a model whose source question is gone renders unchecked, not refused: preprocessing fails for a
+            reason that is not a permission, as it does for an admin"
+    (mt/with-temp [:model/Card {source-id :id} {:dataset_query (lib/query (mt/metadata-provider)
+                                                                          (lib.metadata/table (mt/metadata-provider)
+                                                                                              (mt/id :venues)))}
+                   :model/Card {model-id :id} {:type          :model
+                                               :dataset_query {:database (mt/id)
+                                                               :type     :query
+                                                               :query    {:source-table (str "card__" source-id)}}}]
+      (let [query {:database (mt/id) :type :query :query {:source-table (str "card__" model-id)}}]
+        (mt/with-test-user :rasta
+          (is (some? (:mp (shared.content-store/query-for-export query false)))
+              "precondition: the query is cleared while the source question exists"))
+        (card/delete-cards! [source-id])
+        (mt/with-test-user :crowberto
+          (is (some? (:mp (shared.content-store/query-for-export query false)))
+              "an admin skips the check and gets the query"))
+        (mt/with-test-user :rasta
+          (doseq [audited? [true false]]
+            (let [export (shared.content-store/query-for-export query audited?)]
+              (is (=? {:query map? :unchecked? true} export))
+              (testing "a conversation query renders, rather than the withheld message"
+                (is (string? (query-export/export->text export shared.content-store/default-store))))))
+          (testing "the viewing context shows the query"
+            (is (re-find #"(?m)^Query:"
+                         (user-context/format-viewing-context {:user_is_viewing [{:type "adhoc" :query query}]})))))))))
+
+(deftest card-source-refused-in-preprocessing-is-refused-test
+  (testing "a preprocessing failure caused by a permission refusal is a refusal, not an unchecked query"
+    (mt/with-temp [:model/Card {card-id :id}
+                   {:dataset_query (lib/query (mt/metadata-provider)
+                                              (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
+      (let [query (fn [] {:database (mt/id) :type :query :query {:source-table (str "card__" card-id)}})
+            fails (fn [cause]
+                    (fn [_] (throw (ex-info "Error preprocessing query" {:type :qp :fn `fails} cause))))]
+        (mt/with-test-user :rasta
+          (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fails (ex-info "Denied" {:status-code 403}))]
+            (doseq [audited? [true false]]
+              (is (nil? (shared.content-store/query-for-export (query) audited?)))))
+          (testing "while one with any other cause renders unchecked"
+            (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fails (ex-info "boom" {:type :invalid-query}))]
+              (doseq [audited? [true false]]
+                (is (=? {:unchecked? true} (shared.content-store/query-for-export (query) audited?)))))))))))
 
 ;;; ============================================================
 ;;; default-store integration shape

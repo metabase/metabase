@@ -19,11 +19,16 @@ import type { CollectionItem, DataApp } from "metabase-types/api";
 
 import { getColumns } from "./utils";
 
+export type DataAppItemUrlOpts = {
+  id: number;
+  name: string;
+};
+
 type DataAppItemListProps = {
   app: DataApp;
   model: "card" | "action";
   emptyMessage: string;
-  getItemUrl: (itemId: number) => string;
+  getItemUrl: (opts: DataAppItemUrlOpts) => string;
 };
 
 export function DataAppItemList({
@@ -42,7 +47,7 @@ export function DataAppItemList({
 
   const handleRowActivate = useCallback(
     (row: { original: CollectionItem }) => {
-      navigate(getItemUrl(row.original.id));
+      navigate(getItemUrl(row.original));
     },
     [navigate, getItemUrl],
   );

@@ -57,6 +57,7 @@ export type NotebookDataPickerOptions = Pick<
 export type NotebookQueryUpdateOptions = {
   /** The change keeps each result column in its position, so a renamed column keeps its visualization settings. */
   isInPlaceColumnChange?: boolean;
+  keepOpen?: boolean;
 };
 
 export type NotebookQueryUpdate = (

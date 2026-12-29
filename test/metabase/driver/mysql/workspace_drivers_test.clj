@@ -498,6 +498,15 @@
           (jdbc/execute! (admin-spec database) [(format "DROP USER IF EXISTS `%s`@'%%'" user)])
           (jdbc/execute! (admin-spec database) [(format "DROP DATABASE IF EXISTS `%s`" db-name)]))))))
 
+(defmacro ^:private with-short-lock-wait
+  "Run `body` with teardown waiting 5 seconds for a lock that another session holds, where production waits
+  `mysql/workspace-lock-wait-timeout` seconds. The tests below make a teardown wait for such a lock until it gives up,
+  so each would take the full production wait. This changes the var for all threads, so use it only in a
+  `^:synchronized` test."
+  [& body]
+  `(with-redefs-fn {#'mysql/workspace-lock-wait-timeout 5}
+     (fn [] ~@body)))
+
 (deftest ^:synchronized retried-destroy-still-finds-the-sessions-test
   (mt/test-driver :mysql
     (let [database  (mt/db)
@@ -506,17 +515,16 @@
           db-name   (:schema workspace)
           ;; can run teardown, but cannot end another user's session (no CONNECTION ADMIN or SUPER)
           no-kill   {:user (str "ws_nokill_" (rand-int 1000000)) :password "NoKillAdm1n!"}
-          timeout   (-> (jdbc/query (admin-spec database) ["SELECT @@GLOBAL.lock_wait_timeout AS t"]) first :t)
           destroy!  #(try
-                       (driver.conn/with-swapped-connection-details (mt/id) no-kill
-                         (driver/destroy-workspace-isolation! :mysql database workspace))
+                       (with-short-lock-wait
+                         (driver.conn/with-swapped-connection-details (mt/id) no-kill
+                           (driver/destroy-workspace-isolation! :mysql database workspace)))
                        :ok
                        (catch Exception e
                          (ex-message e)))]
       (try
         (jdbc/execute! (admin-spec database) [(format "CREATE USER `%s`@'%%' IDENTIFIED BY '%s'" (:user no-kill) (:password no-kill))])
         (jdbc/execute! (admin-spec database) [(format "GRANT SELECT, CREATE, DROP, PROCESS, CREATE USER ON *.* TO `%s`@'%%'" (:user no-kill))])
-        (jdbc/execute! (admin-spec database) ["SET GLOBAL lock_wait_timeout = 5"])
         (driver/init-workspace-isolation! :mysql database workspace)
         (driver/grant-workspace-read-access! :mysql database workspace [])
         (jdbc/execute! (user-spec database workspace) [(format "CREATE TABLE `%s`.t (id INT)" db-name)])
@@ -543,7 +551,6 @@
                   (pr-str [first-try after-1 retry after-2])))
             (.rollback session)))
         (finally
-          (jdbc/execute! (admin-spec database) [(format "SET GLOBAL lock_wait_timeout = %d" (long timeout))])
           (driver/destroy-workspace-isolation! :mysql database workspace)
           (jdbc/execute! (admin-spec database) [(format "DROP USER IF EXISTS `%s`@'%%'" (:user no-kill))]))))))
 
@@ -568,7 +575,8 @@
             (.execute stmt (format "SELECT * FROM `%s`.t" db-name)))
           (let [teardown (future
                            (try
-                             (driver/destroy-workspace-isolation! :mysql database workspace)
+                             (with-short-lock-wait
+                               (driver/destroy-workspace-isolation! :mysql database workspace))
                              :returned
                              (catch Exception e
                                e)))

@@ -36,7 +36,7 @@ describe("Help (OSS)", () => {
       await screen.findByRole("link", { name: /Get help/ }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("heading", { name: /Troubleshoot with/ }),
+      screen.queryByRole("heading", { name: "Get help from an AI assistant" }),
     ).not.toBeInTheDocument();
   });
 });

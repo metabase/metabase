@@ -12900,18 +12900,31 @@ databaseChangeLog:
                   constraints:
                     nullable: false
 
+  ## On MySQL and MariaDB, InnoDB copies the whole table to add a foreign key unless foreign_key_checks is off. Every
+  ## row holds worktree_id 1, the default worktree, so the check that turning it off skips has nothing to find.
   - changeSet:
       id: ge00l6
+      validCheckSum: ANY
       author: ranquild
-      comment: Delete the audit_log rows of a remote sync worktree with it
+      comment: Delete the audit_log rows of a remote sync worktree with it, adding the foreign key without a copy of this large table on MySQL and MariaDB
       changes:
-        - addForeignKeyConstraint:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              ALTER TABLE audit_log ADD CONSTRAINT fk_audit_log_worktree_id
+              FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              SET @old_foreign_key_checks = @@foreign_key_checks;
+              SET foreign_key_checks = 0;
+              ALTER TABLE audit_log ADD CONSTRAINT fk_audit_log_worktree_id
+              FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE;
+              SET foreign_key_checks = @old_foreign_key_checks
+      rollback:
+        - dropForeignKeyConstraint:
             baseTableName: audit_log
-            baseColumnNames: worktree_id
-            referencedTableName: remote_sync_worktree
-            referencedColumnNames: id
             constraintName: fk_audit_log_worktree_id
-            onDelete: CASCADE
 
   - changeSet:
       id: orzghe
@@ -12926,18 +12939,31 @@ databaseChangeLog:
             constraintName: fk_data_test_run_worktree_id
             onDelete: CASCADE
 
+  ## On MySQL and MariaDB, InnoDB copies the whole table to add a foreign key unless foreign_key_checks is off. Every
+  ## row holds worktree_id 1, the default worktree, so the check that turning it off skips has nothing to find.
   - changeSet:
       id: l3sz1n
+      validCheckSum: ANY
       author: ranquild
-      comment: Delete the query_execution rows of a remote sync worktree with it
+      comment: Delete the query_execution rows of a remote sync worktree with it, adding the foreign key without a copy of this large table on MySQL and MariaDB
       changes:
-        - addForeignKeyConstraint:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              ALTER TABLE query_execution ADD CONSTRAINT fk_query_execution_worktree_id
+              FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              SET @old_foreign_key_checks = @@foreign_key_checks;
+              SET foreign_key_checks = 0;
+              ALTER TABLE query_execution ADD CONSTRAINT fk_query_execution_worktree_id
+              FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE;
+              SET foreign_key_checks = @old_foreign_key_checks
+      rollback:
+        - dropForeignKeyConstraint:
             baseTableName: query_execution
-            baseColumnNames: worktree_id
-            referencedTableName: remote_sync_worktree
-            referencedColumnNames: id
             constraintName: fk_query_execution_worktree_id
-            onDelete: CASCADE
 
   - changeSet:
       id: c0q40a
@@ -13017,18 +13043,31 @@ databaseChangeLog:
             constraintName: fk_transform_run_worktree_id
             onDelete: CASCADE
 
+  ## On MySQL and MariaDB, InnoDB copies the whole table to add a foreign key unless foreign_key_checks is off. Every
+  ## row holds worktree_id 1, the default worktree, so the check that turning it off skips has nothing to find.
   - changeSet:
       id: ks9hno
+      validCheckSum: ANY
       author: ranquild
-      comment: Delete the view_log rows of a remote sync worktree with it
+      comment: Delete the view_log rows of a remote sync worktree with it, adding the foreign key without a copy of this large table on MySQL and MariaDB
       changes:
-        - addForeignKeyConstraint:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              ALTER TABLE view_log ADD CONSTRAINT fk_view_log_worktree_id
+              FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              SET @old_foreign_key_checks = @@foreign_key_checks;
+              SET foreign_key_checks = 0;
+              ALTER TABLE view_log ADD CONSTRAINT fk_view_log_worktree_id
+              FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE;
+              SET foreign_key_checks = @old_foreign_key_checks
+      rollback:
+        - dropForeignKeyConstraint:
             baseTableName: view_log
-            baseColumnNames: worktree_id
-            referencedTableName: remote_sync_worktree
-            referencedColumnNames: id
             constraintName: fk_view_log_worktree_id
-            onDelete: CASCADE
 
   - changeSet:
       id: zkzqt7

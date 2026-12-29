@@ -48,10 +48,8 @@ describe("scenarios > visualizations > pivot tables", { tags: "@slow" }, () => {
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("See these Orders").click();
     // filters are applied
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("User → Source is Affiliate");
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Product → Category is Doohickey");
+    H.filterPill("User → Source is Affiliate").should("be.visible");
+    H.filterPill("Product → Category is Doohickey").should("be.visible");
     // data loads
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("45.04");
@@ -64,18 +62,15 @@ describe("scenarios > visualizations > pivot tables", { tags: "@slow" }, () => {
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     H.popover().within(() => cy.findByText("=").click());
     // filter is applied
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Product → Category is Doohickey");
+    H.filterPill("Product → Category is Doohickey").should("be.visible");
     // filter out affiliate as a source
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("Affiliate").click();
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     H.popover().within(() => cy.findByText("≠").click());
     // filter is applied and value is gone from the left header
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("User → Source is not Affiliate");
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Affiliate").should("not.exist");
+    H.filterPill("User → Source is not Affiliate").should("be.visible");
+    cy.findByTestId("pivot-table").findByText("Affiliate").should("not.exist");
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     cy.findByText("3,193"); // new grand total
   });
@@ -374,8 +369,7 @@ describe("scenarios > visualizations > pivot tables", { tags: "@slow" }, () => {
       cy.findByText("Google").click(); // open drill-through menu
       // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
       H.popover().within(() => cy.findByText("=").click()); // drill with additional filter
-      // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-      cy.findByText("User → Source is Google"); // filter was added
+      H.filterPill("User → Source is Google").should("be.visible");
       // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
       cy.findByText("Row totals"); // it's still a pivot table
       // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
@@ -881,7 +875,10 @@ describe("scenarios > visualizations > pivot tables", { tags: "@slow" }, () => {
       H.popover().findByText("Zoom in: State").click();
 
       cy.log("Filter pills");
-      cy.findByTestId("filter-pill").should("have.text", "User → State is KS");
+      H.filterPill("User → State is KS").should("be.visible");
+      H.queryBuilderFiltersPanel()
+        .findAllByTestId("filter-pill")
+        .should("have.length", 1);
 
       cy.log("Pivot table column headings");
       cy.findByTestId("pivot-table")

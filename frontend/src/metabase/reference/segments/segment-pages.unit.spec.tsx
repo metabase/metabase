@@ -11,6 +11,7 @@ import { createMockState } from "__support__/state";
 import { renderRoutes, screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import type { RouteObject } from "metabase/router";
+import * as Urls from "metabase/urls";
 import { createMockSegment, createMockUser } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -256,6 +257,25 @@ describe("reference segment pages", () => {
       ),
     );
   });
+
+  it.each([
+    ["an id-only", `/reference/segments/${ORDERS_SEGMENT.id}`],
+    ["a slugged", Urls.referenceSegment(ORDERS_SEGMENT)],
+  ])(
+    "marks Details as the current sidebar item on %s segment URL",
+    async (_kind, initialRoute) => {
+      setup({ initialRoute });
+
+      const detailsLink = await screen.findByRole("link", { name: /Details/ });
+      await waitFor(() =>
+        expect(detailsLink).toHaveAttribute(
+          "href",
+          Urls.referenceSegment(ORDERS_SEGMENT),
+        ),
+      );
+      expect(detailsLink).toHaveAttribute("aria-current", "page");
+    },
+  );
 
   it("tracks x-raying a segment from its sidebar", async () => {
     const { trackSimpleEvent } = setup({

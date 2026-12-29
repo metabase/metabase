@@ -29,8 +29,7 @@
    [metabase.util.performance :as perf])
   (:import
    (java.io BufferedReader Closeable FilterInputStream InputStream IOException)
-   (java.util.concurrent CompletableFuture Executor Executors ThreadPoolExecutor)
-   (java.util.function BiFunction Supplier)))
+   (java.util.concurrent CompletableFuture Executor Executors ThreadPoolExecutor)))
 
 (set! *warn-on-reflection* true)
 
@@ -160,16 +159,17 @@
    [:provider-metadata {:optional true} [:maybe ProviderMetadata]]])
 
 (def ^:private ApiKeyCredentials
-  "The `{:api-key ... :base-url ...}` connection shape shared by most providers. `:model-reasoning` and
-  `:probed-model` are not admin-entered: a connect-time probe records them on the connection (vLLM). An
-  OpenAI-compatible connection names its model in `:model-id`."
+  "The `{:api-key ... :base-url ...}` connection shape shared by most providers. `:model-reasoning`,
+  `:forced-tool-calls` and `:probed-model` are not admin-entered: a connect-time probe records them on the
+  connection (vLLM and OpenAI-compatible). An OpenAI-compatible connection names its model in `:model-id`."
   [:map {:closed true}
-   [:api-key         {:optional true} [:maybe :string]]
-   [:base-url        {:optional true} [:maybe :string]]
-   [:model-id        {:optional true} [:maybe :string]]
-   [:model-reasoning {:optional true} [:maybe [:or :boolean :string]]]
-   [:probed-model    {:optional true} [:maybe :string]]
-   [:mini-model      {:optional true} [:maybe :string]]])
+   [:api-key           {:optional true} [:maybe :string]]
+   [:base-url          {:optional true} [:maybe :string]]
+   [:model-id          {:optional true} [:maybe :string]]
+   [:model-reasoning   {:optional true} [:maybe [:or :boolean :string]]]
+   [:forced-tool-calls {:optional true} [:maybe [:or :boolean :string]]]
+   [:probed-model      {:optional true} [:maybe :string]]
+   [:mini-model        {:optional true} [:maybe :string]]])
 
 (def ^:private AzureCredentials
   "An Azure connection's config: the API-key pair plus the model family and deployment name its model is composed from."
@@ -336,11 +336,13 @@
   - Closes the input stream on completion or early termination
 
   Also implements Closeable for explicit cleanup if needed."
-  [^Closeable input]
+  [^InputStream input]
   (reify
     clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (with-open [r (io/reader input)]
+      ;; Java's gzip stream always reports that more data is available, so the reader would block until its buffer
+      ;; is full. With 0, it returns each event as it arrives.
+      (with-open [r (io/reader (proxy [FilterInputStream] [input] (available [] 0)))]
         (loop [acc init]
           (if (reduced? acc)
             @acc
@@ -704,6 +706,10 @@
   "AI SDK stream terminator line."
   "data: [DONE]\n")
 
+(def ^:private keepalive-sse-line
+  "SSE comment line, sent for each empty reasoning part. Clients ignore it, but a proxy sees traffic."
+  ": keepalive\n")
+
 (defn format-sse-event
   "Format a payload map as an SSE event line: data: {JSON}\\n. The streaming
   writer appends another newline, forming the blank-line event boundary."
@@ -841,7 +847,7 @@
 (defn parts->aisdk-sse-xf
   "Transducer that converts internal parts to AI SDK SSE events: strings ready
   to be written to the output stream, one `data: {json}\\n` per event, ending
-  with `data: [DONE]\\n`.
+  with `data: [DONE]\\n`. An empty reasoning part gives an SSE comment line instead.
 
   The agent loop emits `:start` per LLM call (iteration), but the protocol
   expects a single `start` for the whole message, so subsequent `:start` parts
@@ -864,7 +870,7 @@
     :start (1st)      -> start + start-step
     :start (Nth)      -> finish-step + start-step
     :text             -> [text-end]? [text-start]? text-delta
-    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> nothing)
+    :reasoning        -> [reasoning-end]? [reasoning-start]? reasoning-delta (empty text -> keepalive comment)
     :tool-input-start -> tool-input-start
     :tool-input       -> tool-input-available
     :tool-output      -> tool-output-available | tool-output-error
@@ -962,11 +968,12 @@
                         (rf (format-sse-event {:type "text-start" :id id}))
                         (rf (format-sse-event {:type "text-delta" :id id :delta (:text part)}))))))
 
-              ;; empty-text parts (signature/metadata carriers, redacted blocks) open
-              ;; no reasoning block; whitespace-only deltas (paragraph separators) flow
+              ;; Empty parts (thinking whose text is withheld, signature/metadata carriers, redacted blocks) open no
+              ;; reasoning block. They send a keepalive, because Claude Opus and Sonnet 5.6 stream only these until
+              ;; their thinking ends. Whitespace-only deltas (paragraph separators) flow.
               :reasoning
               (if (empty? (:text part))
-                result
+                (rf result keepalive-sse-line)
                 (let [id (or (:id part) (mkid))]
                   (if (= id @current-reasoning-id)
                     (rf result (format-sse-event {:type "reasoning-delta" :id @reasoning-wire-id :delta (:text part)}))
@@ -1077,9 +1084,9 @@
     ;; `handleAsync` hands the thunk to the executor only when `after` completes, so the wait timer starts when the
     ;; thunk reaches the pool and the wait on `after` is in no metric.
     (.handleAsync (CompletableFuture/allOf (into-array CompletableFuture after))
-                  (reify BiFunction (apply [_ _ _] (thunk)))
+                  (fn [_ _] (thunk))
                   observed-tool-executor)
-    (CompletableFuture/supplyAsync (reify Supplier (get [_] (thunk))) observed-tool-executor)))
+    (CompletableFuture/supplyAsync thunk observed-tool-executor)))
 
 (defn- collect-tool-result
   "Normalize tool result into a vector of output chunks.
@@ -1161,37 +1168,43 @@
                              (= (:type chunk) :tool-output-available) (assoc ::duration-ms duration-ms)
                              (and trace-id
                                   (= (:type chunk) :tool-output-available)) (assoc ::trace-id trace-id))))
-              outcome  (let [{:keys [arguments]} (into {} (aisdk-xf) chunks)
-                             raw                 (::raw-arguments arguments)]
+              outcome  (let [{input :arguments} (into {} (aisdk-xf) chunks)
+                             raw                (::raw-arguments input)
+                             ;; Checked before coercion, which would decode a double-encoded
+                             ;; `{::non-object-arguments "{…}"}` into an object and garble the message.
+                             unparsed           (unparsed-arguments-outcome input)
+                             arguments          (if unparsed
+                                                  input
+                                                  (perf/keywordize-keys (or (coerce-stringified-json input) {})))]
                          ;; Valid JSON can set `::raw-arguments` too, to a value that isn't a string.
                          (when (string? raw)
                            (log/warn "Failed to parse tool arguments as JSON"
                                      {:tool-name    safe-name
                                       :tool-call-id tool-call-id
                                       :raw-len      (count raw)}))
-                         (if-not tool
+                         (cond
+                           (not tool)
                            (do (log/debugf "Tool call %s: unknown tool" tool-call-id)
-                               (tools.runtime/unknown-tool-outcome tool-name (keys tools)))
-                           ;; Checked before coercion: `coerce-stringified-json` would decode a
-                           ;; double-encoded `{::non-object-arguments "{…}"}` into an object and
-                           ;; garble the message.
-                           (or
-                            (unparsed-arguments-outcome arguments)
-                            (let [arguments (perf/keywordize-keys
-                                             (or (coerce-stringified-json arguments) {}))]
-                              (log/debug "Executing tool" {:tool-name safe-name})
-                              (when (ait/capture-active?)
-                                (ait/record! {:ai/tool-args arguments}))
-                              (try
-                                (binding [tools.shared/*tool-call-id* tool-call-id]
-                                  ((:fn tool) arguments))
-                                (catch Throwable e
-                                  ;; `invoke` does not throw. If something gets past it, pairing the
-                                  ;; call with a result still matters more than the diagnosis, so
-                                  ;; log it and report it the way `invoke` reports a failure.
-                                  (log/error e "Tool invocation escaped the runtime"
-                                             {:tool-name safe-name})
-                                  (tools.runtime/render (tools.error/classify e) (keys tools))))))))
+                               (with-meta (tools.runtime/unknown-tool-outcome tool-name (keys tools))
+                                          {::tools.runtime/retry-args arguments}))
+
+                           unparsed unparsed
+
+                           :else
+                           (do
+                             (log/debug "Executing tool" {:tool-name safe-name})
+                             (when (ait/capture-active?)
+                               (ait/record! {:ai/tool-args arguments}))
+                             (try
+                               (binding [tools.shared/*tool-call-id* tool-call-id]
+                                 ((:fn tool) arguments))
+                               (catch Throwable e
+                                 ;; `invoke` does not throw. If something gets past it, pairing the
+                                 ;; call with a result still matters more than the diagnosis, so
+                                 ;; log it and report it the way `invoke` reports a failure.
+                                 (log/error e "Tool invocation escaped the runtime"
+                                            {:tool-name safe-name})
+                                 (tools.runtime/render (tools.error/classify e) (keys tools)))))))
               results  (collect-tool-result tool-call-id tool-name outcome)]
           (when (ait/capture-active?)
             (ait/record! {:ai/tool-output results}))

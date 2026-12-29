@@ -7,6 +7,12 @@ import {
   updateCardEmbeddingParams,
   updateCardEnableEmbedding,
 } from "metabase/api";
+import {
+  createUndoHistory,
+  recordUndoHistoryEntry,
+  redoUndoHistoryEntry,
+  undoUndoHistoryEntry,
+} from "metabase/common/undo-history";
 import { EDIT_QUESTION, NAVIGATE_TO_NEW_CARD } from "metabase/redux/dashboard";
 import {
   ADD_METABOT_CARD_BASELINE,
@@ -49,6 +55,7 @@ import {
   DEFAULT_UI_CONTROLS,
   UI_CONTROLS_SIDEBAR_DEFAULTS,
 } from "../defaults";
+import { isSameQuestionSnapshot } from "../utils/question-history";
 
 import {
   API_CREATE_QUESTION,
@@ -100,6 +107,10 @@ import {
   TOGGLE_TEMPLATE_TAGS_EDITOR,
   UPDATE_QUESTION,
   ZOOM_IN_ROW,
+  recordQuestionHistoryEntry,
+  redoQuestionHistoryEntry,
+  resetQuestionHistory,
+  undoQuestionHistoryEntry,
 } from "./actions";
 
 function setUIControls(
@@ -770,6 +781,34 @@ const card = createReducer<Card | null>(null, (builder) => {
   );
 });
 
+const history: Reducer<QueryBuilderState["history"]> = (
+  state = createUndoHistory(),
+  action,
+) => {
+  if (
+    action.type === INITIALIZE_QB ||
+    action.type === RESET_QB ||
+    action.type === API_CREATE_QUESTION ||
+    resetQuestionHistory.match(action)
+  ) {
+    return createUndoHistory();
+  }
+  if (recordQuestionHistoryEntry.match(action)) {
+    return recordUndoHistoryEntry(
+      state,
+      action.payload,
+      isSameQuestionSnapshot,
+    );
+  }
+  if (undoQuestionHistoryEntry.match(action)) {
+    return undoUndoHistoryEntry(state);
+  }
+  if (redoQuestionHistoryEntry.match(action)) {
+    return redoUndoHistoryEntry(state);
+  }
+  return state;
+};
+
 export const queryBuilderReducer: Reducer<QueryBuilderState> = combineReducers({
   uiControls,
   pendingMetabotCard,
@@ -789,4 +828,5 @@ export const queryBuilderReducer: Reducer<QueryBuilderState> = combineReducers({
   parentEntity,
   selectedTimelineEventIds,
   card,
+  history,
 });

@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 
 import { screen, waitFor } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
-import type { SSEEvent } from "metabase/api/ai-streaming/sse-types";
 import { checkNotNull } from "metabase/utils/types";
 
 import {
@@ -11,6 +10,7 @@ import {
   createMockSSEStream,
   createPauses,
   enterChatMessage,
+  incompleteResponse,
   input,
   lastReqBody,
   mockAgentEndpoint,
@@ -263,17 +263,6 @@ describe("metabot > message", () => {
     });
   });
 });
-
-const incompleteResponse = (
-  finishReason: "length" | "tool-calls",
-  messageMetadata?: { contextTokens: number; contextWindowTokens: number },
-): SSEEvent[] => [
-  { type: "start", messageId: "msg_incomplete" },
-  { type: "text-start", id: "t1" },
-  { type: "text-delta", id: "t1", delta: "Here is the start of a long answer" },
-  { type: "text-end", id: "t1" },
-  { type: "finish", finishReason, messageMetadata },
-];
 
 describe("metabot > finish reason", () => {
   describe.each([

@@ -31,7 +31,7 @@ You can change your password here. Note that if your Metabase uses Single Sign-O
 
 ![Changing your password on the Authentication tab](./images/account-password.png)
 
-If you log in through LDAP, you won't see this password section either, since your directory manages your password. You may get an **Authentication** tab to enroll in 2FA if your admin has [turned it on](./two-factor-authentication.md#turn-on-two-factor-authentication).
+If you log in through LDAP, you won't see this password section either, since your directory manages your password. You may get an **Authentication** tab to enroll in 2FA if your admin has [turned it on](../authentication/two-factor-authentication.md#turn-on-two-factor-authentication).
 
 If you're having trouble logging in, see our [People can't log into Metabase](../troubleshooting-guide/cant-log-in.md).
 
@@ -39,7 +39,7 @@ If you're having trouble logging in, see our [People can't log into Metabase](..
 
 > Two-factor authentication is available on the Starter plan on Metabase Cloud, and on all Pro and Enterprise plans (both self-hosted and on Metabase Cloud).
 
-If your admin has turned on [two-factor authentication](./two-factor-authentication.md) (2FA), you'll see an **Authentication** tab in your account settings. 2FA adds a second step to logging in: after your password, you enter a code from an authenticator app, so your password alone won't let someone into your account.
+If your admin has turned on [two-factor authentication](../authentication/two-factor-authentication.md) (2FA), you'll see an **Authentication** tab in your account settings. 2FA adds a second step to logging in: after your password, you enter a code from an authenticator app, so your password alone won't let someone into your account.
 
 ### Set up two-factor authentication on your account
 

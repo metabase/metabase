@@ -51,7 +51,7 @@ export function TableSegments({ table }: TableSegmentsProps) {
             name={segment.name}
             description={segment.definition_description}
             icon="segment"
-            href={Urls.dataStudioPublishedTableSegment(table.id, segment.id)}
+            href={Urls.dataStudioPublishedTableSegment(table.id, segment)}
           />
         )}
       />

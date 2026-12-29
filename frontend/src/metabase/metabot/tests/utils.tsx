@@ -347,6 +347,17 @@ export const whoIsYourFavoriteResponse: SSEEvent[] = [
   { type: "data-state", data: { queries: {} } },
 ];
 
+export const incompleteResponse = (
+  finishReason: "length" | "tool-calls",
+  messageMetadata?: { contextTokens: number; contextWindowTokens: number },
+): SSEEvent[] => [
+  { type: "start", messageId: "msg_incomplete" },
+  { type: "text-start", id: "t1" },
+  { type: "text-delta", id: "t1", delta: "Here is the start of a long answer" },
+  { type: "text-end", id: "t1" },
+  { type: "finish", finishReason, messageMetadata },
+];
+
 export const erroredResponse: SSEEvent[] = [
   { type: "error", errorText: "Anthropic API key expired or invalid" },
 ];

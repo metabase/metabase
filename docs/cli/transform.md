@@ -1,12 +1,13 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb transform"
-summary: "Manage Metabase transforms."
+summary: "Manage transforms."
 ---
 
 # mb transform
 
-Manage Metabase transforms.
+Manage transforms.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
@@ -15,7 +16,7 @@ Every command on this page needs `transforms` (v59+).
 Agent skills:
 
 - `mb skills get transform`: body shape, run-with-wait, iterate
-- `mb skills get data-test-plan`: make sure a transform is right: plan its tests, then write them with data-test
+- `mb skills get data-test`: make sure a transform is right: write and run its tests
 - `mb skills get mbql`: MBQL source.query bodies
 
 ## mb transform list
@@ -132,6 +133,8 @@ mb transform update 1 --file patch.json --skip-validate
 ## mb transform delete
 
 Delete a transform by id.
+
+To fix a failing transform, use `mb transform update <id>` instead: it keeps the transform\'s id and `entity_id`, which deleting and creating it again doesn\'t. This command keeps the output table. To drop the table, run `mb transform delete-table <id>` first.
 
 ```sh
 mb transform delete <id> [flags]

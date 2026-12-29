@@ -18,10 +18,13 @@
    [metabase.driver :as driver]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.connection :as u.connection]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
-   [toucan2.core :as t2])
+   [toucan2.core :as t2]
+   [toucan2.jdbc.options :as jdbc.options])
   (:import
+   (java.sql Connection Statement)
    (liquibase.changelog ChangeSet)))
 
 (set! *warn-on-reflection* true)
@@ -110,14 +113,20 @@
 (deftest setup-fresh-db-test
   (mt/test-drivers #{:h2 :mysql :postgres}
     (testing "can setup a fresh db"
-      (mt/with-temp-empty-app-db [conn driver/*driver*]
-        (is (= :done
-               (mdb.setup/setup-db! driver/*driver* (mdb.connection/data-source) {:create-sample-content? true})))
-        (testing "migrations are executed in the order they are defined"
-          ;; the vNN.legacy-version-tracking marker is bookkeeping written by the migration run, not a changeset
-          (is (= (mdb.test-util/all-liquibase-ids false driver/*driver* conn)
-                 (remove #(re-find #"legacy-version-tracking$" %)
-                         (t2/select-pks-vec (liquibase/changelog-table-name conn) {:order-by [[:orderexecuted :asc]]})))))))))
+      (encryption-test/with-secret-key nil
+        (mt/with-temp-empty-app-db [conn driver/*driver*]
+          (is (= :done
+                 (mdb.setup/setup-db! driver/*driver* (mdb.connection/data-source) {:create-sample-content? true})))
+          (testing "unencrypted fresh install stores sample database details in plaintext without an encryption sentinel"
+            (is (nil? (t2/select-one-fn :value "setting" :key "encryption-check")))
+            (let [details (t2/select-one-fn :details "metabase_database" :is_sample true)]
+              (is (string? details))
+              (is (not (encryption/possibly-encrypted-string? details)))))
+          (testing "migrations are executed in the order they are defined"
+            ;; the vNN.legacy-version-tracking marker is bookkeeping written by the migration run, not a changeset
+            (is (= (mdb.test-util/all-liquibase-ids false driver/*driver* conn)
+                   (remove #(re-find #"legacy-version-tracking$" %)
+                           (t2/select-pks-vec (liquibase/changelog-table-name conn) {:order-by [[:orderexecuted :asc]]}))))))))))
 
 (deftest setup-db-no-auto-migrate-test
   (mt/test-drivers #{:h2 :mysql :postgres}
@@ -492,3 +501,25 @@
         (testing "the unencrypted marker an older version's remove-encryption writes to value alone"
           (t2/update! (t2/table-name :model/Setting) :key "encryption-check" {:value "unencrypted"})
           (is (= :absent (mdb/encryption-check-status))))))))
+
+(deftest h2-jdbc-timeout-does-not-escape-query-test
+  (when (= :h2 (mdb/db-type))
+    (t2/with-connection [^Connection conn (mdb/app-db)]
+      (with-open [^Statement statement (.createStatement conn)]
+        (let [previous (.getQueryTimeout statement)]
+          (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout (inc previous))]
+            (is (some? (t2/query-one conn {:select [[[:inline 1] :value]]}))))
+          (is (= previous (.getQueryTimeout statement))))))))
+
+(deftest native-query-timeout-reaches-the-reducing-function-test
+  (testing "a query run while reducing another one keeps the timeout, on servers that reject the JDBC one"
+    ;; H2 takes a branch of its own before this one.
+    (when-not (= :h2 (mdb/db-type))
+      (mt/with-dynamic-fn-redefs [u.connection/server-rejects-query-timeout? (constantly true)
+                                  mdb.db/do-with-mysql-session-timeouts      (fn [_conn _seconds thunk] (thunk))]
+        (binding [jdbc.options/*options* {:timeout 7}]
+          (is (= [7]
+                 (transduce (map (fn [_row] (:timeout jdbc.options/*options*)))
+                            conj
+                            []
+                            (t2/reducible-query {:select [[[:inline 1] :one]]})))))))))

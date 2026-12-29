@@ -37,7 +37,9 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.match :as match]))
+   [metabase.util.match :as match])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -69,11 +71,12 @@
           :when                (> (count sandboxes) 1)]
     (throw (ex-info (tru "Found more than one group table access policy for user ''{0}''"
                          (:email @*current-user*))
-                    {:type      qp.error-type/client
-                     :table-id  table-id
-                     :sandboxes sandboxes
-                     :user      *current-user-id*
-                     :group-ids (map :group_id sandboxes)}))))
+                    {:type                 qp.error-type/client
+                     :access-policy-error? true
+                     :table-id             table-id
+                     :sandboxes            sandboxes
+                     :user                 *current-user-id*
+                     :group-ids            (map :group_id sandboxes)}))))
 
 (mu/defn- tables->sandboxes :- [:maybe [:sequential ::sandbox]]
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
@@ -133,21 +136,24 @@
               (and (coll? attr-value) (empty? attr-value))
               (and (string? attr-value) (str/blank? attr-value)))
       (throw (ex-info (tru "Query requires user attribute `{0}`" (name attr-name))
-                      {:type qp.error-type/missing-required-parameter})))
+                      {:type                  qp.error-type/missing-required-parameter
+                       :access-policy-error? true})))
     (when (coll? attr-value)
       (throw (ex-info (tru "User attribute `{0}` must be a single value" (name attr-name))
-                      {:type           qp.error-type/invalid-parameter
-                       :attribute-name attr-name})))
+                      {:type                  qp.error-type/invalid-parameter
+                       :access-policy-error? true
+                       :attribute-name        attr-name})))
     (let [param-value (attr-value->param-value field-base-type attr-value)]
       (when (nil? param-value)
         ;; Without this a nil `param-value` propagates as `[nil]`, which
         ;; `parameters.mbql/expand` treats as "no value" and filter is dropped. (#81821)
         (throw (ex-info (tru "User attribute `{0}` value `{1}` cannot be coerced to column type {2}"
                              (name attr-name) attr-value field-base-type)
-                        {:type            qp.error-type/invalid-parameter
-                         :attribute-name  attr-name
-                         :attribute-value attr-value
-                         :field-base-type field-base-type})))
+                        {:type                  qp.error-type/invalid-parameter
+                         :access-policy-error? true
+                         :attribute-name        attr-name
+                         :attribute-value       attr-value
+                         :field-base-type       field-base-type})))
       {:type   (if (and field-base-type (isa? field-base-type :type/Number))
                  :number/=
                  :string/=)
@@ -250,16 +256,40 @@
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
+(defn- database-error?
+  "Whether `e` or one of its causes comes from a database."
+  [e]
+  (some #(instance? SQLException %) (u/full-exception-chain e)))
+
+(defn- do-marking-access-policy-errors
+  "Call `thunk`, and add `:access-policy-error?` to the data of an exception that does not come from a database."
+  [thunk]
+  (try
+    (thunk)
+    (catch clojure.lang.ExceptionInfo e
+      (throw (if (database-error? e)
+               e
+               (ex-info (ex-message e) (assoc (ex-data e) :access-policy-error? true) e))))))
+
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (-> ((if card-id
-         card-sandbox->query
-         table-sandbox->query) metadata-providerable sandbox)
-      (ensure-native-queries-have-metadata card-id)
-      (assoc-in [:middleware :disable-remaps?] true)
-      preprocess-query))
+  (let [query      (do-marking-access-policy-errors
+                    #((if card-id
+                        card-sandbox->query
+                        table-sandbox->query) metadata-providerable sandbox))
+        preprocess (fn [query]
+                     (do-marking-access-policy-errors
+                      #(preprocess-query (assoc-in query [:middleware :disable-remaps?] true))))]
+    (preprocess
+     (try
+       (ensure-native-queries-have-metadata query card-id)
+       (catch clojure.lang.ExceptionInfo e
+         ;; This ran the sandbox's query, and not every driver reports a lost connection as an SQLException.
+         ;; Preprocessing does not run it, so an error there is in the sandbox itself, and takes the place of `e`.
+         (preprocess query)
+         (throw e))))))
 
 (defn- project-only-columns-from-original-table
   "A sandbox query is only allowed to return columns returned by the original table. If the sandbox query returns

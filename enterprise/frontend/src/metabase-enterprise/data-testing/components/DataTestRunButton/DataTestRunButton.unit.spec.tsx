@@ -52,8 +52,9 @@ describe("DataTestRunButton", () => {
       readOnly: true,
       test: createMockTransformTest({
         database_refusal: {
-          message: "Data tests on this database require a writable connection.",
-          error_code: "transform-test.shared-write-login",
+          message:
+            "Data tests are not available on databases that use database routing.",
+          error_code: "transform-test.routing-database",
           database_id: 1,
         },
       }),
@@ -65,7 +66,7 @@ describe("DataTestRunButton", () => {
     await userEvent.hover(button);
     expect(
       await screen.findByRole("tooltip", {
-        name: "Data tests on this database require a writable connection.",
+        name: "Data tests are not available on databases that use database routing.",
       }),
     ).toBeInTheDocument();
   });

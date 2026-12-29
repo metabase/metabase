@@ -76,7 +76,7 @@ export const getMetabaseInstanceSetupCompleteMessage = (
   This anonymous data helps us understand how people are actually using Metabase, which
   in turn helps us prioritize what to work on next.
 
-  Read more: https://www.metabase.com/docs/latest/installation-and-operation/information-collection
+  Read more: https://www.metabase.com/docs/latest/other-resources/information-collection
 `;
 
 export const getNoTenantMessage = (unsampledTableNames: string[]) => {

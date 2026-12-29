@@ -121,9 +121,14 @@ export function ArchivedSnippetListPage() {
                 const { data } = row.original;
 
                 if (data.model === "snippet") {
-                  const snippetId = Number(data.id);
                   return (
-                    <Link to={Urls.dataStudioSnippet(snippetId)} {...props} />
+                    <Link
+                      to={Urls.dataStudioSnippet({
+                        id: Number(data.id),
+                        name: data.name,
+                      })}
+                      {...props}
+                    />
                   );
                 }
 

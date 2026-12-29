@@ -609,7 +609,7 @@
         (.putNextEntry zip (ZipEntry. "bundled-docs/"))
         (.closeEntry zip)
         (doseq [[path text] {;; `u.files/running-from-jar?` looks for this resource.
-                             ".keep-me"               ""
+                             "metabase/.keep-me"      ""
                              "bundled-docs/a.md"      "# A"
                              "bundled-docs/sub/b.md"  "# B"
                              "bundled-docs/util/c.md" "# C"
@@ -619,7 +619,7 @@
           (.closeEntry zip)))
       (let [before (.getContextClassLoader (Thread/currentThread))]
         (try
-          ;; No parent, so that the class loader finds the `.keep-me` of the jar, not the one of `resources/`.
+          ;; No parent, so that the class loader finds the `metabase/.keep-me` of the jar, not the one of `resources/`.
           (.setContextClassLoader (Thread/currentThread)
                                   (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar)))]) nil))
           (is (= {"a.md" "# A", "sub/b.md" "# B"}

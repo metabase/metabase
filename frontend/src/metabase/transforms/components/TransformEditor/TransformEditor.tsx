@@ -77,7 +77,7 @@ export function TransformEditor({
       onBlur={onBlur}
       topBarInnerContent={
         showEditButton && (
-          <EditDefinitionButton size="sm" transformId={transform.id} />
+          <EditDefinitionButton size="sm" transform={transform} />
         )
       }
       parametersAreUserVisible={false}

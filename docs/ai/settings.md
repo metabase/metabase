@@ -205,7 +205,7 @@ Click **Regenerate suggested prompts** to generate a fresh set of prompts. You c
 
 The **Disable all AI features** toggle at the bottom of the AI features page is a master kill switch. When turned on, it hides all AI features across your instance — Metabot, inline SQL generation, the MCP server, the Agent API, and any embedded chat components — regardless of the individual toggles above.
 
-Use this toggle for an instance-wide shut-off without having to disconnect your provider or change each feature's own toggle. Turn it off again to restore your previous configuration.
+Use this toggle for an instance-wide shut-off without having to disconnect your provider or change each feature's own toggle. To bring AI features back, turn off **Disable all AI features**. Metabase restores your previous configuration.
 
 For more granular options, check out [AI usage controls](./usage-controls.md).
 

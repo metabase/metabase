@@ -327,14 +327,28 @@
         (is (= {:model_id other-id :collection_id other-coll}
                (t2/select-one [:model/Action :model_id :collection_id] :id action-id)))))))
 
-(deftest action-update-cannot-change-model-test
-  (testing "the update function refuses to move an action to another model"
+(deftest action-update-changes-model-test
+  (testing "the update function moves an action to another model"
     (mt/with-temp [:model/Card {other-id :id} {:type :model :dataset_query (table-query :categories)}]
-      (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
+      (mt/with-actions [_                   {:type :model :dataset_query (table-query :categories)}
                         {:keys [action-id]} {:type :query}]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"model can't be changed"
-                              (action/update-action! action-id {:model_id other-id} nil)))
-        (is (= model-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
+        (action/update-action! action-id {:model_id other-id} nil)
+        (is (= other-id (t2/select-one-fn :model_id :model/Action :id action-id)))))))
+
+(deftest model-given-to-data-action-test
+  (testing "an action given a model must go in the model's collection, whoever writes it"
+    (mt/with-temp [:model/Collection {actions-coll :id} {:namespace "data-actions"}
+                   :model/Card       {model-id :id}     {:type :model :dataset_query (table-query :categories)}
+                   :model/Action     {action-id :id}    {:name          "Data action"
+                                                         :type          :query
+                                                         :model_id      nil
+                                                         :collection_id actions-coll}]
+      (doseq [writer [nil :import]]
+        (testing (str "writer " (pr-str writer))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A model's action goes in the model's collection"
+                                (action/update-actions! [{:id action-id :model_id model-id}] (when writer {:writer writer}))))
+          (is (= {:model_id nil :collection_id actions-coll}
+                 (t2/select-one [:model/Action :model_id :collection_id] :id action-id))))))))
 
 (deftest exclude-non-required-pks-from-create-implicit-action
   (one-off-dbs/with-blank-db
@@ -461,6 +475,30 @@
                                           :entity_id   entity-id
                                           :serdes/meta [{:model "Action"}]}])
       (is (not (t2/exists? :model/Action :entity_id entity-id))))))
+
+(deftest implicit-action-with-saved-field-ids-serialization-test
+  (testing "an implicit action whose saved parameters hold the Field ids of its columns exports and imports"
+    (mt/with-actions-enabled
+      (mt/with-actions [{model-id :id} {:type :model, :dataset_query (mt/mbql-query categories)}]
+        (let [action-id  (:id (first (action/create-actions! [{:type :implicit :name "Create" :kind :row/create
+                                                               :model_id model-id}])))
+              parameters (:parameters (action/select-action :id action-id))
+              _          (is (every? ::action/field-id parameters))
+              _          (action/update-action! action-id {:parameters parameters} nil)
+              exported   (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id action-id)))]
+          (testing "saving drops the namespaced keys, so export leaves out the Field ids, which are computed when the action is read"
+            (is (not-any? qualified-keyword? (mapcat keys (:parameters (t2/select-one :model/Action :id action-id)))))
+            (is (= (map :id parameters) (map :id (:parameters exported))))
+            (is (not-any? ::action/field-id (:parameters exported))))
+          (testing "import takes a file of an older release that holds the Field ids"
+            (mt/with-model-cleanup [:model/Action]
+              (let [entity-id (u/generate-nano-id)]
+                (serialization/load :model/Action [(-> exported
+                                                       (assoc :entity_id entity-id)
+                                                       (assoc :parameters (map #(select-keys % [:id :type ::action/field-id])
+                                                                               parameters)))])
+                (is (= (map ::action/field-id parameters)
+                       (map ::action/field-id (:parameters (action/select-action :entity_id entity-id)))))))))))))
 
 (deftest load-table-action-without-its-table-test
   (testing "table action depends on its table, and loading it makes stub of table that isn't there"
@@ -715,3 +753,22 @@
         (archive-call-count (subvec actions 0 2))
         (is (= (archive-call-count (subvec actions 0 10))
                (archive-call-count actions)))))))
+
+(deftest hydrate-model-and-collection-statement-count-test
+  (testing "hydrating models and collections, the roots included, runs as many statements for many actions as for few"
+    (mt/with-temp [:model/Card       {card-1 :id} {:type :model}
+                   :model/Card       {card-2 :id} {:type :model}
+                   :model/Card       {card-3 :id} {:type :model}
+                   :model/Collection {coll-1 :id} {:namespace "data-actions"}
+                   :model/Collection {coll-2 :id} {:namespace "data-actions"}]
+      (mt/with-test-user :rasta
+        (let [actions    (fn [model-ids collection-ids]
+                           (for [[model-id collection-id] (concat (map #(vector % nil) model-ids)
+                                                                  (map #(vector nil %) collection-ids))]
+                             (t2/instance :model/Action {:model_id model-id, :collection_id collection-id})))
+              statements (fn [rows]
+                           (t2/with-call-count [call-count]
+                             (doall (action/hydrate-model-and-collection rows))
+                             (call-count)))]
+          (is (= (statements (actions [card-1] [nil coll-1]))
+                 (statements (actions [card-1 card-2 card-3] [nil nil nil coll-1 coll-2])))))))))

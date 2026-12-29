@@ -1,6 +1,7 @@
 ---
 title: Working with Clojure
 summary: Where to start learning Clojure before working on the Metabase backend.
+nav: false
 ---
 
 # Working with Clojure

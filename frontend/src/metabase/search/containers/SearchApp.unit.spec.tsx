@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
   setupTableEndpoints,
   setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
@@ -13,6 +14,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   type TestRouter,
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -303,6 +305,29 @@ describe("SearchApp", () => {
       expect(getNextPageButton()).toBeEnabled();
       expect(getPagination()).toHaveTextContent("1 - 4");
     });
+  });
+
+  it("retries a failed search when the same search is opened again", async () => {
+    const { router } = await setup({ searchText: "Test" });
+
+    setupSearchErrorEndpoint({
+      status: 503,
+      message: "Search is unavailable in this worktree.",
+    });
+    act(() => router.navigate("/search?q=Ready"));
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+
+    setupSearchEndpoints([
+      createMockSearchResult({ id: 99, name: "Ready Card", model: "card" }),
+    ]);
+    act(() => router.navigate("/search?q=Ready"));
+
+    expect(await screen.findByText("Ready Card")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Search is unavailable in this worktree."),
+    ).not.toBeInTheDocument();
   });
 
   describe("accessing full page search with `Enter`", () => {
@@ -637,10 +662,10 @@ describe("SearchApp", () => {
       await userEvent.click(searchApp.getByText("Count of orders"));
       expect(
         await screen.findByRole("heading", {
-          name: "Metric page 2",
+          name: "Metric page 2-count-of-orders",
         }),
       ).toBeInTheDocument();
-      expect(router.location.pathname).toBe("/metric/2");
+      expect(router.location.pathname).toBe("/metric/2-count-of-orders");
     });
   });
 

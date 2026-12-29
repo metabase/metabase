@@ -36,8 +36,12 @@
   [_instance]
   #{:input_schemas})
 
+(def database-details-transform
+  "The transform of the encrypted `database_details` of a WorkspaceDatabase."
+  (mi/transform-encrypted-json "workspace_database.database_details"))
+
 (t2/deftransforms :model/WorkspaceDatabase
-  {:database_details (mi/transform-encrypted-json "workspace_database.database_details")
+  {:database_details database-details-transform
    :input_schemas    mi/transform-json
    :status           mi/transform-keyword})
 

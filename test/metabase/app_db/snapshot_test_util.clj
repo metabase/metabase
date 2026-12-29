@@ -7,12 +7,10 @@
   starting point instead of replaying every changeset from `v00.00-000`.
 
   Two things differ from a fresh install, on purpose.
-  Every changelog row carries the same [[deployment-id]] and [[executed-at]], so that regenerating an unchanged
-  snapshot writes an unchanged file.
-  And there is no `databasechangelog_version`: whatever loads the snapshot backfills its version from the `vNN.`
-  changeset ids, the way it would for an install from before version tracking.
-  That backfill only works while every changeset up to the boundary has a `vNN.` id, so a boundary past the first
-  version-less changeset needs the snapshot to carry its version rows instead.
+  Every changelog row carries deterministic `deployment_id` and [[executed-at]] values, so that regenerating an
+  unchanged snapshot writes an unchanged file.
+  Snapshots whose boundary is a legacy `vNN.` changeset omit `databasechangelog_version` so the loader backfills from
+  those ids; snapshots whose boundary is version-less carry their `databasechangelog_version` rows directly.
 
   The test classpath holds SHA256SUMS and a `meta.edn` for each version, under `app_db_snapshots/<version>/`:
 
@@ -28,7 +26,7 @@
   migrations produce depends on a server setting.
 
   Each `.sql` file is a list of statements separated by lines containing exactly [[statement-separator]].
-  Nothing else about the file is parsed, so [[load-snapshot!]] cannot be broken by semicolons inside string literals.
+  Semicolons inside string literals are not statement boundaries.
   The files are written by [[metabase.app-db.snapshot-test-util.generate/generate!]]. See that namespace for how to
   add a snapshot or move its boundary.
 
@@ -184,7 +182,8 @@
     (java.time.OffsetDateTime/parse executed-at)))
 
 (def deployment-id
-  "The `deployment_id` every changelog row in a snapshot carries, in place of the random one Liquibase gives each run.
+  "The `deployment_id` a snapshot stamps in place of the random one Liquibase gives each run: every changelog row on a
+  legacy `vNN.` snapshot, and the version-less rows on a version-tracked snapshot (whose legacy rows keep `mjrNNN`).
   It fits the column's 10 characters."
   "snapshot")
 
@@ -254,13 +253,15 @@
     (vec (jdbc/result-set-seq rs))))
 
 (def ^:private drop-changelog-tables
-  "Statements dropping the changelog tables, unquoted and upper-case so that every DB resolves them."
+  "Statements dropping the changelog and version-tracking tables, unquoted and upper-case so that every DB resolves them."
   ;; Anything that opens Liquibase against a connection, [[changesets]] included, creates the changelog tables as a
   ;; side effect, before a single changeset has run. The snapshot carries its own copies, complete with the rows saying
   ;; what has already been applied, so the empty ones have to go first. H2, MySQL and MariaDB store the names
   ;; upper-case, and Postgres folds the unquoted names down to the lower-case ones it stores.
   ["DROP TABLE IF EXISTS DATABASECHANGELOG"
-   "DROP TABLE IF EXISTS DATABASECHANGELOGLOCK"])
+   "DROP TABLE IF EXISTS DATABASECHANGELOGLOCK"
+   "DROP TABLE IF EXISTS DATABASECHANGELOG_VERSION"
+   "DROP TABLE IF EXISTS DATABASECHANGELOG_FIRST_RUN"])
 
 (def ^:private mysql-family
   "Flavors reached through the MySQL driver, and the only ones [[session-guards]] relaxes anything for."
@@ -290,6 +291,27 @@
       "SET SESSION sql_mode = IFNULL(@mb_snapshot_sql_mode, @@SESSION.sql_mode)"]]
     [drop-changelog-tables []]))
 
+(def ^:private mysql-changelog-row-pattern
+  ;; Only the dump's explicit column list and one tuple of literals, not general SQL expressions.
+  (let [literal #"(?:'(?:[^'\\]++|\\[\s\S]|'')*+'|NULL|-?\d++)"]
+    (re-pattern (str #"(INSERT INTO `DATABASECHANGELOG` \(`[A-Z_0-9]+`(?:, `[A-Z_0-9]+`)*\) VALUES )"
+                     "(\\(" literal "(?:, ?" literal ")*\\));"))))
+
+(defn- batched-mysql-changelog-inserts
+  "Combine adjacent generated MySQL changelog inserts with identical column lists, at most 100 rows per statement."
+  [stmts]
+  (let [row (fn [sql]
+              (if-let [[_ prefix tuple] (re-matches mysql-changelog-row-pattern sql)]
+                [prefix tuple]
+                [nil sql]))]
+    (into []
+          (mapcat (fn [rows]
+                    (if-let [prefix (ffirst rows)]
+                      (map (fn [batch] (str prefix (str/join "," (map second batch)) ";"))
+                           (partition-all 100 rows))
+                      (map second rows))))
+          (partition-by first (map row stmts)))))
+
 (defn- load-order
   "The snapshot's statements split as `[guarded unguarded]`: those that run under [[session-guards]], and those that
   run once the guards are back off.
@@ -312,7 +334,7 @@
 
 (defn load-snapshot!
   "Load the pinned snapshot of `version` (default [[snapshot-version]]) into the empty DB behind `conn`, picking
-  the dialect from [[flavor]], and commit.
+  the dialect from [[flavor]], and commit. MySQL changelog inserts may run as multi-row statements.
   Throws if the snapshot is not available (see [[loadable?]]) or a statement fails, rolling back what it can."
   ([conn db-type]
    (load-snapshot! conn db-type snapshot-version))
@@ -320,7 +342,8 @@
    (let [flavor           (flavor conn db-type)
          file             (or (snapshot-file version flavor)
                               (throw (ex-info "App DB snapshot is not available" {:version version, :flavor flavor})))
-         stmts            (statements (slurp file))
+         stmts            (cond-> (statements (slurp file))
+                            (= flavor :mysql) batched-mysql-changelog-inserts)
          [before after]   (session-guards flavor)
          [guarded views]  (load-order flavor stmts)]
      (log/debugf "Loading %s app db snapshot %s (%d statements)..." flavor version (count stmts))

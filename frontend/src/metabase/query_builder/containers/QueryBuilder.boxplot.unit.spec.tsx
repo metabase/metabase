@@ -576,8 +576,10 @@ describe("QueryBuilder > box plot", () => {
       const filterPills = screen.getAllByTestId("filter-pill");
       expect(filterPills).toHaveLength(2);
       // the name of the date column comes from the metadata of the backend
-      expect(filterPills[0]).toHaveTextContent(/is Jan 1 – Dec 31, 2027$/);
-      expect(filterPills[1]).toHaveTextContent(/^Product → Category is Gizmo$/);
+      expect(filterPills[0]).toHaveTextContent(
+        /betweenJanuary 1, 2027 - December 31, 2027$/,
+      );
+      expect(filterPills[1]).toHaveTextContent(/^Product → CategoryisGizmo$/);
     });
 
     it("should render boxplot with two metrics", async () => {
@@ -667,7 +669,9 @@ describe("QueryBuilder > box plot", () => {
       );
       const filterPills = screen.getAllByTestId("filter-pill");
       expect(filterPills).toHaveLength(1);
-      expect(filterPills[0]).toHaveTextContent(/is Jan 1 – Dec 31, 2028$/);
+      expect(filterPills[0]).toHaveTextContent(
+        /betweenJanuary 1, 2028 - December 31, 2028$/,
+      );
     });
   });
 

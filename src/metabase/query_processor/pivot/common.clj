@@ -107,6 +107,15 @@
                      :num-breakouts num-breakouts
                      :max-breakouts max-powerset-breakouts}))))
 
+(mu/defn validate-breakout-combinations!
+  "Validate pivot axes and the size of an unrestricted pivot before generating grouping combinations."
+  [num-breakouts :- ::num-breakouts
+   pivot-rows    :- [:maybe ::pivot-rows]
+   pivot-cols    :- [:maybe ::pivot-cols]]
+  (validate-pivot-indices! num-breakouts pivot-rows pivot-cols)
+  (when (and (empty? pivot-rows) (empty? pivot-cols))
+    (validate-powerset-size! num-breakouts)))
+
 (mu/defn breakout-combinations :- ::breakout-combinations
   "Return a sequence of all breakout combinations (by index) we should generate queries for.
 
@@ -118,7 +127,7 @@
    show-column-totals :- [:maybe :boolean]]
   (let [row-totals (if (nil? show-row-totals)    true show-row-totals)
         col-totals (if (nil? show-column-totals) true show-column-totals)]
-    (validate-pivot-indices! num-breakouts pivot-rows pivot-cols)
+    (validate-breakout-combinations! num-breakouts pivot-rows pivot-cols)
     (sort-by
      (partial group-bitmask num-breakouts)
      (m/distinct-by
@@ -127,10 +136,8 @@
        (comp vec sort)
        ;; this can happen for the public/embed endpoints, where we aren't given a pivot-rows / pivot-cols parameter, so
        ;; we'll just generate everything
-       (if (empty? (concat pivot-rows pivot-cols))
-         (do
-           (validate-powerset-size! num-breakouts)
-           (powerset (range 0 num-breakouts)))
+       (if (and (empty? pivot-rows) (empty? pivot-cols))
+         (powerset (range 0 num-breakouts))
          (concat
           ;; e.g. given num-breakouts = 4; pivot-rows = [0 1 2]; pivot-cols = [3]
           ;; primary data: return all breakouts

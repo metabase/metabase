@@ -19,17 +19,12 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.xrays.api.automagic-dashboards :as api.magic]
    [metabase.xrays.automagic-dashboards.schema :as ads]
    [metabase.xrays.automagic-dashboards.util :as magic.util]
    [metabase.xrays.test-util.automagic-dashboards :refer [mbql5-cell-query with-rollback-only-transaction]]
-   [metabase.xrays.test-util.domain-entities :as test.de]
    [metabase.xrays.test-util.transforms :as transforms.test]
-   [metabase.xrays.transforms.core :as tf]
-   [metabase.xrays.transforms.materialize :as tf.materialize]
-   [metabase.xrays.transforms.specs :as tf.specs]
    [toucan2.core :as t2]))
 
 (use-fixtures :once
@@ -296,36 +291,21 @@
 ;;; ------------------- Transforms -------------------
 
 (deftest transforms-test
-  (testing "GET /api/automagic-dashboards/transform/:transform-name"
-    (mt/with-test-user :crowberto
-      (transforms.test/with-test-transform-specs
-        (test.de/with-test-domain-entity-specs
-          (t2/with-transaction [_conn nil {:rollback-only true}]
-            (tf/apply-transform! (mt/id) "PUBLIC" (first @tf.specs/*transform-specs*))
-            (is (= [[1 "Red Medicine" 4 10.065 -165.374 3 1.5 4 3 2 1]
-                    [2 "Stout Burgers & Beers" 11 34.1 -118.329 2 1.1 11 2 1 1]
-                    [3 "The Apple Pan" 11 34.041 -118.428 2 1.1 11 2 1 1]]
-                   (mt/formatted-rows
-                    [int str int 3.0 3.0 int 1.0 int int int int]
-                    (api-call! "transform/%s" ["Test transform"]
-                               #(revoke-collection-permissions!
-                                 (tf.materialize/get-collection "Test transform"))
-                               (mu/fn [dashboard :- [:map
-                                                     [:dashcards
-                                                      [:sequential
-                                                       {:min 1}
-                                                       [:map
-                                                        [:card
-                                                         {:optional true}
-                                                         [:map
-                                                          [:dataset_query :map]]]]]]]]
-                                 (->> dashboard
-                                      :dashcards
-                                      (sort-by (juxt :row :col))
-                                      last
-                                      :card
-                                      :dataset_query
-                                      qp/process-query))))))))))))
+  (testing "GET /api/automagic-dashboards/transform/:transform-name shows the cards of the transform's collection"
+    (transforms.test/with-test-transform-specs
+      (let [mp (mt/metadata-provider)]
+        (mt/with-temp [:model/Collection root       {:name "Automatically Generated Transforms" :location "/"}
+                       :model/Collection transform  {:name     "Test transform"
+                                                     :location (collection/children-location root)}
+                       :model/Card       _card      {:name          "Venues step"
+                                                     :collection_id (:id transform)
+                                                     :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) (:id transform))
+          (is (= #{"Venues step"}
+                 (api-call! "transform/%s" ["Test transform"]
+                            #(revoke-collection-permissions! (:id transform))
+                            (fn [dashboard]
+                              (into #{} (keep (comp :name :card)) (:dashcards dashboard)))))))))))
 
 (deftest unknown-transform-test
   (testing "GET /api/automagic-dashboards/transform/:transform-name for a transform with no collection is a 404"

@@ -56,7 +56,8 @@
   [:union :boolean :keyword vector? :map
    [:map
     [:fn fn?]
-    [:fields {:optional true} [:vector :keyword]]]
+    [:fields {:optional true} [:vector :keyword]]
+    [:omit-on-error? {:optional true} :boolean]]
    [:map
     [:batch-fn fn?]
     [:fields {:optional true} [:vector :keyword]]]])
@@ -397,8 +398,9 @@
   Attribute value formats:
   - `true` - Use column with same name (snake_case)
   - `:column_name` - Use specified database column
-  - `{:fn function :fields [:field1 :field2]}` - Execute a clojure function at index time; its scalar
-    return value is written to the column named after the attr key (snake_case).
+  - `{:fn function :fields [:field1 :field2]}` - Write the function result to the attribute's
+    snake_case column. Set `:omit-on-error?` for optional text derived from stored content.
+    An extraction error leaves that column nil. Interruptions still abort the rebuild.
   - `{:batch-fn function :fields [:field1 :field2]}` - Execute a clojure function at index time on a batch of records,
     once per batch, returning one value per record, in order, each written as an `:fn` value is.
 
@@ -428,10 +430,8 @@
   "The validated, completed specification of every search model that a model defines, after loading every model
   namespace."
   []
-  (into {}
-        (map (fn [[search-model [model model-spec]]]
-               [search-model (complete-spec model search-model model-spec)]))
-        (models.resolution/spec-entries-by-name spec)))
+  (u/for-map [[search-model [model model-spec]] (models.resolution/spec-entries-by-name spec)]
+    [search-model (complete-spec model search-model model-spec)]))
 
 (def ^:private specifications*
   ;; The key is only an invalidation token, as for `model-hooks*`: the value comes from the static search-models list,
@@ -582,3 +582,9 @@
    Includes the specifications with their functions named, default-attrs, and attr-types."
   []
   (index-version-hash* *testing-only-index-version-hash*))
+
+(defn effective-index-version
+  "The app-db index compatibility identity shared by metadata and rebuild leases."
+  []
+  ;; Increment when data, layout, or coordination changes outside the specification hash.
+  (str (index-version-hash) "-lease-1"))

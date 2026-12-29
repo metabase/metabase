@@ -450,6 +450,7 @@ describe("scenarios > data studio > datamodel", () => {
 
       cy.log("verify custom mapping works as normal user");
       H.openReviewsTable();
+      H.tableInteractiveScrollContainer().scrollTo(0, 300);
       H.main().findByText("Terrible").should("be.visible");
       H.main().findAllByText("Amazing").should("be.visible");
     });
