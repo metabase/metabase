@@ -1,6 +1,8 @@
+import { getNextId } from "__support__/utils";
+
 import { makeDistortionCallback } from "./distortions";
 
-const PLUGIN_ID = 5;
+const PLUGIN_ID = getNextId();
 
 function setup() {
   const distort = makeDistortionCallback(PLUGIN_ID);

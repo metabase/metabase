@@ -1,3 +1,5 @@
+import { getNextId } from "__support__/utils";
+
 import { expectBlockedCapturedApi } from "./expect-blocked-captured-api";
 
 describe("custom visualization sandbox blocks document.evaluate (XPath)", () => {
@@ -5,7 +7,7 @@ describe("custom visualization sandbox blocks document.evaluate (XPath)", () => 
     await expectBlockedCapturedApi({
       target: Document.prototype,
       name: "evaluate",
-      pluginId: 9,
+      pluginId: getNextId(),
       message: "blocked API call: Document.evaluate",
     });
   });

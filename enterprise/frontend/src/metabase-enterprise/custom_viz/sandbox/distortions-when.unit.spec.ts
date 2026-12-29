@@ -1,3 +1,5 @@
+import { getNextId } from "__support__/utils";
+
 import { expectBlockedCapturedApi } from "./expect-blocked-captured-api";
 
 describe("custom visualization sandbox blocks the Observable when() API", () => {
@@ -5,7 +7,7 @@ describe("custom visualization sandbox blocks the Observable when() API", () => 
     await expectBlockedCapturedApi({
       target: EventTarget.prototype,
       name: "when",
-      pluginId: 3,
+      pluginId: getNextId(),
       message: "blocked API call: EventTarget.when",
     });
   });
