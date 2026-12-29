@@ -5,6 +5,7 @@ import { UpsellGem } from "metabase/common/components/upsells/components";
 import { useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
 
+import { useHasTenantSettings } from "./hooks";
 import { PATHS, adminAiPath, tenantPromptListPath } from "./paths";
 
 export function getAiControlsNavItems() {
@@ -19,6 +20,7 @@ function AiControlsNavItems() {
   const isConfigured = useSetting("llm-metabot-configured?");
   const isMcpEnabled = useSetting("mcp-enabled?");
   const areAiFeaturesEnabled = useSetting("ai-features-enabled?");
+  const hasTenantSettings = useHasTenantSettings();
 
   if (!areAiFeaturesEnabled) {
     return null;
@@ -42,6 +44,12 @@ function AiControlsNavItems() {
           <AdminNavItem
             label={t`MCP tools access`}
             path="/admin/metabot/usage-controls/mcp-tools-access"
+          />
+        )}
+        {isConfigured && hasTenantSettings && (
+          <AdminNavItem
+            label={t`Metabot tools access`}
+            path={adminAiPath(PATHS.metabotToolsAccess)}
           />
         )}
         {isConfigured && (

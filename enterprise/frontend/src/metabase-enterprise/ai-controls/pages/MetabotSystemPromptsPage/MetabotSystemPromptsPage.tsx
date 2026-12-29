@@ -6,7 +6,10 @@ import { useLocation, useNavigate } from "metabase/router";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { SettingsPageWrapper } from "metabase/settings-components";
 import { Tabs } from "metabase/ui";
-import { useAdminSettingWithBlurInput } from "metabase-enterprise/ai-controls/hooks";
+import {
+  useAdminSettingWithBlurInput,
+  useHasTenantSettings,
+} from "metabase-enterprise/ai-controls/hooks";
 import {
   PATHS,
   adminAiPath,
@@ -18,7 +21,6 @@ import { PromptEditor } from "./PromptEditor";
 import { TenantPromptsTab } from "./TenantPromptsTab";
 import type { TenantPromptColumn } from "./types";
 import { urlStateConfig } from "./url-state";
-import { useHasTenantPrompts } from "./useHasTenantPrompts";
 
 type SystemPromptSettingKey =
   | "metabot-chat-system-prompt"
@@ -35,9 +37,9 @@ type SystemPromptPageProps = {
 
 function SystemPromptPage(props: SystemPromptPageProps) {
   const { title, description, settingKey } = props;
-  const hasTenantPrompts = useHasTenantPrompts();
+  const hasTenantSettings = useHasTenantSettings();
 
-  if (hasTenantPrompts) {
+  if (hasTenantSettings) {
     return <SystemPromptTabs {...props} />;
   }
   return (

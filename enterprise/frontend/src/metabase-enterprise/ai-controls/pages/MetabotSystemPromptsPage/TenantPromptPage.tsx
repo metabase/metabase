@@ -8,7 +8,10 @@ import { useMetadataToasts } from "metabase/common/hooks";
 import { Navigate, useLocation, useParams } from "metabase/router";
 import { SettingsPageWrapper } from "metabase/settings-components";
 import { Group, Icon, Stack, Text } from "metabase/ui";
-import { useBlurSavedInput } from "metabase-enterprise/ai-controls/hooks";
+import {
+  useBlurSavedInput,
+  useHasTenantSettings,
+} from "metabase-enterprise/ai-controls/hooks";
 import {
   PATHS,
   adminAiPath,
@@ -25,7 +28,6 @@ import PageS from "./MetabotSystemPromptsPage.module.css";
 import { PromptEditor } from "./PromptEditor";
 import S from "./TenantPromptPage.module.css";
 import type { TenantPromptColumn } from "./types";
-import { useHasTenantPrompts } from "./useHasTenantPrompts";
 
 type TenantPromptPageProps = {
   /** The path of the system prompt page that lists the tenants. */
@@ -35,9 +37,9 @@ type TenantPromptPageProps = {
 };
 
 function TenantPromptPage(props: TenantPromptPageProps) {
-  const hasTenantPrompts = useHasTenantPrompts();
+  const hasTenantSettings = useHasTenantSettings();
 
-  if (!hasTenantPrompts) {
+  if (!hasTenantSettings) {
     return <Navigate to={props.promptPath} replace />;
   }
   return <TenantPrompt {...props} />;

@@ -10,6 +10,7 @@ import type { Tenant } from "metabase-types/api";
 export const PATHS = {
   featureAccess: "usage-controls/ai-feature-access",
   mcpToolsAccess: "usage-controls/mcp-tools-access",
+  metabotToolsAccess: "usage-controls/metabot-tools-access",
   usageLimits: "usage-controls/ai-usage-limits",
   customization: "customization",
   systemPrompts: "system-prompts",
