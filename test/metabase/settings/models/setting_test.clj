@@ -387,7 +387,8 @@
     (let [table (t2/table-name :model/Setting)
           k     "test-setting-init-elsewhere"]
       (t2/insert! table {:key k :value "legacy"})
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"unreadable legacy value" (test-setting-init-elsewhere)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"test-setting-init-elsewhere.*unreadable legacy value"
+                            (test-setting-init-elsewhere)))
       (is (= "legacy" (t2/select-one-fn :value table :key k)))
       (is (nil? (t2/select-one-fn :value_with_aad table :key k))))))
 

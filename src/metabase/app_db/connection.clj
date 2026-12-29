@@ -330,12 +330,17 @@
   nested-transaction tree and thrown away when the outermost transaction ends. Any subsystem can stash
   namespaced keys here to pass data between the transaction body and its before-/after-commit callbacks
   (e.g. the mq outbox stashes messages to insert before commit and the rows to publish after commit).
-  Bound to a fresh atom at the outermost transaction boundary; nil outside any transaction."
+  Bound to a fresh atom at the outermost transaction boundary; nil outside any transaction.
+
+  Threads that inherit the transaction can use it at once. Hold the atom's monitor, with `locking`, to write rows and
+  change their state here as one step: a savepoint is set and rolled back under the same monitor, so that both fall on
+  the same side of it."
   nil)
 
 (defn transaction-binding
-  "The transaction bound to this connection, including an ended transaction inherited by a future.
-  Use only for identity checks against [[transaction-state]] before using the connection."
+  "The [[*transaction-state*]] atom that this thread sees, even one that a future inherited from a transaction that has
+  since ended, for which [[transaction-state]] returns nil. Use it only to compare with [[transaction-state]], to tell
+  whether that transaction is still open before using its connection."
   []
   *transaction-state*)
 

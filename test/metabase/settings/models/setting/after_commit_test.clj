@@ -35,21 +35,15 @@
 (defsetting after-commit-renamed "renamed" :type :string :encryption :no :deprecated-name :after-commit-former)
 
 (def ^:private slow-changes (atom []))
+(def ^:private slow-gate (atom nil))
 
 (defsetting after-commit-slow "slow" :type :string :encryption :no
             :on-change (fn [_old new]
                          (when (= new "first")
-                           (Thread/sleep 200))
+                           (deref @slow-gate 10000 nil))
                          (swap! slow-changes conj new)))
 
 (defn- ab [] [(after-commit-a) (after-commit-b)])
-
-(defn- on-other-thread
-  "Calls `thunk` on a thread that inherits no bindings, so it is outside this thread's transaction."
-  [thunk]
-  (let [result (promise)]
-    (.start (Thread. #(deliver result (try (thunk) (catch Throwable e e)))))
-    (deref result 10000 ::timeout)))
 
 (defn- await-changes
   "The changes the handler saw. Handlers run on another thread after a commit."
@@ -60,6 +54,8 @@
   `(mt/discard-setting-changes [~'after-commit-a ~'after-commit-b ~'after-commit-n]
      (setting/set-many! {:after-commit-a "old" :after-commit-b "old"})
      (is (await-for 5000 (:handlers (setting.cache/current-state))))
+     ;; The commit made a check due. Do it now, so that no other thread's check reloads the cache during the test.
+     (setting.cache/force-restore-cache!)
      (reset! changes [])
      ~@body))
 
@@ -75,8 +71,8 @@
     (after-commit-b! nil)
     (t2/with-transaction [_conn]
       (after-commit-a! "mine")
-      (is (= :inserted (on-other-thread #(do (t2/insert! :model/Setting {:key "after-commit-b" :value "theirs"})
-                                             :inserted))))
+      (is (= :inserted (tu/on-other-thread #(do (t2/insert! :model/Setting {:key "after-commit-b" :value "theirs"})
+                                                :inserted))))
       (after-commit-b! "mine"))
     (is (= ["mine" "mine"] (mapv settings.db/setting-value ["after-commit-a" "after-commit-b"])))))
 
@@ -192,9 +188,13 @@
   (with-ab
     (let [select! (mt/original-fn #'settings.db/setting-values-by-key)
           state   (setting.cache/current-state)
-          before  @(:last-success state)]
+          before  @(:last-success state)
+          clock   ^AtomicLong (:last-update-check state)
+          ;; recent, so that no other thread's check is due
+          checked (System/nanoTime)]
       (t2/update! :model/Setting :key "after-commit-b" {:value "remote"})
       (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+      (.set clock checked)
       (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
                                   (fn []
                                     (let [values (select!)]
@@ -202,6 +202,7 @@
                                       values))]
         (is (= :not-checked (setting.cache/force-restore-cache!))))
       (is (= before @(:last-success state)))
+      (is (= checked (.get clock)) "an obsolete reload doesn't count as a check")
       (is (= "intervening" (get (setting.cache/cache) "after-commit-b")))
       (is (= :reloaded (setting.cache/force-restore-cache!)))
       (is (= "remote" (after-commit-b))))))
@@ -280,7 +281,7 @@
   (with-ab
     (t2/with-transaction [_conn]
       (after-commit-a! "mine")
-      (is (= 1 (on-other-thread #(t2/delete! :model/Setting :key "after-commit-b"))))
+      (is (= 1 (tu/on-other-thread #(t2/delete! :model/Setting :key "after-commit-b"))))
       (after-commit-b! "mine"))
     (is (= "mine" (settings.db/setting-value "after-commit-b")))))
 
@@ -292,11 +293,56 @@
       (testing "the transaction, and a future it starts, read its own writes"
         (is (= ["new" "new"] (ab) @(future (ab)))))
       (testing "another thread doesn't, not even when it reloads the cache"
-        (is (= ["old" "old"] (on-other-thread ab)))
-        (is (= ["old" "old"] (on-other-thread #(do (setting.cache/restore-cache-if-needed! :force-check? true) (ab))))))
+        (is (= ["old" "old"] (tu/on-other-thread ab)))
+        (is (= ["old" "old"] (tu/on-other-thread #(do (setting.cache/restore-cache-if-needed! :force-check? true) (ab))))))
       (is (= [] @changes) "no change handler has run"))
-    (is (= ["new" "new"] (ab) (on-other-thread ab)))
+    (is (= ["new" "new"] (ab) (tu/on-other-thread ab)))
     (is (= [["old" "new"]] (await-changes 1)) "the change handler ran once")))
+
+(deftest private-refresh-leaves-the-shared-check-due-test
+  (testing "a forced check in a transaction that wrote a Setting refreshes only its view, so other threads still check"
+    (with-ab
+      (let [clock   ^AtomicLong (:last-update-check (setting.cache/current-state))
+            ;; recent, so that no other thread's check is due
+            checked (System/nanoTime)]
+        (t2/with-transaction [_conn nil {:rollback-only true}]
+          (after-commit-a! "mine")
+          (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+          (.set clock checked)
+          (is (= :reloaded (setting.cache/force-restore-cache!)))
+          (is (= checked (.get clock))))))))
+
+(defn- failing-handler
+  "A change handler that delivers the thread it runs on, then throws."
+  [thread]
+  (fn [_old _new]
+    (deliver thread (Thread/currentThread))
+    (throw (ex-info "handler failed" {}))))
+
+(deftest handler-error-after-a-commit-test
+  (testing "after a transaction, a failing handler runs on another thread: the save stands and later handlers run"
+    (with-ab
+      (let [thread (promise)]
+        (mt/with-log-messages-for-level [messages [metabase.settings.models.setting.cache :error]]
+          (mt/with-dynamic-fn-redefs [record-change! (failing-handler thread)]
+            (setting/set-many! {:after-commit-a "new"})
+            (is (not (contains? #{(Thread/currentThread) ::timeout} (deref thread 5000 ::timeout))))
+            (is (await-for 5000 (:handlers (setting.cache/current-state)))))
+          (is (= ["handler failed"] (map (comp ex-message :e) (messages)))))
+        (is (= "new" (after-commit-a) (settings.db/setting-value "after-commit-a")))
+        (setting/set-many! {:after-commit-a "later"})
+        (is (= [["new" "later"]] (await-changes 1)))))))
+
+(deftest handler-error-outside-a-transaction-test
+  (testing "outside a transaction, the caller runs the handler and gets its error, and other instances still reload"
+    (with-ab
+      (let [thread (promise)
+            before (setting.cache/stored-marker)]
+        (mt/with-dynamic-fn-redefs [record-change! (failing-handler thread)]
+          (is (thrown-with-msg? Exception #"handler failed" (after-commit-a! "new"))))
+        (is (= (Thread/currentThread) (deref thread 0 ::not-run)))
+        (is (= "new" (after-commit-a) (settings.db/setting-value "after-commit-a")))
+        (is (not= before (setting.cache/stored-marker)))))))
 
 (deftest change-handlers-keep-the-order-of-the-writes-test
   (doseq [[second-write write-second!] {"in a transaction"      #(setting/set-many! {:after-commit-slow "second"})
@@ -306,8 +352,11 @@
         (after-commit-slow! "start")
         (tu/poll-until 5000 (= "start" (peek @slow-changes)))
         (reset! slow-changes [])
+        (reset! slow-gate (promise))
         (setting/set-many! {:after-commit-slow "first"})
         (write-second!)
+        (is (= [] @slow-changes) "the second change's handler doesn't overtake the first's")
+        (deliver @slow-gate true)
         (is (= ["first" "second"]
                (tu/poll-until 5000 (when (= 2 (count @slow-changes)) @slow-changes))))))))
 
@@ -330,7 +379,7 @@
                           (t2/with-transaction [_conn]
                             (setting/set-many! {:after-commit-a "new" :after-commit-b "new"})
                             (throw (ex-info "stop" {})))))
-    (is (= ["old" "old"] (ab) (on-other-thread ab)))
+    (is (= ["old" "old"] (ab) (tu/on-other-thread ab)))
     (is (= [] @changes))))
 
 (deftest nested-rollback-test
@@ -341,7 +390,7 @@
         (is (thrown? Throwable (setting/set-many! (array-map :after-commit-a "inner" :after-commit-b "inner"
                                                              :after-commit-n "not a number"))))
         (is (= ["outer" "old"] (ab))))
-      (is (= ["outer" "old"] (ab) (on-other-thread ab)))
+      (is (= ["outer" "old"] (ab) (tu/on-other-thread ab)))
       (is (= [["old" "outer"]] (await-changes 1)))))
   (testing "a rollback of the scope that wrote first, before the enclosing one writes"
     (with-ab
@@ -350,7 +399,7 @@
           (after-commit-a! "inner"))
         (is (= ["old" "old"] (ab)))
         (after-commit-b! "outer"))
-      (is (= ["old" "outer"] (ab) (on-other-thread ab))))))
+      (is (= ["old" "outer"] (ab) (tu/on-other-thread ab))))))
 
 (deftest savepoint-starts-during-write-test
   (with-ab
@@ -422,7 +471,7 @@
           before (marker)]
       (t2/with-transaction [_conn]
         (after-commit-a! "new")
-        (is (= before (on-other-thread marker))))
+        (is (= before (tu/on-other-thread marker))))
       (is (not= before (marker)) "other instances will reload"))))
 
 (deftest concurrent-commits-test
@@ -474,7 +523,7 @@
         (let [read-ldap #(vector (setting/get :ldap-host) (setting/get-value-of-type :boolean :ldap-enabled))]
           (t2/with-transaction [_conn]
             (setting/set-many! {:ldap-host "new" :ldap-user-base "new"})
-            (is (= ["old" false] (on-other-thread read-ldap)))
+            (is (= ["old" false] (tu/on-other-thread read-ldap)))
             (setting/set-value-of-type! :boolean :ldap-enabled true)
-            (is (= ["old" false] (on-other-thread read-ldap))))
-          (is (= ["new" true] (on-other-thread read-ldap))))))))
+            (is (= ["old" false] (tu/on-other-thread read-ldap))))
+          (is (= ["new" true] (tu/on-other-thread read-ldap))))))))

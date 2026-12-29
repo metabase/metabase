@@ -27,7 +27,9 @@
           :converted))))
 
 (defn migrate-legacy-setting!
-  "Convert a single locked legacy row during initialization. Return :empty for a decrypted empty string."
+  "Give the row of `setting-key` a `value_with_aad` if it has only a legacy `value`, in the caller's transaction, which
+  keeps the row locked. Return `:converted`, or `:empty` if the value decrypts to an empty string: both columns are then
+  empty, for the caller to initialize. Return nil if there is no such row."
   [setting-key]
   (when-let [row (first (mdb.db/unmigrated-settings setting-key))]
     (convert-row! row true)))

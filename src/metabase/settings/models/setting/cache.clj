@@ -39,7 +39,7 @@
                              @predecessor)
                            (call-on-change old new)
                            (catch Throwable e
-                             (log/errorf "Error in a Setting's queued :on-change: %s" (ex-message e)))
+                             (log/error e "Error in a Setting's queued :on-change"))
                            (finally
                              (swap! pending dec)))
                          nil))))
@@ -144,14 +144,15 @@
 ;;
 ;; The cache is shared by every thread, so it never takes a marker from inside a transaction: another thread's check
 ;; would read the committed marker, see that it differs, and reload the committed values, firing their `:on-change`
-;; handlers. Once the transaction commits, or rolls back, the next check reloads.
+;; handlers. Once the transaction commits, the next check reloads.
 
 (def ^String settings-last-updated-key
   "Internal key used to store the last updated timestamp for Settings."
   "settings-last-updated")
 
 (defn- load-shared-values
-  "Refresh a private transaction view, or return the loaded values for publication if the transaction has no writes."
+  "Load the stored values for the shared cache. If `txn` has written a Setting, put them in its view instead, and
+  return `:private`. Return `:not-checked` if `txn` ended or wrote a Setting while they loaded."
   [txn]
   (if-not txn
     (settings.db/setting-values-by-key)
@@ -170,7 +171,9 @@
             :else loaded))))))
 
 (defn restore-cache!
-  "Reload on this connection. Return :not-checked if a concurrent change made the read obsolete.
+  "Load every Setting into the cache in `state`, on this thread's connection, and return the cached values. In a
+  transaction that has written a Setting, refresh only the transaction's own view, and return `:private`. Return
+  `:not-checked` if a concurrent change made the values obsolete, or the transaction has ended.
   Never attach a transaction's marker to the shared cache.
   Inside a transaction, change handlers run on another thread, so one that fails can't roll back the reader's work."
   ([] (restore-cache! (current-state)))
@@ -296,8 +299,8 @@
      cache-update-check-interval-ms))
 
 (defn- restore-if-out-of-date!
-  "Check the cache, and reload it if it is out of date. Return `:unchanged` or `:reloaded`, or `:not-checked` if a
-  concurrent change made each of `attempts` reloads obsolete."
+  "Check the cache, and reload it if it is out of date. Return `:unchanged` or `:reloaded`, or `:not-checked` if
+  concurrent changes made each of `attempts` reloads obsolete, or `txn` has ended."
   [state attempts txn]
   (loop [remaining attempts]
     (cond
@@ -336,7 +339,9 @@
                            (catch Throwable e
                              (.compareAndSet last-update-check started-at previous)
                              (throw e)))]
-          (if (= status :not-checked)
+          (if (or (= status :not-checked)
+                  ;; It checked the transaction's own view, so the shared cache's check is still due.
+                  (transaction-view))
             (.compareAndSet last-update-check started-at previous)
             (when-not in-transaction?
               (vreset! last-success started-at)))
@@ -349,8 +354,9 @@
 (mu/defn force-restore-cache! :- [:enum :reloaded :unchanged :not-checked]
   "Check the DB marker regardless of the refresh interval. Return `:reloaded` if this call reloads the cache or
   `:unchanged` if the cache is current or another check satisfied this call while it waited. Return `:not-checked`
-  if every reload raced with a write, the lock timed out or this thread already holds it. Defaults to the state for
-  the application DB this thread sees."
+  if every reload raced with a write, the lock timed out, this thread already holds it, or its transaction has ended.
+  In a transaction that has written a Setting, this refreshes the transaction's own view, not the shared cache.
+  Defaults to the state for the application DB this thread sees."
   ([] (force-restore-cache! (current-state)))
   ([{:keys [^ReentrantLock restore-lock] :as state} :- :map]
    (let [requested-at (System/nanoTime)

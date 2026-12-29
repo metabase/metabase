@@ -64,7 +64,7 @@
    (java.io File FileInputStream)
    (java.net ServerSocket)
    (java.util Locale)
-   (java.util.concurrent CountDownLatch)
+   (java.util.concurrent Callable CountDownLatch FutureTask TimeUnit)
    (org.eclipse.jetty.server Server)
    (org.quartz
     CronTrigger
@@ -1811,6 +1811,19 @@
             (if (eq? x y)
               (recur rest-x rest-y eq?)
               (recur xs rest-y eq?))))))
+
+(defn on-other-thread
+  "Call `thunk` on a new thread, which inherits no bindings and so is outside this thread's transaction, and return its
+  result. Throws if `thunk` does, or takes longer than 10 seconds. The thread has ended when this returns."
+  [thunk]
+  (let [task   (FutureTask. ^Callable thunk)
+        worker (Thread. task)]
+    (.start worker)
+    (try
+      (.get task 10 TimeUnit/SECONDS)
+      (finally
+        (.interrupt worker)
+        (.join worker)))))
 
 (defn do-poll-until [^Long timeout-ms code thunk]
   (let [result-prom (promise)

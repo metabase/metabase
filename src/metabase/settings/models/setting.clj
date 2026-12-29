@@ -616,7 +616,8 @@
           (core/get cache setting-name-str))))))
 
 (defn- db-or-cache-value*
-  "Look up a single setting key as this thread's transaction sees it, or in the app DB or its cache. Returns the raw (possibly empty) string, or nil."
+  "Look up a single setting key as this thread's transaction sees it, or in the app DB or its cache. Returns the raw
+  (possibly empty) string, or nil."
   ^String [setting-name-str]
   (if-some [values (when-not config/*disable-setting-cache* (setting.cache/transaction-view))]
     (core/get values setting-name-str)
@@ -674,7 +675,10 @@
            (let [result (app-db/migrate-legacy-setting! setting-key)
                  stored (binding [config/*disable-setting-cache* true] (read-stored))]
              (when (and (nil? stored) (not= :empty result))
-               (throw (ex-info "Cannot initialize a setting with an unreadable legacy value"
+               (throw (ex-info (format (str "Cannot initialize the setting %s: an older version of Metabase stored an "
+                                            "unreadable legacy value for it. Check that MB_ENCRYPTION_SECRET_KEY is "
+                                            "right, and that MB_DISABLE_LEGACY_STARTUP_ENCRYPTION is not set.")
+                                       setting-key)
                                {:setting-key setting-key}
                                cause)))
              {setting-key stored}))
@@ -1050,10 +1054,14 @@
       (do
         ;; always update the cache entirely when updating a Setting.
         (setting.cache/restore-cache!)
-        (doseq [[k v] (write-rows! setting new-value (setting.cache/cache))]
-          (setting.cache/update-cache! k v))
-        (when cached?
-          (setting.cache/update-settings-last-updated!))))))
+        (let [writes (write-rows! setting new-value (setting.cache/cache))]
+          (try
+            (doseq [[k v] writes]
+              (setting.cache/update-cache! k v))
+            (finally
+              ;; a change handler can throw, but the rows are stored, so other instances still need to hear of them
+              (when cached?
+                (setting.cache/update-settings-last-updated!)))))))))
 
 (mu/defmethod set-value-of-type! :string
   [_setting-type setting-definition-or-name new-value :- [:maybe :string]]
@@ -1667,9 +1675,14 @@
 
   ###### `:on-change`
 
-  Do you want to update something else when this setting changes? Takes a function which takes 2 arguments, `old`, and
-  `new` and calls it with the old and new settings values. By default, the :on-change will be missing, and nothing
-  will happen, in [[call-on-change]] below.
+  Do you want to update something else when this setting changes? Takes a function of 2 arguments, the `old` and `new`
+  values as stored: a string, or nil for a setting with no value. Every instance calls it once its cache has the new
+  value, so it can't reject the change. By default, nothing happens.
+
+  After a change made in a transaction, as [[set-many!]] makes, it runs on another thread once the transaction commits,
+  in the order that the changes reached the cache, and an exception is only logged. After a change made outside one, it
+  runs before the write returns, and the caller gets its exception, unless handlers of earlier changes are still
+  running: then it waits for them on the other thread.
 
   ###### `:feature`
 
@@ -1749,7 +1762,10 @@
 (defn set-many!
   "Set the value of several Settings at once.
 
-    (set-many! {:mandrill-api-key \"xyz123\", :another-setting \"ABC\"})"
+    (set-many! {:mandrill-api-key \"xyz123\", :another-setting \"ABC\"})
+
+  If one can't be set, none of them change. Their `:on-change` handlers run later, on another thread, and can't fail the
+  call: see [[defsetting]]."
   [settings]
   ;; the cache takes the changes only once they commit, so a failure leaves nothing in it to undo
   (t2/with-transaction [_conn]
@@ -2016,7 +2032,7 @@
                  (ex-message (:parse-error invalid-setting))))))
 
 (defn- check-not-settings-last-updated
-  "Throws for the `settings-last-updated` row, which only [[setting.cache/update-settings-last-updated!]] writes."
+  "Throws for the `settings-last-updated` row, which only [[metabase.settings.models.setting.cache]] writes."
   [setting-key]
   (when (= (name setting-key) setting.cache/settings-last-updated-key)
     (throw (ex-info (tru "You cannot update `settings-last-updated` yourself! This is done automatically.")
