@@ -5,6 +5,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.search.config :as search.config]
    [metabase.search.debug :as search.debug]
@@ -298,6 +299,17 @@
   "Enqueue re-indexing derived from the updated `instances`, each only for the hooks its changes touch."
   [instances]
   (enqueue-hook-selectors! instances false))
+
+(defn reindex-collection-subtrees!
+  "Enqueue the re-indexing of the Collections under the moved `collections`, each with its `:id` and new `:location`,
+  and of the documents in those Collections."
+  [collections]
+  (when (supports-index?)
+    (when-let [updates (seq (for [collection collections
+                                  :let [pattern (str (collection/children-location collection) "%")]
+                                  [search-model column] (search.spec/collection-location-columns)]
+                              [search-model [:like column pattern]]))]
+      (search.ingestion/ingest-maybe-async! updates))))
 
 (defn bulk-update!
   "Enqueue re-indexing derived from `instances` unconditionally, e.g. the pre-images of deleted rows."
