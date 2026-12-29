@@ -306,7 +306,7 @@
       (is (= :mismatch (shadow/classify :simple-query (outcome {:is_simple false}) (outcome {:is_simple true})))))))
 
 (deftest sampling-failure-answers-with-the-primary-test
-  (mt/with-prometheus-system! [_ system]
+  (mt/with-prometheus-system! [_ _system]
     (let [error  (protocol/call-failed-ex "ParseError: x")
           parser (fn [primary]
                    (shadow-parser (stub-parser primary)
@@ -316,7 +316,7 @@
       (is (identical? error (try (protocol/referenced-tables (parser (fn [_ _] (throw error))) "postgres" "sql")
                                  (catch Exception e e))))
       (drain-comparisons)
-      (is (zero? (comparisons system "referenced-tables" "match"))))))
+      (is (zero? (.getCompletedTaskCount *executor*))))))
 
 (deftest metric-failure-answers-with-the-primary-test
   (testing "a metric that cannot be written does not replace the primary's value or exception"
