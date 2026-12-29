@@ -5,6 +5,8 @@
    [metabase-enterprise.sso.settings :as ee-sso-settings]
    [metabase.api.common :as api]
    [metabase.appearance.core :as appearance]
+   [metabase.premium-features.core :as premium-features]
+   [metabase.settings.core :as setting]
    [metabase.sso.settings :as sso-settings]
    [metabase.system.core :as system]
    [metabase.util :as u]
@@ -14,6 +16,21 @@
    (java.net URI URISyntaxException)))
 
 (set! *warn-on-reflection* true)
+
+(defn sp-cert-keystore-details
+  "The configured SAML keystore as a certificate store map usable by the saml20-clj library, or nil if a part of it
+  isn't set. All parts come from one configuration."
+  []
+  (setting/with-grouped-read
+    ;; Without the SAML feature the settings read as their defaults, and only the password has one.
+    (premium-features/do-with-current-features
+     (fn []
+       (when-let [path (ee-sso-settings/saml-keystore-path)]
+         (when-let [password (ee-sso-settings/saml-keystore-password)]
+           (when-let [key-name (ee-sso-settings/saml-keystore-alias)]
+             {:filename path
+              :password password
+              :alias    key-name})))))))
 
 (defn maybe-throw-user-provisioning
   "Throw an error if `user-provisioning-enabled?` is falsey, indicating new user creation is not allowed."

@@ -26,17 +26,6 @@
   []
   (str (system/site-url) "/auth/sso"))
 
-(defn- sp-cert-keystore-details
-  "Build a certificate store map usable by the saml20-clj library."
-  []
-  (setting/with-grouped-read
-    (when-let [path (sso-settings/saml-keystore-path)]
-      (when-let [password (sso-settings/saml-keystore-password)]
-        (when-let [key-name (sso-settings/saml-keystore-alias)]
-          {:filename path
-           :password password
-           :alias key-name})))))
-
 (defn- idp-cert
   "Get the Identity Provider certificate."
   []
@@ -101,7 +90,7 @@
                                                   :issuer (sso-settings/saml-application-name)
                                                   :acs-url (acs-url)
                                                   :idp-url idp-url
-                                                  :credential (sp-cert-keystore-details)
+                                                  :credential (sso-utils/sp-cert-keystore-details)
                                                   :relay-state relay-state
                                                   :protocol-binding :post})]
         {:success? :redirect
@@ -118,7 +107,7 @@
     (try
       (let [validated-response (saml/validate-response request
                                                        {:idp-cert (idp-cert)
-                                                        :sp-private-key (sp-cert-keystore-details)
+                                                        :sp-private-key (sso-utils/sp-cert-keystore-details)
                                                         :acs-url (acs-url)
                                                         :response-validators [:issuer
                                                                               :signature

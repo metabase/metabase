@@ -9,6 +9,7 @@
    [metabase-enterprise.sso.integrations.jwt :as jwt]
    [metabase-enterprise.sso.integrations.oidc :as oidc-integration]
    [metabase-enterprise.sso.integrations.saml]
+   [metabase-enterprise.sso.integrations.sso-utils :as sso-utils]
    [metabase-enterprise.sso.settings :as sso-settings]
    [metabase.api.macros :as api.macros]
    [metabase.embedding.util :as embed.util]
@@ -116,7 +117,7 @@
      (when (and (sso-settings/saml-slo-enabled)
                 (= sso_source "saml"))
        (saml/logout-redirect-location
-        :credential (metabase-enterprise.sso.integrations.saml/sp-cert-keystore-details)
+        :credential (sso-utils/sp-cert-keystore-details)
         :idp-url (sso-settings/saml-identity-provider-slo-uri)
         :issuer (sso-settings/saml-application-name)
         ;; Name the subject the way the IdP does. Its NameID is not necessarily the user's email
