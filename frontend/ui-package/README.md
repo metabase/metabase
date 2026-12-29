@@ -92,11 +92,9 @@ From the repository root: `bun run build-ui-package` builds `dist/`, and `bun ru
 
 ## Releasing
 
-1. Run [UI Package Version Bump PR](https://github.com/metabase/metabase/actions/workflows/ui-package-version-bump-pr.yml) from `master`. Select the bump and enter a changelog note. To draft it, compare the last stable UI release with `master` (use the verified release commit if the tag is missing). An agent can summarize the consumer-facing changes and any migration steps for review.
-2. Review the generated version and changelog PR. In `0.x`, a patch must be compatible. Breaking changes and Mantine upgrades need at least a minor bump.
-3. Merge the PR with its `ui-release-trigger` label. **Release UI Package** smoke-tests the tarball, publishes it to npm, and tags the merge commit. No second dispatch is needed.
-
-If the bump workflow pushes a branch but cannot open the PR, open a PR from that branch to `master` and add `ui-release-trigger` rather than dispatching the bump again.
+1. Run [UI Package Version Bump PR](https://github.com/metabase/metabase/actions/workflows/ui-package-version-bump-pr.yml) from `master`. Select the bump. In `0.x`, a patch must be compatible. Breaking changes and Mantine upgrades need at least a minor bump.
+2. Enter a changelog note to open a PR ready for review. Leave the note blank to open a draft. In a draft, replace the placeholder in `CHANGELOG.md` with release notes before marking the PR ready for review.
+3. Check the version and changelog. Merge the approved PR with `ui-release-trigger`. **Release UI Package** smoke-tests the tarball, publishes it to npm, and tags the merge commit.
 
 Manual **Release UI Package** dispatches still support dry runs or publishing a version already committed on `master`. Stable versions publish to `latest`. Manually prepared canaries publish to `canary`.
 

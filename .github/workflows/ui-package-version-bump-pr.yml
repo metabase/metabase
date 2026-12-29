@@ -9,9 +9,9 @@ on:
         options: [patch, minor, major]
         required: true
       note:
-        description: Changelog note for package consumers
+        description: Changelog note for package consumers (leave blank to open a draft PR)
         type: string
-        required: true
+        required: false
 
 permissions:
   contents: read
@@ -37,13 +37,22 @@ jobs:
           BUMP: ${{ inputs.bump }}
           NOTE: ${{ inputs.note }}
         run: |
+          draft=false
+          if [[ "$NOTE" =~ ^[[:space:]]*$ ]]; then
+            draft=true
+            NOTE='Replace this placeholder with the release notes before marking the PR ready for review.'
+          fi
           version=$(node ../../bin/ui-package/bump-version.mjs "$BUMP" "$NOTE")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$version"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Open release PR
         env:
           GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
           VERSION: ${{ steps.bump.outputs.version }}
+          DRAFT: ${{ steps.bump.outputs.draft }}
         run: |
           git config user.name "Metabase Automation"
           git config user.email "github-automation@metabase.com"
@@ -52,6 +61,16 @@ jobs:
           git add frontend/ui-package/package.json frontend/ui-package/CHANGELOG.md
           git commit -m "Release @metabase/ui $VERSION"
           git push origin "HEAD:refs/heads/$branch"
-          gh pr create --base master --head "$branch" --label ui-release-trigger --label .Team/DevEx \
-            --title "Release @metabase/ui $VERSION" \
-            --body "Review the changelog before merging. Merging smoke-tests and publishes @metabase/ui@$VERSION to npm."
+
+          args=()
+          body="Review the changelog before merging. Merging smoke-tests and publishes @metabase/ui@$VERSION to npm."
+          if [[ "$DRAFT" == true ]]; then
+            args+=(--draft)
+            body="Replace the placeholder in \`frontend/ui-package/CHANGELOG.md\` with release notes. Then mark this PR ready for review."$'\n\n'"$body"
+          fi
+          pr_url=$(gh pr create --base master --head "$branch" --label ui-release-trigger --label .Team/DevEx \
+            --title "Release @metabase/ui $VERSION" --body "$body" "${args[@]}")
+          echo "$pr_url"
+          if [[ "$DRAFT" == true ]] && ! gh pr edit "$pr_url" --add-label ui-changelog; then
+            echo '::warning::Could not request suggested changelog notes. Replace the placeholder in the draft PR manually.'
+          fi
