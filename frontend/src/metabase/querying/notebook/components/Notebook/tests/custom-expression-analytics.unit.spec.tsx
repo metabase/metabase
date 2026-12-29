@@ -144,6 +144,21 @@ async function selectAll() {
   await selectRange(0, getEditorValue().length);
 }
 
+/** Inserts the snippet from the list of expressions and fills in its two columns. */
+async function insertProductSnippet() {
+  await clickButton("Open list of expressions");
+  const panel = screen.getByRole("complementary", {
+    name: "List of expressions",
+  });
+  await userEvent.click(within(panel).getByRole("radio", { name: "Snippets" }));
+  await userEvent.click(
+    within(panel).getByRole("button", { name: /^Multiply two columns/ }),
+  );
+  await pasteText("[Total]");
+  await pressKey("Tab");
+  await pasteText("[Discount]");
+}
+
 async function clickMode(name: "Ask AI" | "Write an expression") {
   await userEvent.click(await screen.findByRole("radio", { name }));
 }
@@ -577,6 +592,25 @@ describe("Notebook > custom expression analytics", () => {
           await selectAll();
           await typeText("[Total] + 1");
           expect(getEditorValue()).toBe("[Total] + 1");
+        },
+      },
+      {
+        action: "inserts a snippet over all the text",
+        origin: "manual",
+        change: async () => {
+          await selectAll();
+          await insertProductSnippet();
+          expect(getEditorValue()).toBe("[Total] * [Discount]");
+        },
+      },
+      {
+        action: "adds a snippet after the AI formula",
+        origin: "ai_edited",
+        change: async () => {
+          await setCursorPosition("[Tax]".length);
+          await typeText(" + ");
+          await insertProductSnippet();
+          expect(getEditorValue()).toBe("[Tax] + [Total] * [Discount]");
         },
       },
       {

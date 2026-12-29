@@ -1,4 +1,4 @@
-import { invertedEffects } from "@codemirror/commands";
+import { invertedEffects, isolateHistory } from "@codemirror/commands";
 import {
   EditorState,
   type Extension,
@@ -127,7 +127,11 @@ function getNextAiDraft(draft: AiDraft | null, transaction: Transaction) {
   const to = doc.length - draft.wrapDepth;
   const isAllSelected =
     selection.main.from === from && selection.main.to === to;
-  if (!isAllSelected || !transaction.isUserEvent("input")) {
+  // a snippet from the list has no user event, but it is an undo step of its own
+  const isUserInput =
+    transaction.isUserEvent("input") ||
+    transaction.annotation(isolateHistory) === "before";
+  if (!isAllSelected || !isUserInput) {
     return draft.wrapDepth === 0 ? draft : { ...draft, wrapDepth: 0 };
   }
   let isReplaced = false;
