@@ -7,7 +7,7 @@ import {
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { Parameter } from "metabase-types/api";
 import {
@@ -45,7 +45,7 @@ describe("scenarios > embedding-sdk > internal-navigation", () => {
     let guiQuestionId: number;
 
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       // 1. Create a native question with a parameter (for testing parameter passing to questions)
       H.createNativeQuestion({
@@ -823,7 +823,7 @@ describe("scenarios > embedding-sdk > internal-navigation", () => {
     });
 
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       H.createDashboard({
         name: "Target Dashboard (EMB-1946)",
@@ -938,7 +938,7 @@ describe("scenarios > embedding-sdk > internal-navigation", () => {
 
   describe("same-dashboard navigation (EMB-1714)", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       cy.intercept("GET", "/api/dashboard/*").as("getDashboard");
       cy.intercept("POST", "/api/dashboard/*/dashcard/*/card/*/query").as(
@@ -1364,7 +1364,7 @@ describe("scenarios > embedding-sdk > internal-navigation", () => {
 
   describe("cross-dashboard navigation with tabId", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       cy.intercept("GET", "/api/dashboard/*").as("getDashboard");
       cy.intercept("POST", "/api/dashboard/*/dashcard/*/card/*/query").as(
@@ -1518,7 +1518,7 @@ describe("scenarios > embedding-sdk > internal-navigation", () => {
 
   describe("question", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       // Create a question that supports drilling
       H.createQuestion({

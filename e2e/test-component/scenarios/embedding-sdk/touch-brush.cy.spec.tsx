@@ -11,7 +11,7 @@ import {
 } from "e2e/support/helpers/e2e-mobile-device-helpers";
 import { echartsContainer } from "e2e/support/helpers/e2e-visual-tests-helpers";
 import { mountInteractiveQuestion } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 const { ORDERS_ID, ORDERS } = SAMPLE_DATABASE;
@@ -28,7 +28,7 @@ function waitForChart() {
 
 describe("scenarios > embedding-sdk > touch-brush", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     createQuestion({
       name: "Line chart for brush test",

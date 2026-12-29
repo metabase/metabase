@@ -8,7 +8,7 @@ import {
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 
 const { H } = cy;
@@ -20,7 +20,7 @@ describe("scenarios > embedding-sdk > analytics > performance", () => {
   beforeEach(() => {
     // Each test loads the SDK bundle again, because the bundle sends the event only once per page
     sdkBundleCleanup();
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
     H.enableTracking();
     cy.signOut();
     mockAuthProviderAndJwtSignIn();

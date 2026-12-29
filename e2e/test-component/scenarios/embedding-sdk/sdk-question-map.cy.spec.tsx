@@ -6,13 +6,13 @@ import {
 } from "e2e/support/helpers";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountInteractiveQuestion } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 const { PEOPLE_ID } = SAMPLE_DATABASE;
 
 const setup = ({ pinType }: { pinType: "markers" | "tiles" }) => {
-  signInAsAdminAndEnableEmbeddingSdk();
+  restoreAndSignInAsAdminWithEmbeddingSdk();
 
   createQuestion({
     name: "13597",

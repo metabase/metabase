@@ -11,7 +11,7 @@ import {
 } from "e2e/support/cypress_sample_instance_data";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type {
   ConcreteFieldReference,
@@ -36,7 +36,7 @@ const CREATED_AT_FIELD_REF: ConcreteFieldReference = [
 ];
 
 const setup = () => {
-  signInAsAdminAndEnableEmbeddingSdk();
+  restoreAndSignInAsAdminWithEmbeddingSdk();
 
   const questionCard: Partial<DashboardCard> = {
     id: ORDERS_DASHBOARD_DASHCARD_ID,

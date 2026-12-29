@@ -13,7 +13,7 @@ import {
 } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
 import {
   getSignedJwtForUser,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import { defer } from "metabase/utils/promise";
@@ -21,7 +21,7 @@ import { defer } from "metabase/utils/promise";
 describe("scenarios > embedding-sdk > requests", () => {
   describe("cache preflight requests", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       cy.signOut();
       mockAuthProviderAndJwtSignIn();
     });

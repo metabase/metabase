@@ -11,7 +11,7 @@ import {
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { JWT_SHARED_SECRET } from "e2e/support/helpers/e2e-jwt-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { CollectionPermission } from "metabase-types/api";
 
@@ -21,7 +21,7 @@ const NONE: CollectionPermission = "none";
 describe("scenarios > embedding-sdk > collection browser", () => {
   describe("personal collection", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       cy.signOut();
       mockAuthProviderAndJwtSignIn();
 
@@ -63,7 +63,7 @@ describe("scenarios > embedding-sdk > collection browser", () => {
 
   describe("root collection", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       cy.signOut();
       mockAuthProviderAndJwtSignIn();
     });
@@ -118,7 +118,7 @@ describe("scenarios > embedding-sdk > collection browser", () => {
       });
 
     const setUpTenantsInstance = () => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       H.updateSetting("use-tenants", true);
 
       createSharedCollection("Shared Reports").then(({ body: collection }) => {
@@ -128,7 +128,7 @@ describe("scenarios > embedding-sdk > collection browser", () => {
 
     describe("for a normal user", () => {
       beforeEach(() => {
-        signInAsAdminAndEnableEmbeddingSdk();
+        restoreAndSignInAsAdminWithEmbeddingSdk();
 
         cy.signOut();
         mockAuthProviderAndJwtSignIn(USERS.normal);
@@ -220,7 +220,7 @@ describe("scenarios > embedding-sdk > collection browser", () => {
 
     describe("for a user with no access to the root", () => {
       beforeEach(() => {
-        signInAsAdminAndEnableEmbeddingSdk();
+        restoreAndSignInAsAdminWithEmbeddingSdk();
 
         H.createCollection({ name: "Accessible Collection" }).then(
           ({ body: collection }) => {
@@ -272,7 +272,7 @@ describe("scenarios > embedding-sdk > collection browser", () => {
 
   describe("collection using entity ids", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       cy.signOut();
       mockAuthProviderAndJwtSignIn();
     });

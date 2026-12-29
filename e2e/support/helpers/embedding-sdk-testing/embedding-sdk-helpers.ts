@@ -71,7 +71,7 @@ export const mockAuthProviderAndJwtSignIn = (
   }).as("jwtProvider");
 };
 
-export function signInAsAdminAndEnableEmbeddingSdk(): void {
+export function restoreAndSignInAsAdminWithEmbeddingSdk(): void {
   getTokenValue("bleeding-edge").then((premiumEmbeddingToken) => {
     restore("embedding-sdk", { premiumEmbeddingToken });
     cy.signInAsAdmin();

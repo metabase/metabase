@@ -12,7 +12,7 @@ import {
 } from "e2e/support/helpers/embedding-sdk-helpers/constants";
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 import { defer } from "metabase/utils/promise";
 
@@ -30,7 +30,7 @@ describe(
       H.clearBrowserCache();
       sdkBundleCleanup();
 
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       cy.signOut();
       mockAuthProviderAndJwtSignIn();
     });

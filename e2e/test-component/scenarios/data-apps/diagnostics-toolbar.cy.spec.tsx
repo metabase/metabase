@@ -10,12 +10,12 @@ import {
   devToolbarToggle,
   openDevToolbar,
 } from "e2e/support/helpers/e2e-data-app-dev-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 describe("scenarios > data-apps > dev diagnostics toolbar", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
     cy.signOut();
     mockAuthProviderAndJwtSignIn();
   });

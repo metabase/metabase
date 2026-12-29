@@ -16,7 +16,7 @@ import {
   mountInteractiveQuestion,
   mountSdkContent,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { MetabaseDataPointObject } from "metabase/embedding-sdk/types/plugins";
 import type {
@@ -27,7 +27,7 @@ import type {
 const { ORDERS_ID, ORDERS, PEOPLE, PEOPLE_ID } = SAMPLE_DATABASE;
 
 const setup = (callback: () => void) => {
-  signInAsAdminAndEnableEmbeddingSdk();
+  restoreAndSignInAsAdminWithEmbeddingSdk();
 
   callback();
 

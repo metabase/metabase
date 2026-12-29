@@ -17,7 +17,7 @@ import {
   DEFAULT_SDK_AUTH_PROVIDER_CONFIG,
   mountSdkContent,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { ConcreteFieldReference, Parameter } from "metabase-types/api";
 
@@ -37,7 +37,7 @@ const CREATED_AT_FIELD_REF: ConcreteFieldReference = [
 
 describe("scenarios > embedding-sdk > styles", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     cy.signOut();
 
@@ -426,7 +426,7 @@ describe("scenarios > embedding-sdk > styles", () => {
 
     describe("popover/tooltips/overlays styles", () => {
       beforeEach(() => {
-        signInAsAdminAndEnableEmbeddingSdk();
+        restoreAndSignInAsAdminWithEmbeddingSdk();
 
         H.createQuestion({
           name: "Tooltip test",

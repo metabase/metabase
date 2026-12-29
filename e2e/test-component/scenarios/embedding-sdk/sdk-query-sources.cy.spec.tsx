@@ -17,7 +17,7 @@ import {
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 
 const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
@@ -101,7 +101,7 @@ function QueryComparison({
  */
 describe("scenarios > embedding-sdk > query sources", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     createQuestion({
       name: "Orders, for source comparison",

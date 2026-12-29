@@ -17,7 +17,7 @@ import {
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 import type { TestStageWithSourceSpec } from "metabase-types/api";
 
@@ -123,7 +123,7 @@ const isSortedDescending = (values: unknown[]) =>
 
 describe("scenarios > embedding-sdk > query runtime clauses", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
   });
 
   const createTestCard = (

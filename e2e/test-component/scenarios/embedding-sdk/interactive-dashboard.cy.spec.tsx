@@ -14,7 +14,7 @@ import {
 } from "e2e/support/cypress_sample_instance_data";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import { defer } from "metabase/utils/promise";
 import type {
@@ -41,7 +41,7 @@ const CREATED_AT_FIELD_REF: ConcreteFieldReference = [
 
 describe("scenarios > embedding-sdk > interactive-dashboard", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     const textCard = H.getTextCardDetails({ col: 16, text: "Test text card" });
     const questionCard: Partial<DashboardCard> = {
@@ -419,7 +419,7 @@ describe("scenarios > embedding-sdk > interactive-dashboard", () => {
 
 describe("scenarios > embedding-sdk > interactive-dashboard > tabs", () => {
   it("should not show add a chart button on empty dashboard with many tabs (metabase#65001)", () => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     const TAB_WITH_CARDS = { id: 1, name: "Tab with cards" };
     const EMPTY_TAB = { id: 2, name: "Empty tab" };
