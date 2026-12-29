@@ -15,16 +15,22 @@
   "The thread pool the current test's shadow parsers compare on."
   nil)
 
+(defn- drain-comparisons
+  "Wait for every comparison of the current test to finish, its metric and gauge writes included.
+  The parsers drop any comparison after this."
+  []
+  (.shutdown *executor*)
+  ;; throw rather than assert: the fixture has no test var to report under
+  (when-not (.awaitTermination *executor* 10 TimeUnit/SECONDS)
+    (throw (ex-info "Shadow comparisons still running after ten seconds" {}))))
+
 (use-fixtures :each (fn [thunk]
                       (binding [*executor* (#'shadow/executor)]
                         (try
                           (thunk)
                           (finally
-                            ;; drain it, so no comparison writes to the next test's registry; an assertion here has
-                            ;; no test var to report under
-                            (.shutdown *executor*)
-                            (when-not (.awaitTermination *executor* 10 TimeUnit/SECONDS)
-                              (throw (ex-info "Shadow comparisons still running after ten seconds" {}))))))))
+                            ;; so no comparison writes to the next test's registry
+                            (drain-comparisons))))))
 
 (defn- stub-parser
   "A SqlParser whose every method calls `(f method-keyword args)`."
@@ -128,7 +134,7 @@
                                       (stub-parser (fn [_ _] (swap! shadow-calls inc) []))
                                       :sample? (constantly false))]
       (protocol/referenced-tables parser "postgres" "sql")
-      (Thread/sleep 100)
+      (drain-comparisons)
       (is (zero? @shadow-calls))
       (is (zero? (comparisons system "referenced-tables" "match"))))))
 
@@ -146,8 +152,7 @@
           (finally
             (deliver release true)))
         (testing "the 66 that found room run on the parser's pool"
-          (.shutdown *executor*)
-          (.awaitTermination *executor* 10 TimeUnit/SECONDS)
+          (drain-comparisons)
           (is (== 66 (.getCompletedTaskCount *executor*))))))))
 
 (deftest comparison-that-throws-is-counted-test
@@ -310,7 +315,7 @@
       (is (= [[nil nil "t"]] (protocol/referenced-tables (parser (fn [_ _] [[nil nil "t"]])) "postgres" "sql")))
       (is (identical? error (try (protocol/referenced-tables (parser (fn [_ _] (throw error))) "postgres" "sql")
                                  (catch Exception e e))))
-      (Thread/sleep 100)
+      (drain-comparisons)
       (is (zero? (comparisons system "referenced-tables" "match"))))))
 
 (deftest metric-failure-answers-with-the-primary-test
@@ -350,8 +355,7 @@
           (is (= 2 @started)))
         (finally
           (deliver release true)))
-      (wait-for-comparisons system "referenced-tables" 5)
-      (Thread/sleep 50)
+      (drain-comparisons)
       (is (zero? (mt/metric-value system :metabase-sql-parsing/shadow-in-flight {:parser "sqlglot-java"}))))))
 
 (deftest ^:parallel log-due?-test
