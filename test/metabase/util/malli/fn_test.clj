@@ -412,8 +412,7 @@
         (testing "nothing a caller sent reaches the message: not a :map-of key, not an :error/fn text built from the value"
           (with-redefs [mu.fn/throw-args-only-failures? true]
             (doseq [args [[{:SECRET-KEY "x"} "ok"] [{} :SECRET-SCALAR]]]
-              (let [e (try (apply leaky args) nil (catch clojure.lang.ExceptionInfo e e))]
-                (is (some? e))
+              (let [e (is (thrown? clojure.lang.ExceptionInfo (apply leaky args)))]
                 (is (not (re-find #"SECRET-KEY|SECRET-SCALAR" (pr-str [(ex-message e) (ex-data e)]))))))))))
     (testing "outside dev and test, a namespace without :instrument/args or :instrument/always is not instrumented"
       (is (nil? (mu.fn/instrumentation (create-ns (symbol (mt/random-name))))))

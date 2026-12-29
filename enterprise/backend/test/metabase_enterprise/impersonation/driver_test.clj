@@ -139,20 +139,22 @@
         (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
                                                        :attributes     {"impersonation_attr" "impersonation_role"}}
           (mt/with-test-user :rasta
-            (is (thrown-with-msg?
-                 clojure.lang.ExceptionInfo
-                 #"Conflicting sandboxing and impersonation policies found."
-                 (impersonation.driver/connection-impersonation-role (lib.metadata/database (mt/metadata-provider)))))))))))
+            (is (=? {:access-policy-error? true}
+                    (ex-data (is (thrown-with-msg?
+                                  clojure.lang.ExceptionInfo
+                                  #"Conflicting sandboxing and impersonation policies found."
+                                  (impersonation.driver/connection-impersonation-role (lib.metadata/database (mt/metadata-provider))))))))))))))
 
 (deftest connection-impersonation-role-test-10
   (testing "Rejects a role attribute equal to the driver's default-role sentinel (case-insensitively)"
     (with-redefs [driver.sql/default-database-role (constantly "NONE")]
       (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
                                                      :attributes     {"impersonation_attr" "none"}}
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"Connection impersonation attribute is invalid: role must not be the database default role."
-             (impersonation.driver/connection-impersonation-role (lib.metadata/database (mt/metadata-provider))))))
+        (is (=? {:access-policy-error? true}
+                (ex-data (is (thrown-with-msg?
+                              clojure.lang.ExceptionInfo
+                              #"Connection impersonation attribute is invalid: role must not be the database default role."
+                              (impersonation.driver/connection-impersonation-role (lib.metadata/database (mt/metadata-provider)))))))))
       (testing "but a normal role value is still returned unchanged"
         (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "impersonation_attr"}]
                                                        :attributes     {"impersonation_attr" "impersonation_role"}}

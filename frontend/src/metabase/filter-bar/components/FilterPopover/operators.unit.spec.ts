@@ -39,6 +39,19 @@ describe("getOperatorSuggestions", () => {
     expect(labels).toEqual([["is", "is not"], ["is empty"]]);
   });
 
+  it("puts the best match first inside each group", () => {
+    const labels = getOperatorSuggestions(
+      [[IS_EMPTY, IS_NOT, IS]],
+      "is",
+    ).groups.map(({ rows }) => rows.map(({ label }) => label));
+    expect(labels).toEqual([["is", "is empty", "is not"]]);
+  });
+
+  it("does not match operators by typos", () => {
+    expect(getOperatorSuggestions(groups, "emtpy").groups).toEqual([]);
+    expect(getOperatorSuggestions(groups, "grater").groups).toEqual([]);
+  });
+
   it("shows a symbol key next to the label and no word key", () => {
     const hints = getOperatorSuggestions(groups, "")
       .groups.flatMap(({ rows }) => rows)

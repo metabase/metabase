@@ -10,6 +10,7 @@ If someone has the wrong level of access to a dashboard or a question, the probl
 1. Go to **Admin** > **People** and check if the person is in [more than one group with different permissions][group-permissions].
 2. If a person **can't view or edit** questions or dashboards, see [Troubleshooting collection permissions](#troubleshooting-collection-permissions).
 3. If a person **can't access data**, such as schema, tables, rows, or columns, see [Troubleshooting data permissions](#troubleshooting-data-permissions).
+4. If a person **can't see the results** of a question or a dashboard card, see [Someone can't see a question's results](./cant-see-results.md).
 
 If you have a different issue, see [related problems](#do-you-have-a-different-problem).
 

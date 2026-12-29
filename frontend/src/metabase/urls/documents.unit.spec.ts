@@ -12,6 +12,16 @@ describe("urls > documents", () => {
     it("returns the new document URL", () => {
       expect(newDocument()).toBe("/document/new");
     });
+
+    it("carries the collection the document should default to", () => {
+      expect(newDocument({ collectionId: 5 })).toBe(
+        "/document/new?collectionId=5",
+      );
+    });
+
+    it("omits the collection when there is none", () => {
+      expect(newDocument({ collectionId: undefined })).toBe("/document/new");
+    });
   });
 
   describe("document", () => {

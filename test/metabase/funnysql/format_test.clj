@@ -1183,7 +1183,7 @@
   (testing "the offset starts from the same clock as `[:clock-timestamp]`"
     (are [engine expected] (= [expected]
                               (funnysql.format/format [:current-timestamp-plus-ms 1500] engine))
-      :postgres "(statement_timestamp() + interval '1500 millisecond')"
+      :postgres "(statement_timestamp() + 1500 * interval '1 millisecond')"
       :mysql    "timestampadd(microsecond, 1500000, current_timestamp(6))"
       :h2       (str "dateadd(millisecond, 1500, (select executing_statement_start from information_schema.sessions"
                      " where session_id = session_id()))")))
@@ -1212,7 +1212,7 @@
       [:clock-timestamp]                      :mysql    "current_timestamp(6)"
       [:current-timestamp-plus-ms 1500 :utc]  :mysql    "timestampadd(microsecond, 1500000, utc_timestamp(6))"
       [:clock-timestamp :utc]                 :postgres "statement_timestamp()"
-      [:current-timestamp-plus-ms 1500 :utc]  :postgres "(statement_timestamp() + interval '1500 millisecond')"))
+      [:current-timestamp-plus-ms 1500 :utc]  :postgres "(statement_timestamp() + 1500 * interval '1 millisecond')"))
   (testing "nothing but `:utc` follows the clock form"
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"takes only `:utc`"
                           (mu/disable-enforcement (funnysql.format/format [:clock-timestamp :local] :mysql))))))

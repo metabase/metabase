@@ -326,22 +326,22 @@
                           (assoc external-measure-test :now "2026-10-13T00:00:00"))))))
 
 (deftest suite-member-response-keys-follow-status-test
-  (let [valid?   (partial mr/validate ::data-testing.schema/test-suite.member.response)
-        member   {:test_type :segment :test_entity_id "aaaaaaaaaaaaaaaaaaaaa" :position 0}
-        readable (assoc member :status :readable :test_id 1 :name "A" :subject_id 2)]
+  (let [valid-member? (partial mr/validate ::data-testing.schema/test-suite.member.response)
+        member        {:test_type :segment :test_entity_id "aaaaaaaaaaaaaaaaaaaaa" :position 0}
+        readable      (assoc member :status :readable :test_id 1 :name "A" :subject_id 2)]
     (testing "a readable member has its test's id and name and its subject's id"
-      (is (valid? readable))
-      (is (valid? (assoc readable :table {:id 1 :db_id 1 :schema nil})))
+      (is (valid-member? readable))
+      (is (valid-member? (assoc readable :table {:id 1 :db_id 1 :schema nil})))
       (doseq [k [:test_id :name :subject_id]]
         (testing k
-          (is (not (valid? (dissoc readable k)))))))
+          (is (not (valid-member? (dissoc readable k)))))))
     (testing "an unreadable or missing member has none of them, and no table"
       (doseq [status [:unreadable :missing]]
         (testing status
-          (is (valid? (assoc member :status status)))
+          (is (valid-member? (assoc member :status status)))
           (doseq [extra [{:test_id 1} {:name "A"} {:subject_id 2} {:table nil}]]
             (testing extra
-              (is (not (valid? (merge member {:status status} extra)))))))))))
+              (is (not (valid-member? (merge member {:status status} extra)))))))))))
 
 (deftest import-refusal-of-now-names-the-reason-test
   (testing "an import that refuses a test's `now` says why, as the API does"

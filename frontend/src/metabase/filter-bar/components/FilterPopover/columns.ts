@@ -2,7 +2,7 @@ import type { DraftPick } from "../../editor";
 import { BOOL_OP_TEXT, type BoolOpToken } from "../../model";
 import type { ColumnGroup, ColumnItem, FilterColumn } from "../../types";
 
-import { findExact, isMatch } from "./SuggestionList/search";
+import { findExact, findMatches } from "./SuggestionList/search";
 import type {
   SuggestionGroup,
   SuggestionItem,
@@ -38,16 +38,20 @@ const toColumnGroup = <F>(
   group: ColumnGroup<F>,
   groupIndex: number,
   query: string,
+  isFuzzy: boolean,
   current?: FilterColumn,
 ): SuggestionGroup<DraftPick<F>> | null => {
   const key = `group:${groupIndex}`;
   const rows = group.sections.flatMap(
     (section, sectionIndex): SuggestionRow<DraftPick<F>>[] => {
       const sectionKey = `${key}:${sectionIndex}`;
-      const items = section.items.flatMap((item, itemIndex) =>
-        isMatch(getItemLabel(item), query)
-          ? [toItemRow(`${sectionKey}:${itemIndex}`, item, current)]
-          : [],
+      const items = findMatches(
+        section.items.map((item, itemIndex) => ({ item, itemIndex })),
+        ({ item }) => [getItemLabel(item)],
+        query,
+        { isFuzzy },
+      ).map(({ item, itemIndex }) =>
+        toItemRow(`${sectionKey}:${itemIndex}`, item, current),
       );
       const labels: SuggestionLabel[] = section.label
         ? [{ type: "label", key: sectionKey, label: section.label }]
@@ -79,12 +83,18 @@ const getTypedBoolOp = (query: string) => {
   return BOOL_OPS.find((boolOp) => BOOL_OP_TEXT[boolOp] === text) ?? null;
 };
 
+const getAllItems = <F>(groups: readonly ColumnGroup<F>[]) =>
+  groups.flatMap((group) => group.sections.flatMap(({ items }) => items));
+
 const findExactColumn = <F>(groups: readonly ColumnGroup<F>[], query: string) =>
-  findExact(
-    groups.flatMap((group) => group.sections.flatMap(({ items }) => items)),
-    (item) => getItemLabel(item),
-    query,
-  );
+  findExact(getAllItems(groups), (item) => getItemLabel(item), query);
+
+// Typos and abbreviations are a fallback: with them next to direct matches,
+// the first row, which Enter and Tab pick, could be a loose match in an
+// earlier group.
+const hasDirectMatch = <F>(groups: readonly ColumnGroup<F>[], query: string) =>
+  findMatches(getAllItems(groups), (item) => [getItemLabel(item)], query)
+    .length > 0;
 
 export const getColumnSuggestions = <F>(
   groups: readonly ColumnGroup<F>[],
@@ -92,13 +102,14 @@ export const getColumnSuggestions = <F>(
   current?: FilterColumn,
 ) => {
   const boolOp = getTypedBoolOp(query);
+  const isFuzzy = !hasDirectMatch(groups, query);
   return {
     step: "column" as const,
     groups: [
       ...(boolOp ? [toBoolOpGroup<F>(boolOp)] : []),
       ...groups
         .map((group, groupIndex) =>
-          toColumnGroup(group, groupIndex, query, current),
+          toColumnGroup(group, groupIndex, query, isFuzzy, current),
         )
         .filter((group) => group !== null),
     ],

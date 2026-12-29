@@ -1,7 +1,7 @@
 import type { DraftPick } from "../../editor";
 import type { FilterOperator, FilterOperatorGroup } from "../../types";
 
-import { findExact, isMatch } from "./SuggestionList/search";
+import { findExact, findMatches } from "./SuggestionList/search";
 import type { SuggestionGroup } from "./SuggestionList/utils";
 
 const hasSymbolKey = (operator: FilterOperator) =>
@@ -19,10 +19,7 @@ const getSearchTerms = (operator: FilterOperator) => [
 export const findOperators = (
   operators: readonly FilterOperator[],
   query: string,
-) =>
-  operators.filter((operator) =>
-    getSearchTerms(operator).some((term) => isMatch(term, query)),
-  );
+) => findMatches(operators, getSearchTerms, query);
 
 const toOperatorGroup = <F>(
   group: readonly FilterOperator[],

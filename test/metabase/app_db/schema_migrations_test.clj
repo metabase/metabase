@@ -6593,6 +6593,63 @@
               (rollback/rollback-to-deployment! conn liquibase boundary)))
           (is (= (if mysql? broken expected) (flags))))))))
 
+(deftest worktree-foreign-keys-on-log-tables-skip-table-copy-test
+  (testing "ge00l6..ks9hno: MySQL and MariaDB add the worktree foreign keys of the large log tables without a table copy"
+    (impl/test-migrations ["ge00l6" "ks9hno"] [migrate!]
+      (when (= :mysql (mdb/db-type))
+        (let [tables    ["audit_log" "query_execution" "view_log"]
+              schema    (:db (t2/query-one {:select [[[:database] :db]]}))
+              ;; MySQL has innodb_tables, and MariaDB has innodb_sys_tables with the same columns
+              ids-table (if (mdb/mariadb?) :information_schema.innodb_sys_tables :information_schema.innodb_tables)
+              ;; both name a table <schema>/<table>, writing the hyphens of the test schema as @002d
+              prefix    (str (str/replace schema "-" "@002d") "/")
+              ;; InnoDB gives a table a new id when ALTER TABLE copies it, and keeps the id when it changes it in place
+              table-ids (fn []
+                          (into {}
+                                (map (juxt #(subs (:name %) (count prefix)) :table_id))
+                                (t2/query {:select [:name :table_id]
+                                           :from   [ids-table]
+                                           :where  [:in :name (map #(str prefix %) tables)]})))
+              before    (table-ids)]
+          (is (= (set tables) (set (keys before))))
+          (migrate!)
+          (is (= before (table-ids)))
+          (testing "each foreign key deletes the rows of a deleted worktree"
+            (is (= {"audit_log"       "CASCADE"
+                    "query_execution" "CASCADE"
+                    "view_log"        "CASCADE"}
+                   (into {}
+                         (map (juxt :table_name :delete_rule))
+                         (t2/query {:select [:table_name :delete_rule]
+                                    :from   [:information_schema.referential_constraints]
+                                    :where  [:and
+                                             [:= :constraint_schema schema]
+                                             [:= :referenced_table_name "remote_sync_worktree"]
+                                             [:in :table_name tables]]}))))))))))
+
+(deftest worktree-foreign-key-checksums-rollback-test
+  (impl/test-migrations "rk5w2n" [migrate!]
+    (let [changelog (liquibase/changelog-table-name (mdb/data-source))
+          rewritten ["ge00l6" "l3sz1n" "ks9hno"]
+          checksums (fn [ids] (t2/select-fn->fn :id :md5sum changelog :id [:in ids]))
+          before    (checksums rewritten)
+          unchanged (checksums ["orzghe"])
+          boundary  (with-open [conn (.getConnection (mdb/data-source))]
+                      (liquibase/with-liquibase [liquibase conn]
+                        (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (is (= (set rewritten) (set (keys before))))
+      (is (every? some? (vals before)))
+      (is (some? (get unchanged "orzghe")))
+      (migrate!)
+      (testing "the upgrade preserves existing checksums"
+        (is (= before (checksums rewritten))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "rollback lets older builds recalculate the rewritten checksums and preserves unrelated ones"
+        (is (= {"ge00l6" nil, "l3sz1n" nil, "ks9hno" nil} (checksums rewritten)))
+        (is (= unchanged (checksums ["orzghe"])))))))
+
 (deftest create-search-index-lease-table-test
   (testing "search reindexes get a granular renewable lease table"
     (impl/test-migrations ["r428su" "cw6hb9"] [migrate!]

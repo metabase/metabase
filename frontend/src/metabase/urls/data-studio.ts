@@ -662,6 +662,22 @@ export function newDataStudioImplicitAction(tableId: TableId) {
   return `${newDataStudioAction()}?table=${tableId}`;
 }
 
+export type DataStudioMigrateModelActionsParams = {
+  actionId?: WritebackActionId;
+};
+
+export function dataStudioMigrateModelActions({
+  actionId,
+}: DataStudioMigrateModelActionsParams = {}) {
+  const searchParams = new URLSearchParams();
+  if (actionId != null) {
+    searchParams.set("action-id", String(actionId));
+  }
+  const queryString = searchParams.toString();
+  const search = queryString.length > 0 ? `?${queryString}` : "";
+  return `${dataStudioActions()}/tools/migrate-model-actions${search}`;
+}
+
 export function dataStudioArchivedActions() {
   return `${dataStudioActions()}/archived`;
 }

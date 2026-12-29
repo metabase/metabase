@@ -56,10 +56,8 @@
 (defn- ref-value
   "`v`, the value of an identity column of an entity, as a ref holds it, the way the default ref does."
   [v]
-  (cond
-    (string? v)  (str/trim v)
-    (keyword? v) (u/qualified-name v)
-    :else        v))
+  (cond-> v
+    (keyword? v) u/qualified-name))
 
 (defn field-values-entity-ref
   "The ref of a FieldValues `entity`, the ref of its Field with its type. A file without a type holds the full
