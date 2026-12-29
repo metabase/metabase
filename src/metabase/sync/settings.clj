@@ -27,7 +27,7 @@
   :database-local :only
   :visibility     :internal
   :default        []
-  :export?        true
+  :export?        false
   :encryption     :no)
 
 (defsetting auto-cruft-tables
@@ -36,7 +36,7 @@
   :type           :json
   :database-local :only
   :visibility     :internal
-  :export?        true
+  :export?        false
   :default        []
   :encryption     :no)
 
@@ -45,7 +45,7 @@
   are skipped when scanning field values -- scanning that many fields would load them all into memory and, on non-SQL
   drivers like MongoDB, issue a warehouse request per field."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    10000)
 
@@ -54,7 +54,7 @@
   skipped during fingerprinting analysis -- loading that many fields into memory at once can exhaust the heap (this has
   OOM'd instances syncing document databases like MongoDB with very large or dynamic schemas)."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    10000)
 
@@ -65,7 +65,7 @@
   `scan-max-fields-per-table` and `fingerprint-max-fields-per-table` the skipped fields are not abandoned -- they stay
   NULL and so are picked up by the following sync, which is why this can be set far higher than those two."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    100000)
 

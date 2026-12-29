@@ -124,9 +124,9 @@
                       table-ids))
 
 (mu/defn collection
-  "The Collection with `collection-id`, or nil."
+  "The Collection with `collection-id`, or nil, with `:is_personal`: true when it is a personal Collection or in one."
   [collection-id :- ::lib.schema.id/collection]
-  (t2/select-one :model/Collection :id collection-id))
+  (some-> (t2/select-one :model/Collection :id collection-id) (t2/hydrate :is_personal)))
 
 (mu/defn user-groups
   "The `:id`, `:name` and `:magic_group_type` of the PermissionsGroups the User with `user-id` belongs to, in ID order."
@@ -135,24 +135,26 @@
              :id [:in (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id user-id)]
              {:order-by [[:id :asc]]}))
 
-(mu/defn collection-grant-objects
-  "The `[group-id object]` pairs of the Permissions rows of the groups with `group-ids` on the Collection permission
-  paths `objects`."
-  [group-ids :- [:set ms/PositiveInt]
-   objects   :- [:sequential :string]]
-  (when (seq group-ids)
-    (t2/select-fn-vec (juxt :group_id :object) :model/Permissions :group_id [:in group-ids] :object [:in objects])))
+(def ^:private table-with-database-select
+  "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of Tables."
+  {:select [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]
+   :from   [[(t2/table-name :model/Table) :t]]
+   :join   [[:metabase_database :db] [:= :t.db_id :db.id]]})
 
 (mu/defn tables-with-database
   "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of the Tables with `table-ids`, in ID
-  order."
+  order. The ids are read in partitions."
   [table-ids :- [:set ::lib.schema.id/table]]
   (when (seq table-ids)
-    (t2/query {:select   [:t.id :t.db_id :t.schema [:t.display_name :name] [:db.name :db_name]]
-               :from     [[(t2/table-name :model/Table) :t]]
-               :join     [[:metabase_database :db] [:= :t.db_id :db.id]]
-               :where    [:in :t.id table-ids]
-               :order-by [[:t.id :asc]]})))
+    (sort-by :id (mdb/select-batched #(t2/query (assoc table-with-database-select :where [:in :t.id %]))
+                                     (vec table-ids)))))
+
+(mu/defn active-tables-of-database
+  "The active Tables of the Database with `database-id`, as [[tables-with-database]] gives them."
+  [database-id :- ::lib.schema.id/database]
+  (t2/query (assoc table-with-database-select
+                   :where    [:and [:= :t.db_id database-id] [:= :t.active true]]
+                   :order-by [[:t.id :asc]])))
 
 (mu/defn active-table-ids-of-database
   "The ids of the active Tables of the Database with `database-id`."
@@ -160,12 +162,20 @@
   (t2/select-pks-set :model/Table :db_id database-id :active true))
 
 (mu/defn sandboxes
-  "The Sandboxes of the groups with `group-ids` on the Tables with `table-ids`, with their `:id`, `:group_id`,
-  `:table_id`, `:card_id` and `:attribute_remappings`."
-  [group-ids :- [:set ms/PositiveInt]
-   table-ids :- [:set ::lib.schema.id/table]]
-  (when (and (seq group-ids) (seq table-ids))
-    (t2/select :model/Sandbox :group_id [:in group-ids] :table_id [:in table-ids] {:order-by [[:id :asc]]})))
+  "The Sandboxes of the groups with `group-ids` on the Tables of the Databases with `database-ids`, in id order. Each
+  has the `:db_id`, `:table_schema`, `:table_name` (the display name) and `:table_active` of its Table. A Sandbox on a
+  Table that is not active is in the result too, because Metabase enforces it. The group ids are read in partitions."
+  [group-ids    :- [:set ms/PositiveInt]
+   database-ids :- [:set ::lib.schema.id/database]]
+  (when (and (seq group-ids) (seq database-ids))
+    (sort-by :id (mdb/select-batched
+                  #(t2/select :model/Sandbox
+                              {:select [:s.* :t.db_id [:t.schema :table_schema] [:t.display_name :table_name]
+                                        [:t.active :table_active]]
+                               :from   [[(t2/table-name :model/Sandbox) :s]]
+                               :join   [[(t2/table-name :model/Table) :t] [:= :s.table_id :t.id]]
+                               :where  [:and [:in :s.group_id %] [:in :t.db_id database-ids]]})
+                  (vec group-ids)))))
 
 (mu/defn field-labels
   "A map of Field id to `Table.Field`, by their display names, of the Fields with `field-ids`."
@@ -173,27 +183,90 @@
   (when (seq field-ids)
     (into {}
           (map (fn [{:keys [id display_name table_name]}] [id (str table_name "." display_name)]))
-          (t2/query {:select [:f.id :f.display_name [:t.display_name :table_name]]
-                     :from   [[(t2/table-name :model/Field) :f]]
-                     :join   [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
-                     :where  [:in :f.id field-ids]}))))
+          (mdb/select-batched #(t2/query {:select [:f.id :f.display_name [:t.display_name :table_name]]
+                                          :from   [[(t2/table-name :model/Field) :f]]
+                                          :join   [[(t2/table-name :model/Table) :t] [:= :f.table_id :t.id]]
+                                          :where  [:in :f.id %]})
+                              (vec field-ids)))))
 
 (mu/defn impersonations
-  "The ConnectionImpersonations of the groups with `group-ids` on the Databases with `database-ids`."
+  "The ConnectionImpersonations of the groups with `group-ids` on the Databases with `database-ids`, in id order. The
+  group ids are read in partitions."
   [group-ids    :- [:set ms/PositiveInt]
    database-ids :- [:set ::lib.schema.id/database]]
   (when (and (seq group-ids) (seq database-ids))
-    (t2/select :model/ConnectionImpersonation :group_id [:in group-ids] :db_id [:in database-ids]
-               {:order-by [[:id :asc]]})))
+    (sort-by :id (mdb/select-batched #(t2/select :model/ConnectionImpersonation
+                                                 :group_id [:in %]
+                                                 :db_id    [:in database-ids])
+                                     (vec group-ids)))))
+
+(mu/defn unrestricted-view-data-groups
+  "The set of `[database-id group-id]` of the groups with `group-ids` that have a Database-level row of unrestricted
+  View data on the Databases with `database-ids`. Enforcement of connection impersonation reads the same rows: such a
+  group lifts the impersonation of another group. The group ids are read in partitions."
+  [group-ids    :- [:sequential ms/PositiveInt]
+   database-ids :- [:set ::lib.schema.id/database]]
+  (when (seq database-ids)
+    (set (mdb/select-batched #(t2/select-fn-vec (juxt :db_id :group_id) [:model/DataPermissions :db_id :group_id]
+                                                :group_id   [:in %]
+                                                :db_id      [:in database-ids]
+                                                :table_id   nil
+                                                :perm_type  :perms/view-data
+                                                :perm_value :unrestricted)
+                             (vec group-ids)))))
 
 (mu/defn routers
-  "The DatabaseRouters of the Databases with `database-ids`, each with its `:name`."
+  "The DatabaseRouters of the Databases with `database-ids`, each with its `:name`, in Database id order. The ids are
+  read in partitions."
   [database-ids :- [:set ::lib.schema.id/database]]
   (when (seq database-ids)
-    (t2/query {:select [:r.database_id :r.user_attribute [:db.name :name]]
-               :from   [[(t2/table-name :model/DatabaseRouter) :r]]
-               :join   [[:metabase_database :db] [:= :r.database_id :db.id]]
-               :where  [:in :r.database_id database-ids]})))
+    (sort-by :database_id
+             (mdb/select-batched #(t2/query {:select [:r.database_id :r.user_attribute [:db.name :name]]
+                                             :from   [[(t2/table-name :model/DatabaseRouter) :r]]
+                                             :join   [[:metabase_database :db] [:= :r.database_id :db.id]]
+                                             :where  [:in :r.database_id %]})
+                                 (vec database-ids)))))
+
+;;; ------------------------------------------ Subjects of a permission check ------------------------------------------
+
+(def ^:private subject-user-columns
+  "The columns of a User that a permission check shows about the person or API key that it checks."
+  [:model/User :id :first_name :last_name :email :type :is_active :is_superuser])
+
+(def ^:private subject-user-types
+  "The kinds of User that hold permissions of their own: people and API keys. Internal and stand-in Users do not."
+  ["personal" "api-key"])
+
+(mu/defn subject-user
+  "The person or API key with `user-id`, or nil. An internal or a stand-in User is nil."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-one subject-user-columns :id user-id :type [:in subject-user-types]))
+
+(mu/defn subject-users-named
+  "Up to `limit` people and API keys, in id order, whose email or full name is `text`, ignoring case. The full name is
+  the first and the last name with a space between them, so a person with only one of them is found by it. The name of
+  an API key is its first name."
+  [text  :- :string
+   limit :- ms/PositiveInt]
+  (let [text (u/lower-case-en text)]
+    (t2/select subject-user-columns
+               {:where    [:and
+                           [:in :type subject-user-types]
+                           [:or
+                            [:= [:lower :email] text]
+                            [:= [:lower [:trim [:concat [:coalesce :first_name ""] " " [:coalesce :last_name ""]]]] text]
+                            [:and [:= :type "api-key"] [:= [:lower :first_name] text]]]]
+                :order-by [[:id :asc]]
+                :limit    limit})))
+
+(mu/defn subject-groups-named
+  "Up to `limit` PermissionsGroups, in id order, whose name is `text`, ignoring case."
+  [text  :- :string
+   limit :- ms/PositiveInt]
+  (t2/select [:model/PermissionsGroup :id :name :magic_group_type :is_tenant_group]
+             {:where    [:= [:lower :name] (u/lower-case-en text)]
+              :order-by [[:id :asc]]
+              :limit    limit}))
 
 (mu/defn destination-database
   "The `:id` and `:name` of the destination Database of the router Database `router-database-id` named

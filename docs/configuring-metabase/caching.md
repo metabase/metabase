@@ -65,7 +65,7 @@ Use a query’s average execution time to determine how long to cache the query'
 
 Metabase will recalculate a query's average execution time whenever it runs the query against the database to refresh the cached results. So if the first time Metabase runs the query against the database, it takes 5 minutes to return results, the average execution time will be 5 minutes. If the next query against the database takes 7 minutes to return, Metabase will update the average to 6 minutes (the average of 5 and 7 is 6).
 
-On [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans, you can view querying and caching stats in the [Usage analytics](../usage-and-performance-tools/usage-analytics.md) collection.
+On [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans, you can view querying and caching stats in the [Usage analytics](../monitor/usage-analytics.md) collection.
 
 ### Don’t cache results
 
@@ -87,7 +87,7 @@ If you turn on "Refresh cache automatically", Metabase will refresh the cache as
  
 - [Row and column security](../permissions/row-and-column-security.md)
 - [Connection impersonation](../permissions/impersonation.md)
-- [Database routing](../permissions/database-routing.md)
+- [Database routing](../databases/database-routing.md)
  
 Caching will still work for queries that people run, but Metabase won't automatically refresh the cache, as these setups create many different queries, each returning data specific to each user's permissions.
 ### How Metabase handles parameter values when automatically refreshing the cache
@@ -98,7 +98,7 @@ For example, let's say you have a dashboard with a category filter (default valu
 
 ### Automatic caching logs
 
-To view the queries Metabase ran to automatically refresh the cache, check out the [query log](../usage-and-performance-tools/usage-analytics-reference.md#query-log) and filter the `Query source` by `cache-refresh`.
+To view the queries Metabase ran to automatically refresh the cache, check out the [query log](../monitor/usage-analytics-reference.md#query-log) and filter the `Query source` by `cache-refresh`.
 
 ## Set caching policies for dashboards, questions, and databases
 

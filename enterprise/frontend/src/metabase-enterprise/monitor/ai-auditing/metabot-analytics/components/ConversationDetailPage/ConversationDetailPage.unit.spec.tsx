@@ -277,6 +277,34 @@ describe("ConversationDetailPage", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    { profile_id: "doctor", metabotName: "AI assistant" },
+    { profile_id: "internal", metabotName: "Doc" },
+  ] as const)(
+    "names the assistant of a $profile_id conversation $metabotName in the transcript",
+    async ({ profile_id, metabotName }) => {
+      setup({
+        conversation: {
+          ...createConversation([
+            userMessage("u1", null, "Why does sync fail?"),
+            conversationMessage("a1", "u1", {
+              externalId: "a1",
+              status: { type: "aborted" },
+            }),
+          ]),
+          profile_id,
+        },
+        settings: { "metabot-name": "Doc" },
+      });
+
+      expect(
+        await within(
+          await screen.findByTestId("conversation-transcript"),
+        ).findByText(`Response from ${metabotName} was interrupted`),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("shows the tokens without cache and the cached tokens, and no total", async () => {
     setup({
       conversation: {

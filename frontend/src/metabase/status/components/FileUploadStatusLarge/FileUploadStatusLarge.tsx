@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { Link } from "metabase/common/components/Link";
 import { type FileUpload, UploadMode } from "metabase/redux/store/upload";
 import { Box, Button, Stack } from "metabase/ui";
+import * as Urls from "metabase/urls";
 
 import { PLUGIN_FILE_UPLOAD_STATUS } from "../../plugins";
 import {
@@ -51,8 +52,10 @@ const FileUploadLarge = ({
     items: uploads.map((upload) => ({
       id: upload.id,
       title: getName(upload),
-      icon: "model",
-      href: upload.modelId ? `/model/${upload.modelId}` : undefined,
+      icon: "table2",
+      href: upload.cardId
+        ? Urls.card({ id: Number(upload.cardId), type: "question" })
+        : undefined,
       description: Description({ upload }),
       isInProgress: isUploadInProgress(upload),
       isCompleted: isUploadCompleted(upload),
@@ -77,7 +80,11 @@ const FileUploadLarge = ({
 
 const getName = (upload: FileUpload) => {
   if (upload.status === "complete") {
-    return <Link to={`/model/${upload.modelId}`}>{upload.name}</Link>;
+    return (
+      <Link to={Urls.card({ id: Number(upload.cardId), type: "question" })}>
+        {upload.name}
+      </Link>
+    );
   }
   return upload.name;
 };
@@ -115,7 +122,7 @@ const getLoadingMessage = (time: number) => {
 };
 
 const Description = ({ upload }: { upload: FileUpload }) => {
-  if (upload.status === "complete" && upload.modelId) {
+  if (upload.status === "complete" && upload.cardId) {
     return t`Start exploring`;
   }
 

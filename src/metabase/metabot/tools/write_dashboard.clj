@@ -756,11 +756,23 @@
           (when (seq ops)
             (save-entity/savable-charts (mapv :chart_id ops))))))
 
+(defn- custom-column-names
+  "The name of each custom column of the MBQL 5 `stages`, in order, with the names in the stages of their joins."
+  [stages]
+  ;; An MBQL 5 clause is `[tag options & args]`, and an expression keeps its name in its options.
+  (mapv (fn [{:keys [expressions joins]}]
+          [(mapv (comp :lib/expression-name second) expressions)
+           (mapv (comp custom-column-names :stages) joins)])
+        stages))
+
 (defn- comparable-query
   "A value equal for two forms of the same query, such as a chart's query and the question saved from it."
   [query]
   ;; The results cache's key: its canonical form drops uuids and names each aggregation ref by index, in every stage.
-  (vec (lib-be/query-hash query)))
+  ;; It also drops the name of each custom column, which the question shows, so the names go with it.
+  (let [query (lib-be/normalize-query nil query)]
+    [(vec (lib-be/query-hash query))
+     (custom-column-names (:stages query))]))
 
 (defn- reusable-card
   "A question among `cards`, the questions of the dashboard saved from the chart in this conversation, oldest first,

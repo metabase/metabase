@@ -1,0 +1,37 @@
+## v_worktree_table and v_worktree_field read show_in_getting_started and json_unfolding as COALESCE(<user-set value>,
+## <stored value>) of two bit(1) columns. MariaDB, and MySQL when a filter matches one of the view's tables by primary
+## key (as the filter on worktree_id in every worktree read does), label that COALESCE as BIT but send the digit as text,
+## '0' or '1'. MariaDB Connector/J reads a BIT value as true when a byte is not zero, so a worktree read both flags as
+## true. These versions read each flag through CASE, which H2 and PostgreSQL return as a boolean and MySQL and MariaDB
+## as an integer, 0 or 1, that the models read as a boolean.
+
+databaseChangeLog:
+  - changeSet:
+      id: f5e0ld
+      author: nvoxland
+      comment: Read show_in_getting_started of v_worktree_table through CASE
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: ajv6hr
+      author: nvoxland
+      comment: Read json_unfolding of v_worktree_field through CASE
+      changes:
+        - sqlFile:
+            path: ../worktree_views/field/v4/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v3/worktree_field.sql
+            relativeToChangelogFile: true

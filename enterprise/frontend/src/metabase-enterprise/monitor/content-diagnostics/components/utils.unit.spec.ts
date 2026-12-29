@@ -88,7 +88,7 @@ describe("getEntityUrl", () => {
       }),
     );
 
-    expect(url).toBe("/data-studio/transforms/10");
+    expect(url).toBe("/data-studio/transforms/10-stale-question");
   });
 });
 

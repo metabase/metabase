@@ -52,7 +52,7 @@
   (-> (t2/select-one-fn :bundle [:model/CustomVizPlugin :bundle] :identifier identifier)
       cache/bundle->files
       (get "dist/index.js")
-      (String. "UTF-8")))
+      slurp))
 
 (defn- pull-ok! [url base-version]
   (let [result (remote-sync.tu/pull! url base-version)]

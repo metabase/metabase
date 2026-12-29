@@ -136,3 +136,11 @@ The drill-through menu will present different options depending on what you clic
 ### Column heading drill-through
 
 When viewing a [table](../visualizations/table.md), clicking on the heading of a column gives you different options, depending on the column's data type. See [table](../visualizations/table.md#column-heading-options-for-filtering-and-summarizing).
+
+## Further reading
+
+- [Filtering](./filters.md)
+- [Summarizing and grouping](./summarizing-and-grouping.md)
+- [Joining data](./join.md)
+- [Custom expressions](./expressions.md)
+- [Visualization overview](../visualizations/visualizing-results.md)

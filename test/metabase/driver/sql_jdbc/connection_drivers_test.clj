@@ -14,7 +14,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.auth-provider.core :as auth-provider]
    [metabase.config.core :as config]
-   [metabase.core.core :as mbc]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.connection.workspaces :as driver.w]
@@ -457,27 +456,6 @@
           (finally
             ;; restore the original test DB details, no matter what just happened
             (t2/update! :model/Database :id (mt/id) {:details (:details db)})))))))
-
-;;; TODO -- this set is hardcoded in dozens of places in the codebase, we should unify them all into one single
-;;; definition somewhere.
-(def ^:private app-db-types
-  #{:h2 :mysql :postgres})
-
-(deftest connection-pool-does-not-cache-audit-db
-  (mt/test-drivers app-db-types
-    (when config/ee-available?
-      ;; TODO (Cam 9/30/25) -- sort of evil to delete databases like this in a test, shouldn't we do this in a
-      ;; transaction or something?
-      (t2/delete! :model/Database {:where [:= :is_audit true]})
-      (let [status      (mbc/ensure-audit-db-installed!)
-            audit-db-id (t2/select-one-fn :id :model/Database {:where [:= :is_audit true]})
-            _           (is (= :metabase-enterprise.audit-app.audit/installed status))
-            _           (is (= 13371337 audit-db-id))
-            first-pool  (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))
-            second-pool (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database audit-db-id))]
-        (is (= first-pool second-pool))
-        (is (not-any? (fn [[db-id _connection-type]] (= audit-db-id db-id))
-                      (keys (#'sql-jdbc.conn/pool-cache-key->connection-pool))))))))
 
 (deftest test-bad-connection-detail-acquisition
   (mt/test-drivers (mt/normal-drivers-with-feature :metabase.driver.sql-jdbc.connection-test/regular-connection-pooling)

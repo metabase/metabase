@@ -30,7 +30,8 @@
   (when (and (lib/any-native-stage? query)
              (not (validates-native-queries? driver)))
     (throw (ex-info (tru "Connection impersonation does not support native queries on this database.")
-                    {:type qp.error-type/invalid-query}))))
+                    {:type                 qp.error-type/invalid-query
+                     :impersonation/result :unsupported}))))
 
 (mu/defn- validate-native-stage :- ::lib.schema/stage.native
   "Validate the native `stage` of `query` for `driver` on its own, through the impersonation query cache."

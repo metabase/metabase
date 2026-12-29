@@ -30,8 +30,12 @@ export function getIsCurrentWorktreeReadOnly(state: State): boolean {
   );
 }
 
+export function getIsReadWrite(state: State): boolean {
+  return getSetting(state, "git-sync-type") === "read-write";
+}
+
 export function getCanPush(state: State): boolean {
-  const isReadWrite = getSetting(state, "git-sync-type") === "read-write";
+  const isReadWrite = getIsReadWrite(state);
   const isBranchReadOnly = Boolean(
     getSetting(state, "git-sync-branch-read-only"),
   );
@@ -45,13 +49,11 @@ function getIsRemoteSyncConfigured(state: State): boolean {
   return (
     getUserIsAdmin(state) &&
     Boolean(getSetting(state, "git-sync-enabled")) &&
+    getSetting(state, "git-sync-mode") !== "folder" &&
     Boolean(getSetting(state, "git-sync-branch"))
   );
 }
 
 export function getIsSyncUiVisible(state: State): boolean {
-  return (
-    getIsRemoteSyncConfigured(state) &&
-    getSetting(state, "git-sync-type") === "read-write"
-  );
+  return getIsRemoteSyncConfigured(state);
 }

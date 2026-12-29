@@ -1,4 +1,4 @@
-import { runQuestionQuerySdk } from "embedding-sdk-bundle/lib/sdk-question/run-question-query";
+import { runQuestionQueryForComponent } from "embedding-sdk-bundle/lib/sdk-question/run-question-query";
 import type {
   NavigateToNewCardParams,
   SdkQuestionState,
@@ -66,7 +66,7 @@ export const runQuestionOnNavigateSdk =
 
     await dispatch(loadMetadataForCard(nextCard, { token }));
 
-    const state = await runQuestionQuerySdk({
+    const state = await runQuestionQueryForComponent({
       question: selectQuestionFromCard(getState(), nextCard),
       originalQuestion,
       parameterValues,

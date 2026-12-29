@@ -33,9 +33,12 @@
   SQL that names one table under two catalogs is refused as well ([[check-catalogs]]): an input stands in for a table
   by schema and name, so both references would read one temp table.
 
-  No guard reads what a statement does. An input's SQL runs as written, and the query under test and each
-  expectation's SQL run as written apart from their table references: what they may do is up to the database
-  connection. The guards see no table inside a procedure, a function or SQL text in a string.
+  The query under test of a subject that modifies no table is refused when it holds a top-level statement that
+  changes the database, such as `CREATE` or `DROP` ([[check-modifying-statements]]). That check guards against an
+  accident and reads only each statement's type. Apart from it, no guard reads what a statement does. An input's SQL
+  runs as written, and the query under test and each expectation's SQL run as written apart from their table
+  references: what they may do is up to the database connection. The guards see no table inside a procedure, a
+  function or SQL text in a string.
 
   [[table-label]] is here too, and is not validation: it is the one way this module renders a table in a message."
   (:require
@@ -244,6 +247,44 @@
                       :response/keys #{:statements}}
                      (sql-source-data source)))))))
 
+(def ^:private modifying-statement-words
+  "The sqlglot type of each statement that changes the database, with the command word that a refusal names it by."
+  {"Insert"        "INSERT"
+   "Update"        "UPDATE"
+   "Delete"        "DELETE"
+   "Merge"         "MERGE"
+   "Create"        "CREATE"
+   "Drop"          "DROP"
+   "Alter"         "ALTER"
+   "TruncateTable" "TRUNCATE"
+   "Copy"          "COPY"
+   "Grant"         "GRANT"
+   "Revoke"        "REVOKE"})
+
+(mu/defn check-modifying-statements :- :nil
+  "Throw `::data-testing.errors/modifying-statement` when `sql`, the SQL of the query under test of a subject that
+  modifies no table, holds a top-level statement that changes the database, such as `CREATE`, `DROP` or `INSERT`. The
+  refusal names each such statement by its command word, and gives the words under `:statements` in its data. SQL
+  that does not parse is accepted.
+
+  A safety check against an accident, not a security boundary: it reads only the type of each top-level statement, so
+  a write inside a query, a function or a string passes."
+  [driver :- :keyword
+   sql    :- :string]
+  (let [types (try
+                (sql-tools/statement-types driver sql)
+                (catch InterruptedException e
+                  (throw e))
+                (catch Exception _
+                  nil))]
+    (when-let [words (seq (into [] (comp (keep modifying-statement-words) (distinct)) types))]
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/modifying-statement
+              (tru "The SQL of the query under test holds statement(s) that change the database: {0}. A test runs this SQL as written, so it cannot hold such a statement; remove it."
+                   (str/join ", " words))
+              {:statements    (vec words)
+               :response/keys #{:statements}})))))
+
 (mu/defn- tables-in-several-catalogs :- [:map-of :string [:sequential :string]]
   "The tables that `sql` names under two or more catalogs: each table's label, with its catalogs in order. Two
   references name one table when their schemas and names are equal, case aside, a reference without a schema being in
@@ -381,6 +422,20 @@
                      (sql-source-label [:input table]) (sql-parsing/parse-error-message e))
                 (sql-source-data [:input table])))
         (throw e)))))
+
+(mu/defn check-single-select :- :nil
+  "Throw `::data-testing.errors/impersonation-statement` unless `sql`, the SQL of `source`, is one SELECT, or one set
+  operation of SELECTs, that the parser can check: what the native SQL of a user who is not an admin must be on a
+  Database with a connection impersonation policy. Only the parser's verdict is read; the SQL runs as written."
+  [driver :- :keyword
+   source :- ::sql-source
+   sql    :- :string]
+  (when-not (= :allowed (:verdict (sql-tools/classify-stmt driver sql "read")))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/impersonation-statement
+            (tru "The SQL of {0} must be a single SELECT statement that Metabase can check, as a native query on this database must be: the database uses connection impersonation."
+                 (sql-source-label source))
+            (sql-source-data source)))))
 
 (def ^:private placeholder
   "A `{{...}}` placeholder, with the name inside its braces as the group, whitespace around it excluded."

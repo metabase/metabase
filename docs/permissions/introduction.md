@@ -36,7 +36,7 @@ If instead you're wondering about what data Metabase the company can see, check 
 
 ## Tools for managing multi-tenant setups
 
-To compare [row and column security](./row-and-column-security.md), [impersonation](./impersonation.md), [database routing](./database-routing.md), and locked parameters, see [Data isolation methods](./data-isolation-methods.md).
+To compare [row and column security](./row-and-column-security.md), [impersonation](./impersonation.md), [database routing](../databases/database-routing.md), and locked parameters, see [Data isolation methods](./data-isolation-methods.md).
 
 [collections]: ./collections.md
 [dashboard-subscriptions]: ../dashboards/subscriptions.md

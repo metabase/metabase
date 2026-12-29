@@ -27,7 +27,7 @@ Browse all skills on the [agent skills repo](https://github.com/metabase/agent-s
 
 Agents can read the docs you're reading now (and many agents have already read our docs), but we also publish llms.txts so that you can give your AI agent:
 
-- [Summary of embedding docs, with links](https://www.metabase.com/docs/llms.txt).
+- [Index of all Metabase docs, with links and page summaries](https://www.metabase.com/docs/llms.txt). For embedding, see its Embedding section.
 - [The full embedding docs](https://www.metabase.com/docs/llms-embedding-full.txt).
 
 If you're on a specific version (e.g., v0.58), you can use versioned llms.txt files scoped to that version's docs:

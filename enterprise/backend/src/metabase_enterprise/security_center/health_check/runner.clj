@@ -140,7 +140,8 @@
    (refresh-and-run-checks {}))
   ([{:keys [skip-if-refreshed-within]} :- [:map [:skip-if-refreshed-within {:optional true} (ms/InstanceOfClass java.time.Duration)]]]
    (try
-     ;; detached: the refresh can take a minute, and the lock must not keep an app-DB transaction open for that long
+     ;; detached: the refresh can take a minute, and its writes commit as they go rather than in the lock's transaction,
+     ;; which stays open on a connection of its own until the refresh ends
      (cluster-lock/with-detached-cluster-lock {:lock refresh-lock, :timeout-seconds 1, :retry-config {:max-retries 0}}
        (if (and skip-if-refreshed-within (refreshed-within? skip-if-refreshed-within))
          (log/info "Health checks refreshed recently; using the stored results")

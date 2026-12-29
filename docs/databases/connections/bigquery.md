@@ -107,7 +107,7 @@ We suggest you leave this off unless you're doing manual [timezone](../../config
 
 ### Include User ID and query hash in queries
 
-This can be useful for [auditing](../../usage-and-performance-tools/usage-analytics.md) and debugging, but prevents BigQuery from caching results and may increase your costs.
+This can be useful for [auditing](../../monitor/usage-analytics.md) and debugging, but prevents BigQuery from caching results and may increase your costs.
 
 ### Alternate hostname
 
@@ -185,7 +185,7 @@ With database routing, an admin can build a question once using one database, an
 
 Database routing for BigQuery works between BigQuery **projects** with identical schemas.
 
-See [Database routing](../../permissions/database-routing.md).
+See [Database routing](../database-routing.md).
 
 ## Danger zone
 

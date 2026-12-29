@@ -118,6 +118,7 @@
 (defmethod data-testing.models/saved-test-spec :model/MeasureTest [_model]
   {:test-type                :measure
    :subject-key              :measure_id
+   :table-subject-model      :model/Measure
    :subject                  data-testing.db/measure
    :subjects                 data-testing.db/measures-by-ids
    :database-id              measure-database-id

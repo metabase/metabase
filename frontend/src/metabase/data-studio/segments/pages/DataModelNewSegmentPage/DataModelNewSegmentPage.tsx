@@ -42,6 +42,7 @@ export function DataModelNewSegmentPage() {
           schemaName,
           tableId,
           segmentId: segment.id,
+          segmentName: segment.name,
         })
       }
     />

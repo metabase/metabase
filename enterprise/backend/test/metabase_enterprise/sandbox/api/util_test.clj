@@ -77,6 +77,12 @@
         (mt/with-premium-features #{}
           (is (sandbox.api.util/sandboxed-user?)))))))
 
+(deftest no-sandboxes-statement-count-test
+  (let [user-id (mt/user->id :rasta)]
+    (t2/with-call-count [call-count]
+      (is (empty? (sandbox.api.util/enforced-sandboxes-for-user user-id)))
+      (is (= 1 (call-count))))))
+
 (defn- has-segmented-perms-when-segmented-db-exists?! [user-kw]
   (testing "User is sandboxed when they are not in any other groups that provide unrestricted access"
     (met/with-gtaps-for-user! user-kw {:gtaps {:venues {}}}

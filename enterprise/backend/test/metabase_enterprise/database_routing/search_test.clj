@@ -5,13 +5,15 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.test :as met]
+   [metabase.api.common :as api]
    [metabase.indexed-entities.models.model-index :as model-index]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (use-fixtures :each (fn [thunk] (binding [search.ingestion/*force-sync* true] (thunk))))
 
@@ -34,8 +36,12 @@
         (mt/with-test-user :rasta
           (is (true? (perms/routed-user?))))))
     (testing "a superuser with no attribute defaults to the router itself: not routed"
-      (mt/with-test-user :crowberto
-        (is (false? (perms/routed-user?)))))
+      (met/with-user-attributes! :crowberto {}
+        (mt/with-test-user :crowberto
+          (api/current-user-attributes)
+          (t2/with-call-count [call-count]
+            (is (false? (perms/routed-user?)))
+            (is (zero? (call-count)))))))
     (testing "a superuser whose attribute names a destination database is routed, same as at query time"
       (met/with-user-attributes! :crowberto {"db_name" "sr-dest"}
         (mt/with-test-user :crowberto

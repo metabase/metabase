@@ -41,13 +41,8 @@
 (defn- write-app-files!
   "Write a serialized data app with `yaml` fields and the `files` next to it under `data_apps/<dir>/`."
   [dump-dir dir yaml-fields files]
-  (let [app-dir (io/file dump-dir "data_apps" dir)]
-    (.mkdirs app-dir)
-    (spit (io/file app-dir "data_app.yaml") (yaml/generate-string yaml-fields))
-    (doseq [[path content] files
-            :let [f (io/file app-dir ^String path)]]
-      (io/make-parents f)
-      (spit f content))))
+  (ts/write-files (io/file dump-dir "data_apps" dir)
+                  (merge {"data_app.yaml" (yaml/generate-string yaml-fields)} files)))
 
 (defn- resource-collection-entity-id
   "The entity id of the resource collection of `app`, which an import never changes."

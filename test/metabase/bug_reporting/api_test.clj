@@ -13,7 +13,11 @@
         (is (map? details))
         (testing "system-info includes JVM hardware info"
           (is (pos-int? (get-in details [:system-info :jvm.available-processors])))
-          (is (string? (get-in details [:system-info :jvm.max-memory]))))))))
+          (is (string? (get-in details [:system-info :jvm.max-memory]))))
+        (testing "the product and the JDBC driver of the application database, with their versions"
+          (is (=? {:database    {:name string? :version string?}
+                   :jdbc-driver {:name string? :version string?}}
+                  (get-in details [:metabase-info :application-database-details]))))))))
 
 ;;; see also [[metabase-enterprise.advanced-permissions.api.monitoring-test/connection-pool-info-permissions-test]]
 (deftest ^:parallel connection-pool-details-permissions-test

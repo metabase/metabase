@@ -215,7 +215,7 @@
 
 (def ^:private database-task-columns
   "The columns of a TaskHistory row of one Database that the database task queries select."
-  [:id :task :status :started_at :ended_at :task_details])
+  [:id :task :status :started_at :ended_at :task_details :logs])
 
 (mu/defn database-task-histories
   "Up to `limit` TaskHistory rows of the Database with `db-id` and the task names `tasks`, newest first. It does not
@@ -235,7 +235,7 @@
   [db-id        :- ms/PositiveInt
    per-task     :- ms/PositiveInt
    failed-since :- ms/TemporalInstant]
-  ;; The window ranks only the ids, so only the rows that it keeps read their `task_details`.
+  ;; The window ranks only the ids, so only the rows that it keeps read their `task_details` and `logs`.
   (t2/select (into [:model/TaskHistory] database-task-columns)
              {:where    [:in :id ^:allow-subquery
                          {:select [:id]
@@ -272,6 +272,12 @@
              (assoc (dissoc (matching-query filters) :from)
                     :order-by [[(task-history-column :started_at) :desc] [(task-history-column :id) :desc]]
                     :limit    limit)))
+
+(mu/defn task-history-with-logs
+  "The TaskHistory row with `id`, with its `logs`, or nil when there is none. It does not check the current user: the
+  caller makes sure that the user may read task history."
+  [id :- ms/PositiveInt]
+  (t2/select-one [:model/TaskHistory :id :task :db_id :status :started_at :ended_at :logs] :id id))
 
 (mu/defn database-sync-summaries
   "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its

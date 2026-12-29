@@ -240,21 +240,19 @@
        (skill-scope-ok? skill)))
 
 (defn skill-loadable?
-  "Whether `skill` may be loaded on demand by the current request.
-  Applies the **same** capability + scope gate as the catalog (`skill-visible?`) and, when a request
-  manifest has been built, requires the id to be present in that manifest. This prevents a request
-  with `load_skill` from loading hidden skills for inactive tools/profiles by guessing ids."
+  "Whether the current request may load `skill` on demand.
+  The skill must pass [[skill-visible?]] for the request's capabilities and the user's scope.
+  When [[scope/*current-skill-modes*]] is bound, the skill must also be on-demand in this request's manifest."
   [skill]
   (and (skill-visible? skill (capabilities/capability-set scope/*current-user-capabilities*))
-       (or (nil? scope/*current-loadable-skill-ids*)
-           (contains? @scope/*current-loadable-skill-ids* (:id skill)))))
+       (or (nil? scope/*current-skill-modes*)
+           (= :on-demand (get @scope/*current-skill-modes* (:id skill))))))
 
-(defn- record-loadable-skill-ids!
-  "Remember the exact visible skill ids from the current request's manifest, when request
-  scope tracking is enabled."
-  [visible]
-  (when-let [allowed-ids scope/*current-loadable-skill-ids*]
-    (reset! allowed-ids (set (map :id visible)))))
+(defn skill-inlined?
+  "Whether the request's prompt already includes this skill's instructions."
+  [skill]
+  (and scope/*current-skill-modes*
+       (= :always-on (get @scope/*current-skill-modes* (:id skill)))))
 
 (defn skills-for-profile
   "Return the distinct, non-dialect skills relevant to `profile` given its `active-tool-names` (strings).
@@ -276,40 +274,30 @@
          distinct)))
 
 (defn build-skill-manifest
-  "Build the skill manifest for a profile + active tools, gated by `capabilities` and the user's scope.
-  Returns {:always-on [skill-map…] :catalog [{:id :title :description}…]} sorted by descending priority
-  then id.
-
-  Whether a skill is *always-on* (body inlined in the system prompt) vs *on-demand* (advertised in the
-  catalog, loaded via `load_skill`) is decided **per profile**, by the profile's `:always-on-skills`
-  set — not by the skill itself — so the same skill can be inlined for one profile and on-demand for
-  another (e.g. the SQL skills are always-on for `:sql` but on-demand for `:internal`).
-
-  Profiles with `:skills? false` opt out entirely: empty catalog and always-on, and an empty loadable
-  set (so `load_skill` is not injected and cannot resolve guessed ids)."
+  "Return `{:always-on [skill…] :catalog [{:id :title :description}…]}` for the profile's visible skills.
+  Both are in descending priority order, breaking ties by ID.
+  The prompt includes always-on skills in full and lists on-demand skills by ID, title and description.
+  The profile decides each skill's mode through `:always-on-skills`, not the skill itself.
+  For example, `create-sql-query` is always-on for `:sql` and on-demand for `:internal`.
+  When bound, [[scope/*current-skill-modes*]] records each visible skill's mode.
+  Profiles with `:skills? false` clear both the manifest and the request's skill modes."
   [profile active-tool-names capabilities]
-  (if (false? (:skills? profile))
-    (do
-      (record-loadable-skill-ids! [])
-      {:always-on [] :catalog []})
-    (let [cap-set       (capabilities/capability-set capabilities)
-          always-on-ids (set (:always-on-skills profile))
-          always-on?    (comp always-on-ids :id)
-          visible       (->> (skills-for-profile profile active-tool-names)
-                             (filter #(skill-visible? % cap-set))
-                             (sort-by (juxt (comp - :priority) (comp str :id))))
-          ;; Always-on skill bodies are already inlined in the system prompt, so they are neither
-          ;; advertised in the catalog nor loadable on demand — only the on-demand skills are.
-          ;; Recording only the loadable ids also stops `load_skill` from re-fetching an always-on
-          ;; skill (a wasted iteration the model would otherwise spend).
-          loadable      (remove always-on? visible)]
-      (record-loadable-skill-ids! loadable)
-      {:always-on (filter always-on? visible)
-       :catalog   (mapv (fn [s]
-                          {:id          (name (:id s))
-                           :title       (:title s)
-                           :description (:description s)})
-                        loadable)})))
+  (let [by-mode (when-not (false? (:skills? profile))
+                  (let [caps      (capabilities/capability-set capabilities)
+                        always-on (set (:always-on-skills profile))]
+                    (->> (skills-for-profile profile active-tool-names)
+                         (filter #(skill-visible? % caps))
+                         (sort-by (juxt (comp - :priority) (comp str :id)))
+                         (group-by #(if (always-on (:id %)) :always-on :on-demand)))))]
+    (when scope/*current-skill-modes*
+      (reset! scope/*current-skill-modes*
+              (u/for-map [[mode skills] by-mode
+                          {:keys [id]}  skills]
+                [id mode])))
+    {:always-on (get by-mode :always-on [])
+     :catalog   (mapv (fn [{:keys [id title description]}]
+                        {:id (name id), :title title, :description description})
+                      (:on-demand by-mode))}))
 
 ;;; Dialect preload
 

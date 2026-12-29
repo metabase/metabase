@@ -199,6 +199,16 @@
            {:pivot-rows [0 1 2]
             :pivot-cols []})))
 
+(deftest pivot-subqueries-are-not-counted-test
+  (testing "the subqueries of a pivot query do not add to the query counter"
+    (mt/with-temporary-setting-values [use-native-pivot-tables false]
+      (qp.pivot.test-util/without-pivot-parity-check
+       (mt/with-prometheus-system! [_ system]
+         (is (=? {:status :completed}
+                 (qp.pivot/run-pivot-query (test-query))))
+         (is (= 0.0 (mt/metric-value system :metabase-query-processor/query
+                                     {:driver :h2, :status "success", :is-stats false}))))))))
+
 (deftest ^:parallel allow-snake-case-test
   (testing "make sure the stuff works with either normal lisp-case keys or snake_case"
     (is (= (mt/rows (qp.pivot/run-pivot-query (test-query)))
@@ -585,6 +595,14 @@
              (lib/aggregations wrapped)))
       (is (= (:pivot (lib.util/query-stage json-pivot-query -1))
              (:pivot (lib.util/query-stage wrapped -1)))))))
+
+(deftest ^:parallel wrap-nested-field-breakouts-zero-limit-test
+  (let [query   (lib.util/update-query-stage json-pivot-query -1 assoc :limit 0)
+        wrapped (nest-for-pivot/nest-for-pivot query)]
+    (is (= 2 (lib/stage-count wrapped)))
+    (is (nil? (lib/current-limit wrapped 0)))
+    (is (= 0 (lib/current-limit wrapped -1)))
+    (is (= (lib.pivot/pivot query) (lib.pivot/pivot wrapped)))))
 
 (deftest ^:parallel wrap-nested-field-breakouts-with-expression-test
   (testing "wrap correctly handles a query that has a user-defined :expression referenced by an aggregation"

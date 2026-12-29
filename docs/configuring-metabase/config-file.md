@@ -196,7 +196,7 @@ Some other things to note about API keys in the config file:
 - The keys themselves can be assigned to one of two groups: `admin` or `all-users`. The config file restricts `group` assignment to these groups because they're the only ones that Metabase _always_ initializes.
 - The permissions for the key correspond to the permissions granted to its `group` (not its `creator`).
 - If Metabase finds an existing API key with the same _name_ as a key in the config file, it will preserve the existing key (i.e., it won't overwrite the existing key with the key in the config file). For example, if you initially set up an API key, then later regenerate the key in the Metabase user interface, loading Metabase with the config file won't overwrite that regenerated key (which means the `key` in the config file will no longer work).
-- If you _do_ want to overwrite the existing key from the config file, you'll need to first [delete the existing key](../people-and-groups/api-keys.md#deleting-api-keys). If you want to keep both keys, you'll need to rename the key in the config file.
+- If you _do_ want to overwrite the existing key from the config file, you'll need to first [delete the existing key](../authentication/api-keys.md#deleting-api-keys). If you want to keep both keys, you'll need to rename the key in the config file.
 
 > The config file also contains an [`api-key`](./environment-variables.md#mb_api_key) key in the `settings` section of the config file. This setting _doesn't_ create API keys; it's used for string-matching in the header for authenticating requests to the `/notify` endpoint.
 

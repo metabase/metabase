@@ -4,6 +4,7 @@ import { shallowEqual } from "react-redux";
 import _ from "underscore";
 
 import { LOAD_COMPLETE_FAVICON } from "metabase/common/hooks/constants";
+import { canRedo, canUndo } from "metabase/common/undo-history";
 import { getEmbedOptions } from "metabase/embedding/interactive-embedding";
 import {
   getShallowTableFieldIds,
@@ -15,7 +16,10 @@ import {
   isQuestionDirty,
   isQuestionRunnable,
 } from "metabase/querying/common/utils/question";
-import type { MetabotCardBaseline } from "metabase/redux/store";
+import type {
+  MetabotCardBaseline,
+  QuestionHistorySnapshot,
+} from "metabase/redux/store";
 import { getSetting } from "metabase/settings";
 import { getTransformedTimelines } from "metabase/timelines/panel/selectors";
 import { filterTimelinesByXAxes } from "metabase/timelines/panel/utils";
@@ -95,6 +99,44 @@ export const getLoadingControls = (state: QueryBuilderStoreState) =>
 
 export const getSummaryGeneratedExpressions = (state: QueryBuilderStoreState) =>
   getUiControls(state).summaryGeneratedExpressions;
+
+export const getQuestionHistory = (state: QueryBuilderStoreState) =>
+  state.qb.history;
+
+export const getQuestionHistorySnapshot = createSelector(
+  [getCard, getParameterValues, getSummaryGeneratedExpressions],
+  (
+    card,
+    parameterValues,
+    summaryGeneratedExpressions,
+  ): QuestionHistorySnapshot | null =>
+    card != null
+      ? { card, parameterValues, summaryGeneratedExpressions }
+      : null,
+);
+
+// Lib tells that a query is not editable when it has no source, because there are no permissions to check.
+// A new question without a source is a draft that the user edits, and undo can get to it.
+const isDraftWithoutSource = (query: Lib.Query) =>
+  !Lib.queryDisplayInfo(query).isNative &&
+  Lib.primarySourceTableId(query) === null &&
+  Lib.primarySourceCardId(query) === null;
+
+export const getIsQuestionHistoryEnabled = createSelector(
+  [getQuestion, getQueryBuilderMode],
+  (question, queryBuilderMode) =>
+    question != null &&
+    !question.isArchived() &&
+    queryBuilderMode !== "dataset" &&
+    (Lib.queryDisplayInfo(question.query()).isEditable ||
+      isDraftWithoutSource(question.query())),
+);
+
+export const getCanUndoQuestionChange = (state: QueryBuilderStoreState) =>
+  getIsQuestionHistoryEnabled(state) && canUndo(getQuestionHistory(state));
+
+export const getCanRedoQuestionChange = (state: QueryBuilderStoreState) =>
+  getIsQuestionHistoryEnabled(state) && canRedo(getQuestionHistory(state));
 
 export const getSummaryFormulaToEdit = (state: QueryBuilderStoreState) =>
   getUiControls(state).summaryFormulaToEdit;

@@ -113,15 +113,15 @@
 
 (defmethod tx/create-db! :sparksql
   [driver {:keys [table-definitions], :as dbdef} & options]
-  (apply (get-method tx/create-db! :sql-jdbc/test-extensions) driver dbdef options)
-  (sql-jdbc.execute/do-with-connection-with-options
-   driver
-   (spec/dbdef->spec driver :db dbdef)
-   {:write? true}
-   (fn [^java.sql.Connection conn]
-     (doseq [tabledef table-definitions
-             :when    (seq (:rows tabledef))]
-       (execute/execute-sql! driver conn (compact-table-sql driver dbdef tabledef))))))
+  (u/prog1 (apply (get-method tx/create-db! :sql-jdbc/test-extensions) driver dbdef options)
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver
+     (spec/dbdef->spec driver :db dbdef)
+     {:write? true}
+     (fn [^java.sql.Connection conn]
+       (doseq [tabledef table-definitions
+               :when    (seq (:rows tabledef))]
+         (execute/execute-sql! driver conn (compact-table-sql driver dbdef tabledef)))))))
 
 (defmethod load-data/row-xform :sparksql
   [_driver _dbdef tabledef]

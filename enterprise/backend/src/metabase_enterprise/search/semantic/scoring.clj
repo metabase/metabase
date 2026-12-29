@@ -29,17 +29,17 @@
 
 (defn- view-count-percentiles*
   [index-table p-value]
-  (into {} (for [{:keys [model vcp]}
-                 ;; Get the db data-source directly rather than passing it in as an argument to this function to
-                 ;; side-step potential issues with using the db as a cache key for the memoized version.
-                 ;; https://github.com/metabase/metabase/pull/62086#discussion_r2272790618
-                 (jdbc/execute! (semantic.db.datasource/ensure-initialized-data-source!)
-                                (-> (view-count-percentile-query
-                                     index-table
-                                     p-value)
-                                    (sql/format {:quoted true}))
-                                {:builder-fn jdbc.rs/as-unqualified-lower-maps})]
-             [(keyword model) vcp])))
+  (u/for-map [{:keys [model vcp]}
+              ;; Get the db data-source directly rather than passing it in as an argument to this function to
+              ;; side-step potential issues with using the db as a cache key for the memoized version.
+              ;; https://github.com/metabase/metabase/pull/62086#discussion_r2272790618
+              (jdbc/execute! (semantic.db.datasource/ensure-initialized-data-source!)
+                             (-> (view-count-percentile-query
+                                  index-table
+                                  p-value)
+                                 (sql/format {:quoted true}))
+                             {:builder-fn jdbc.rs/as-unqualified-lower-maps})]
+    [(keyword model) vcp]))
 
 (def ^{:private true
        :arglists '([index-table p-value])}

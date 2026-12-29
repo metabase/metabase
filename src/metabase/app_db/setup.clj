@@ -24,6 +24,7 @@
    [metabase.config.core :as config]
    [metabase.funnysql.core :as funnysql]
    [metabase.util :as u]
+   [metabase.util.connection :as u.connection]
    [metabase.util.encryption :as encryption]
    [metabase.util.honey-sql-2]
    [metabase.util.i18n :refer [trs]]
@@ -37,7 +38,9 @@
    [toucan2.util :as t2.util])
   (:import
    (com.mchange.v2.c3p0 PoolBackedDataSource WrapperConnectionPoolDataSource)
-   (liquibase.exception LockException)))
+   (java.sql Connection Statement)
+   (liquibase.exception LockException)
+   (org.h2.jdbc JdbcConnection)))
 
 (set! *warn-on-reflection* true)
 
@@ -391,6 +394,36 @@
 (reset! t2.jdbc.options/global-options
         {:read-columns mdb.jdbc-protocols/read-columns
          :label-fn     u/lower-case-en})
+
+(methodical/defmethod t2.pipeline/transduce-execute-with-connection :around [java.sql.Connection :default :default]
+  "Keep query timeouts local to this query even on drivers that implement them as connection state."
+  [rf ^Connection conn query-type model compiled-query]
+  (let [timeout (:timeout t2.jdbc.options/*options*)]
+    (cond
+      (not (pos-int? timeout))
+      (next-method rf conn query-type model compiled-query)
+
+      (.isWrapperFor conn JdbcConnection)
+      (with-open [^Statement statement (.createStatement conn)]
+        ;; H2's Statement.setQueryTimeout changes the connection, including its next checkout from a pool.
+        (let [previous (.getQueryTimeout statement)]
+          (try
+            (next-method rf conn query-type model compiled-query)
+            (finally
+              (.setQueryTimeout statement previous)))))
+
+      (u.connection/server-rejects-query-timeout? conn)
+      (let [options t2.jdbc.options/*options*
+            ;; The reducing function can run queries on other connections, which need the timeout themselves.
+            rf      (fn
+                      ([] (rf))
+                      ([acc] (binding [t2.jdbc.options/*options* options] (rf acc)))
+                      ([acc row] (binding [t2.jdbc.options/*options* options] (rf acc row))))]
+        (binding [t2.jdbc.options/*options* (assoc options :timeout nil)]
+          (mdb.db/do-with-mysql-session-timeouts conn timeout #(next-method rf conn query-type model compiled-query))))
+
+      :else
+      (next-method rf conn query-type model compiled-query))))
 
 (methodical/defmethod t2.pipeline/build :around :default
   "Normally, our Honey SQL 2 `:dialect` is set to `::application-db`; however, Toucan 2 does need to know the actual

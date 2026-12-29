@@ -1,6 +1,7 @@
 ---
 title: Internationalization
 summary: Mark frontend and backend strings for translation, and learn how Metabase maps them to translated strings.
+nav: false
 ---
 
 # Internationalization

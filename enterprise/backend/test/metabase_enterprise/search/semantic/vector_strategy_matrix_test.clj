@@ -52,6 +52,7 @@
    [clojure.core.memoize :as memoize]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.search.semantic.embedding :as embedding]
    [metabase-enterprise.search.semantic.env :as semantic.env]
    [metabase-enterprise.search.semantic.index :as semantic.index]
    [metabase-enterprise.search.semantic.scoring :as semantic.scoring]
@@ -70,8 +71,8 @@
 ;;;; quality metrics
 
 (def ^:private cutoff
-  "The production cosine-distance cutoff; the dataset's bands are designed around it."
-  @#'semantic.index/max-cosine-distance)
+  "The cosine-distance cutoff for the mock model; the dataset's bands are designed around it."
+  (embedding/max-cosine-distance semantic.tu/mock-embedding-model))
 
 (defn- recall-at
   "Fraction of the ideal top-`k` ids present in the returned top-`k`."

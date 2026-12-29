@@ -42,6 +42,7 @@ import {
   documentApi,
   measureApi,
   segmentApi,
+  skipToken,
   snippetApi,
   timelineApi,
   timelineEventApi,
@@ -53,6 +54,7 @@ import { getPrefetchedDashboard } from "metabase/dashboard/selectors";
 import { reinitialize } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
+import { extractEntityId } from "metabase/urls";
 import { defer } from "metabase/utils/promise";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { CardType, Document } from "metabase-types/api";
@@ -89,6 +91,7 @@ describe("dashboard entity-id deep links", () => {
   const DASHCARD_EID = createMockEntityId("19JbScZRjz5mSQ7chtjuY");
   const UNKNOWN_DASHCARD_EID = "unknownDashcardEid___";
   const DASHBOARD_ID = 1;
+  const DASHBOARD_PATH = "/dashboard/1-e-commerce-insights";
   const FIRST_TAB_ID = 1;
   const TAB_ID = 2;
   const DASHCARD_ID = 25;
@@ -169,7 +172,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     expect(await screen.findByText("dashboard app")).toBeInTheDocument();
   });
@@ -180,7 +183,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     expect(
       fetchMock.callHistory.calls(`path:/api/dashboard/${DASHBOARD_EID}`),
@@ -206,7 +209,7 @@ describe("dashboard entity-id deep links", () => {
     expect(
       await screen.findByText(`handed over: ${DASHBOARD.name}`),
     ).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}/move`);
+    expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}/move`);
   });
 
   it("hands over what the server returns when the same address is opened again", async () => {
@@ -305,9 +308,7 @@ describe("dashboard entity-id deep links", () => {
       initialRoute: `/dashboard/entity/${DASHBOARD_EID}/no-such-page`,
     });
     expect(await screen.findByText("destination")).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(
-      `/dashboard/${DASHBOARD_ID}/no-such-page`,
-    );
+    expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}/no-such-page`);
 
     act(() => {
       router?.navigate(`/dashboard/${DASHBOARD_ID}`);
@@ -325,7 +326,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     const cached = dashboardApi.endpoints.getDashboard.select({
       id: DASHBOARD_ID,
@@ -339,7 +340,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}/move`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}/move`),
     );
     expect(router?.location.search).toBe(`?category=Gizmo&tab=${TAB_ID}`);
   });
@@ -347,19 +348,19 @@ describe("dashboard entity-id deep links", () => {
   it.each([
     {
       initialRoute: `/dashboard/entity/${DASHBOARD_EID}/move`,
-      expectedPathname: `/dashboard/${DASHBOARD_ID}/move`,
+      expectedPathname: `${DASHBOARD_PATH}/move`,
     },
     {
       initialRoute: `/dashboard/entity/${DASHBOARD_EID}/entity/anything/move`,
-      expectedPathname: `/dashboard/${DASHBOARD_ID}/entity/anything/move`,
+      expectedPathname: `${DASHBOARD_PATH}/entity/anything/move`,
     },
     {
       initialRoute: `/dashboard/%65ntity/${DASHBOARD_EID}/move`,
-      expectedPathname: `/dashboard/${DASHBOARD_ID}/move`,
+      expectedPathname: `${DASHBOARD_PATH}/move`,
     },
     {
       initialRoute: `/dashboard/%65ntity/${DASHBOARD_EID}/entity/anything/move`,
-      expectedPathname: `/dashboard/${DASHBOARD_ID}/entity/anything/move`,
+      expectedPathname: `${DASHBOARD_PATH}/entity/anything/move`,
     },
   ])(
     "opens the dashboard and keeps the sub-path for $initialRoute",
@@ -378,7 +379,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     expect(router?.location.search).toBe(`?tab=${TAB_ID}`);
     expect(router?.location.hash).toBe(`#scrollTo=${DASHCARD_ID}`);
@@ -390,7 +391,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     expect(router?.location.search).toBe(`?tab=${TAB_ID}`);
   });
@@ -401,7 +402,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     expect(router?.location.search).toBe(`?note=${TAB_EID}&tab=${TAB_ID}`);
   });
@@ -413,7 +414,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     expect(router?.location.search).toBe(`?tab=${TAB_ID}`);
   });
@@ -424,7 +425,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     expect(await screen.findByText("dashboard app")).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+    expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`);
     expect(router?.location.hash).toBe("#fullscreen");
   });
 
@@ -434,7 +435,7 @@ describe("dashboard entity-id deep links", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`),
+      expect(router?.location.pathname).toBe(`${DASHBOARD_PATH}`),
     );
     expect(router?.location.hash).toBe(`#scrollTo=${DASHCARD_ID}&refresh=60`);
   });
@@ -456,6 +457,7 @@ const DOCUMENT = createMockDocument({
   name: "Quarterly planning notes",
 });
 const DOCUMENT_ENTITY_ID_ROUTE = `/document/entity/${DOCUMENT_ENTITY_ID}`;
+const DOCUMENT_PATH = "/document/7-quarterly-planning-notes";
 
 describe("entity ID routes", () => {
   afterEach(reinitialize);
@@ -473,7 +475,10 @@ describe("entity ID routes", () => {
   /** Loads the document by the numeric ID in the URL, as the document page does. */
   function DocumentTitle() {
     const { id } = useParams();
-    const { data: document } = useGetDocumentQuery({ id: Number(id) });
+    const documentId = extractEntityId(id);
+    const { data: document } = useGetDocumentQuery(
+      documentId != null ? { id: documentId } : skipToken,
+    );
 
     return <div>{document?.name}</div>;
   }
@@ -503,7 +508,7 @@ describe("entity ID routes", () => {
       const { router } = setup({ initialRoute: DOCUMENT_ENTITY_ID_ROUTE });
 
       await waitFor(() =>
-        expect(router?.location.pathname).toBe(`/document/${DOCUMENT.id}`),
+        expect(router?.location.pathname).toBe(DOCUMENT_PATH),
       );
       expect(await screen.findByText(DOCUMENT.name)).toBeInTheDocument();
     });
@@ -515,9 +520,7 @@ describe("entity ID routes", () => {
       });
 
       await waitFor(() =>
-        expect(router?.location.pathname).toBe(
-          `/document/${DOCUMENT.id}/comments/all`,
-        ),
+        expect(router?.location.pathname).toBe(`${DOCUMENT_PATH}/comments/all`),
       );
       expect(router?.location.search).toBe("?logo=false");
       expect(router?.location.hash).toBe("#section-2");
@@ -532,9 +535,7 @@ describe("entity ID routes", () => {
         });
 
         await waitFor(() =>
-          expect(router?.location.pathname).toBe(
-            `/document/${DOCUMENT.id}/${subPath}`,
-          ),
+          expect(router?.location.pathname).toBe(`${DOCUMENT_PATH}/${subPath}`),
         );
       },
     );
@@ -558,7 +559,7 @@ describe("entity ID routes", () => {
 
       act(() => router?.navigate(DOCUMENT_ENTITY_ID_ROUTE));
       await waitFor(() =>
-        expect(router?.location.pathname).toBe(`/document/${DOCUMENT.id}`),
+        expect(router?.location.pathname).toBe(DOCUMENT_PATH),
       );
       act(() => router?.back());
 
@@ -616,7 +617,7 @@ describe("entity ID routes", () => {
       expect(store.getState().app.errorPage).toBeNull();
       retry.resolve(DOCUMENT);
       await waitFor(() =>
-        expect(router?.location.pathname).toBe(`/document/${DOCUMENT.id}`),
+        expect(router?.location.pathname).toBe(DOCUMENT_PATH),
       );
     });
 
@@ -648,9 +649,7 @@ describe("entity ID routes", () => {
       response.resolve(DOCUMENT);
 
       await waitFor(() =>
-        expect(router?.location.pathname).toBe(
-          `/document/${DOCUMENT.id}/comments`,
-        ),
+        expect(router?.location.pathname).toBe(`${DOCUMENT_PATH}/comments`),
       );
       expect(reportedErrors).toHaveLength(0);
     });
@@ -703,7 +702,7 @@ describe("entity ID routes", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        `/data-studio/snippets/${SNIPPET.id}`,
+        "/data-studio/snippets/7-active-customers-filter",
       ),
     );
     const cached = snippetApi.endpoints.getSnippet.select(SNIPPET.id)(
@@ -725,7 +724,7 @@ describe("entity ID routes", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        `/data-studio/transforms/${transform.id}`,
+        "/data-studio/transforms/7-revenue-by-category",
       ),
     );
     const cached = transformApi.endpoints.getTransform.select(transform.id)(
@@ -780,7 +779,7 @@ describe("entity ID routes", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        "/collection/5-marketing/timelines/7",
+        "/collection/5-marketing/timelines/7-marketing-campaigns",
       ),
     );
     const cached = timelineApi.endpoints.getTimeline.select({
@@ -804,7 +803,9 @@ describe("entity ID routes", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe("/collection/root/timelines/7"),
+      expect(router?.location.pathname).toBe(
+        "/collection/root/timelines/7-product-launches",
+      ),
     );
   });
 
@@ -828,7 +829,7 @@ describe("entity ID routes", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        "/collection/5-marketing/timelines/7/events/9/edit",
+        "/collection/5-marketing/timelines/7-marketing-campaigns/events/9-black-friday-sale/edit",
       ),
     );
     const cachedEvent = timelineEventApi.endpoints.getTimelineEvent.select(
@@ -872,7 +873,7 @@ describe("entity ID routes", () => {
 
       await waitFor(() =>
         expect(router?.location.pathname).toBe(
-          "/collection/5-marketing/timelines/7",
+          "/collection/5-marketing/timelines/7-marketing-campaigns",
         ),
       );
     },
@@ -882,12 +883,14 @@ describe("entity ID routes", () => {
     {
       name: "an event that opens in its edit form",
       isArchived: false,
-      expectedPathname: "/collection/5-marketing/timelines/7/events/9/edit",
+      expectedPathname:
+        "/collection/5-marketing/timelines/7-marketing-campaigns/events/9-black-friday-sale/edit",
     },
     {
       name: "an event that opens in its timeline",
       isArchived: true,
-      expectedPathname: "/collection/5-marketing/timelines/7",
+      expectedPathname:
+        "/collection/5-marketing/timelines/7-marketing-campaigns",
     },
   ])(
     "leaves out the sub-path of $name",
@@ -929,7 +932,9 @@ describe("entity ID routes", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe("/data-studio/actions/7"),
+      expect(router?.location.pathname).toBe(
+        "/data-studio/actions/7-reset-order-total",
+      ),
     );
     const cached = actionApi.endpoints.getAction.select({ id: action.id })(
       store.getState(),
@@ -953,7 +958,7 @@ describe("entity ID routes", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        "/data-studio/data/database/3/schema/3:public/table/9/segments/7",
+        "/data-studio/data/database/3/schema/3:public/table/9/segments/7-large-orders",
       ),
     );
     const cached = segmentApi.endpoints.getSegment.select(segment.id)(
@@ -997,7 +1002,7 @@ describe("entity ID routes", () => {
       });
 
       await waitFor(() =>
-        expect(router?.location.pathname).toBe("/collection/5"),
+        expect(router?.location.pathname).toBe("/collection/5-marketing"),
       );
     });
 
@@ -1019,7 +1024,7 @@ describe("entity ID routes", () => {
 
       await waitFor(() =>
         expect(router?.location.pathname).toBe(
-          "/data-studio/data/database/3/schema/3:public/table/9/segments/7",
+          "/data-studio/data/database/3/schema/3:public/table/9/segments/7-large-orders",
         ),
       );
     });
@@ -1041,7 +1046,7 @@ describe("entity ID routes", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        "/data-studio/data/database/3/schema/3:public/table/9/measures/7",
+        "/data-studio/data/database/3/schema/3:public/table/9/measures/7-total-revenue",
       ),
     );
     const cached = measureApi.endpoints.getMeasure.select(measure.id)(
@@ -1114,7 +1119,9 @@ describe("entity ID routes", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe("/question/7/notebook"),
+      expect(router?.location.pathname).toBe(
+        "/question/7-aerodynamic-copper-knife-trend/notebook",
+      ),
     );
     const cached = cardApi.endpoints.getCard.select({ id: question.id })(
       store.getState(),
@@ -1141,7 +1148,9 @@ describe("entity ID routes", () => {
       const { router } = setup({ initialRoute });
 
       await waitFor(() =>
-        expect(router?.location.pathname).toBe("/question/7/notebook"),
+        expect(router?.location.pathname).toBe(
+          "/question/7-aerodynamic-copper-knife-trend/notebook",
+        ),
       );
     },
   );
@@ -1170,7 +1179,7 @@ describe("entity ID routes", () => {
 
         await waitFor(() =>
           expect(router?.location.pathname).toBe(
-            `/question/${card.id}${suffix}`,
+            `/question/${card.id}-question${suffix}`,
           ),
         );
         expect(await screen.findByText("destination")).toBeInTheDocument();
@@ -1186,7 +1195,7 @@ describe("entity ID routes", () => {
       // The query builder reads the cache once, and a copy that is still being written gives it no card.
       const statusesOnThePage: string[] = [];
       store.subscribe(() => {
-        if (router?.location.pathname === `/question/${CARD.id}`) {
+        if (router?.location.pathname === `/question/${CARD.id}-question`) {
           const { status } = cardApi.endpoints.getCard.select({ id: CARD.id })(
             store.getState(),
           );
@@ -1198,7 +1207,7 @@ describe("entity ID routes", () => {
         router?.navigate(`/question/entity/${CARD.entity_id}`);
       });
       await waitFor(() =>
-        expect(router?.location.pathname).toBe(`/question/${CARD.id}`),
+        expect(router?.location.pathname).toBe(`/question/${CARD.id}-question`),
       );
 
       expect(statusesOnThePage[0]).toBe("fulfilled");
@@ -1218,7 +1227,9 @@ describe("entity ID routes", () => {
     });
 
     await waitFor(() =>
-      expect(router?.location.pathname).toBe("/collection/5/timelines"),
+      expect(router?.location.pathname).toBe(
+        "/collection/5-marketing/timelines",
+      ),
     );
     const cached = collectionApi.endpoints.getCollection.select({
       id: collection.id,
@@ -1228,6 +1239,30 @@ describe("entity ID routes", () => {
       fetchMock.callHistory.calls("path:/api/eid-translation/translate"),
     ).toHaveLength(0);
   });
+
+  it.each([
+    ["trash", /^\/collection\/5(-[^/]*)?\/timelines$/],
+    [undefined, /^\/collection\/5-marketing\/timelines$/],
+  ] as const)(
+    "redirects collection sub-path of type %s by entity ID to routed path",
+    async (type, expectedPath) => {
+      const entityId = createMockEntityId("HyB3nRtqb7pBPhFG26evI");
+      const collection = createMockCollection({
+        id: 5,
+        name: "Marketing",
+        entity_id: entityId,
+        ...(type ? { type } : {}),
+      });
+      setupCollectionByEntityIdEndpoint(entityId, collection);
+      const { router } = setup({
+        initialRoute: `/collection/entity/${entityId}/timelines`,
+      });
+
+      await waitFor(() =>
+        expect(router?.location.pathname).toMatch(expectedPath),
+      );
+    },
+  );
 
   it("opens a model by its entity ID and caches it under its numeric ID", async () => {
     const model = createMockCard({
@@ -1262,7 +1297,9 @@ describe("entity ID routes", () => {
       initialRoute: `/metric/entity/${metric.entity_id}`,
     });
 
-    await waitFor(() => expect(router?.location.pathname).toBe("/metric/7"));
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/metric/7-number-of-orders"),
+    );
     const cached = cardApi.endpoints.getCard.select({ id: metric.id })(
       store.getState(),
     );
@@ -1455,7 +1492,7 @@ describe("the dashboard page behind its entity ID route", () => {
 
     expect(await screen.findByDisplayValue(DASHBOARD.name)).toBeInTheDocument();
     await waitForDashboardToLoad();
-    expect(router?.location.pathname).toBe(`/dashboard/${DASHBOARD.id}`);
+    expect(router?.location.pathname).toBe("/dashboard/1-e-commerce-insights");
     expect(
       fetchMock.callHistory.calls(`path:/api/dashboard/${DASHBOARD.entity_id}`),
     ).toHaveLength(1);

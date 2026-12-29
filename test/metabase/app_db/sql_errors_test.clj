@@ -49,6 +49,13 @@
       (.setNextException outer inner)
       (is (nil? (sql-errors/error-kind outer))))))
 
+(deftest ^:parallel program-limit-exceeded?-test
+  (is (true? (sql-errors/program-limit-exceeded? (ex-info "outer" {} (SQLException. "too long for tsvector" "54000")))))
+  (are [e] (false? (sql-errors/program-limit-exceeded? e))
+    (SQLException. "too long" "22001")
+    (SQLException. "no state")
+    (ex-info "plain" {})))
+
 (deftest ^:parallel row-rejected?-test
   (testing "data exceptions and integrity-constraint violations mean the app DB rejected a row"
     (are [state] (true? (sql-errors/row-rejected? (SQLException. "rejected" state)))
