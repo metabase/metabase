@@ -264,12 +264,11 @@
               (map (fn [[uuid f]] [uuid @f]))
               uuid->future)))))
 
-(mu/defn- first-rejected-result :- [:maybe :map]
-  "The first of the results of `uuids`, in their order, that failed with a 400, or nil."
+(mu/defn- first-failed-result :- [:maybe :map]
+  "The first of the results of `uuids`, in their order, that failed, or nil."
   [uuids        :- [:sequential :string]
    uuid->result :- [:map-of :string :map]]
-  (m/find-first #(and (= :failed (:status %))
-                      (= 400 (get-in % [:ex-data :status-code])))
+  (m/find-first #(= :failed (:status %))
                 (map uuid->result uuids)))
 
 (defn- stream-arithmetic-results
@@ -304,7 +303,7 @@
       (let [uuid->result (execute-leaf-queries (:plan/leaves plan) uuid->run-info)]
         (qp.streaming/streaming-response [rff :api]
           ;; a returned failed result is written with its status code
-          (or (first-rejected-result (collect-expression-uuids (:expression definition)) uuid->result)
+          (or (first-failed-result (collect-expression-uuids (:expression definition)) uuid->result)
               (stream-arithmetic-results plan uuid->result rff)))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+

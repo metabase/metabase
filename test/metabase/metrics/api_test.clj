@@ -668,6 +668,25 @@
                  (post-definition "dataset" {:expression [:+ {} (measure-leaf "a" old) (measure-leaf "b" new)]
                                              :filters    [(created-at-filter "b" new)]}))))))))
 
+(defn- log-of-negative-quantity-query []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/sum (lib/log (lib/* (lib.metadata/field mp (mt/id :orders :quantity)) -1)))))))
+
+(deftest failed-measure-arithmetic-test
+  (mt/with-temp [:model/Measure {healthy :id} {:name "healthy", :definition (count-orders-query)}
+                 :model/Measure {failing :id} {:name "failing", :definition (log-of-negative-quantity-query)}]
+    (let [status+error (fn [expression]
+                         (let [{:keys [status body]} (post-definition "dataset" {:expression expression})]
+                           {:http-status status, :status (:status body), :error (:error body)}))
+          alone        (status+error (measure-leaf "b" failing))]
+      (testing "the database rejects the failing Measure"
+        (is (=? {:http-status 400, :status "failed", :error #"(?s).*LOG10.*"} alone)))
+      (testing "an expression with the failing Measure, in either order, fails as the Measure does alone"
+        (doseq [expression [[:+ {} (measure-leaf "a" healthy) (measure-leaf "b" failing)]
+                            [:+ {} (measure-leaf "b" failing) (measure-leaf "a" healthy)]]]
+          (is (= alone (status+error expression))))))))
+
 (deftest required-filter-measure-referring-to-older-measure-test
   (mt/with-temp [:model/Measure {old :id} {:name "old", :definition (count-orders-query), :created_at (a-day-ago)}]
     (let [mp (mt/metadata-provider)]
