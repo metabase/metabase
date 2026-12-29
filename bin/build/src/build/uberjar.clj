@@ -166,6 +166,17 @@
                      :src-dirs   [path]
                      :ignores    resource-ignore-patterns})))))
 
+(def ^:private service-files
+  "Service files that register our AOT-compiled classes, by path. [[uber/uber]] appends them to the dependencies' own.
+  These can't be in `resources`: from source the classes don't exist, and a `ServiceLoader` throws on a missing class."
+  {"META-INF/services/org.mariadb.jdbc.plugin.AuthenticationPluginFactory"
+   "metabase.driver.mysql.Sha256PasswordPluginFactory\n"})
+
+(defn- write-service-files! []
+  (u/step "Write service files"
+    (doseq [[path content] service-files]
+      (b/write-file {:path (u/filename class-dir path), :string content}))))
+
 (def ^:private dependency-ignore-patterns
   "Files to ignore when copying resources from our dependencies."
   [#".*metabase.*\.clj[c|s]?$"
@@ -272,6 +283,7 @@
   [edition basis]
   (with-duration-ms [duration-ms]
     (copy-resources! basis)
+    (write-service-files!)
     (create-uberjar! edition basis)
     (u/announce "Built %s in %.1f seconds." uberjar-filename (/ duration-ms 1000.0))))
 

@@ -1,7 +1,11 @@
 (ns build.uberjar-test
   (:require
    [build.uberjar :as uberjar]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]
+   [clojure.tools.namespace.find :as ns.find]
+   [metabuild-common.core :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -57,3 +61,15 @@
                (pr-str unexpected)
                "\nIf benign, add to known-conflicting-prefixes with a comment. "
                "If dangerous, add a conflict handler in build.uberjar.")))))
+
+(deftest service-files-name-compiled-classes-test
+  (testing "A ServiceLoader throws on a class that doesn't exist, so each one must be a gen-class in our source"
+    (let [gen-classes (into #{}
+                            (comp (mapcat #(filter seq? %))
+                                  (filter #(= :gen-class (first %)))
+                                  (map #(str (:name (apply hash-map (rest %))))))
+                            (ns.find/find-ns-decls-in-dir (io/file (u/filename u/project-root-directory "src"))))]
+      (doseq [[path content] @#'uberjar/service-files
+              class-name     (str/split-lines content)]
+        (testing path
+          (is (contains? gen-classes class-name)))))))

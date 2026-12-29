@@ -85,7 +85,7 @@ describe("scenarios > admin > databases > writable connection", () => {
     getWritableConnectionInfoSection().within(() => {
       getDatabaseConnectionHealthInfo().should(
         "contain.text",
-        "Could not connect",
+        "Access denied for user",
       );
     });
   });
