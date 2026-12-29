@@ -964,8 +964,8 @@
 ;; normal `LocalTime` -- JDBC doesn't have interval/duration type enums. `java.time.LocalTime`only accepts values of
 ;; hour between 0 and 23 (inclusive), so those values must come back as their string representations instead.
 ;;
-;; The MariaDB client does not reject those values: `(.getObject rs i java.time.LocalTime)` returns them modulo 24 hours,
-;; so `25:00:00` becomes `01:00`. Check the string first, and only read a `LocalTime` when it is a time of day.
+;; The MariaDB client does not reject those values: `(.getObject rs i java.time.LocalTime)` returns them modulo 24
+;; hours, so `25:00:00` becomes `01:00`. Check the string first, and only read a `LocalTime` when it is a time of day.
 (defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/TIME]
   [driver ^ResultSet rs rsmeta ^Integer i]
   (let [parent-thunk ((get-method sql-jdbc.execute/read-column-thunk [:sql-jdbc Types/TIME]) driver rs rsmeta i)]
