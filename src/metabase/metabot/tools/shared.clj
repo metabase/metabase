@@ -103,6 +103,14 @@
   (when *memory-atom*
     @*memory-atom*))
 
+(defn mentioned-database-ids
+  "The ids of the databases that the user `@`-mentioned, from the agent memory in `memory-atom`. The client sends each
+  mention as a reference whose key is `database:<id>`."
+  [memory-atom]
+  (into []
+        (keep #(some-> (re-matches #"database:(\d+)" (name %)) second parse-long))
+        (keys (get-in (some-> memory-atom deref) [:context :references]))))
+
 (defn current-conversation-id
   "The current conversation's id (a UUID string) from agent memory, or nil outside a
   conversation-backed run. Tools use it to record which conversation an entity they

@@ -7,6 +7,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.documents.models.document :as document]
    [metabase.global-system.mutable-component :as mc]
@@ -27,6 +28,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
+   [metabase.query-processor.core :as qp]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search-core]
    [metabase.search.engine :as search.engine]
@@ -2159,13 +2161,15 @@
 ;;; ---------------------------------------- Document profile search (BOT-2560) ----------------------------------------
 
 (defn- invoke-document-search
-  "Call `search` as the document profile offers it to a user with `capabilities`, for the Metabot row `metabot`.
+  "Call `search` as the document profile offers it to a user with `capabilities`, for the Metabot row `metabot`, with
+  `memory` as the agent's memory.
   When the profile does not offer `search`, fail an assertion and return nil."
   ([args metabot] (invoke-document-search args metabot #{}))
-  ([args metabot capabilities]
+  ([args metabot capabilities] (invoke-document-search args metabot capabilities {}))
+  ([args metabot capabilities memory]
    (binding [scope/*current-user-scope* api-scope/unrestricted]
      (let [tool-list (vals (profiles/get-tools-for-profile :document-generate-content capabilities))
-           entries   (metabot.tools/->entries tool-list (atom {}) metabot :document-generate-content)
+           entries   (metabot.tools/->entries tool-list (atom memory) metabot :document-generate-content)
            search-fn (get-in entries ["search" :fn])]
        (when (is (some? search-fn) "the document profile offers `search`")
          (search-fn args))))))
@@ -2392,28 +2396,174 @@
             (testing "crowberto reads both"
               (is (= #{in-c in-d} (found :crowberto))))))))))
 
-(deftest document-search-model-with-no-visible-columns-test
-  (testing (str "the document search returns a model on a table the user cannot view: there is no column filter "
-                "(BOT-2560, G1 item 2). `read-resource-model-with-no-visible-columns-test` pins its column read.")
+(defn- set-venues-only-perms!
+  "Let the All Users group view and query VENUES, and no other table of the test Database."
+  []
+  (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/view-data :unrestricted)
+  (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/create-queries :query-builder))
+
+(defn- query-processor-runs?
+  "Whether the query processor runs, for the current user, a query whose source is the Card `card-id`."
+  [card-id]
+  (try
+    (let [mp (mt/metadata-provider)]
+      (= :completed (:status (qp/process-query (lib/query mp (lib.metadata/card mp card-id))))))
+    (catch clojure.lang.ExceptionInfo e
+      (if (:permissions-error? (ex-data e))
+        false
+        (throw e)))))
+
+(deftest document-search-drops-models-the-user-cannot-view-test
+  (testing "the document search returns only the models whose data the user may view (BOT-2560)"
     (search.tu/with-legacy-search
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
                        :model/Card {orders-model :id} (temp-model "Quokka orders" c-id :orders)
-                       :model/Card {venues-model :id} (temp-model "Quokka venues" c-id :venues)]
+                       :model/Card {venues-model :id} (temp-model "Quokka venues" c-id :venues)
+                       :model/Card {native-model-id :id} (native-model "Quokka native" c-id quokka-metadata)]
           (perms/grant-collection-read-permissions! (perms-group/all-users) c)
-          (doseq [[label grant!] [["no view-data on the database" (constantly nil)]
-                                  ["view-data on VENUES only"
-                                   #(do (perms/set-table-permission! (perms-group/all-users) (mt/id :venues)
-                                                                     :perms/view-data :unrestricted)
-                                        (perms/set-table-permission! (perms-group/all-users) (mt/id :venues)
-                                                                     :perms/create-queries :query-builder))]]]
-            (testing label
-              (mt/with-no-data-perms-for-all-users!
-                (grant!)
-                (mt/with-test-user :rasta
-                  (is (= #{orders-model venues-model}
-                         (hit-ids (invoke-document-search {:keyword_queries ["quokka"]}
-                                                          {:collection_id c-id})))))))))))))
+          (let [all-models #{orders-model venues-model native-model-id}
+                found      #(hit-ids (invoke-document-search {:keyword_queries ["quokka"]} {:collection_id c-id}))]
+            (doseq [[label set-perms! expected]
+                    [["no view-data on the database" (constantly nil) #{}]
+                     ["view-data on VENUES only" set-venues-only-perms! #{venues-model}]
+                     ["view-data on every table, and no permission to create queries"
+                      #(perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+                      all-models]]]
+              (testing label
+                (mt/with-no-data-perms-for-all-users!
+                  (set-perms!)
+                  (mt/with-test-user :rasta
+                    (is (= expected (found)))
+                    ;; OSS has no block permissions, so there the query processor runs the native model in each case.
+                    (when config/ee-available?
+                      (testing "these are the models that the query processor runs"
+                        (is (= expected (into #{} (filter query-processor-runs?) all-models)))))
+                    (testing "the general search tool still returns every model"
+                      (is (= all-models
+                             (into #{}
+                                   (filter all-models)
+                                   (hit-ids (invoke-search [#'search/search-tool]
+                                                           {:keyword_queries ["quokka"]})))))))
+                  (testing "an admin still finds every model"
+                    (mt/with-test-user :crowberto
+                      (is (= all-models (found))))))))))))))
+
+(deftest document-search-page-fills-after-dropping-unviewable-models-test
+  (testing "the document search drops the models the user cannot view before it pages and counts"
+    (search.tu/with-legacy-search
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {c-id :id :as c} {:name "Quokka scope"}
+                       :model/Card _ (temp-model "Quokka" c-id :orders)
+                       :model/Card _ (temp-model "Quokka" c-id :orders)
+                       :model/Card {venues-model :id} (temp-model "Quokka venues by city and by price" c-id :venues)]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) c)
+          (mt/with-no-data-perms-for-all-users!
+            (set-venues-only-perms!)
+            (mt/with-test-user :rasta
+              (let [result (invoke-document-search {:keyword_queries ["quokka"] :limit 1} {:collection_id c-id})]
+                (is (= #{venues-model} (hit-ids result)))
+                (is (=? {:total 1 :strong-total 1}
+                        (meta (get-in result [:structured-output :data]))))))))))))
+
+(deftest document-search-view-check-statement-count-test
+  (testing "the number of app-DB statements of a document search does not grow with the number of models it drops"
+    (search.tu/with-legacy-search
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (mt/with-temp [:model/Collection {few-id :id :as few} {:name "Few"}
+                       :model/Collection {many-id :id :as many} {:name "Many"}
+                       :model/Card {few-venues :id} (temp-model "Quokka" few-id :venues)
+                       :model/Card _ (temp-model "Quokka orders" few-id :orders)
+                       :model/Card _ (native-model "Quokka native" few-id quokka-metadata)
+                       :model/Card {many-venues :id} (temp-model "Quokka" many-id :venues)
+                       :model/Card _ (temp-model "Quokka orders" many-id :orders)
+                       :model/Card _ (temp-model "Quokka people" many-id :people)
+                       :model/Card _ (temp-model "Quokka products" many-id :products)
+                       :model/Card _ (temp-model "Quokka reviews" many-id :reviews)
+                       :model/Card _ (native-model "Quokka native one" many-id quokka-metadata)
+                       :model/Card _ (native-model "Quokka native two" many-id quokka-metadata)]
+          (run! #(perms/grant-collection-read-permissions! (perms-group/all-users) %) [few many])
+          (mt/with-no-data-perms-for-all-users!
+            (set-venues-only-perms!)
+            (let [search-in (fn [collection-id]
+                              (mt/with-test-user :rasta
+                                (t2/with-call-count [calls]
+                                  (let [found (hit-ids (invoke-document-search {:keyword_queries ["quokka"]}
+                                                                               {:collection_id collection-id}))]
+                                    {:found found :calls (calls)}))))
+                  ;; The first search fills caches.
+                  _         (search-in few-id)
+                  few       (search-in few-id)
+                  many      (search-in many-id)]
+              (is (= #{few-venues} (:found few)))
+              (is (= #{many-venues} (:found many)))
+              (is (= (:calls few) (:calls many))))))))))
+
+(deftest document-search-mentioned-database-first-test
+  (testing "the document search ranks the results on a database that the user `@`-mentioned first (BOT-2560)"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temp [:model/Database {a :id} {}
+                     :model/Database {b :id} {}
+                     :model/Database {c :id} {}]
+        (let [hit         (fn [id database-id & [weak?]]
+                            (cond-> {:id id :model "metric" :name (str "Quokka " id) :database_id database-id}
+                              weak? (assoc :weak_match true)))
+              many        (for [id (range 1 26)] (hit id a))
+              search-with (fn [references]
+                            (invoke-document-search {:semantic_queries ["quokka"]} {} #{}
+                                                    {:context {:references references}}))
+              ids         #(mapv :id (get-in % [:structured-output :data]))
+              note        #(u/seek (fn [line] (str/includes? line "The user mentioned")) (result-notes (:output %)))
+              base        (vec (range 1 11))]
+          (do-with-search-stub!
+           [:search.engine/semantic]
+           {"quokka" (concat many [(hit 26 b) (hit 27 c) (hit 28 b true)])}
+           (fn []
+             (mt/with-test-user :crowberto
+               (testing "with no mention of a database, the ranking and the output stay as they are"
+                 (doseq [references [nil {} {"card:1" "Sales"}]]
+                   (let [result (search-with references)]
+                     (is (= base (ids result)))
+                     (is (nil? (note result))))))
+               (testing "one mention: its results come first, a weak one too, and the others fill the page"
+                 (let [result (search-with {(keyword (str "database:" b)) "B"})]
+                   (is (= (into [26 28] (range 1 9)) (ids result)))
+                   (is (= (str "The user mentioned database " b ", so its results come first. Use a result of another "
+                               "database only if none of them fits.")
+                          (note result)))))
+               (testing "several mentions: the results on all of them come first, in the order of the ranking"
+                 (let [result (search-with {(str "database:" b) "B" (str "database:" c) "C"})]
+                   (is (= (into [26 27 28] (range 1 8)) (ids result)))
+                   (is (str/starts-with? (str (note result)) (str "The user mentioned databases " b ", " c ", so")))))
+               (testing "a mentioned database with no result: the other results stay, and the output says so"
+                 (let [result (search-with {(str "database:" (mt/id)) "Test data"})]
+                   (is (= base (ids result)))
+                   (is (= (str "The user mentioned database " (mt/id) ", but no result is in it. Use a result of "
+                               "another database only if it fits the request.")
+                          (note result)))))
+               (testing "a mentioned database that does not exist changes nothing"
+                 (let [result (search-with {(str "database:" Integer/MAX_VALUE) "Gone"})]
+                   (is (= base (ids result)))
+                   (is (nil? (note result))))))
+             (testing "a mentioned database that the user cannot read changes nothing"
+               (mt/with-no-data-perms-for-all-users!
+                 (mt/with-test-user :rasta
+                   (let [result (search-with {(str "database:" b) "B"})]
+                     (is (= base (ids result)))
+                     (is (nil? (note result)))))))
+             (testing "the general search tool ignores the mention"
+               (mt/with-test-user :crowberto
+                 (is (= base
+                        (binding [scope/*current-user-scope* api-scope/unrestricted]
+                          (let [memory    {:context {:references {(str "database:" b) "B"}}}
+                                search-fn (get-in (metabot.tools/->entries [#'search/search-tool] (atom memory) {} nil)
+                                                  ["search" :fn])]
+                            (ids (search-fn {:semantic_queries ["quokka"]})))))))))))))))
+
+(deftest document-search-has-no-database-argument-test
+  (testing "the model gets no `database_id` argument: with one, it sent fewer `semantic_queries` (BOT-2560)"
+    (is (=? {:error {:class :validation :code :invalid-arguments}}
+            (invoke-document-search {:keyword_queries ["orders"] :database_id 1} {})))))
 
 (deftest search-drops-destination-database-cards-test
   (testing "no Metabot search returns a card on a routed destination database"

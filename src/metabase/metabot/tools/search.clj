@@ -519,6 +519,28 @@
       (mapv #(remove dead? %) ranked-lists)
       ranked-lists)))
 
+(defn- remove-unviewable-models
+  "`ranked-lists` without the model hits whose data the current user may not view: a chart on one cannot run.
+  One batched app-DB query and one batched permission lookup cover all the lists."
+  [ranked-lists]
+  (let [model?   #(= "dataset" (:model %))
+        ids      (into #{} (comp cat (filter model?) (map :id)) ranked-lists)
+        cards    (when (seq ids)
+                   (metabot.db/card-table-rows ids))
+        viewable (when (seq cards)
+                   (metabot.perms/data-accessible-card-ids cards))
+        dead-ids (into #{} (comp (map :id) (remove #(contains? viewable %))) cards)
+        dead?    #(and (model? %) (contains? dead-ids (:id %)))]
+    (if (seq dead-ids)
+      (mapv #(remove dead? %) ranked-lists)
+      ranked-lists)))
+
+(defn- in-databases-first
+  "`ranked`, with the results on one of `database-ids` moved before the others. The order within each group stays."
+  [database-ids ranked]
+  (let [in-databases? #(contains? database-ids (:database_id %))]
+    (concat (filter in-databases? ranked) (remove in-databases? ranked))))
+
 (defn search
   "Search for data sources (tables, models, cards, dashboards, metrics, measures, segments, transforms) in Metabase.
   Abstracted from the API endpoint logic.
@@ -531,7 +553,9 @@
   search failed; without it, any failure fails the call.
   `vector-selection` overrides the configured vector selection rule for this caller.
   `skip-native-models-without-metadata?` drops native models with no stored result metadata before the fused
-  ranking is paged and counted. Cards on a routed destination database are always dropped at that point.
+  ranking is paged and counted. `skip-unviewable-models?` does the same for models whose data the user may not view.
+  Cards on a routed destination database are always dropped at that point.
+  `first-database-ids`, a set, ranks the results on those databases before all others.
   `include-metric-columns?` lists the column names of its base table on each metric hit of the returned page.
 
   Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
@@ -543,7 +567,8 @@
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
            created-by archived collection-id offset filters-only? partial-results? vector-selection debug?
-           telemetry-caller skip-native-models-without-metadata? include-metric-columns?]}]
+           telemetry-caller skip-native-models-without-metadata? skip-unviewable-models?
+           first-database-ids include-metric-columns?]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -693,8 +718,10 @@
         [strong weak]   (cond->> [strong weak]
                           true                                 (remove-destination-database-cards
                                                                 (comp card-search-models :model))
-                          skip-native-models-without-metadata? remove-native-models-without-metadata)
-        fused-ranked    (concat strong weak)
+                          skip-native-models-without-metadata? remove-native-models-without-metadata
+                          skip-unviewable-models?              remove-unviewable-models)
+        fused-ranked    (cond->> (concat strong weak)
+                          (seq first-database-ids) (in-databases-first first-database-ids))
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
         page-ctx        (assoc (search/search-context (merge restrictions {:search-string   nil
@@ -857,10 +884,20 @@
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))
 
+(defn- mentioned-databases-note
+  "A sentence for the model on how `results` relate to the databases the user mentioned, `database-ids`."
+  [database-ids results]
+  (str "The user mentioned " (u/format-plural (count database-ids) "database") " "
+       (str/join ", " (sort database-ids))
+       (if (some #(contains? database-ids (:database_id %)) results)
+         ", so its results come first. Use a result of another database only if none of them fits."
+         ", but no result is in it. Use a result of another database only if it fits the request.")))
+
 (defn- format-search-output
-  "Format search results as an LLM-ready string. `limit` is the page size the search asked for, and `restrictions`
-  are the [[search-restrictions]] that explain an empty result."
-  [results limit restrictions]
+  "Format search results as an LLM-ready string. `limit` is the page size the search asked for, `restrictions` are the
+  [[search-restrictions]] that explain an empty result, and `first-database-ids` are the databases ranked first because
+  the user mentioned them."
+  [results limit restrictions first-database-ids]
   (let [{:keys [total strong-total failed-queries]} (meta results)
         results-xml    (llm-shape/search-results->xml results)
         shown          (count results)
@@ -896,6 +933,8 @@
        :else
        (str "Total results: " shown))
      (when (pos? shown) candidate-hint)
+     (when (seq first-database-ids)
+       (mentioned-databases-note first-database-ids results))
      (when (seq failed-queries)
        (str "The search failed for " (str/join ", " (map #(str "\"" (llm-shape/escape-xml %) "\"") failed-queries))
             ", so these results may be incomplete. "
@@ -1035,7 +1074,7 @@
                          (search-failed! (search-scope (:metabot opts) (:profile-id opts) (:database-id opts)))))
         restrictions (search-restrictions default-types search-opts args)
         failed-queries (:failed-queries (meta results))]
-    (with-meta {:output            (format-search-output results limit restrictions)
+    (with-meta {:output            (format-search-output results limit restrictions (:first-database-ids opts))
                 :structured-output (cond-> {:result-type :search
                                             :data        results
                                             :total_count (count results)}
@@ -1124,6 +1163,12 @@
                    (mi/can-read? (t2/hydrate database :can_read))))
     (unavailable-database! {:database-id database-id})))
 
+(defn- readable-mentioned-database-ids
+  "The set of ids of the databases that the user `@`-mentioned and can read, from the agent memory in `memory-atom`."
+  [memory-atom]
+  (when-let [database-ids (not-empty (shared/mentioned-database-ids memory-atom))]
+    (into #{} (map :id) (mi/readable (metabot.db/database-read-rows database-ids)))))
+
 (defrecord SearchTool [description args default-types search-opts]
   tools/Tool
   (declaration [_]
@@ -1132,7 +1177,7 @@
      :args args
      :scope scope/agent-search
      :metabot/title-fn search-display})
-  (handle [_ {:keys [database_id semantic_queries keyword_queries] :as args} {:keys [metabot]}]
+  (handle [_ {:keys [database_id semantic_queries keyword_queries] :as args} {:keys [metabot memory-atom]}]
     (search/with-operation :metabot
       (fn []
         (let [queries (concat semantic_queries keyword_queries)]
@@ -1142,7 +1187,11 @@
           (check-search-database! database_id))
         (do-search default-types
                    (cond-> (assoc search-opts :metabot metabot)
-                     (contains? args :database_id) (assoc :database-id database_id))
+                     (contains? args :database_id)
+                     (assoc :database-id database_id)
+
+                     (:mentioned-databases-first? search-opts)
+                     (assoc :first-database-ids (readable-mentioned-database-ids memory-atom)))
                    args)))))
 
 (def ^:private result-rules
@@ -1203,11 +1252,14 @@
 (def document-search-tool
   "The `search` tool of the document profile. It finds metrics and models in the Metabot's collection, or
   in the whole instance when the Metabot has no collection. It leaves out native models with no stored result
-  metadata, because their columns are unknown. A metric hit lists the columns of its base table when the user may
-  query that table, so that the model can tell metrics on similar tables apart."
+  metadata, because their columns are unknown, and models whose data the user may not view. A metric hit lists the
+  columns of its base table when the user may query that table, so that the model can tell metrics on similar tables
+  apart. The results on a database that the user `@`-mentioned come first."
   (->SearchTool
    (str "Find the metrics and models to chart, by topic. Results are ranked by relevance. Read the columns of a hit "
         "with `read_resource` on its `uri`, then chart it.")
    document-search-schema document-entity-types {:profile-id                           "document-generate-content"
                                                  :skip-native-models-without-metadata? true
+                                                 :skip-unviewable-models?              true
+                                                 :mentioned-databases-first?           true
                                                  :include-metric-columns?              true}))

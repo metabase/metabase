@@ -21,31 +21,6 @@
 (def ^:private chart-type-enum
   (into [:enum] shared/chart-types))
 
-(defn- parse-reference
-  [[k v]]
-  (let [reference (name k)]
-    (when-let [[_ reference-type reference-id] (re-matches #"([^:]+):(.+)" reference)]
-      {:reference reference
-       :type      reference-type
-       :id        reference-id
-       :name      v})))
-
-(defn- parse-int
-  [value]
-  (cond
-    (int? value) value
-    (and (string? value) (re-matches #"\d+" value)) (parse-long value)
-    :else nil))
-
-(defn- referenced-database-ids
-  [references]
-  (into []
-        (comp (map parse-reference)
-              (filter #(= "database" (:type %)))
-              (map (comp parse-int :id))
-              (remove nil?))
-        references))
-
 (def ^:private find-database-id-steps
   [{:uses #{"search"}
     :text "Call `search` and retry with the `database_id` of a metric or model that holds the data."}
@@ -118,8 +93,7 @@
   When the model chose the database, also throw a recoverable error if the current user can't write SQL against it.
   `document_construct_sql_chart` makes the same check, but there a failure ends the turn."
   [ctx database-id]
-  (let [references    (get-in (some-> (:memory-atom ctx) deref) [:context :references])
-        mentioned-ids (referenced-database-ids references)
+  (let [mentioned-ids (shared/mentioned-database-ids (:memory-atom ctx))
         database-id   (chosen-database-id mentioned-ids database-id)
         db            (try
                         (warehouses/get-database database-id)

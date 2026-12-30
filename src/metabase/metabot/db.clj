@@ -458,6 +458,11 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one [:model/Database :id :name :description :engine] :id database-id))
 
+(mu/defn database-read-rows
+  "The columns that the `:can_read` hydration reads, of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched #(t2/select [:model/Database :id :router_database_id] :id [:in %]) database-ids))
+
 (mu/defn database-with-columns
   "The `columns` of the Database with `database-id`."
   [columns :- [:sequential :keyword]
@@ -1241,6 +1246,12 @@
                                                        [:= :result_metadata nil]
                                                        [:in :result_metadata ["[]" "null"]]]]})
                           ids))
+
+(mu/defn card-table-rows
+  "The ID, Database ID and Table ID of the Cards with `ids`. A Card whose source is a native query has no Table ID."
+  [ids :- [:or [:set ::lib.schema.id/card] [:sequential ::lib.schema.id/card]]]
+  ;; Read the table, not the model: a Card row runs its query-dependent after-select hooks.
+  (mdb/select-batched #(t2/select [(t2/table-name :model/Card) :id :database_id :table_id] :id [:in %]) ids))
 
 (mu/defn card-database-ids
   "A map of Card ID to Database ID for the Cards with `ids`."

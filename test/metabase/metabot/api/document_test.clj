@@ -10,6 +10,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools.search :as tools.search]
    [metabase.metabot.tools.sql.create :as create-sql-query-tools]
    [metabase.metabot.usage :as metabot.usage]
    [metabase.query-processor :as qp]
@@ -427,6 +428,28 @@
                                        :post 200 "metabot/document/generate-content"
                                        {:instructions "chart it"})))
           (is (= 1 @calls)))))))
+
+(deftest generate-content-mentioned-database-reaches-search-test
+  (testing "a database that the client sends in `references` reaches the `search` tool as a database to rank first"
+    (let [calls (atom 0)
+          asked (atom nil)]
+      (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                         llm-metabot-provider test-provider]
+        (mt/with-dynamic-fn-redefs [tools.search/search (fn [opts] (reset! asked opts) [])
+                                    openrouter/openrouter
+                                    (fn [_]
+                                      (mut/mock-llm-response
+                                       (if (= 1 (swap! calls inc))
+                                         [{:type      :tool-input
+                                           :id        "t1"
+                                           :function  "search"
+                                           :arguments {:keyword_queries ["orders"]}}]
+                                         [{:type :text :text "No chart"}])))]
+          (mt/user-http-request :crowberto
+                                :post 200 "metabot/document/generate-content"
+                                {:instructions (format "chart orders of [Test data](database:%d)" (mt/id))
+                                 :references   {(str "database:" (mt/id)) "Test data"}})
+          (is (=? {:first-database-ids #{(mt/id)}} @asked)))))))
 
 (deftest generate-content-snowplow-test
   (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
