@@ -39,9 +39,10 @@
 (defn- dashboard-displays
   "The displays that the dashboard draws from the main card of each dashcard."
   [dashboard-id]
-  ;; an action is drawn as a button, and a visualizer card with a built-in chart: neither draws its card's own display
   (when-let [card-ids (->> (custom-viz-plugin.db/dashboard-dashcards dashboard-id)
+                           ;; an action shows a button, not its card's display
                            (remove :action_id)
+                           ;; a visualizer card shows a built-in chart, not its card's display
                            (remove (comp :visualization :visualization_settings))
                            (keep :card_id)
                            not-empty)]
