@@ -88,15 +88,18 @@
            (cond-> {:setting setting-name, :changes changes, :old old-entry, :new new-entry}
              renamed-to (assoc :renamed-to renamed-to))))))
 
+(def ^:private init-namespaces
+  "The namespaces that load every namespace that defines a setting. The second is only there in EE."
+  '[metabase.core.init
+    metabase-enterprise.core.init])
+
 (defn- registered-catalog []
-  ;; these load every namespace that defines a setting
-  #_{:clj-kondo/ignore [:metabase/modules]}
-  (require 'metabase.core.init)
-  #_{:clj-kondo/ignore [:metabase/modules]}
-  (try
-    (require 'metabase-enterprise.core.init)
-    (catch java.io.FileNotFoundException _
-      nil))
+  (doseq [init-namespace init-namespaces]
+    (try
+      (require init-namespace)
+      (catch java.io.FileNotFoundException e
+        (when-not (= 'metabase-enterprise.core.init init-namespace)
+          (throw e)))))
   (catalog (vals @setting/registered-settings)))
 
 (defn write!
