@@ -1,14 +1,10 @@
 import type { Row, SortingState, Updater } from "@tanstack/react-table";
 import { useCallback, useEffect, useMemo } from "react";
 
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop } from "metabase/common/hooks";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
-import {
-  LoadingOverlay,
-  TreeTable,
-  TreeTableSkeleton,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { LoadingOverlay, TreeTable, useTreeTableInstance } from "metabase/ui";
 import {
   getNextOptionalSorting,
   getSortingState,
@@ -97,20 +93,20 @@ export const DiagnosticsTable = function DiagnosticsTable({
 
   return (
     <MonitorTableCard aria-busy={isFetching} data-testid="dependency-list">
-      {isLoading ? (
-        <TreeTableSkeleton columnWidths={getColumnWidths(mode)} />
-      ) : (
-        <>
-          <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
-          <TreeTable
-            instance={treeTableInstance}
-            emptyState={
-              <DiagnosticsEmptyState label={getNotFoundMessage(mode)} />
-            }
-            onRowClick={handleRowActivate}
-          />
-        </>
-      )}
+      <TreeTableSkeletonSwap
+        loading={isLoading}
+        rowCount={treeTableInstance.rows.length}
+        columnWidths={getColumnWidths(mode)}
+      >
+        <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
+        <TreeTable
+          instance={treeTableInstance}
+          emptyState={
+            <DiagnosticsEmptyState label={getNotFoundMessage(mode)} />
+          }
+          onRowClick={handleRowActivate}
+        />
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };
