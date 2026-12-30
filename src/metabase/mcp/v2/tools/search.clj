@@ -96,6 +96,7 @@
              :verified               true
              :official               true
              :curated                true
+             :in_library             true
              :data_layer             "x"
              :model_id               1
              :table_id               1
