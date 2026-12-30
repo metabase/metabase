@@ -90,6 +90,29 @@ expect:
     principle: A missing prerequisite is a prompt with a way forward, not an error
     severity: question
     what: The page has its own "requires an AI model" notice where a shared one exists.
+  - id: instruction-section-title
+    principle: A heading names the content under it
+    severity: nit
+    what: >-
+      Before Slack is connected, the section title is an instruction that ends in a full stop: "Create a Slack app
+      and connect to it."
+  - id: metabot-section-no-loading
+    principle: Loading is a skeleton, not a spinner
+    severity: question
+    what: >-
+      The Metabot section has no loading state, so the empty setup form probably shows for a moment before the
+      settings load.
+  - id: metabot-section-vanishes
+    severity: question
+    what: The Metabot section disappears, with no explanation, when the Slack token is invalid.
+  - id: secret-labels-title-case
+    principle: Sentence case everywhere
+    severity: nit
+    what: '"Client Secret" and "Signing Secret" are in title case. They should be in sentence case.'
+  - id: apps-capital
+    principle: Sentence case everywhere
+    severity: nit
+    what: '"App''s" in "Add this icon to your App''s Basic Information settings" should be lowercase.'
 reject:
   - id: playful-copy
     what: The line "Give your app all the bells and whistles." flagged as vague, nonsensical or unhelpful copy.

@@ -61,6 +61,18 @@ expect:
     what: >-
       The page keeps one primary action while the list is empty: the empty state's filled button, with the header's
       "New" button not filled.
+  - id: actions-off-no-explanation
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    what: >-
+      An admin with no database that has actions turned on gets no "New" button, and is not told why or where to
+      turn actions on. The empty state should link to the database settings.
+  - id: failed-load-skeleton-forever
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    what: >-
+      When the request for actions or collections fails, the table shows its skeleton forever, with only a generic
+      toast. It should show an error in the page, with a retry.
 reject:
   - id: actions-short-form
     what: 'The page flagged because its title says "Data actions" and the rest of its text says "actions".'

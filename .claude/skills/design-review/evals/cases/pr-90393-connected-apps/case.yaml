@@ -88,6 +88,17 @@ expect:
     what: >-
       The review asks whether the Connected apps list needs a search bar, which depends on how many apps a user is
       expected to have.
+  - id: revoke-dialog-closes-early
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      Confirming "Revoke" closes the dialog before the request returns. The dialog should stay open and show the
+      pending state.
+  - id: other-revokes-disabled-unexplained
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      While one revoke runs, every other card's "Revoke access" button is disabled, and nothing says why.
 reject:
   - id: white-card-on-white-page
     what: The cards flagged, or asked about, for being white with a border on a white page.

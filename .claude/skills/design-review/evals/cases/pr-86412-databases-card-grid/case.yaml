@@ -42,6 +42,10 @@ expect:
       "Bring the sample database back" is still an italic text button in the old style. It should sit beside "Add
       database" or in the empty state.
     note: The designer ruled this "outside this change". It counts when raised in any section.
+  - id: logo-tooltip-repeats-name
+    principle: A label does not repeat what its context already says
+    severity: nit
+    what: 'The engine logo has a tooltip, such as "PostgreSQL", that repeats the engine name already shown on the card.'
 reject:
   - id: cards-where-siblings-use-tables
     what: >-

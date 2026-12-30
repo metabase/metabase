@@ -157,6 +157,19 @@ expect:
     what: >-
       The emptied Review modal shows two default buttons, "Regenerate suggestions" and "Done", with neither marked
       as the next step.
+  - id: discard-dialog-closes-early
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      Confirming "Discard" closes the dialog before the request returns. The only progress shown is a spinner on the
+      small trash icon, and a failure is a toast. The dialog should stay open, read "Discarding…", and show a
+      failure in place.
+  - id: apply-failures-off-their-rows
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    what: >-
+      Suggestions that fail to apply are listed in the banner at the top, away from their rows, which stay pending
+      and show nothing. Each reason should appear on its row.
 reject:
   - id: reset-no-undo
     what: >-

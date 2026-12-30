@@ -113,6 +113,17 @@ expect:
     what: >-
       While the rule is off, the default value still shows at full strength with a clear button, which suggests it
       still applies. The review asks whether it should be muted or disabled.
+  - id: default-value-option-repeats-label
+    principle: A label does not repeat what its context already says
+    severity: nit
+    what: >-
+      In Data Studio, the empty option "No default value" under the label "Default value" repeats the label. It
+      should be "None".
+  - id: legacy-read-only-no-button
+    severity: question
+    what: >-
+      On the legacy page, people who cannot edit the table get no "Required filter" button, so they cannot see the
+      current rule. The review asks whether it should be shown read-only, as Data Studio does.
 reject:
   - id: archived-default-hidden
     what: >-

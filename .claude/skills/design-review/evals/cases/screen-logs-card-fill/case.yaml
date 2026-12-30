@@ -40,4 +40,8 @@ expect:
     severity:
     what: The sibling Monitor pages, Task details and Run details, also load behind full-page spinners.
     note: The designer ruled this "outside this change". It counts when raised in any section.
-reject: []
+reject:
+  - id: disabled-download-tooltip
+    what: The disabled "Download" button flagged, or asked about, for having no tooltip that says why.
+    why: >-
+      When the filters match nothing, there is plainly nothing to download. A tooltip would over-explain.

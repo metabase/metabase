@@ -59,6 +59,18 @@ expect:
     severity: should fix
     what: >-
       Each Data complexity row has an info icon whose tooltip repeats the text shown when the row is expanded.
+  - id: empty-state-metabot-off
+    principle: An empty state says what the thing is and gives the next step
+    severity: question
+    what: >-
+      The empty state says to check back once people use Metabot, even when Metabot is turned off. The review asks
+      whether the page can be reached then.
+  - id: chart-bar-click-nothing
+    principle: Nothing looks clickable that is not
+    severity: question
+    what: >-
+      Clicking a bar in the Users, Groups or Tenants chart does nothing, with no feedback, when its label matches no
+      filter option by name.
 reject:
   - id: recompute-failure-toast
     what: A failed recompute flagged for showing only as a toast, not next to the "Recompute" button.
