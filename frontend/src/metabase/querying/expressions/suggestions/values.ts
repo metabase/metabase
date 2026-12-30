@@ -202,10 +202,8 @@ function openInEmptyQuotes(
 }
 
 function isBetweenQuotes(state: EditorState, pos: number) {
-  const quote = state.sliceDoc(pos - 1, pos);
-  return (
-    (quote === '"' || quote === "'") && state.sliceDoc(pos, pos + 1) === quote
-  );
+  const quotes = state.sliceDoc(pos - 1, pos + 1);
+  return quotes === "''" || quotes === '""';
 }
 
 /**

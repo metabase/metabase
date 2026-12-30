@@ -22,9 +22,9 @@ import {
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockFieldValues } from "metabase-types/api/mocks";
-import { ORDERS_ID, PEOPLE, PRODUCTS } from "metabase-types/api/mocks/presets";
+import { PEOPLE, PRODUCTS } from "metabase-types/api/mocks/presets";
 
 import {
   getFilterStep,
@@ -51,16 +51,10 @@ async function openNewCustomSummary() {
   await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
 }
 
-function createOrdersQuery() {
-  return Lib.createTestQuery(SAMPLE_PROVIDER, {
-    stages: [{ source: { type: "table", id: ORDERS_ID } }],
-  });
-}
-
-/** Pastes a formula and puts the cursor right after the first occurrence of `beforeCursor`. */
-async function pasteFormula(formula: string, beforeCursor: string) {
-  await pasteText(formula);
-  await setCursorPosition(formula.indexOf(beforeCursor) + beforeCursor.length);
+/** Pastes a formula and puts the cursor at its `|`. */
+async function pasteFormula(formula: string) {
+  await pasteText(formula.replace("|", ""));
+  await setCursorPosition(formula.indexOf("|"));
 }
 
 function setupCategoryValues() {
@@ -70,6 +64,11 @@ function setupCategoryValues() {
       values: [["Doohickey"], ["Gadget"], [null], ["Gizmo"], ["Widget"]],
     }),
   );
+}
+
+function setupOrdersWithCategoryValues() {
+  setup({ query: Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY) });
+  setupCategoryValues();
 }
 
 function getRequestCount(path: string) {
@@ -92,9 +91,6 @@ describe("Notebook > custom filter editor > field values", () => {
       "Widget",
     ]);
     expect(screen.getByText("Values of Category")).toBeInTheDocument();
-
-    await pressKey("Escape");
-    expect(completionStatus(getEditorView().state)).toBeNull();
 
     await typeText("Gi");
     expect(await waitForCompletions()).toEqual(["Gizmo"]);
@@ -180,19 +176,22 @@ describe("Notebook > custom filter editor > field values", () => {
 });
 
 describe("Notebook > custom column and summary editors > field values", () => {
-  it("should offer the values of the column that a custom column compares when the cursor moves into its empty quotes, close them on Escape, and insert the picked one between them", async () => {
-    setup({ query: createOrdersQuery() });
-    setupCategoryValues();
+  it("should offer the values of the column that a custom column compares when the cursor moves into its empty quotes, close them on Escape until the cursor moves back, and insert the picked one between them", async () => {
+    setupOrdersWithCategoryValues();
     await openNewCustomColumn();
 
-    await pasteFormula("case([Product → Category] = '', 1, 0)", "= '");
-    expect(await waitForCompletions()).toEqual([
-      "Doohickey",
-      "Gadget",
-      "Gizmo",
-      "Widget",
-    ]);
+    await pasteFormula("case([Product → Category] = '|', 1, 0)");
+    const categories = ["Doohickey", "Gadget", "Gizmo", "Widget"];
+    expect(await waitForCompletions()).toEqual(categories);
     expect(screen.getByText("Values of Category")).toBeInTheDocument();
+
+    await pressKey("Escape");
+    expect(completionStatus(getEditorView().state)).toBeNull();
+    expect(getEditorView().contentDOM).toHaveFocus();
+
+    await pressKey("ArrowRight");
+    await pressKey("ArrowLeft");
+    expect(await waitForCompletions()).toEqual(categories);
 
     await typeText("Gi");
     expect(await waitForCompletions()).toEqual(["Gizmo"]);
@@ -202,11 +201,10 @@ describe("Notebook > custom column and summary editors > field values", () => {
   });
 
   it("should offer the values of the column that a custom summary compares when the cursor moves into its empty quotes, and insert the picked one between them", async () => {
-    setup({ query: createOrdersQuery() });
-    setupCategoryValues();
+    setupOrdersWithCategoryValues();
     await openNewCustomSummary();
 
-    await pasteFormula('CountIf([Product → Category] = "")', '= "');
+    await pasteFormula('CountIf([Product → Category] = "|")');
     expect(await waitForCompletions()).toContain("Widget");
     await clickCompletion("Widget");
 
@@ -214,14 +212,10 @@ describe("Notebook > custom column and summary editors > field values", () => {
   });
 
   it("should not open the values when the cursor moves into empty quotes that the formula doesn't compare to a column", async () => {
-    setup({ query: createOrdersQuery() });
-    setupCategoryValues();
+    setupOrdersWithCategoryValues();
     await openNewCustomColumn();
 
-    await pasteFormula(
-      "case([Product → Category] = 'Gizmo', '', 'Other')",
-      ", '",
-    );
+    await pasteFormula("case([Product → Category] = 'Gizmo', '|', 'Other')");
 
     expect(completionStatus(getEditorView().state)).toBeNull();
     expect(getRequestCount(`/api/field/${PRODUCTS.CATEGORY}/values`)).toBe(0);
