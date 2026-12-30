@@ -109,22 +109,33 @@
 ;; order decides for it, so these edges take effect as steps move into the halt.
 (def ^:private system-dependencies
   "Component key -> the keys of the components it uses, each of which [[global-system/halt!]] stops after it."
-  {:metabase.server.instance/server #{:metabase.analytics.prometheus/system
-                                      :metabase.driver.sql-jdbc.connection/pools
-                                      :metabase.tracing.core/otel-sdk}
-   :metabase.search.core/engine-refresh #{:metabase.analytics.prometheus/system}
-   ;; scheduled jobs run queries and record traces and metrics
-   :metabase.task.impl/scheduler    #{:metabase.analytics.prometheus/system
-                                      :metabase.driver.sql-jdbc.connection/pools
-                                      :metabase.tracing.core/otel-sdk}
-   ;; the field-value listener runs warehouse queries, and the search listener records traces and metrics
-   :metabase.queue-listener.core/listeners #{:metabase.analytics.prometheus/system
-                                             :metabase.driver.sql-jdbc.connection/pools
-                                             :metabase.tracing.core/otel-sdk}
-   ;; each send records metrics
-   :metabase.analytics.metaplow/workers    #{:metabase.analytics.prometheus/system}
-   ;; locale-change reindexes request worktree index rebuilds
-   :metabase.search.appdb.core/locale-reindex-executor #{:metabase.search.worktree/rebuild-executor}})
+  (cond->
+   {;; requests publish MQ messages, queue search updates, schedule jobs, and record API key usage and metrics
+    :metabase.server.instance/server        #{:metabase.analytics.prometheus/system
+                                              :metabase.driver.sql-jdbc.connection/pools
+                                              :metabase.mq.init/mq
+                                              :metabase.queue-listener.core/listeners
+                                              :metabase.task.impl/scheduler
+                                              :metabase.tracing.core/otel-sdk}
+    :metabase.search.core/engine-refresh    #{:metabase.analytics.prometheus/system}
+    ;; scheduled jobs run queries and record traces and metrics
+    :metabase.task.impl/scheduler           #{:metabase.analytics.prometheus/system
+                                              :metabase.driver.sql-jdbc.connection/pools
+                                              :metabase.tracing.core/otel-sdk}
+    ;; the field-value listener runs warehouse queries, and the search listener records traces and metrics
+    :metabase.queue-listener.core/listeners #{:metabase.analytics.prometheus/system
+                                              :metabase.driver.sql-jdbc.connection/pools
+                                              :metabase.tracing.core/otel-sdk}
+    ;; each send records metrics
+    :metabase.analytics.metaplow/workers    #{:metabase.analytics.prometheus/system}
+    ;; locale-change reindexes request worktree index rebuilds
+    :metabase.search.appdb.core/locale-reindex-executor #{:metabase.search.worktree/rebuild-executor}
+    ;; the default queue backend delivers messages in scheduler jobs
+    ;; publishing and delivering record metrics
+    :metabase.mq.init/mq                    #{:metabase.analytics.prometheus/system
+                                              :metabase.task.impl/scheduler}}
+    ;; an OSS classpath has no API key flush component to depend on
+    config/ee-available? (update :metabase.server.instance/server conj :metabase-enterprise.api-keys.usage/flush)))
 
 ;; Named here because only this namespace sees every step. Each entry says which other steps' stops a step's work still
 ;; needs. Requests queue search updates, MQ messages, API key usage and notifications, and schedule jobs.
