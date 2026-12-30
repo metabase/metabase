@@ -1,10 +1,13 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import _ from "underscore";
 
 import { cardApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import type { Dispatch } from "metabase/redux/store";
-import type { Card } from "metabase-types/api";
+import type {
+  Card,
+  CreateCardRequest,
+  UpdateCardRequest,
+} from "metabase-types/api";
 
 /**
  * Card lifecycle events dispatched by the create/update thunks below. They let
@@ -62,12 +65,12 @@ const WRITABLE_CARD_PROPERTIES = [
 // it tells the backend the new card is a copy of an existing one.
 const CREATE_ONLY_CARD_PROPERTIES = ["source_card_id"] as const;
 
-const pickWritable = (card: object, extraProperties: readonly string[] = []) =>
-  // Unjustified type cast. FIXME
-  _.pick(card, "id", ...WRITABLE_CARD_PROPERTIES, ...extraProperties) as Record<
-    string,
-    unknown
-  >;
+const pickWritable = <T extends CreateCardRequest | UpdateCardRequest>(
+  card: T,
+  extraProperties: readonly string[] = [],
+): T =>
+  // Every required property of the request types is writable, so none is dropped.
+  _.pick(card, "id", ...WRITABLE_CARD_PROPERTIES, ...extraProperties) as T;
 
 /**
  * Creates a card and notifies the retired-entity reducers. Replaces
@@ -76,7 +79,7 @@ const pickWritable = (card: object, extraProperties: readonly string[] = []) =>
  * collection.
  */
 export const createQuestionCard =
-  (request: object) =>
+  (request: CreateCardRequest) =>
   async (dispatch: Dispatch): Promise<Card> => {
     const { collection_id, dashboard_id, dashboard_tab_id, ...rest } =
       pickWritable(request, CREATE_ONLY_CARD_PROPERTIES);
@@ -85,7 +88,7 @@ export const createQuestionCard =
       ? { dashboard_id, dashboard_tab_id }
       : { collection_id };
 
-    const card: Card = await runRtkEndpoint(
+    const card = await runRtkEndpoint(
       { ...rest, ...destination },
       dispatch,
       cardApi.endpoints.createCard,
@@ -99,9 +102,9 @@ export const createQuestionCard =
  * `Questions.actions.update`, sending only writable properties.
  */
 export const updateQuestionCard =
-  (request: object) =>
+  (request: UpdateCardRequest) =>
   async (dispatch: Dispatch): Promise<Card> => {
-    const card: Card = await runRtkEndpoint(
+    const card = await runRtkEndpoint(
       pickWritable(request),
       dispatch,
       cardApi.endpoints.updateCard,

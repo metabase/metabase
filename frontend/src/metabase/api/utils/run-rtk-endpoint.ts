@@ -1,12 +1,30 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+type RtkEndpointAction<Result> = {
+  unwrap: () => Promise<Result>;
+  abort?: () => void;
+  unsubscribe?: () => void;
+};
+
+type RtkEndpointThunk<Result> = (
+  dispatch: never,
+  getState: never,
+  extraArgument: never,
+) => RtkEndpointAction<Result>;
+
 /**
  * Structural minimum of an RTK Query endpoint descriptor. Concrete endpoints from
- * RTK Query carry many extra properties (hooks, selectors, etc.) and concrete
- * argument/result types — we only rely on `initiate` here.
+ * RTK Query carry many extra properties (hooks, selectors, etc.) — we only rely
+ * on `initiate` here, and read the request and result types from it.
  */
-type RTKEndpoint = { initiate: (request: any, options: any) => any };
+type RtkEndpoint<Request, Result> = {
+  initiate: (
+    request: Request,
+    // `track` is a mutation option. TypeScript rejects mutation endpoints
+    // unless the options share a property with theirs.
+    options: { forceRefetch?: boolean; track?: boolean },
+  ) => RtkEndpointThunk<Result>;
+};
 
-type AnyDispatch = (action: any) => any;
+type RtkDispatch = (thunk: never) => unknown;
 
 type RunRtkEndpointOptions = {
   forceRefetch?: boolean;
@@ -29,13 +47,16 @@ type RunRtkEndpointOptions = {
  * `.abort()`, so aborts surface as the standard `DOMException` AbortError and
  * callers can `isAbortError`-check them.
  */
-export async function runRtkEndpoint(
-  request: unknown,
-  dispatch: AnyDispatch,
-  endpoint: RTKEndpoint,
+export async function runRtkEndpoint<Request, Result>(
+  request: NoInfer<Request>,
+  dispatch: RtkDispatch,
+  endpoint: RtkEndpoint<Request, Result>,
   { forceRefetch = true, signal }: RunRtkEndpointOptions = {},
-): Promise<any> {
-  const action = dispatch(endpoint.initiate(request, { forceRefetch }));
+): Promise<Result> {
+  const thunk = endpoint.initiate(request, { forceRefetch });
+  // Callers pass dispatches bound to different states, which no single dispatch
+  // type covers. Dispatching a thunk returns what the thunk returns.
+  const action = dispatch(thunk as never) as RtkEndpointAction<Result>;
 
   const abort = () => action.abort?.();
   if (signal?.aborted) {

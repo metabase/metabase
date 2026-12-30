@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { cardApi, dashboardApi, datasetApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import { createThunkAction } from "metabase/redux";
@@ -11,12 +10,12 @@ import type {
   DashboardId,
   FieldValue,
   Parameter,
-  RowValue,
+  ParameterValueOrArray,
 } from "metabase-types/api";
 
 type FetchRemappingOptions = {
   parameter?: Parameter | null;
-  value: RowValue;
+  value: ParameterValueOrArray;
   field?: Lib.ParameterFieldInfo | null;
   cardId?: CardId | null;
   dashboardId?: DashboardId | null;

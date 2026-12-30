@@ -37,6 +37,7 @@ import type {
 import {
   createMockCard,
   createMockSegment,
+  createMockTable,
   createMockUnsavedCard,
   createMockUser,
   createMockUserPermissions,
@@ -96,7 +97,7 @@ async function baseSetup({
   let state = createState(isSegmentLoaded ? [SEGMENT] : []);
   const getState = () => state;
 
-  const fetchTableMetadataThunk = async () => undefined;
+  const fetchTableMetadataThunk = async () => createMockTable();
   jest
     .spyOn(tableActions, "fetchTableMetadata")
     .mockReturnValue(fetchTableMetadataThunk);

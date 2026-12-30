@@ -66,6 +66,7 @@ import {
   SEARCH_MODELS,
 } from "metabase-types/api";
 import type { CloudMigration } from "metabase-types/api/cloud-migration";
+import type { EntityToken } from "metabase-types/api/entity";
 import type {
   AdminNotification,
   Notification,
@@ -208,7 +209,7 @@ export function provideCardTags(card: Card): TagDescription<TagType>[] {
 }
 
 export function provideCardQueryMetadataTags(
-  id: CardId,
+  id: CardId | EntityToken,
   metadata: CardQueryMetadata,
 ): TagDescription<TagType>[] {
   return [idTag("card", id), ...provideAdhocQueryMetadataTags(metadata)];

@@ -19,6 +19,7 @@ import type {
   Field,
   FieldId,
   NormalizedField,
+  RowValue,
 } from "metabase-types/api";
 
 import {
@@ -111,7 +112,7 @@ export const followForeignKey = createThunkAction(
 
 interface FKInfo {
   status: number;
-  value: string | number | null;
+  value: RowValue;
 }
 
 export const loadObjectDetailFKReferences = createThunkAction(

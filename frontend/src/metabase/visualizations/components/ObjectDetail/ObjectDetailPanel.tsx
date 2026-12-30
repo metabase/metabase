@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import { type JSX, useCallback, useEffect, useMemo, useState } from "react";
 import { useMount, usePrevious } from "react-use";
@@ -192,6 +192,12 @@ export function ObjectDetailPanel({
       const datasetQuery = query
         ? Lib.toJsQuery(filterByPk(query, pkField, zoomedRowID))
         : undefined;
+
+      if (!datasetQuery) {
+        setHasNotFoundError(true);
+        setMaybeLoading(false);
+        return;
+      }
 
       runRtkEndpoint(datasetQuery, dispatch, datasetApi.endpoints.getAdhocQuery)
         .then((result) => {

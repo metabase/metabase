@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { cardApi, dashboardApi, parametersApi } from "metabase/api";
 import type {
   CardParameterValuesRequest,
@@ -137,17 +136,22 @@ const loadParameterValues = async (
   request: ParameterValuesRequest,
   dispatch: DispatchFn,
 ) => {
-  const { values, has_more_values } = await runRtkEndpoint(
-    request,
-    dispatch,
-    request.query
-      ? parametersApi.endpoints.searchParameterValues
-      : parametersApi.endpoints.getParameterValues,
-  );
+  const { query } = request;
+  const { values, has_more_values } = query
+    ? await runRtkEndpoint(
+        { ...request, query },
+        dispatch,
+        parametersApi.endpoints.searchParameterValues,
+      )
+    : await runRtkEndpoint(
+        request,
+        dispatch,
+        parametersApi.endpoints.getParameterValues,
+      );
 
   return {
     values: values,
-    has_more_values: request.query ? true : has_more_values,
+    has_more_values: query ? true : has_more_values,
   };
 };
 

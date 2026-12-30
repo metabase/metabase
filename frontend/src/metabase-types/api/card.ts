@@ -738,13 +738,13 @@ export interface UpdateCardRequest {
   archived?: boolean;
   enable_embedding?: boolean;
   embedding_type?: EmbeddingType | null;
-  embedding_params?: EmbeddingParameters;
+  embedding_params?: EmbeddingParameters | null;
   collection_id?: CollectionId | null;
   dashboard_id?: DashboardId | null;
   document_id?: DocumentId | null;
   collection_position?: number | null;
   result_metadata?: DatasetColumn[] | null;
-  cache_ttl?: number;
+  cache_ttl?: number | null;
   delete_old_dashcards?: boolean;
 }
 

@@ -13,6 +13,7 @@ import {
   createThunkAction,
   handleActions,
 } from "metabase/redux/utils";
+import { checkNotNull } from "metabase/utils/types";
 import type { CardId, CollectionId, TableId } from "metabase-types/api";
 import { isObject } from "metabase-types/guards/common";
 
@@ -127,13 +128,13 @@ export const uploadFile = createThunkAction(
           switch (uploadMode) {
             case UploadMode.append:
               return runRtkEndpoint(
-                { tableId, formData },
+                { tableId: checkNotNull(tableId), formData },
                 dispatch,
                 tableApi.endpoints.appendTableCsv,
               );
             case UploadMode.replace:
               return runRtkEndpoint(
-                { tableId, formData },
+                { tableId: checkNotNull(tableId), formData },
                 dispatch,
                 tableApi.endpoints.replaceTableCsv,
               );

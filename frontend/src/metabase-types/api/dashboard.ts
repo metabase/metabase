@@ -334,8 +334,24 @@ export type CreateDashboardRequest = {
   tabs?: Pick<DashboardTab, "id" | "name" | "position">[];
 };
 
+/** One dashcard of a dashboard update. A negative `id` marks a dashcard to create. */
+export type UpdateDashboardCardRequest = Pick<
+  DashboardCard,
+  "id" | "row" | "col" | "size_x" | "size_y"
+> & {
+  card_id?: CardId | null;
+  action_id?: WritebackActionId | null;
+  dashboard_tab_id?: DashboardTabId | null;
+  parameter_mappings?: DashboardCard["parameter_mappings"];
+  visualization_settings?: DashCardVisualizationSettings | null;
+  inline_parameters?: ParameterId[] | null;
+  series?: Pick<Card, "id">[] | null;
+};
+
 export type UpdateDashboardRequest = {
   id: DashboardId;
+  dashcards?: UpdateDashboardCardRequest[];
+  tabs?: Pick<DashboardTab, "id" | "name">[];
   collection_position?: number | null;
   caveats?: string | null;
   position?: number | null;
@@ -346,8 +362,6 @@ export type UpdateDashboardRequest = {
     | "point_of_interest"
     | "description"
     | "archived"
-    | "dashcards"
-    | "tabs"
     | "show_in_getting_started"
     | "enable_embedding"
     | "embedding_type"

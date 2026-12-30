@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { createAction } from "@reduxjs/toolkit";
 import { denormalize, normalize, schema } from "normalizr";
 import { t } from "ttag";
@@ -74,6 +74,7 @@ import type {
   ParameterId,
   ParameterValuesMap,
   QuestionDashboardCard,
+  XrayEntityType,
 } from "metabase-types/api";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
@@ -863,7 +864,7 @@ export const fetchDashboard = createAsyncThunk(
         linkTargets = getLinkTargetEntities(getState());
       } else if (dashboardType === "public") {
         result = await runRtkEndpoint(
-          { uuid: dashId, dashboard_load_id: dashboardLoadId },
+          { uuid: String(dashId), dashboard_load_id: dashboardLoadId },
           dispatch,
           publicApi.endpoints.getPublicDashboard,
           { signal },
@@ -878,7 +879,7 @@ export const fetchDashboard = createAsyncThunk(
         };
       } else if (dashboardType === "embed") {
         result = await runRtkEndpoint(
-          { token: dashId, dashboard_load_id: dashboardLoadId },
+          { token: String(dashId), dashboard_load_id: dashboardLoadId },
           dispatch,
           embedApi.endpoints.getEmbedDashboard,
           { signal },
@@ -903,7 +904,9 @@ export const fetchDashboard = createAsyncThunk(
           ),
           runRtkEndpoint(
             {
-              entity,
+              // The path of an x-ray dashboard starts with its entity type, and
+              // the server rejects unknown ones.
+              entity: entity as XrayEntityType,
               entityId,
               dashboard_load_id: dashboardLoadId,
             },

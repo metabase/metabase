@@ -97,7 +97,10 @@ export const cardApi = Api.injectEndpoints({
             ),
           ),
       }),
-      getCardQueryMetadata: builder.query<CardQueryMetadata, CardId>({
+      getCardQueryMetadata: builder.query<
+        CardQueryMetadata,
+        CardId | EntityToken
+      >({
         query: (id) => ({
           method: "GET",
           url: `/api/card/${id}/query_metadata`,

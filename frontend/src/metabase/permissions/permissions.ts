@@ -99,7 +99,7 @@ const LOAD_DATA_PERMISSIONS_FOR_GROUP =
   "metabase/admin/permissions/LOAD_DATA_PERMISSIONS_FOR_GROUP";
 export const loadDataPermissionsForGroup = createThunkAction(
   LOAD_DATA_PERMISSIONS_FOR_GROUP,
-  (groupId: number | undefined) => async (dispatch) =>
+  (groupId: GroupId) => async (dispatch) =>
     runRtkEndpoint(
       groupId,
       dispatch,
@@ -118,7 +118,7 @@ const LOAD_DATA_PERMISSIONS_FOR_DB =
   "metabase/admin/permissions/LOAD_DATA_PERMISSIONS_FOR_DB";
 export const loadDataPermissionsForDb = createThunkAction(
   LOAD_DATA_PERMISSIONS_FOR_DB,
-  (databaseId: number | undefined) => async (dispatch) =>
+  (databaseId: DatabaseId) => async (dispatch) =>
     runRtkEndpoint(
       databaseId,
       dispatch,

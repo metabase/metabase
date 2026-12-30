@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import { createAction, createReducer } from "@reduxjs/toolkit";
 
 import { databaseApi } from "metabase/api";
@@ -8,7 +7,11 @@ import { combineReducers } from "metabase/redux";
 import { createDatabase } from "metabase/redux/databases";
 import type { Dispatch } from "metabase/redux/store";
 import { navigate } from "metabase/router";
-import type { DatabaseData, DatabaseId } from "metabase-types/api";
+import type {
+  DatabaseData,
+  DatabaseId,
+  UpdateDatabaseRequest,
+} from "metabase-types/api";
 
 const DELETE_DATABASE = createAction<{ databaseId: DatabaseId }>(
   "metabase/admin/databases/DELETE_DATABASE",
@@ -21,7 +24,7 @@ const DELETE_DATABASE_FAILED = createAction<{
   error: unknown;
 }>("metabase/admin/databases/DELETE_DATABASE_FAILED");
 
-export const updateDatabase = function (database: DatabaseData) {
+export const updateDatabase = function (database: UpdateDatabaseRequest) {
   return async function (dispatch: Dispatch) {
     const result = await runRtkEndpoint(
       database,
@@ -35,11 +38,11 @@ export const updateDatabase = function (database: DatabaseData) {
 
 export const saveDatabase = function (database: DatabaseData) {
   return async function (dispatch: Dispatch) {
-    const isUnsavedDatabase = !database.id;
-    if (isUnsavedDatabase) {
+    const { id } = database;
+    if (!id) {
       return await dispatch(createDatabase(database));
     } else {
-      return await dispatch(updateDatabase(database));
+      return await dispatch(updateDatabase({ ...database, id }));
     }
   };
 };
