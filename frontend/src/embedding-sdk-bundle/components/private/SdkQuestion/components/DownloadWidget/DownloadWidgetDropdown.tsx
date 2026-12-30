@@ -1,5 +1,7 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import { t } from "ttag";
 
+import { PLUGIN_FEATURE_LEVEL_PERMISSIONS } from "metabase/plugins";
 import { Popover, type PopoverProps } from "metabase/ui";
 
 import { useSdkQuestionContext } from "../../context";
@@ -23,8 +25,12 @@ export type InteractiveQuestionDownloadWidgetDropdownProps = PopoverProps;
 export const DownloadWidgetDropdown = ({
   ...popoverProps
 }: InteractiveQuestionDownloadWidgetDropdownProps) => {
-  const { withDownloads } = useSdkQuestionContext();
-  if (!withDownloads) {
+  const { withDownloads, queryResults } = useSdkQuestionContext();
+  const [result] = queryResults ?? [];
+  const cannotDownload =
+    !!result && !PLUGIN_FEATURE_LEVEL_PERMISSIONS.canDownloadResults(result);
+
+  if (!withDownloads || cannotDownload) {
     return null;
   }
 

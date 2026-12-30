@@ -9,6 +9,7 @@ import { getEmbeddingMode } from "embedding-sdk-bundle/lib/modes/getEmbeddingMod
 import { useSdkSelector } from "embedding-sdk-bundle/store";
 import { getPlugins } from "embedding-sdk-bundle/store/selectors";
 import type { MetabasePluginsConfig } from "embedding-sdk-bundle/types/plugins";
+import { canDownloadResults } from "metabase/common/utils/dataset";
 import { PublicOrEmbeddedDashCardMenu } from "metabase/dashboard/components/DashCard/PublicOrEmbeddedDashCardMenu";
 import { DASHBOARD_ACTION } from "metabase/dashboard/components/DashboardHeader/DashboardHeaderButtonRow/dashboard-action-keys";
 import type { MetabasePluginsConfig as InternalMetabasePluginsConfig } from "metabase/embedding-sdk/types/plugins";
@@ -78,8 +79,7 @@ export const InteractiveDashboardContent = (
       dashcardMenu: ({ dashcard, result, downloadsEnabled }) =>
         downloadsEnabled?.results &&
         isQuestionDashCard(dashcard) &&
-        !!result?.data &&
-        !result?.error && (
+        canDownloadResults(result) && (
           <PublicOrEmbeddedDashCardMenu result={result} dashcard={dashcard} />
         ),
     }),
