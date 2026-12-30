@@ -243,8 +243,7 @@
   (-> (magic-base-date) (.dayOfYear value) (.startOf "day")))
 
 (defmethod common/number->timestamp :week-of-year [value options]
-  ;; The first week start on or after Jan 1 plus `value - 1` weeks, like the JVM's `:next-or-same-day-of-week`.
-  (truncate-to-week options (-> (now) (.startOf "year") (.add (dec value) "week") (.add 6 "day"))))
+  (.add (dayjs (str (common/week-of-year-base-year (:start-of-week (common/require-time-config options))) "-01-01")) (dec value) "week"))
 
 (defmethod common/number->timestamp :month-of-year [value _]
   ;; Day.js uses 0-based months, so we need to subtract 1

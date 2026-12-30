@@ -213,11 +213,8 @@
   (t/plus magic-base-date (t/days (dec value))))
 
 (defmethod common/number->timestamp :week-of-year [value options]
-  (-> (now)
-      (t/truncate-to :days)
-      (t/adjust :first-day-of-year)
-      (t/plus (t/weeks (dec value)))
-      (t/adjust :next-or-same-day-of-week (start-of-week options))))
+  (t/plus (t/offset-date-time (common/week-of-year-base-year (start-of-week options)) 1 1)
+          (t/weeks (dec value))))
 
 (defmethod common/number->timestamp :month-of-year [value _]
   (t/offset-date-time (t/year (now)) value 1))
@@ -398,7 +395,8 @@
        :hour-of-day  (str (cond (zero? input) "12" (<= input 12) input :else (- input 12))
                           " "
                           (if (<= input 11) "AM" "PM"))
-       :week-of-year (str input)
+       ;; some drivers return the week as a decimal, such as 52.0
+       :week-of-year (str (if (== input (long input)) (long input) input))
        (or
         (format-extraction-unit time-config
                                 (common/number->timestamp input (assoc time-config :unit unit))

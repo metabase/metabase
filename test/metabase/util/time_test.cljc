@@ -104,11 +104,12 @@
         "2016-01-02T00:00:00"   2 "day-of-month"
         "2016-01-31T00:00:00"  31 "day-of-month"
 
-        ;; Week 1 is the first week that starts on or after Jan 1.
-        ;; Weeks start on Sunday here, so 2022's week 1 starts on Sunday, Jan. 2.
-        "2022-01-02T00:00:00"  1 "week-of-year"
-        "2022-01-09T00:00:00"  2 "week-of-year"
-        "2022-12-25T00:00:00" 52 "week-of-year"
+        ;; week-of-year uses a year that starts with a full week, which has a week 53.
+        ;; Weeks start on Sunday here, and so does 2017.
+        "2017-01-01T00:00:00"  1 "week-of-year"
+        "2017-01-08T00:00:00"  2 "week-of-year"
+        "2017-12-24T00:00:00" 52 "week-of-year"
+        "2017-12-31T00:00:00" 53 "week-of-year"
 
         "2022-01-01T00:00:00"  1 "month-of-year"
         "2022-02-01T00:00:00"  2 "month-of-year"
@@ -299,7 +300,8 @@
   (is (= "1 PM" (format-unit 13 :hour-of-day)))
   (is (= "12 AM" (format-unit 0 :hour-of-day)))
   (is (= "1" (format-unit 1 :week-of-year)))
-  (is (= "53" (format-unit 53 :week-of-year))))
+  (is (= "53" (format-unit 53 :week-of-year)))
+  (is (= "52" (format-unit 52.0 :week-of-year))))
 
 (deftest ^:parallel week-of-year-numbering-test
   (testing "the locale does not change the number"
@@ -384,22 +386,18 @@
                      :when (not= expected week)]
                  [date week expected])))))))
 
-(deftest week-of-year-number->timestamp-test
+(deftest ^:parallel week-of-year-number->timestamp-test
   (testing "every week round-trips, for every first day of the week"
     (is (= []
-           (for [year          (range 2015 2031)
-                 start-of-week days-of-week
-                 :let          [config    {:start-of-week start-of-week}
-                                ;; The week holding Dec 31 is the year's last.
-                                last-week (parse-long (shared.ut/format-unit config (str year "-12-31") :week-of-year))]
-                 week          (range 1 (inc last-week))
-                 :let          [round-trip (with-redefs [internal/now (fn [] (from (str year "-06-15T12:00:00")))]
-                                             (shared.ut/extract config
-                                                                (shared.ut/coerce-to-timestamp
-                                                                 week (assoc config :unit :week-of-year))
-                                                                :week-of-year))]
+           (for [start-of-week days-of-week
+                 week          (range 1 54)
+                 :let          [config     {:start-of-week start-of-week}
+                                round-trip (shared.ut/extract config
+                                                              (shared.ut/coerce-to-timestamp
+                                                               week (assoc config :unit :week-of-year))
+                                                              :week-of-year)]
                  :when         (not= week round-trip)]
-             [year start-of-week week round-trip])))))
+             [start-of-week week round-trip])))))
 
 (deftest parse-unit-test
   (are [exp input unit-in unit-out locale-in locale-out]
