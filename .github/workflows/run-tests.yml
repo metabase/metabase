@@ -9,7 +9,16 @@ on:
     types: [opened, synchronize, reopened]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  # Non-native PRs targeting a non-main branch share one concurrency slot per PR author so
+  # restacking a manual or Graphite stack cannot fan out a full CI run per PR at once.
+  # Native GitHub stacks keep per-PR groups because test.gate.yml already skips middle PRs.
+  group: >-
+    ${{ github.workflow }}-${{ (github.event_name == 'pull_request'
+    && github.event.pull_request.stack == null
+    && github.base_ref != 'master'
+    && !startsWith(github.base_ref, 'release-x.'))
+    && format('non-main-{0}', github.event.pull_request.user.login || github.actor)
+    || (github.head_ref && github.ref || github.run_id) }}
   cancel-in-progress: true
 
 permissions:
