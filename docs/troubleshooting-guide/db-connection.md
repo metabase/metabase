@@ -19,7 +19,7 @@ If your database connection is successful, but the tables aren't showing up in t
 
    - If Metabase is taking a long time to sync, go to [Troubleshooting syncs and scans](./sync-fingerprint-scan.md).
 
-2. Go to **Admin** > **Tools** > **Logs** to check if Metabase failed to sync [due to an error](#common-database-connection-errors).
+2. Go to _Monitor > Application logs_ to check if Metabase failed to sync [due to an error](#common-database-connection-errors).
 
    - If the logs feel overwhelming, check out [How to read the server logs](./server-logs.md).
 
@@ -53,7 +53,7 @@ If you see this error message in the Metabase interface, go to [Troubleshooting 
 
 ### Connections cannot be acquired from the underlying database
 
-If you see this error message in the [logs](./server-logs.md) (**Admin** > **Tools** > **Logs**):
+If you see this error message in the [logs](./server-logs.md) (_Monitor > Application logs_):
 
 1. Go to **Admin** > **Databases** and select your database.
 2. Go to **Advanced options** > **Additional JDBC connection string options** and add `trustServerCertificate=true`.

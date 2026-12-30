@@ -9,7 +9,7 @@ When you add a [SQL variable or parameter](./sql-parameters.md) to your native/S
 
 ## How to create different types of filter and parameter widgets
 
-The kind of filter widget that Metabase displays when you create a field filter widget depends on a setting for that field in Metabase called **Filtering on this field**. Admins can set this field option to:
+The kind of filter widget that Metabase displays when you create a field filter widget depends on a setting for that field in Metabase called **Filtering**. Admins can set this field option to:
 
 - [Input box](#input-box)
 - [Search box](#search-box)
@@ -19,7 +19,7 @@ Date fields will either have a simple date filter (for date variables) or a dyna
 
 ID parameters also support all three widget types (input box, search box, and dropdown list), so you can power an ID filter with a dropdown or search box instead of a plain input box.
 
-If you want to change the default filter widget for a particular field, you'll need to ask an admin to update that field in [the Table Metadata](../../data-modeling/metadata/metadata-editing.md) and set the desired "Filtering on this field" option.
+If you want to change the default filter widget for a particular field, you'll need to ask an admin to update that field in [the Table Metadata](../../data-modeling/metadata/metadata-editing.md) and set the desired **Filtering** option.
 
 For dropdown lists and search boxes, you can also customize values available in the list. See below.
 

@@ -17,7 +17,7 @@ When Metabase first connects to your database, it performs a [sync](#how-databas
 
 The first sync doesn't scan field values. Metabase scans a field the first time someone uses it in a filter with a dropdown list.
 
-To follow the progress of these queries, click the **grid** icon, go to _Monitor > Tasks_, and filter by the various sync tasks.
+To follow the progress of these queries, click the **grid** icon, go to _Monitor > Background tasks_, and filter by the various sync tasks.
 
 Once the queries are done running, you can view and edit the synced metadata from **Admin** > **Table Metadata**. For more info, see [editing metadata](../data-modeling/metadata/metadata-editing.md).
 

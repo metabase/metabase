@@ -188,7 +188,7 @@ The dropdown filter widget can be finicky, because Metabase needs to run a [scan
 1. Set the [Semantic type](#semantic-type) to "Category".
 2. Set [Filtering](#filtering) to "A list of all values".
 
-When you change a default filter to a dropdown filter, you'll trigger a database query that gets the first 1,000 distinct values (ordered ascending) for that column. Metabase will cache the first 100kB of text to display in the dropdown menu.
+When you change a default filter to a dropdown filter, Metabase gets up to 1,000 distinct values for that column the next time it needs them. Metabase caches up to 100,000 characters of those values to display in the dropdown menu.
 
 If you have columns with more than 1,000 distinct values, or columns with text-heavy data, we recommend setting **Filtering** to "Search box" instead.
 
