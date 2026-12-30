@@ -373,6 +373,56 @@
           (finally
             (run! search.lease/release! [claim other-claim])))))))
 
+(deftest ^:synchronized locale-change-waits-for-a-running-rebuild-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (binding [search.spec/*testing-only-index-version-hash* "locale-change-waits-test"
+              ;; a locale no other test indexes, since the discard below covers every version
+              i18n/*site-locale-override*                   "eo"]
+      (let [coordinate   (search.lease/coordinates :search.engine/appdb)
+            reindexes    (atom 0)
+            ;; Changes the locale while the rebuild that `start!` starts is running. It returns a function to end it.
+            with-rebuild (fn [start! f]
+                           (reset! reindexes 0)
+                           (let [end!   (start!)
+                                 change (future (#'search.appdb/run-locale-reindex!) :done)]
+                             (try
+                               (is (= ::waiting (deref change 300 ::waiting)))
+                               (is (zero? @reindexes))
+                               (end!)
+                               (is (= :done (deref change 10000 ::timed-out)))
+                               (f)
+                               (finally
+                                 (end!)
+                                 (future-cancel change)))))
+            in-process   (fn []
+                           (let [started (promise)
+                                 release (promise)
+                                 rebuild (future (search.lease/do-with-lease
+                                                  coordinate
+                                                  (fn []
+                                                    (deliver started true)
+                                                    (deref release 10000 nil))))]
+                             (is (true? (deref started 5000 ::timed-out)))
+                             ;; as the change does, which leaves only this process's slot in the way
+                             (search.index/discard-locale-indexes!)
+                             (fn []
+                               (deliver release true)
+                               (deref rebuild 5000 nil))))
+            other-node   (fn []
+                           (let [claim (search.lease/try-acquire! coordinate)]
+                             (is (some? claim))
+                             #(search.lease/release! claim)))]
+        (with-redefs [search.engine/reindex!               (fn [& _] (swap! reindexes inc))
+                      search.appdb/locale-reindex-retry-ms 20]
+          (mt/with-dynamic-fn-redefs [search.worktree/request-index-builds! (constantly nil)]
+            (testing "a rebuild in this process whose lease the change deleted"
+              (with-rebuild in-process #(is (= 1 @reindexes))))
+            (testing "a rebuild on another node that holds the lease"
+              (with-rebuild other-node #(is (= 1 @reindexes))))
+            (testing "a rebuild that leaves a complete index is not repeated"
+              (mt/with-dynamic-fn-redefs [search.index/reusable? (constantly true)]
+                (with-rebuild other-node #(is (zero? @reindexes)))))))))))
+
 (defn- timing-search-context []
   (search.impl/search-context {:current-user-id             (mt/user->id :crowberto)
                                :is-superuser?               true
