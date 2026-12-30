@@ -1493,6 +1493,36 @@
       (is (not= (header-col-count true) (header-col-count false))
           "the pivoted CSV header shape must differ from the flat CSV header shape"))))
 
+(deftest dashcard-nil-column-settings-subscription-test
+  (testing "A dashcard stored with nil column settings keeps the column names of its card in subscriptions (#91373)"
+    (do-test!
+     {:card       {:dataset_query          (lib/native-query
+                                            (mt/metadata-provider)
+                                            "SELECT ID, CATEGORY FROM PRODUCTS LIMIT 1")
+                   :visualization_settings {:column_settings {"[\"name\",\"CATEGORY\"]" {:column_title "CUSTOM"}}}}
+      :display    :table
+      :pulse-card {:include_csv true}
+      :fixture
+      (fn [{:keys [dashboard-id]} thunk]
+        ;; written past the model, which normalizes the settings, as the rows of older versions hold it
+        (t2/query-one {:update :report_dashboardcard
+                       :set    {:visualization_settings "{\"column_settings\":null}"}
+                       :where  [:= :dashboard_id dashboard-id]})
+        (thunk))
+      :assert
+      {:email
+       (fn [_ [{[body :as parts] :message}]]
+         (testing "in the table of the email"
+           (is (re-find #"CUSTOM</th>" (:content body))))
+         (testing "in the attached CSV file"
+           (is (str/ends-with? (->> parts
+                                    (m/find-first #(= "text/csv" (:content-type %)))
+                                    :content
+                                    slurp
+                                    str/split-lines
+                                    first)
+                               "ID,CUSTOM"))))}})))
+
 (deftest dashboard-subscription-email-branding-respects-whitelabel-test
   (testing "the 'Made with Metabase' footer in dashboard subscription emails respects the :whitelabel premium feature"
     (let [mp            (mt/metadata-provider)
