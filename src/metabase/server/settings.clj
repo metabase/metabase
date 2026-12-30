@@ -131,6 +131,7 @@ x.com")
   (deferred-tru "Signing secret for verifying requests from the Metabot Slack app")
   :type       :string
   :visibility :admin
+  :sensitive? true
   :encryption :when-encryption-key-set
   :export?    false
   :audit      :no-value

@@ -774,6 +774,21 @@
                                       :metabot-slack-signing-secret "same-signing-secret"})))
         (is (= 7
                (server.settings/slack-connect-signing-secret-version))))))
+  (testing "resaving the obfuscated secrets keeps the stored secrets and the version"
+    (mt/with-temporary-setting-values [sso-settings/slack-connect-enabled true
+                                       server.settings/slack-connect-signing-secret-version 7]
+      (mt/with-temporary-raw-setting-values [slack-connect-client-id "old-id"
+                                             slack-connect-client-secret "old-secret"
+                                             metabot-slack-signing-secret "old-signing-secret"]
+        (is (= {:ok true}
+               (mt/user-http-request :crowberto :put 200 "metabot/slack/settings"
+                                     {:slack-connect-client-id "old-id"
+                                      :slack-connect-client-secret "**********et"
+                                      :metabot-slack-signing-secret "**********et"})))
+        (is (= "old-secret" (sso-settings/unobfuscated-slack-connect-client-secret)))
+        (is (= "old-signing-secret" (server.settings/unobfuscated-metabot-slack-signing-secret)))
+        (is (= 7
+               (server.settings/slack-connect-signing-secret-version))))))
   (testing "changing the signing secret increments the version"
     (mt/with-temporary-setting-values [sso-settings/slack-connect-enabled true
                                        server.settings/slack-connect-signing-secret-version 7]

@@ -128,12 +128,19 @@ export function MetabotSlackSetup() {
   const isSlackTokenValid = useSetting("slack-token-valid?") ?? false;
   const isEncryptionEnabled = useSetting("encryption-enabled");
 
-  const { values } = useAdminSettings([
+  const isConfigured = !!useSetting("metabot-slack-configured?");
+  const { values: settingValues, details } = useAdminSettings([
     "slack-connect-client-id",
     "slack-connect-client-secret",
     "metabot-slack-signing-secret",
   ] as const);
-  const isConfigured = Object.values(values).every(Boolean);
+  const values: MetabotSlackSettingsFormValues = {
+    "slack-connect-client-id": settingValues["slack-connect-client-id"],
+    "slack-connect-client-secret":
+      details["slack-connect-client-secret"]?.value,
+    "metabot-slack-signing-secret":
+      details["metabot-slack-signing-secret"]?.value,
+  };
 
   const { value: isEnabled, updateSetting: updateEnabledSetting } =
     useAdminSetting("slack-connect-enabled");
