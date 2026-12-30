@@ -9,6 +9,7 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
+   [metabase.settings.definitions :as setting-def]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.i18n :refer [tru]]
@@ -143,22 +144,34 @@
                 :starttls.required true}
      {})))
 
+(def ^:private smtp-server
+  {:host         channel.settings/email-smtp-host-setting
+   :user         channel.settings/email-smtp-username-setting
+   :pass         channel.settings/email-smtp-password-setting
+   :port         channel.settings/email-smtp-port-setting
+   :security     channel.settings/email-smtp-security-setting
+   :from-address channel.settings/email-from-address-setting})
+
+(def ^:private smtp-server-override
+  {:host         channel.settings/email-smtp-host-override-setting
+   :user         channel.settings/email-smtp-username-override-setting
+   :pass         channel.settings/email-smtp-password-override-setting
+   :port         channel.settings/email-smtp-port-override-setting
+   :security     channel.settings/email-smtp-security-override-setting
+   :from-address channel.settings/email-from-address-override-setting})
+
+(defn- active-smtp-server
+  "The definitions of the Settings of the SMTP server in use."
+  []
+  (if (channel.settings/smtp-override-active?)
+    smtp-server-override
+    smtp-server))
+
 (defn- smtp-settings []
-  (merge (if (channel.settings/smtp-override-active?)
-           (-> {:host         (channel.settings/email-smtp-host-override)
-                :user         (channel.settings/email-smtp-username-override)
-                :pass         (channel.settings/email-smtp-password-override)
-                :port         (channel.settings/email-smtp-port-override)
-                :from-address (channel.settings/email-from-address-override)}
-               (add-ssl-settings (channel.settings/email-smtp-security-override)))
-           (-> {:host         (channel.settings/email-smtp-host)
-                :user         (channel.settings/email-smtp-username)
-                :pass         (channel.settings/email-smtp-password)
-                :port         (channel.settings/email-smtp-port)
-                :from-address (channel.settings/email-from-address)}
-               (add-ssl-settings (channel.settings/email-smtp-security))))
-         {:reply-to  (channel.settings/email-reply-to)
-          :from-name (channel.settings/email-from-name)}))
+  (let [{:keys [security] :as server} (setting-def/get-all (active-smtp-server))]
+    (merge (add-ssl-settings (dissoc server :security) security)
+           (setting-def/get-all {:reply-to  channel.settings/email-reply-to-setting
+                                 :from-name channel.settings/email-from-name-setting}))))
 
 (defn- do-with-smtp-settings [thunk]
   (setting/with-grouped-read
@@ -368,9 +381,7 @@
   (-> (do-with-smtp-settings
        #(cond-> (dissoc (smtp-settings) :reply-to :from-name)
           (and (not (encryption/default-encryption-enabled?))
-               (= :env (setting/get-raw-value-source (if (channel.settings/smtp-override-active?)
-                                                       :email-smtp-password-override
-                                                       :email-smtp-password))))
+               (= :env (setting/get-raw-value-source (:pass (active-smtp-server)))))
           (dissoc :pass)))
       (->> (into (sorted-map)))
       pr-str
