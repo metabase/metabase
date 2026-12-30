@@ -24,6 +24,7 @@
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -368,12 +369,14 @@
               :context     :action
               :action-id   (:id action)}
         result (model-persistence/with-persisted-substituion-disabled
-                 (qp/process-query
-                  (qp/userland-query
-                   (if-let [model-id (:model_id action)]
-                     (qp.card/query-for-card (actions.db/card model-id) prefetch-parameters nil nil)
-                     (pk-row-query arg-map pk-field-id))
-                   info)))
+                 ;; Single-row PK lookup built by Metabase to pre-fill an implicit action form.
+                 (binding [qp.i/*skip-required-filter-check* true]
+                   (qp/process-query
+                    (qp/userland-query
+                     (if-let [model-id (:model_id action)]
+                       (qp.card/query-for-card (actions.db/card model-id) prefetch-parameters nil nil)
+                       (pk-row-query arg-map pk-field-id))
+                     info))))
         exposed-param-ids (visible-parameter-ids action)]
     (m/filter-keys
      #(contains? exposed-param-ids %)

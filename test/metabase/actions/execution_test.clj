@@ -2,10 +2,13 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.actions.execution-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.actions.execution :as actions.execution]
    [metabase.actions.models :as action]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.query-execution :as query-execution]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.process-userland-query-test :as process-userland-query-test]
@@ -357,3 +360,32 @@
                   (qp.compile/compile
                    (actions.execution/query-with-parameter-values (action/select-action :id action-id)
                                                                   {"id" 1 "name" "Toy"})))))))))
+
+(deftest fetch-values-with-required-filter-on-non-pk-column-test
+  (testing "implicit row action prefetch succeeds when the underlying table has a required filter on a non-PK column"
+    (mt/test-helpers-set-global-values!
+      (mt/with-actions-enabled
+        (let [mp           (mt/metadata-provider)
+              venues-query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                               (lib/with-fields [(lib.metadata/field mp (mt/id :venues :id))
+                                                 (lib.metadata/field mp (mt/id :venues :name))]))]
+          (mt/with-actions [_                            {:type :model :dataset_query venues-query}
+                            {model-action-id :action-id} {:type :implicit :kind "row/update"}]
+            (mt/with-model-cleanup [:model/Action]
+              (let [table-action-id (:id (first (action/create-actions!
+                                                 [{:type     :implicit
+                                                   :name     "Update Venue Row"
+                                                   :kind     :row/update
+                                                   :table_id (mt/id :venues)}])))
+                    model-action    (action/select-action :id model-action-id)
+                    table-action    (action/select-action :id table-action-id)]
+                (mt/with-temp-vals-in-db :model/Table (mt/id :venues)
+                                         {:required_filter_field_id (mt/id :venues :price)
+                                          :required_filter_set_at   (t/minus (t/offset-date-time) (t/minutes 1))}
+                  (mt/with-test-user :crowberto
+                    (testing "model-backed implicit action"
+                      (is (= {"id" 1 "name" "Red Medicine"}
+                             (actions.execution/fetch-values model-action {"id" 1}))))
+                    (testing "table-backed implicit action"
+                      (is (=? {"id" 1 "name" "Red Medicine"}
+                              (actions.execution/fetch-values table-action {"id" 1}))))))))))))))
