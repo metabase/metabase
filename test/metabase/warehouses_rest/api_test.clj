@@ -2628,52 +2628,53 @@
              (is (= [nil nil nil] (connection-passwords (last @tested))
                     (connection-passwords (t2/select-one-fn :details :model/Database :id id))))))))))
 
-(deftest saved-password-does-not-follow-changed-overlay-test
-  (doseq [[k marker] overlays
-          own        [nil {:password "own"}]]
-    (testing [k own]
-      (do-with-connection!
-       {:details redacted-secret-db-details, k (when own (merge marker own))}
-       (fn [id tested]
-         (let [moved (assoc marker :host "new")]
-           (is (=? {:errors {:password string?}}
-                   (api-update-database! 400 id {k (assoc moved :password secret/protected-password)})))
-           (is (empty? @tested))
-           (testing "an omitted password is not put back, and the one of the main connection is not inherited"
-             (api-update-database! 200 id {k moved})
-             (is (=? [{:host "new" :password nil}] @tested))
-             (is (=? (assoc moved :password nil) (t2/select-one-fn k :model/Database :id id))))
-           (testing "also when the main password changes later"
-             (api-update-database! 200 id {:details {:password "rotated"}})
-             (is (nil? (:password (t2/select-one-fn k :model/Database :id id)))))
-           (api-update-database! 200 id {k (assoc moved :password "mine")})
-           (is (=? {:host "new" :password "mine"} (last @tested)))))))
-    (testing "a password that is stored as a Secret, of the main connection or its own"
-      (do-with-connection!
-       {:details client-key-details, k (when own (merge marker {:ssl-key-password-value "own"}))}
-       (fn [id tested]
-         (let [moved (merge marker {:host "new" :password "mine"})
-               used  (fn []
-                       (let [db (t2/select-one :model/Database :id id)]
-                         ((if (= k :admin_details) driver.conn/do-with-admin-connection driver.conn/do-with-write-connection)
-                          #(connection-passwords (driver.conn/effective-details (driver.u/ensure-lib-database db))))))]
-           (is (=? {:errors {:ssl-key-password-value string?}}
-                   (api-update-database! 400 id {k (assoc moved :ssl-key-password-value secret/protected-password)})))
-           (is (empty? @tested))
-           (doseq [edit [{k moved}
-                         {k (assoc moved :ssl-key-password-value nil)}
-                         {:name "Renamed"}
-                         {:details {:json-unfolding false}}
-                         {:details {:ssl-key-password-value "rotated"}}]]
-             (testing (str "it does not inherit one, also after " edit)
-               (api-update-database! 200 id edit)
-               (is (= ["mine" nil nil] (used)))))
-           (is (= [nil] (distinct (map #(last (connection-passwords %)) (filter #(= "new" (:host %)) @tested)))))
-           (api-update-database! 200 id {k (assoc moved :ssl-key-password-value "mine")})
-           (is (= ["mine" nil "mine"] (used)))
-           (testing "also after its own one is cleared without a change of the settings"
-             (api-update-database! 200 id {k (assoc moved :ssl-key-password-value nil)})
-             (is (= ["mine" nil nil] (used))))))))))
+(mt/when-ee-evailable
+ (deftest saved-password-does-not-follow-changed-overlay-test
+   (doseq [[k marker] overlays
+           own        [nil {:password "own"}]]
+     (testing [k own]
+       (do-with-connection!
+        {:details redacted-secret-db-details, k (when own (merge marker own))}
+        (fn [id tested]
+          (let [moved (assoc marker :host "new")]
+            (is (=? {:errors {:password string?}}
+                    (api-update-database! 400 id {k (assoc moved :password secret/protected-password)})))
+            (is (empty? @tested))
+            (testing "an omitted password is not put back, and the one of the main connection is not inherited"
+              (api-update-database! 200 id {k moved})
+              (is (=? [{:host "new" :password nil}] @tested))
+              (is (=? (assoc moved :password nil) (t2/select-one-fn k :model/Database :id id))))
+            (testing "also when the main password changes later"
+              (api-update-database! 200 id {:details {:password "rotated"}})
+              (is (nil? (:password (t2/select-one-fn k :model/Database :id id)))))
+            (api-update-database! 200 id {k (assoc moved :password "mine")})
+            (is (=? {:host "new" :password "mine"} (last @tested)))))))
+     (testing "a password that is stored as a Secret, of the main connection or its own"
+       (do-with-connection!
+        {:details client-key-details, k (when own (merge marker {:ssl-key-password-value "own"}))}
+        (fn [id tested]
+          (let [moved (merge marker {:host "new" :password "mine"})
+                used  (fn []
+                        (let [db (t2/select-one :model/Database :id id)]
+                          ((if (= k :admin_details) driver.conn/do-with-admin-connection driver.conn/do-with-write-connection)
+                           #(connection-passwords (driver.conn/effective-details (driver.u/ensure-lib-database db))))))]
+            (is (=? {:errors {:ssl-key-password-value string?}}
+                    (api-update-database! 400 id {k (assoc moved :ssl-key-password-value secret/protected-password)})))
+            (is (empty? @tested))
+            (doseq [edit [{k moved}
+                          {k (assoc moved :ssl-key-password-value nil)}
+                          {:name "Renamed"}
+                          {:details {:json-unfolding false}}
+                          {:details {:ssl-key-password-value "rotated"}}]]
+              (testing (str "it does not inherit one, also after " edit)
+                (api-update-database! 200 id edit)
+                (is (= ["mine" nil nil] (used)))))
+            (is (= [nil] (distinct (map #(last (connection-passwords %)) (filter #(= "new" (:host %)) @tested)))))
+            (api-update-database! 200 id {k (assoc moved :ssl-key-password-value "mine")})
+            (is (= ["mine" nil "mine"] (used)))
+            (testing "also after its own one is cleared without a change of the settings"
+              (api-update-database! 200 id {k (assoc moved :ssl-key-password-value nil)})
+              (is (= ["mine" nil nil] (used)))))))))))
 
 (deftest main-edit-does-not-move-or-break-overlay-test
   (doseq [[k marker] overlays
@@ -2844,25 +2845,26 @@
        (testing other
          (validate-edit! 400 id (assoc other :password secret/protected-password)))))))
 
-(deftest connection-without-its-feature-test
-  (doseq [k (keys overlays)]
-    (testing k
-      (doseq [[features tested-hosts] {#{} ["new"], connection-features ["new" "other"]}]
-        (do-with-connection!
-         {:details (dissoc redacted-secret-db-details :password) k (merge {:host "other"} (overlays k))}
-         (fn [id tested]
-           (mt/with-premium-features features
-             (testing "an engine change tests it only with its feature"
-               (api-update-database! 200 id {:engine "mysql" :details {:host "new"}})
-               (is (= tested-hosts (map :host @tested))))))))
-      (do-with-connection!
-       {:details redacted-secret-db-details k (merge {:password "own"} (overlays k))}
-       (fn [id _]
-         (mt/with-premium-features #{}
-           (testing "its saved password does not move, since the feature can come back, and it can be removed"
-             (is (=? {:message #"This change would affect the .*"}
-                     (api-update-database! 400 id {:details {:host "new" :password "mine"}})))
-             (api-update-database! 200 id {:details {:host "new" :password "mine"} k nil}))))))))
+(mt/when-ee-evailable
+ (deftest connection-without-its-feature-test
+   (doseq [k (keys overlays)]
+     (testing k
+       (doseq [[features tested-hosts] {#{} ["new"], connection-features ["new" "other"]}]
+         (do-with-connection!
+          {:details (dissoc redacted-secret-db-details :password) k (merge {:host "other"} (overlays k))}
+          (fn [id tested]
+            (mt/with-premium-features features
+              (testing "an engine change tests it only with its feature"
+                (api-update-database! 200 id {:engine "mysql" :details {:host "new"}})
+                (is (= tested-hosts (map :host @tested))))))))
+       (do-with-connection!
+        {:details redacted-secret-db-details k (merge {:password "own"} (overlays k))}
+        (fn [id _]
+          (mt/with-premium-features #{}
+            (testing "its saved password does not move, since the feature can come back, and it can be removed"
+              (is (=? {:message #"This change would affect the .*"}
+                      (api-update-database! 400 id {:details {:host "new" :password "mine"}})))
+              (api-update-database! 200 id {:details {:host "new" :password "mine"} k nil})))))))))
 
 (deftest password-of-old-engine-after-engine-change-test
   (testing "a password field that only the old engine has is not put back"
