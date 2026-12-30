@@ -17,13 +17,16 @@ import { NotificationSettingsPage } from "./NotificationSettingsPage";
 const setup = async ({
   isSlackTokenValid = true,
   isSlackAppConfigured = true,
+  isSlackBotConfigured = false,
 }: {
   isSlackTokenValid?: boolean;
   isSlackAppConfigured?: boolean;
+  isSlackBotConfigured?: boolean;
 } = {}) => {
   const settings = createMockSettings({
     "slack-token-valid?": isSlackTokenValid,
     "slack-app-configured?": isSlackAppConfigured,
+    "slack-bot-configured?": isSlackBotConfigured,
   });
 
   setupPropertiesEndpoints(settings);
@@ -55,6 +58,13 @@ describe("NotificationSettingsPage", () => {
     await setup({ isSlackTokenValid: false });
 
     expect(screen.getByText("Slack app is not working.")).toBeInTheDocument();
+  });
+
+  it("shows the upgrade notice when only the deprecated bot token is set", async () => {
+    await setup({ isSlackAppConfigured: false, isSlackBotConfigured: true });
+
+    expect(screen.getByText(/upgrade to Slack Apps/)).toBeInTheDocument();
+    expect(screen.queryByText("Connect to Slack")).not.toBeInTheDocument();
   });
 
   it("shows connect CTA when the Slack app is not configured", async () => {

@@ -856,6 +856,25 @@
     (mt/with-temporary-raw-setting-values [slack-app-token nil]
       (is (false? (:slack-app-configured? (mt/user-http-request :crowberto :get 200 "session/properties")))))))
 
+(deftest properties-skip-deprecated-slack-token-test
+  (mt/with-temporary-raw-setting-values [slack-token "test-slack-token-781236542736-GkwFDQoHqzXDVsD7"]
+    (doseq [user [:crowberto :lucky]]
+      (testing (str "GET /session/properties leaves the deprecated Slack token out for " user)
+        (with-redefs [metabase.settings.models.setting/has-advanced-setting-access? (constantly true)]
+          (let [props (mt/user-http-request user :get 200 "session/properties")]
+            (is (not (contains? props :slack-token)))
+            (is (true? (:slack-bot-configured? props)))))))
+    (testing "the bootstrapped page settings leave the deprecated Slack token out"
+      (is (not (contains? (setting/user-readable-values-map
+                           #{:public :authenticated :settings-manager :admin})
+                          :slack-token))))
+    (testing "Backend code still reads the stored token"
+      (is (= "test-slack-token-781236542736-GkwFDQoHqzXDVsD7"
+             (channel.settings/slack-token)))))
+  (testing "slack-bot-configured? is false when no token is stored"
+    (mt/with-temporary-raw-setting-values [slack-token nil]
+      (is (false? (:slack-bot-configured? (mt/user-http-request :crowberto :get 200 "session/properties")))))))
+
 (deftest properties-skip-include-in-list?=false
   (testing "GET /session/properties"
     (testing "don't return the version-info property"

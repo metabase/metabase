@@ -19,6 +19,7 @@
   :deprecated "0.42.0"
   :encryption :when-encryption-key-set
   :visibility :settings-manager
+  :sensitive? true
   :doc        false
   :audit      :never
   :export?    false)
@@ -44,6 +45,15 @@
   :type       :boolean
   :visibility :settings-manager
   :getter     (fn [] (boolean (unobfuscated-slack-app-token)))
+  :export?    false
+  :doc        false
+  :setter     :none)
+
+(defsetting slack-bot-configured?
+  "Whether a deprecated Slack bot token is set."
+  :type       :boolean
+  :visibility :settings-manager
+  :getter     (fn [] (boolean (setting/get-value-of-type :string :slack-token)))
   :export?    false
   :doc        false
   :setter     :none)

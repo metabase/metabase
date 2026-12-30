@@ -35,7 +35,7 @@ export const NotificationSettingsPage = () => {
   const [webhookModal, setWebhookModal] = useState<NotificationModals>(null);
   const [currentChannel, setCurrentChannel] = useState<NotificationChannel>();
   const isSlackAppConfigured = useSetting("slack-app-configured?");
-  const slackBotToken = useSetting("slack-token");
+  const isSlackBotConfigured = useSetting("slack-bot-configured?");
 
   const { data: channels } = useListChannelsQuery();
 
@@ -45,7 +45,7 @@ export const NotificationSettingsPage = () => {
     <>
       <SettingsPageWrapper title={t`Notifications`}>
         <SettingsSection title={t`Slack`}>
-          {isSlackAppConfigured || slackBotToken ? (
+          {isSlackAppConfigured || isSlackBotConfigured ? (
             <Paper shadow="0" withBorder p="lg">
               <Flex gap="0.5rem" align="center" mb="1rem">
                 <Icon name="slack_colorized" />

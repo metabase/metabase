@@ -21,7 +21,7 @@ const setup = async ({
   const settings = createMockSettings({
     "slack-app-configured?": isApp,
     "slack-token-valid?": isValid,
-    "slack-token": isBot ? "bot-token" : null,
+    "slack-bot-configured?": isBot,
   });
 
   setupPropertiesEndpoints(settings);

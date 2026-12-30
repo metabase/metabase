@@ -261,7 +261,8 @@
              (models.setting-test/test-sensitive-setting))))))
 
 (deftest slack-secrets-are-obfuscated-test
-  (doseq [[k secret obfuscated] [[:slack-app-token "test-slack-app-token-781236542736-GkwFDQoHqzXDVsC6" "**********C6"]]]
+  (doseq [[k secret obfuscated] [[:slack-app-token "test-slack-app-token-781236542736-GkwFDQoHqzXDVsC6" "**********C6"]
+                                 [:slack-token "test-slack-token-781236542736-GkwFDQoHqzXDVsD7" "**********D7"]]]
     (testing k
       (tu/do-with-temporary-setting-value!
        k secret

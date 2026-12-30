@@ -498,6 +498,7 @@ interface SettingsManagerSettings {
   "slack-app-configured?": boolean;
   "slack-app-token": string | null;
   "slack-bug-report-channel": string | null;
+  "slack-bot-configured?": boolean;
   "slack-token": string | null;
   "slack-token-valid?": boolean;
 }
