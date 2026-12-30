@@ -588,18 +588,25 @@
                          :pk_ns.nspname       "pk-table-schema"
                          :pk_table.relname    "pk-table-name"
                          :pk_column.attname   "pk-column-name"})
-               :from   [[:pg_constraint :c]]
+               ;; Pair the columns of a composite FK by position: conkey[pos] references confkey[pos]. This avoids
+               ;; `unnest` and `LATERAL` because Redshift, based on PostgreSQL 8, inherits this method.
+               :from   [[{:select [:connamespace :conrelid :confrelid :conkey :confkey
+                                   [[:generate_series [:inline 1] [:array_upper :conkey [:inline 1]]] :pos]]
+                          :from   [:pg_constraint]
+                          :where  [:= :contype [:raw "'f'::char"]]}
+                         :c]]
                :join   [[:pg_class     :fk_table]  [:= :c.conrelid :fk_table.oid]
                         [:pg_namespace :fk_ns]     [:= :c.connamespace :fk_ns.oid]
-                        [:pg_attribute :fk_column] [:= :c.conrelid :fk_column.attrelid]
+                        [:pg_attribute :fk_column] [:and
+                                                    [:= :c.conrelid :fk_column.attrelid]
+                                                    [:= :fk_column.attnum [:raw "c.conkey[c.pos]"]]]
                         [:pg_class     :pk_table]  [:= :c.confrelid :pk_table.oid]
                         [:pg_namespace :pk_ns]     [:= :pk_table.relnamespace :pk_ns.oid]
-                        [:pg_attribute :pk_column] [:= :c.confrelid :pk_column.attrelid]]
+                        [:pg_attribute :pk_column] [:and
+                                                    [:= :c.confrelid :pk_column.attrelid]
+                                                    [:= :pk_column.attnum [:raw "c.confkey[c.pos]"]]]]
                :where  [:and
                         [:raw "fk_ns.nspname !~ '^information_schema|catalog_history|pg_'"]
-                        [:= :c.contype [:raw "'f'::char"]]
-                        [:= :fk_column.attnum [:raw "ANY(c.conkey)"]]
-                        [:= :pk_column.attnum [:raw "ANY(c.confkey)"]]
                         (when table-names [:in :fk_table.relname table-names])
                         (when schema-names [:in :fk_ns.nspname schema-names])]
                :order-by [:fk-table-schema :fk-table-name]}
