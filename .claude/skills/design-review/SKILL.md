@@ -574,9 +574,11 @@ noun: "6 passed", "1 failed" under "Tests summary", not "6 tests passed".
   Linter tests" on the Tests tab of Project Linter), the heading restates its context and should say what the
   content is. Helper text that restates its field's label ("How
   sensitive this data is" under "Data sensitivity") is a nit, even when a sibling field does the same. So is the
-  empty option of a select that repeats the field's label ("No required field" under "Required field"). So is a
-  tooltip on an icon or logo that repeats a name the item already shows. An info icon whose only content is text
-  the item already shows, or shows when expanded, is a finding: the icon adds nothing.
+  empty option of a select that repeats the field's label ("No required field" under "Required field").
+  For a tooltip that repeats text the item already shows, judge the element that carries it. If that element earns
+  its place without the tooltip, as a logo does by making the item quick to recognise, the tooltip is a nit: at
+  worst slightly redundant, and of some use to a screen reader. If the element exists only to carry the tooltip, as
+  an info icon does, it is a finding: with redundant content the icon adds nothing and should go.
 
 #### A label does not say what the control's form already shows
 
@@ -637,10 +639,14 @@ options", not "Sync options".
 
 #### Sentence case everywhere
 
-Buttons, headings, labels, menu items and tabs. Only proper nouns keep their capitals: "Download app icon". A label
-copied from another product is still in sentence case: "Client secret", though Slack writes "Client Secret".
+Buttons, headings, labels, menu items and tabs. Only proper nouns keep their capitals: "Download app icon".
 
-- **From the diff:** A translated string in which a word after the first is capitalized and is not a proper noun.
+A label that refers literally to a thing in another product is written as that product writes it: "Client Secret"
+for the value Slack's own settings call "Client Secret". This covers only the other product's name for the thing.
+The words around it stay in sentence case, and so does a label that merely describes something in that product.
+
+- **From the diff:** A translated string in which a word after the first is capitalized and is neither a proper
+  noun nor another product's name for the thing the label points to.
   Read the siblings the new label sits beside (the other tabs, the other menu items): one in title case, such as
   "Login History" beside the new "Connected apps", goes under "outside this change".
 
