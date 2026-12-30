@@ -7,6 +7,7 @@
    [clojurewerkz.quartzite.scheduler :as qs]
    [medley.core :as m]
    [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.driver :as driver]
@@ -34,6 +35,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
    [metabase.test.util :as tu]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [deferred-tru]]
@@ -527,6 +529,83 @@
   (with-redefs [driver.settings/*allow-testing-h2-connections* true]
     (mt/user-http-request :crowberto :put expected-status-code (format "database/%d" (u/the-id db-or-id))
                           changes)))
+
+(deftest overlapping-connection-edits-test
+  (let [details {:host "db.example.com" :port 5432 :dbname "x" :user "u" :password "hunter2"}]
+    (doseq [[k first-edit second-edit]
+            [[:details {:details (assoc details :host "first.example.com")}
+              {:details (assoc details :port 1)}]
+             [:engine  {:engine "mysql" :details details}
+              {:engine "postgres" :details (assoc details :port 1)}]]]
+      (testing (str "an edit of " k " that finishes during the connection test of another edit")
+        (mt/with-temp [:model/Database {id :id} {:engine :postgres :details details}]
+          (let [stored      #(t2/select-one [:model/Database :engine :details] :id id)
+                before      (stored)
+                after-first (atom nil)
+                pending     (atom (fn []
+                                    (api-update-database! 200 id first-edit)
+                                    (reset! after-first (stored))))]
+            (mt/with-dynamic-fn-redefs [api.database/test-database-connection
+                                        (fn [& _] (when-let [f (first (reset-vals! pending nil))] (f)) nil)]
+              (is (=? {:message    #"The connection settings of this database changed .*"
+                       :error-code "connection-changed"}
+                      (api-update-database! 409 id second-edit)))
+              (testing "is kept"
+                (is (not= (k before) (k @after-first)))
+                (is (= @after-first (stored))))
+              (testing "and the other edit can be made after a reload"
+                (api-update-database! 200 id second-edit)
+                (is (=? (m/update-existing second-edit :engine keyword) (stored)))))))))))
+
+;; The rows are committed, not made by `mt/with-temp`: inside its transaction the endpoint takes no lock.
+(deftest uncommitted-connection-edit-test
+  (testing "an edit that reaches its write before another edit has committed waits for it, and is then refused"
+    (let [details     {:host "db.example.com" :port 5432 :dbname "x" :user "u" :password "hunter2"}
+          moved       (assoc details :host "first.example.com")
+          timeout-ms  30000
+          written     (promise)
+          at-write    (promise)
+          [{id :id}]  (t2/insert-returning-instances! :model/Database [{:name (mt/random-name) :engine :postgres :details details}])
+          lock!       (or (dynamic-redefs/dynamic-value #'api.database/lock-database!) @#'api.database/lock-database!)
+          first-edit  (future
+                        (t2/with-transaction [_conn]
+                          (t2/update! :model/Database :id id {:details moved})
+                          (deliver written true)
+                          (when-not (deref at-write timeout-ms false)
+                            (throw (ex-info "The second edit did not reach its write" {})))))]
+      (try
+        (is (true? (deref written timeout-ms :timeout)))
+        (mt/with-dynamic-fn-redefs [api.database/test-database-connection (constantly nil)
+                                    api.database/lock-database! (fn [db-id]
+                                                                  (deliver at-write true)
+                                                                  (lock! db-id))]
+          (is (=? {:status 409 :body {:error-code "connection-changed"}}
+                  (deref (future (mt/user-http-request-full-response :crowberto :put (format "database/%d" id)
+                                                                     {:details (assoc details :port 1)}))
+                         timeout-ms :timeout))))
+        (is (not= :timeout (deref first-edit timeout-ms :timeout)))
+        (is (= moved (t2/select-one-fn :details :model/Database :id id)))
+        (finally
+          (deliver at-write true)
+          (deref first-edit timeout-ms nil)
+          (t2/delete! :model/Database :id id))))))
+
+(deftest overlapping-name-and-connection-edits-test
+  (testing "an edit that sets no connection setting is saved beside a connection edit that finishes during it"
+    (let [details {:host "db.example.com" :port 5432 :dbname "x" :user "u" :password "hunter2"}
+          moved   (assoc details :host "first.example.com")]
+      (mt/with-temp [:model/Database {id :id} {:engine :postgres :details details}]
+        (let [write-check (or (dynamic-redefs/dynamic-value #'api/write-check) api/write-check)
+              pending     (atom #(api-update-database! 200 id {:details moved}))]
+          (mt/with-dynamic-fn-redefs [api.database/test-database-connection (constantly nil)
+                                      ;; runs after the request has read the Database
+                                      api/write-check
+                                      (fn [& args]
+                                        (when-let [f (first (reset-vals! pending nil))] (f))
+                                        (apply write-check args))]
+            (api-update-database! 200 id {:name "Renamed"}))
+          (is (nil? @pending))
+          (is (=? {:name "Renamed" :details moved} (t2/select-one :model/Database :id id))))))))
 
 (deftest update-database-test
   (testing "PUT /api/database/:id"
@@ -1643,6 +1722,351 @@
   (with-redefs [driver.settings/*allow-testing-h2-connections* true]
     (#'api.database/test-connection-details engine details)))
 
+(def ^:private redacted-secret-db-details
+  {:host "db.example.com", :port 5432, :dbname "x", :user "u", :password "hunter2"})
+
+(def ^:private client-key-details
+  (assoc redacted-secret-db-details :ssl true :ssl-use-client-auth true :ssl-key-password-value "saved key"))
+
+(defn- connection-passwords
+  "Every password that `details` hold for a Postgres connection."
+  [details]
+  [(:password details) (:tunnel-pass details) (secret/value-as-string :postgres details "ssl-key-password")])
+
+(def ^:private connection-features
+  #{:database-auth-providers})
+
+(def ^:private connection-result
+  "What the connection test returns within [[do-with-connection!]]: nil, or the map of an error."
+  (atom nil))
+
+(defn- do-with-connection!
+  "Calls `f` with the id of a new Postgres Database with `columns`, and an atom of the details that were tested."
+  [columns f]
+  (mt/with-premium-features connection-features
+    (mt/with-model-cleanup [:model/Database :model/Secret]
+      (let [tested (atom [])
+            [{:keys [id]}] (t2/insert-returning-instances! :model/Database [(merge {:engine :postgres :name (mt/random-name)} columns)])]
+        (mt/with-dynamic-fn-redefs [api.database/test-database-connection
+                                    (fn [_ details & _] (swap! tested conj details) @connection-result)]
+          (f id tested))))))
+
+(defn- untouched-form
+  "What the form sends for the Database `id`: its visible fields, with their defaults."
+  [engine id]
+  (let [fields  (#'api.database/form-fields engine)
+        values  (merge (into {} (for [field fields
+                                      :let  [boolean? (#{:boolean :section :hidden} (keyword (:type field)))]]
+                                  [(keyword (:name field)) (if boolean? (boolean (:default field)) (:default field))]))
+                       (m/filter-vals some? (get (mt/user-http-request :crowberto :get 200 (str "database/" id)) :details)))
+        visible (for [{:keys [visible-if] field :name} fields
+                      :when (every? (fn [[f v]] (contains? (set (u/one-or-many v)) (get values (keyword f)))) visible-if)]
+                  (keyword field))]
+    (select-keys values visible)))
+
+(defn- try-edit!
+  "Sends `body` for the Database `id` to a save whose connection test fails, so that nothing is stored. With `status`
+  200 the edit has to reach that test, and with 400 it has to be refused before. Returns the refusal."
+  [status id body]
+  (reset! connection-result {:message "no connection"})
+  (try
+    (let [response (api-update-database! 400 id body)]
+      (is (= (= status 200) (= "no connection" (:message response))) (pr-str response))
+      response)
+    (finally
+      (reset! connection-result nil))))
+
+(defn- validate-edit!
+  "Like [[try-edit!]], for an edit of `details`, with another preference, so that the connection is always tested."
+  [status id details]
+  (try-edit! status id {:details (assoc details :schema-filters-patterns (mt/random-name))}))
+
+(deftest saved-password-does-not-follow-changed-settings-test
+  (let [tunnel  {:tunnel-enabled true :tunnel-host "t" :tunnel-pass "saved tunnel"}
+        details (merge client-key-details tunnel)]
+    (do-with-connection!
+     {:details details}
+     (fn [id tested]
+       (let [stored #(t2/select-one :model/Database :id id)
+             before (stored)]
+         (doseq [edit [{:host "new"} {:port 1} {:tunnel-host "new"} {:driver-option ""} {:ssl-root-cert-value "new"}]]
+           (testing (str "the placeholder is refused, and nothing is tested: " edit)
+             (doseq [field [:password :tunnel-pass :ssl-key-password-value]
+                     :let  [edit (assoc edit field secret/protected-password)]]
+               (is (=? {:message #"Re-enter the saved password.*" :errors {field string?}}
+                       (api-update-database! 400 id {:details edit})))
+               (is (=? {:errors {field string?}} (validate-edit! 400 id edit)))))
+           (testing (str "an omitted password is not put back: " edit)
+             (validate-edit! 200 id edit)
+             (is (= [nil nil nil] (connection-passwords (last @tested))))
+             (reset! tested [])))
+         (is (= before (stored)))
+         (testing "a null or an empty password clears it, and a new one is used"
+           (doseq [[sent expected] {nil nil, "" "", "mine" "mine"}
+                   :let            [edit {:host "new" :password sent :tunnel-pass sent :ssl-key-password-value sent}]]
+             (validate-edit! 200 id edit)
+             (is (= [expected expected (not-empty expected)]
+                    (update (connection-passwords (last @tested)) 2 not-empty)))))
+         (testing "a save deletes the omitted passwords"
+           (api-update-database! 200 id {:details {:host "new" :password "mine"}})
+           (is (= ["mine" nil nil] (connection-passwords (last @tested)) (connection-passwords (:details (stored)))))
+           (is (not (t2/exists? :model/Secret :id (:ssl-key-password-id (:details before)))))))))))
+
+(deftest saved-password-does-not-follow-engine-change-test
+  (do-with-connection!
+   {:details client-key-details}
+   (fn [id tested]
+     (api-update-database! 400 id {:engine :mysql})
+     (doseq [password [secret/protected-password nil]
+             :let     [body {:engine :mysql :details (assoc redacted-secret-db-details :password password)}]]
+       (if password
+         (do (api-update-database! 400 id body)
+             (is (empty? @tested)))
+         (do (api-update-database! 200 id body)
+             (is (= [nil nil nil] (connection-passwords (last @tested))
+                    (connection-passwords (t2/select-one-fn :details :model/Database :id id))))))))))
+
+(deftest untouched-form-keeps-saved-passwords-test
+  (doseq [hosted? [false true]
+          details [redacted-secret-db-details
+                   (dissoc redacted-secret-db-details :port)
+                   (merge client-key-details
+                          {:tunnel-enabled true :tunnel-pass "saved tunnel" :ssl-mode "verify-ca"
+                           :ssl-key-options "uploaded" :ssl-key-value "key"}
+                          (if hosted?
+                            {:ssl-root-cert-options "uploaded" :ssl-root-cert-value "certificate"}
+                            {:ssl-root-cert-options "local" :ssl-root-cert-path "/tmp/root.pem"}))]]
+    (do-with-connection!
+     {:details details}
+     (fn [id tested]
+       (mt/with-premium-features (cond-> connection-features hosted? (conj :hosting))
+         (let [stored #(t2/select-one-fn :details :model/Database :id id)
+               before (stored)
+               form   (untouched-form :postgres id)]
+           (testing [hosted? form]
+             (is (contains? form :password))
+             (is (not (and hosted? (contains? form :ssl-key-options))))
+             (api-update-database! 200 id {:details form})
+             (is (= (connection-passwords before)
+                    (connection-passwords (last @tested))
+                    (connection-passwords (stored))))
+             (testing "a file stays"
+               (is (= (select-keys before [:ssl-key-id :ssl-root-cert-id])
+                      (select-keys (stored) [:ssl-key-id :ssl-root-cert-id]))))
+             (testing "a preference is not a setting, and a new password needs no other one"
+               (api-update-database! 200 id {:details (assoc form :schema-filters-type "exclusion" :password "x")})
+               (is (= "x" (:password (stored))))))))))))
+
+(deftest file-path-after-move-to-cloud-test
+  (testing "the form of Metabase Cloud cannot show a saved path, so a save removes the path, which is a change"
+    (do-with-connection!
+     {:details (assoc redacted-secret-db-details :ssl true :ssl-mode "verify-ca" :ssl-root-cert-path "/tmp/root.pem")}
+     (fn [id _]
+       (mt/with-premium-features (conj connection-features :hosting)
+         (let [form (untouched-form :postgres id)]
+           (is (=? {:errors {:password string?}} (api-update-database! 400 id {:details form})))
+           (api-update-database! 200 id {:details (assoc form :password "mine" :ssl-root-cert-value "certificate")})
+           (api-update-database! 200 id {:details (untouched-form :postgres id)})
+           (is (= "mine" (t2/select-one-fn (comp :password :details) :model/Database :id id)))))))))
+
+(deftest value-without-options-is-an-uploaded-file-test
+  (do-with-connection!
+   {:details (assoc redacted-secret-db-details :ssl true :ssl-root-cert-options "uploaded" :ssl-root-cert-value "certificate")}
+   (fn [id _]
+     (doseq [features [connection-features (conj connection-features :hosting)]
+             :let     [edit {:password secret/protected-password :ssl-root-cert-value secret/protected-password}]]
+       (mt/with-premium-features features
+         (validate-edit! 200 id edit)
+         (validate-edit! 200 id (assoc edit :ssl-root-cert-options "uploaded"))
+         (validate-edit! 400 id (assoc edit :ssl-root-cert-options "local"))
+         (validate-edit! 400 id (assoc edit :ssl-root-cert-value "other")))))))
+
+(deftest null-value-beside-saved-path-test
+  (testing "a null value makes a save drop the certificate, although the path in the request is the saved one"
+    (do-with-connection!
+     {:details (assoc redacted-secret-db-details :ssl true :ssl-mode "verify-ca" :ssl-root-cert-options "local" :ssl-root-cert-path "/tmp/root.pem")}
+     (fn [id _]
+       (let [stored #(t2/select-one-fn :details :model/Database :id id)
+             before (stored)]
+         (doseq [hosted? [false true]
+                 options [{} {:ssl-root-cert-options nil} {:ssl-root-cert-options ""}]
+                 :let    [edit (merge options {:password            secret/protected-password
+                                               :ssl-root-cert-path  "/tmp/root.pem"
+                                               :ssl-root-cert-value nil})]]
+           (testing [hosted? options]
+             (mt/with-premium-features (cond-> connection-features hosted? (conj :hosting))
+               (is (=? {:errors {:password string?}} (validate-edit! 400 id edit)))
+               (is (=? {:errors {:password string?}} (api-update-database! 400 id {:details edit})))
+               (api-update-database! 200 id {:name (mt/random-name)})
+               (is (= before (stored))))))
+         (testing "the untouched form keeps it"
+           (api-update-database! 200 id {:details (untouched-form :postgres id)})
+           (is (=? (select-keys before [:password :ssl-root-cert-id]) (stored)))))))))
+
+(deftest ssl-settings-while-ssl-is-off-test
+  (testing "only Postgres is known to ignore them"
+    (doseq [[engine status] {:postgres 200, :mysql 400}]
+      (do-with-connection!
+       {:engine engine :details (assoc redacted-secret-db-details :ssl false)}
+       (fn [id _]
+         (validate-edit! status id {:ssl-cert "new" :password secret/protected-password}))))))
+
+(deftest explicit-false-is-not-an-absent-default-test
+  (do-with-connection!
+   {:details redacted-secret-db-details}
+   (fn [id _]
+     (mt/with-dynamic-fn-redefs [driver.u/connection-props-server->client
+                                 (constantly [{:name "password" :type :password}
+                                              {:name "verify" :type :boolean :default true}])]
+       (let [edit {:password secret/protected-password}]
+         (validate-edit! 200 id (assoc edit :verify true))
+         (validate-edit! 200 id (assoc edit :verify nil))
+         (validate-edit! 400 id (assoc edit :verify false))
+         (testing "drivers read an empty string as true"
+           (validate-edit! 400 id (assoc edit :verify "" :host "db.example.com"))))))))
+
+(deftest equal-settings-in-another-form-test
+  (do-with-connection!
+   {:details redacted-secret-db-details}
+   (fn [id tested]
+     ;; the form has the authentication provider only with its feature
+     (doseq [features [#{} #{:database-auth-providers}]
+             same     [{:port "5432"} {:port 5432} {:use-auth-provider false} {:use-auth-provider nil}]]
+       (testing [features same]
+         (mt/with-premium-features features
+           (validate-edit! 200 id (assoc same :password secret/protected-password)))
+         (is (= "hunter2" (:password (last @tested))))))
+     (doseq [other [{:port "5433"} {:use-auth-provider true}]]
+       (testing other
+         (validate-edit! 400 id (assoc other :password secret/protected-password)))))))
+
+(deftest password-of-old-engine-after-engine-change-test
+  (testing "a password field that only the old engine has is not put back"
+    (do-with-connection!
+     {:details client-key-details}
+     (fn [id tested]
+       (let [body {:engine :mysql :details (assoc redacted-secret-db-details :password "mine")}]
+         (is (=? {:errors {:ssl-key-password-value string?}}
+                 (api-update-database! 400 id (assoc-in body [:details :ssl-key-password-value] secret/protected-password))))
+         (is (empty? @tested))
+         (api-update-database! 200 id body)
+         (is (not-any? #(str/starts-with? (name %) "ssl-key-password")
+                       (mapcat keys [(last @tested) (t2/select-one-fn :details :model/Database :id id)]))))))))
+
+(driver/register! ::secret-login-driver, :parent ::test-driver)
+
+(defmethod driver/connection-properties ::secret-login-driver
+  [_driver]
+  ;; as for Druid JDBC, which the normal test run does not load
+  [{:name "host"}
+   {:name "auth-enabled" :type :boolean :default false}
+   {:name "auth-username"}
+   {:name "auth-password" :type :secret :secret-kind :password :visible-if {"auth-enabled" true}}])
+
+(deftest login-stored-as-secret-does-not-follow-changed-settings-test
+  (do-with-connection!
+   {:engine ::secret-login-driver
+    :details {:host "good" :auth-enabled true :auth-username "u" :auth-password-value "saved"}}
+   (fn [id tested]
+     (let [login     #(secret/value-as-string ::secret-login-driver % "auth-password")
+           stored    #(t2/select-one-fn :details :model/Database :id id)
+           validate! #(validate-edit! %1 id %2)
+           dots      {:auth-password-value secret/protected-password}]
+       (is (= "saved" (login (stored))))
+       (validate! 200 (assoc dots :host "good"))
+       (is (= "saved" (login (last @tested))))
+       (reset! tested [])
+       (doseq [edit [{:host "new"} {:auth-username "w"}]]
+         (is (=? {:errors {:auth-password-value string?}} (validate! 400 (merge edit dots))))
+         (is (=? {:errors {:auth-password-value string?}} (api-update-database! 400 id {:details (merge edit dots)}))))
+       (is (empty? @tested))
+       (validate! 200 {:host "new"})
+       (is (=? {:host "new"} (last @tested)))
+       (is (nil? (login (last @tested))))
+       (api-update-database! 200 id {:details {:host "new" :auth-password-value "mine"}})
+       (is (= "mine" (login (last @tested)) (login (stored))))))))
+
+(deftest password-given-as-path-test
+  (let [by-path {:ssl-key-password-options "local" :ssl-key-password-path "/tmp/key-password"}
+        edit    (merge redacted-secret-db-details by-path {:ssl true :ssl-use-client-auth true :password "mine"})]
+    (testing "a path is used if no password is saved for its field"
+      (do-with-connection!
+       {:details redacted-secret-db-details}
+       (fn [id tested]
+         (api-update-database! 200 id {:details edit})
+         (is (=? by-path (last @tested)))
+         (is (=? by-path (:details (mt/user-http-request :crowberto :get 200 (str "database/" id))))))))
+    (testing "a path is refused if a password is saved"
+      (doseq [saved [by-path {:ssl-key-password-value "saved key"}]]
+        (do-with-connection!
+         {:details (merge edit {:ssl-key-password-options "uploaded"} saved)}
+         (fn [id tested]
+           (is (=? {:errors {:ssl-key-password-path string? :ssl-key-password-value (symbol "nil #_\"key is not present.\"")}}
+                   (api-update-database! 400 id {:details (assoc edit :host "new")})))
+           (is (empty? @tested))))))))
+
+(deftest login-as-path-after-omitted-login-test
+  (mt/with-temp-file [path "new-login.txt"]
+    (spit path "content of the file")
+    ;; the Secret code reads the placeholder as a list of bytes as no value
+    (doseq [[sent expected] {path "content of the file", (mapv int secret/protected-password) nil}
+            :let            [moved {:host "new" :auth-username "u"}]]
+      (testing sent
+        (do-with-connection!
+         {:engine  ::secret-login-driver
+          :details {:host "good" :auth-enabled true :auth-username "u" :auth-password-value "saved"}}
+         (fn [id tested]
+           (let [login #(secret/value-as-string ::secret-login-driver % "auth-password")]
+             (api-update-database! 200 id {:details moved})
+             (is (= [nil] (map login @tested)))
+             (api-update-database! 200 id {:details (assoc moved :host "new2" :auth-password-options "local" :auth-password-path sent)})
+             (is (= expected
+                    (login (last @tested))
+                    (login (t2/select-one-fn :details :model/Database :id id)))))))))))
+
+(deftest stored-secret-id-from-client-is-ignored-test
+  (do-with-connection!
+   {:details client-key-details}
+   (fn [other-id tested]
+     (let [secret-id (t2/select-one-fn (comp :ssl-key-password-id :details) :model/Database :id other-id)
+           details   (assoc redacted-secret-db-details :ssl true :ssl-key-password-id secret-id)
+           stored-id #(t2/select-one-fn (comp :ssl-key-password-id :details) :model/Database :id %)]
+       (is (some? secret-id))
+       (let [{:keys [id]} (with-redefs [driver/dbms-version (constantly nil)]
+                            (mt/user-http-request :crowberto :post 200 "database"
+                                                  {:name (mt/random-name) :engine :postgres :details details}))]
+         (is (nil? (stored-id id)))
+         (api-update-database! 200 id {:details details})
+         (is (nil? (stored-id id)))
+         (validate-edit! 200 id details)
+         (api-validate-database! {:details {:engine :postgres :details details}})
+         (is (= [nil] (distinct (map #(last (connection-passwords %)) @tested)))))))))
+
+(deftest failed-connection-test-changes-nothing-test
+  (do-with-connection!
+   {:details client-key-details}
+   (fn [id _]
+     (let [state  #(vector (t2/select-one-fn :details :model/Database :id id)
+                           (t2/select-fn-vec (juxt :id :version (comp vec :value)) :model/Secret {:order-by [:id :version]}))
+           before (state)]
+       (mt/with-dynamic-fn-redefs [api.database/test-database-connection (constantly {:message "no connection"})]
+         (is (= {:message "no connection"} (api-update-database! 400 id {:details {:host "new"}})))
+         (is (= before (state))))))))
+
+(deftest validate-database-does-not-echo-secrets-test
+  (testing "POST /api/database/validate"
+    (testing "secrets resolved from the stored Database are not echoed back to the client"
+      (mt/with-temp [:model/Database db {:engine :postgres, :details redacted-secret-db-details}]
+        (mt/with-dynamic-fn-redefs [api.database/test-database-connection (constantly nil)]
+          (let [response (api-validate-database! {:details {:engine  :postgres
+                                                            :id      (u/the-id db)
+                                                            :details (assoc redacted-secret-db-details
+                                                                            :password secret/protected-password)}})]
+            (is (true? (:valid response)))
+            (is (= secret/protected-password (:password response)))
+            (testing "no value anywhere in the response is the real secret"
+              (is (not-any? (partial = "hunter2") (vals response))))))))))
+
 (deftest validate-database-test
   (testing "POST /api/database/validate"
     (testing "Should require superuser permissions"
@@ -2619,3 +3043,34 @@
     (mt/with-dynamic-fn-redefs [sync/schedule-database-sync! #(swap! database-ids conj %)]
       (mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" (mt/id)))
       (is (= [(mt/id)] @database-ids)))))
+
+(deftest update-database-engine-changed-details-not-merged-test
+  (let [existing-details {:host "localhost",
+                          :port 5432,
+                          :dbname "postgres",
+                          :user "postgres"
+                          :password "password",
+                          :schema-filters-type "all"
+                          :ssl false,
+                          :tunnel-enabled false,
+                          :advanced-options false}
+        new-details      {:host "mysql.example.com",
+                          :port 3306,
+                          :dbname "shop",
+                          :user "shop",
+                          :password "password",
+                          :advanced-options false}]
+    ;; saving a Database validates its details through the driver, which loads it on first use -- and a driver namespace
+    ;; cannot load while one of its multimethods is redefined below
+    (driver/the-initialized-driver :mysql)
+    (with-redefs [driver/can-connect? (constantly true)]
+      (testing "when the engine changes, the existing details are not merged into the new ones (#77480)"
+        (mt/with-temp [:model/Database {db-id :id} {:engine :postgres, :details existing-details}]
+          (api-update-database! 200 db-id {:engine :mysql, :details new-details})
+          (is (= new-details
+                 (t2/select-one-fn :details :model/Database :id db-id))))
+        (testing "without an engine change, existing details are still merged into partial updates"
+          (mt/with-temp [:model/Database {db-id :id} {:engine  :postgres :details existing-details}]
+            (api-update-database! 200 db-id {:details {:port 5433, :password "password"}})
+            (is (= (assoc existing-details :port 5433)
+                   (t2/select-one-fn :details :model/Database :id db-id)))))))))

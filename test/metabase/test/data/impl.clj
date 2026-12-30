@@ -6,6 +6,7 @@
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
    [metabase.secrets.core :as secret]
    [metabase.test.data.impl.get-or-create :as test.data.impl.get-or-create]
    [metabase.test.data.impl.verify :as verify]
@@ -367,10 +368,14 @@
         original-db (-> old-db copy-secrets (select-keys [:details :engine :name :settings]))
         {new-db-id :id, :as new-db} (first (t2/insert-returning-instances! :model/Database original-db))]
     (try
+      ;; creating a Database drops the ids of Secrets that exist already, so put those of the copies back,
+      ;; past the model, which would drop them again
+      (t2/update! (t2/table-name :model/Database) :id new-db-id
+                  {:details (mi/encrypted-json-in (:details original-db))})
       (copy-db-tables-and-fields! old-db-id new-db-id)
       (test.data.impl.get-or-create/set-test-db-permissions! new-db-id)
       (binding [*db-is-temp-copy?* true]
-        (do-with-db new-db f))
+        (do-with-db (merge new-db (select-keys original-db [:details])) f))
       (finally
         (t2/delete! :model/Database :id new-db-id)))))
 
