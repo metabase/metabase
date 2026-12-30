@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useEffectOnce } from "react-use";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useEffectOnce, useLatest } from "react-use";
 
 import { runQuestionQuery } from "metabase/querying/run-query";
 import { useDispatch } from "metabase/redux";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset, RawSeries } from "metabase-types/api";
+
+import { RunQueryTransformContext } from "../../../run-query-transform";
 
 export type QuestionResultLoaderChildrenProps = {
   results: Dataset[] | null;
@@ -49,6 +51,7 @@ export function QuestionResultLoader({
   children,
 }: QuestionResultLoaderProps) {
   const dispatch = useDispatch();
+  const transformRef = useLatest(useContext(RunQueryTransformContext));
   const [results, setResults] = useState<Dataset[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -70,15 +73,27 @@ export function QuestionResultLoader({
       }
 
       try {
-        cancelControllerRef.current = new AbortController();
+        const controller = new AbortController();
+        cancelControllerRef.current = controller;
 
         setLoading(true);
         setResults((prev) => (keepPrevious ? prev : null));
         setError(null);
 
-        const queryResults = await runQuestionQuery(questionToLoad, {
+        const transform = transformRef.current;
+        const questionToRun =
+          transform != null
+            ? questionToLoad.setDatasetQuery(
+                await transform(questionToLoad.datasetQuery()),
+              )
+            : questionToLoad;
+        if (transform != null && cancelControllerRef.current !== controller) {
+          return;
+        }
+
+        const queryResults = await runQuestionQuery(questionToRun, {
           dispatch,
-          signal: cancelControllerRef.current.signal,
+          signal: controller.signal,
         });
 
         setLoading(false);
@@ -92,7 +107,7 @@ export function QuestionResultLoader({
         setError(err);
       }
     },
-    [dispatch],
+    [dispatch, transformRef],
   );
 
   // A function to pass to the child to allow the component to call `loadResult` again

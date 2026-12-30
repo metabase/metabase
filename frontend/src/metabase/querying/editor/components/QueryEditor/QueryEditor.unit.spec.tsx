@@ -1,13 +1,18 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import { createMockMetadataFromState } from "__support__/metadata";
+import {
+  setupDatabasesEndpoints,
+  setupNativeQuerySnippetEndpoints,
+} from "__support__/server-mocks";
 import {
   setupAdhocQueryMetadataEndpoint,
   setupCardDataset,
 } from "__support__/server-mocks/dataset";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { createMockEntitiesState } from "metabase/metadata-store";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -26,6 +31,9 @@ import type { QueryEditorUiState } from "../../types";
 
 import { QueryEditor, type QueryEditorProps } from "./QueryEditor";
 
+// NativeQueryEditor is mocked globally in test/register-visualizations.js, but the snippet tests inspect its buttons.
+jest.unmock("metabase/querying/components/NativeQueryEditor");
+
 const TEST_CARD = createMockCard({
   dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
     stages: [{ source: { type: "table", id: ORDERS_ID } }],
@@ -40,6 +48,12 @@ const TEST_CARD_WITH_AGGREGATION = createMockCard({
         aggregations: [{ type: "operator", operator: "count", args: [] }],
       },
     ],
+  }),
+});
+
+const NATIVE_CARD = createMockCard({
+  dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+    query: "SELECT 1",
   }),
 });
 
@@ -151,6 +165,39 @@ describe("QueryEditor", () => {
       rerenderWithCard(TEST_CARD_WITH_AGGREGATION); // dirty the result
       expect(
         screen.queryByRole("button", { name: "Refresh" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("snippets", () => {
+    beforeEach(() => {
+      setupDatabasesEndpoints([createSampleDatabase()]);
+      setupNativeQuerySnippetEndpoints();
+      fetchMock.get("path:/api/collection", []);
+    });
+
+    it("shows the snippet sidebar button of a native query", async () => {
+      setup({ card: NATIVE_CARD });
+      const buttons = await screen.findByTestId(
+        "native-query-editor-action-buttons",
+      );
+
+      expect(
+        within(buttons).getByRole("button", { name: "SQL Snippets" }),
+      ).toBeInTheDocument();
+    });
+
+    it("hides the snippet sidebar button when the host hides snippets", async () => {
+      setup({ card: NATIVE_CARD, uiOptions: { hideSnippets: true } });
+      const buttons = await screen.findByTestId(
+        "native-query-editor-action-buttons",
+      );
+
+      expect(
+        within(buttons).getByRole("button", { name: "Auto-format" }),
+      ).toBeInTheDocument();
+      expect(
+        within(buttons).queryByRole("button", { name: "SQL Snippets" }),
       ).not.toBeInTheDocument();
     });
   });

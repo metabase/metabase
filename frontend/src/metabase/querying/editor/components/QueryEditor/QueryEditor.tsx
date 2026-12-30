@@ -4,6 +4,7 @@ import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { NativeQueryPreview } from "metabase/querying/notebook/components/NativeQueryPreview";
+import { RunQueryTransformContext } from "metabase/querying/notebook/run-query-transform";
 import { Center, Flex, Modal } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type { DatasetQuery } from "metabase-types/api";
@@ -31,11 +32,17 @@ export type QueryEditorProps = {
   onChangeQuery: (newQuery: Lib.Query) => void;
   onChangeUiState: (newUiState: QueryEditorUiState) => void;
   onRunQueryStart?: (query: DatasetQuery) => boolean | void;
+  /**
+   * The query sent when the editor runs, previews or compiles `query`; a run waits for it, and runs nothing when it
+   * throws.
+   */
+  transformRunQuery?: (query: DatasetQuery) => Promise<DatasetQuery>;
   onBlur?: () => void;
   topBarInnerContent?: ReactNode;
   height?: string | number;
   extraEditorButton?: ReactNode;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
   parametersList: ReactNode;
   templateTagsSidebar: ComponentType<TemplateTagsSidebarProps>;
 };
@@ -47,11 +54,13 @@ export function QueryEditor({
   onChangeQuery,
   onChangeUiState,
   onRunQueryStart,
+  transformRunQuery,
   onBlur,
   topBarInnerContent,
   height = "100%",
   extraEditorButton,
   parametersAreUserVisible = true,
+  parametersCanBeRequired = true,
   parametersList,
   templateTagsSidebar,
 }: QueryEditorProps) {
@@ -89,6 +98,7 @@ export function QueryEditor({
     onChangeQuery,
     onChangeUiState,
     onRunQueryStart,
+    transformRunQuery,
   });
 
   const { ref, height: availableHeight } = useElementSize();
@@ -110,7 +120,7 @@ export function QueryEditor({
   }
 
   return (
-    <>
+    <RunQueryTransformContext.Provider value={transformRunQuery}>
       <Flex flex={1} h={height} mih={0} ref={ref}>
         <Flex flex="2 1 0" miw={0} direction="column" pos="relative">
           <QueryEditorBody
@@ -149,6 +159,7 @@ export function QueryEditor({
             hideRunButton={uiOptions?.hideRunButton}
             hidePreview={uiOptions?.hidePreview}
             hidePreviewQueryButton={uiOptions?.hidePreviewQueryButton}
+            hideSnippets={uiOptions?.hideSnippets}
             onBlur={onBlur}
             topBarInnerContent={topBarInnerContent}
             extraButton={extraEditorButton}
@@ -195,6 +206,7 @@ export function QueryEditor({
             }
             onChangeQuery={onChangeQuery}
             parametersAreUserVisible={parametersAreUserVisible}
+            parametersCanBeRequired={parametersCanBeRequired}
             canUseSampleDatabase={uiOptions?.canUseSampleDatabase}
             templateTagsSidebar={templateTagsSidebar}
           />
@@ -218,6 +230,6 @@ export function QueryEditor({
           <NativeQueryPreview query={query} />
         </Modal>
       )}
-    </>
+    </RunQueryTransformContext.Provider>
   );
 }

@@ -88,6 +88,7 @@ interface OwnProps {
     value: ParameterValueOrArray | null,
   ) => void;
   parametersAreUserVisible?: boolean;
+  parametersCanBeRequired?: boolean;
 }
 
 const mapDispatchToProps = (dispatch: DispatchFn): DispatchProps => {
@@ -340,6 +341,7 @@ class TagEditorParamInner extends Component<
       embeddedParameterVisibility,
       setTemplateTagConfig,
       parametersAreUserVisible = true,
+      parametersCanBeRequired = true,
     } = this.props;
 
     const isDimension = tag.type === "dimension";
@@ -463,6 +465,7 @@ class TagEditorParamInner extends Component<
             }}
             onChangeRequired={this.setRequired}
             parametersAreUserVisible={parametersAreUserVisible}
+            parametersCanBeRequired={parametersCanBeRequired}
           />
         )}
       </Box>

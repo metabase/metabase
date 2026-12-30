@@ -4,6 +4,8 @@ import type { EntitiesState } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
+  createMockCard,
+  createMockColumn,
   createMockDatabase,
   createMockField,
   createMockForeignKey,
@@ -11,12 +13,17 @@ import {
   createMockSettings,
   createMockTable,
 } from "metabase-types/api/mocks";
-import { createSampleDatabase } from "metabase-types/api/mocks/presets";
+import {
+  SAMPLE_DB_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import {
+  type CardMetadataOverrides,
   getMetadata,
   getShallowTableFieldIds,
   getShallowTableForeignKeys,
+  withCardMetadataOverrides,
 } from "./selectors";
 
 function setup() {
@@ -62,6 +69,95 @@ describe("getMetadata", () => {
         expect(Lib.fieldMetadata(provider, Number(field.id))).not.toBeNull();
       });
     });
+  });
+});
+
+describe("withCardMetadataOverrides", () => {
+  const CARD_ID = 98;
+  const column = (name: string) =>
+    createMockColumn({
+      name,
+      display_name: name,
+      base_type: "type/Integer",
+      effective_type: "type/Integer",
+      field_ref: ["field", name, { "base-type": "type/Integer" }],
+      source: "native",
+    });
+  const storedCard = createMockCard({
+    id: CARD_ID,
+    name: "Live",
+    database_id: SAMPLE_DB_ID,
+    result_metadata: [column("ID"), column("TOTAL"), column("TAX")],
+  });
+  const overrides: CardMetadataOverrides = [
+    {
+      ...storedCard,
+      name: "Frozen",
+      result_metadata: [column("ID"), column("TOTAL")],
+    },
+  ];
+  const metadata = getMetadata(
+    createMockState({
+      entities: createMockEntitiesState({
+        databases: [createSampleDatabase()],
+        questions: [storedCard],
+        // The virtual table of the card, with the live columns. Its ids are strings in the store.
+        tables: [
+          createMockTable({
+            // The type allows only number ids
+            id: `card__${CARD_ID}` as unknown as number,
+            db_id: SAMPLE_DB_ID,
+            fields: [column("ID"), column("TOTAL"), column("TAX")].map(
+              (col, index) =>
+                createMockField({
+                  ...col,
+                  // The type allows only number ids
+                  id: `card__${CARD_ID}:${index}` as unknown as number,
+                  // The type allows only number ids
+                  table_id: `card__${CARD_ID}` as unknown as number,
+                }),
+            ),
+          }),
+        ],
+      }),
+      settings: createMockSettingsState(createMockSettings()),
+    }),
+  );
+
+  const cardColumns = (cards: CardMetadataOverrides | null) => {
+    const provider = Lib.metadataProvider(
+      SAMPLE_DB_ID,
+      withCardMetadataOverrides(metadata, cards),
+    );
+    const card = checkNotNull(Lib.cardMetadata(provider, CARD_ID));
+    const query = Lib.queryFromTableOrCardMetadata(provider, card);
+    return {
+      name: Lib.displayInfo(query, -1, card).displayName,
+      columns: Lib.returnedColumns(query, -1).map(
+        (col) => Lib.displayInfo(query, -1, col).name,
+      ),
+    };
+  };
+
+  it("gives a card the name and the columns of its override", () => {
+    expect(cardColumns(overrides)).toEqual({
+      name: "Frozen",
+      columns: ["ID", "TOTAL"],
+    });
+  });
+
+  it("leaves the stored card as it is without overrides", () => {
+    expect(cardColumns(null)).toEqual({
+      name: "Live",
+      columns: ["ID", "TOTAL", "TAX"],
+    });
+  });
+
+  it("returns one metadata object for the same metadata and overrides", () => {
+    expect(withCardMetadataOverrides(metadata, overrides)).toBe(
+      withCardMetadataOverrides(metadata, overrides),
+    );
+    expect(withCardMetadataOverrides(metadata, null)).toBe(metadata);
   });
 });
 
