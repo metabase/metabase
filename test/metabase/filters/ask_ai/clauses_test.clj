@@ -58,6 +58,13 @@
   (testing "a value takes the spelling of the list, once, and a value that a complete list lacks is left out"
     (is (=? [[:= {} [:field {} (meta/id :venues :name)] "Red Medicine"]]
             (clauses {:column "c0" :operator "=" :values ["red medicine" "Unknown Place" "Red Medicine"]}))))
+  (testing "a value takes every spelling of the list that it equals with case ignored, in any order of the list"
+    (doseq [known [["Red Medicine" "red medicine"] ["red medicine" "Red Medicine"]]
+            value ["Red Medicine" "red medicine" "RED MEDICINE"]]
+      (testing (pr-str known value)
+        (let [[[_ _ _ & values]] (filter-clauses (assoc-in (prompt-columns) [0 :values] known)
+                                                 {:filters [{:column "c0" :operator "=" :values [value]}]})]
+          (is (= #{"Red Medicine" "red medicine"} (set values)))))))
   (testing "a cut list keeps a value that it lacks"
     (is (=? [[:= {} [:field {} (meta/id :venues :name)] "Red Medicine" "Unknown Place"]]
             (filter-clauses (assoc-in (prompt-columns) [0 :values-complete?] false)

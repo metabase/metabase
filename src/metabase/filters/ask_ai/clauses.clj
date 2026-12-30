@@ -67,15 +67,15 @@
           (when-not (infinite? d) d)))))
 
 (defn- known-values
-  "`values`, each in the spelling of the value of `known` that it equals with case ignored, without repeats. With
-  `complete?`, a value that equals none of `known` is left out; otherwise it stays as written."
+  "`values`, each as every value of `known` that it equals with case ignored, without repeats. With `complete?`, a
+  value that equals none of `known` is left out; otherwise it stays as written."
   [values known complete?]
-  (let [by-lower (into {} (map (juxt u/lower-case-en identity)) known)]
+  (let [by-lower (group-by u/lower-case-en known)]
     ;; TODO (Bartosz 2026-12-17) -- revise the drop of unknown values when the evals show how often the model misses
     ;; the list spelling, such as "Widgets" for "Widget". Two options: keep an unknown value as written and
     ;; rely on `known_values` in the prompt alone, or match a value to the list with a looser rule than case.
     (into []
-          (comp (keep #(or (by-lower (u/lower-case-en %)) (when-not complete? %)))
+          (comp (mapcat #(or (by-lower (u/lower-case-en %)) (when-not complete? [%])))
                 (distinct))
           values)))
 
