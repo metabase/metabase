@@ -342,17 +342,30 @@
              @failed)))))
 
 (deftest required-filter-rejection-is-counted-once-test
-  (testing "an exploration query that fails for a missing required filter counts as one rejection, whatever its retries"
-    (mt/with-prometheus-system! [_ system]
-      (let [rejections (fn [] (mt/metric-value system :metabase-required-filter/rejections {:source "exploration"}))
-            deliver!   (fn [error]
-                         (#'explorations.queues/deliver-batch! [{:query-id Integer/MAX_VALUE}]
-                                                               (fn [_] (throw error))
-                                                               @#'explorations.queues/mark-query-errored!))]
-        (deliver! (ex-info "the warehouse is down" {}))
-        (is (== 0 (rejections)))
-        (deliver! (missing-required-filter-error))
-        (is (== 1 (rejections)))))))
+  (testing "a query counts as one required filter rejection when it is marked as failed for a missing filter"
+    (do-with-fixtures!
+     (fn [{:keys [card thread]}]
+       (mt/with-prometheus-system! [_ system]
+         (let [rejections (fn [] (mt/metric-value system :metabase-required-filter/rejections {:source "exploration"}))
+               query!     (fn [] (insert-query! (:id thread) (:id card) (venues-query)))
+               deliver!   (fn [query-id error]
+                            (#'explorations.queues/deliver-batch! [{:query-id query-id}]
+                                                                  (fn [_] (throw error))
+                                                                  @#'explorations.queues/mark-query-errored!))]
+           (testing "another failure is not counted"
+             (deliver! (query!) (ex-info "the warehouse is down" {}))
+             (is (== 0 (rejections))))
+           (testing "a query canceled before its failure is recorded is not counted"
+             (let [query-id (query!)]
+               (t2/update! :model/ExplorationQuery :id query-id {:status "canceled"})
+               (deliver! query-id (missing-required-filter-error))
+               (is (== 0 (rejections)))))
+           (testing "a query delivered twice is counted once"
+             (let [query-id (query!)]
+               (deliver! query-id (missing-required-filter-error))
+               (deliver! query-id (missing-required-filter-error))
+               (is (= "error" (status query-id)))
+               (is (== 1 (rejections)))))))))))
 
 (deftest outage-with-a-required-filter-failure-is-rethrown-test
   (testing "a query that lacks a Table's required filter does not stop the retry of batch-mates that hit an outage"

@@ -18,7 +18,6 @@
   [[deliver-batch!]] decides which failures get that far."
   (:require
    [medley.core :as m]
-   [metabase.analytics-interface.core :as analytics.interface]
    [metabase.explorations.runner :as runner]
    [metabase.explorations.settings :as explorations.settings]
    [metabase.mq.core :as mq]
@@ -99,9 +98,7 @@
   and return its thread id. Deliberately does NOT run the completion check — that is run by the
   listener, outside [[deliver-batch!]]'s swallow, so its failures reach mq."
   [{:keys [query-id]} error]
-  (when (missing-required-filter? error)
-    (analytics.interface/inc! :metabase-required-filter/rejections {:source "exploration"}))
-  (runner/fail-query! query-id (ex-message error)))
+  (runner/fail-query! query-id (ex-message error) (missing-required-filter? error)))
 
 (defn- try-complete-thread!
   "Best-effort completion check for the `:on-error` give-up path: mq swallows an `:on-error` throw

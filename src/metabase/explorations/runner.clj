@@ -385,14 +385,18 @@
 
 (defn fail-query!
   "Terminally mark `query-id` as `error` with `message`, the user-visible failure state the UI
-  renders.
+  renders. With `missing-required-filter?`, also count a required filter rejection.
 
   No-ops on a row that is no longer `pending` (a later delivery succeeded, or it was canceled)."
-  [query-id message]
-  (let [thread-id (explorations.db/query-thread-id query-id)]
-    (when (pos? (exploration-query/fail-pending-query! query-id message (OffsetDateTime/now)))
-      (record-query-outcome! "error"))
-    thread-id))
+  ([query-id message]
+   (fail-query! query-id message false))
+  ([query-id message missing-required-filter?]
+   (let [thread-id (explorations.db/query-thread-id query-id)]
+     (when (pos? (exploration-query/fail-pending-query! query-id message (OffsetDateTime/now)))
+       (record-query-outcome! "error")
+       (when missing-required-filter?
+         (analytics.interface/inc! :metabase-required-filter/rejections {:source "exploration"})))
+     thread-id)))
 
 (defn- canceled-mid-plan-cleanup!
   "Planner-race repair: the user can cancel a thread *after* the plan message was published but
