@@ -21,6 +21,11 @@ nav: false
   `POST /api/ee/database-routing/destination-database` ignore the id of a stored credential, such as
   `ssl-key-password-id`, in the request.
 
+- `PUT /api/database/:id` and `PUT /api/database/by-name` return `409 Conflict` with the `error-code`
+  `connection-changed`, and save nothing, when the request sets connection details or the engine and another request
+  changed any of them after this one read them. Before, the later write replaced the earlier one. Read the database
+  again before you retry. Requests that set neither, such as a new name or sync schedule, are not affected.
+
 - Card, transform, segment and measure tests are no longer refused because of how a database's connections are set up.
   `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/revision/revert` and
   `POST /api/ee/<type>-test/:id/run`, where `<type>` is `transform`, `card`, `segment` or `measure`, no longer answer

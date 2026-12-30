@@ -59,6 +59,7 @@
    [metabase.warehouses-rest.api :as api.database]
    [metabase.warehouses-rest.db :as warehouses-rest.db]
    [metabase.warehouses.core :as warehouses]
+   [metabase.warehouses.db :as warehouses.db]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.util :as warehouses.util]
    [ring.util.codec :as codec]
@@ -735,6 +736,99 @@
   (with-redefs [driver.settings/*allow-testing-h2-connections* true]
     (mt/user-http-request :crowberto :put expected-status-code (format "database/%d" (u/the-id db-or-id))
                           changes)))
+
+(deftest overlapping-connection-edits-test
+  (mt/with-premium-features #{:writable-connection :workspaces}
+    (let [details {:host "db.example.com" :port 5432 :dbname "x" :user "u" :password "hunter2"}
+          writer  {:write-data-connection true :user "w"}
+          admin   {:admin-connection true :user "a"}]
+      (doseq [[k first-edit second-edit]
+              [[:details            {:details (assoc details :host "first.example.com")}
+                {:details (assoc details :port 1)}]
+               [:write_data_details {:write_data_details (assoc writer :user "first")}
+                {:write_data_details (assoc writer :user "second")}]
+               [:admin_details      {:admin_details (assoc admin :user "first")}
+                {:admin_details (assoc admin :user "second")}]
+               [:engine             {:engine "mysql" :details details}
+                {:engine "postgres" :details (assoc details :port 1)}]]]
+        (testing (str "an edit of " k " that finishes during the connection test of another edit")
+          (mt/with-temp [:model/Database {id :id} {:engine             :postgres
+                                                   :details            details
+                                                   :write_data_details (when (= k :write_data_details) writer)
+                                                   :admin_details      (when (= k :admin_details) admin)}]
+            (let [stored      #(t2/select-one [:model/Database :engine :details :write_data_details :admin_details]
+                                              :id id)
+                  before      (stored)
+                  after-first (atom nil)
+                  pending     (atom (fn []
+                                      (api-update-database! 200 id first-edit)
+                                      (reset! after-first (stored))))]
+              (mt/with-dynamic-fn-redefs [warehouses.util/test-database-connection
+                                          (fn [& _] (when-let [f (first (reset-vals! pending nil))] (f)) nil)]
+                (is (=? {:message    #"The connection settings of this database changed .*"
+                         :error-code "connection-changed"}
+                        (api-update-database! 409 id second-edit)))
+                (testing "is kept"
+                  (is (not= (k before) (k @after-first)))
+                  (is (= @after-first (stored))))
+                (testing "and the other edit can be made after a reload"
+                  (api-update-database! 200 id second-edit)
+                  (is (=? (m/update-existing second-edit :engine keyword) (stored))))))))))))
+
+;; The rows are committed, not made by `mt/with-temp`: inside its transaction the endpoint takes no lock.
+(deftest uncommitted-connection-edit-test
+  (testing "an edit that reaches its write before another edit has committed waits for it, and is then refused"
+    (let [details     {:host "db.example.com" :port 5432 :dbname "x" :user "u" :password "hunter2"}
+          moved       (assoc details :host "first.example.com")
+          timeout-ms  30000
+          written     (promise)
+          at-write    (promise)
+          [{id :id}]  (database/create-databases! [{:name (mt/random-name) :engine :postgres :details details}])
+          first-edit  (future
+                        (t2/with-transaction [_conn]
+                          (database/update-databases! [{:id id :details moved}])
+                          (deliver written true)
+                          (when-not (deref at-write timeout-ms false)
+                            (throw (ex-info "The second edit did not reach its write" {})))))]
+      (try
+        (is (true? (deref written timeout-ms :timeout)))
+        (mt/with-dynamic-fn-redefs [warehouses.util/test-database-connection (constantly nil)
+                                    warehouses.db/lock-databases!
+                                    (fn [ids]
+                                      (deliver at-write true)
+                                      ((mt/original-fn #'warehouses.db/lock-databases!) ids))
+                                    ;; without the lock, let the first edit commit only after the second has read
+                                    warehouses-rest.db/database
+                                    (fn [db-id]
+                                      (let [db ((mt/original-fn #'warehouses-rest.db/database) db-id)]
+                                        (when (mdb/in-transaction?)
+                                          (deliver at-write true))
+                                        db))]
+          (is (=? {:status 409 :body {:error-code "connection-changed"}}
+                  (deref (future (mt/user-http-request-full-response :crowberto :put (format "database/%d" id)
+                                                                     {:details (assoc details :port 1)}))
+                         timeout-ms :timeout))))
+        (is (not= :timeout (deref first-edit timeout-ms :timeout)))
+        (is (= moved (t2/select-one-fn :details :model/Database :id id)))
+        (finally
+          (deliver at-write true)
+          (deref first-edit timeout-ms nil)
+          (database/delete-databases! [id]))))))
+
+(deftest overlapping-name-and-connection-edits-test
+  (testing "an edit that sets no connection setting is saved beside a connection edit that finishes during it"
+    (let [details {:host "db.example.com" :port 5432 :dbname "x" :user "u" :password "hunter2"}
+          moved   (assoc details :host "first.example.com")]
+      (mt/with-temp [:model/Database {id :id} {:engine :postgres :details details}]
+        (let [locked? (mt/original-fn #'database/sample-database-locked?)
+              pending (atom #(api-update-database! 200 id {:details moved}))]
+          (mt/with-dynamic-fn-redefs [warehouses.util/test-database-connection (constantly nil)
+                                      ;; runs after the request has read the Database
+                                      database/sample-database-locked?
+                                      (fn [db] (when-let [f (first (reset-vals! pending nil))] (f)) (locked? db))]
+            (api-update-database! 200 id {:name "Renamed"}))
+          (is (nil? @pending))
+          (is (=? {:name "Renamed" :details moved} (t2/select-one :model/Database :id id))))))))
 
 (deftest update-database-test
   (testing "PUT /api/database/:id"

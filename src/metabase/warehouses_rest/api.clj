@@ -1084,6 +1084,22 @@
    [:settings           {:optional true} [:maybe ::warehouses.schema/database.local-settings]]
    [:is_stub            {:optional true} [:maybe :boolean]]])
 
+(defn- write-database-update!
+  "Write `updates` to the Database that was read as `existing-database`. When they set the engine or connection details
+  and another request has changed any of those since that read, throw a 409 instead of overwriting that change."
+  [{:keys [id] :as existing-database} updates]
+  (database/call-locking-databases
+   (constantly [id])
+   (fn []
+     (let [current    (api/check-404 (warehouses-rest.db/database id))
+           connection #(select-keys % [:engine :details :write_data_details :admin_details])]
+       (when (and (seq (connection updates))
+                  (not= (connection current) (connection existing-database)))
+         (throw (ex-info (tru (str "The connection settings of this database changed while this change was being saved. "
+                                   "Reload the page and try again."))
+                         {:status-code 409, :error-code "connection-changed"})))
+       (database/update-databases! [(assoc updates :id id)] {:databases [current]})))))
+
 (mu/defn- update-database!
   "Update the Database with `id` from `body`, returning what `PUT /api/database/:id` returns."
   [id :- ::lib.schema.id/database
@@ -1189,8 +1205,9 @@
             (setting/validate-settable-for-db setting-kw pending-db driver-supports?)
             (catch Exception e
               (throw (ex-info (ex-message e) (assoc (ex-data e) :status-code 400) e)))))
-        (database/update-databases! [(assoc (cond-> updates
-                                              (premium-features/enable-cache-granular-controls?) (assoc :cache_ttl cache_ttl)) :id (:id existing-database))] {:databases [existing-database]})
+        (write-database-update! existing-database
+                                (cond-> updates
+                                  (premium-features/enable-cache-granular-controls?) (assoc :cache_ttl cache_ttl)))
         (let [db (warehouses-rest.db/database id)]
           (sync/start-initial-sync! db existing-database)
           (-> db
@@ -1206,7 +1223,10 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
-  "Update a `Database`."
+  "Update a `Database`.
+
+  A 409 with the `error-code` `connection-changed` means that another request changed the connection settings or the
+  engine after this request read them. Nothing in this request was saved."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -1218,8 +1238,8 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/by-name"
-  "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a
-  name that several Databases the user can read share."
+  "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 also refuses
+  a name that several Databases the user can read share."
   [_route-params
    {:keys [db]} :- ByNameQuery
    body :- UpdateDatabaseBody]
