@@ -59,6 +59,15 @@
               {"[\"ref\",[\"expression\",\"expression\"]]" {:number_style "currency"}}}
              (lib/normalize ::lib.schema.visualization/visualization-settings viz-settings))))))
 
+(deftest ^:parallel normalize-drops-nil-column-settings-test
+  (testing "nil column settings, which older serialization imports stored, are dropped (#91373)"
+    (are [settings] (= {:table.pivot_column nil}
+                       (lib/normalize ::lib.schema.visualization/visualization-settings settings))
+      {"column_settings"    nil
+       "table.pivot_column" nil}
+      {:column_settings    nil
+       :table.pivot_column nil})))
+
 (deftest ^:parallel normalize-column-names-and-legacy-refs-test
   (testing "settings that refer to columns keep names, even ones like \"expression\", and normalize legacy refs"
     (is (= {:pivot_table.column_split   {:rows    ["expression" "TAX"]

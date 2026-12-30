@@ -15,7 +15,6 @@ dashcards:
   series: []
   visualization_settings:
     click_behavior: null
-    column_settings: null
     funnel.rows: null
     link: null
     pie.percent_visibility: null
