@@ -91,5 +91,13 @@ describe("SDK custom visualization hooks in a guest embed", () => {
     expect(result).toEqual({ status: "unavailable" });
     expect(visualizations.has(DISPLAY)).toBe(false);
     expect(getRequestedPaths()).toEqual([]);
+
+    // Control: without this, an embed that never loads anything would pass too
+    act(() =>
+      ensureMetabaseProviderPropsStore().setProps({
+        allowedCustomVisualizations: [DISPLAY],
+      }),
+    );
+    await waitFor(() => expect(getRequestedPaths()).toContain(BUNDLE_PATH));
   });
 });

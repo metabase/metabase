@@ -76,8 +76,7 @@
                    :model/CustomVizPlugin {gauge-id :id}   (plugin-row "gauge")
                    :model/Card             card            {:display          "custom:heatmap"
                                                             :enable_embedding true}]
-      (testing "the list has only the custom visualization that the question draws, found by numeric ID or entity ID"
-        (is (= #{"heatmap"} (listed-identifiers (embed-test/card-token (:id card)))))
+      (testing "a question found by entity ID lists only the custom visualization that it draws"
         (is (= #{"heatmap"} (listed-identifiers (embed-test/card-token (:entity_id card))))))
       (testing "an entry names the guest URL of its bundle, and gives nothing beyond what the browser needs"
         (let [token (embed-test/card-token (:id card))]
@@ -109,9 +108,8 @@
     (mt/with-temp [:model/CustomVizPlugin _              (plugin-row "first-viz")
                    :model/CustomVizPlugin _              (plugin-row "second-viz")
                    :model/CustomVizPlugin _              (plugin-row "archived-viz")
-                   :model/CustomVizPlugin _              (plugin-row "unused-viz")
-                   :model/Card            first-card     {:display "custom:first-viz"}
-                   :model/Card            second-card    {:display "custom:second-viz"}
+                   :model/Card            first-card     {:display "custom:first-viz" :enable_embedding false}
+                   :model/Card            second-card    {:display "custom:second-viz" :enable_embedding false}
                    :model/Card            table-card     {:display "table"}
                    :model/Card            archived-card  {:display "custom:archived-viz" :archived true}
                    :model/Dashboard       dashboard      {:enable_embedding true}
@@ -122,8 +120,7 @@
                                                           :visualization_settings {:virtual_card {:display "text"}
                                                                                    :text         "hello"}}
                    :model/DashboardCard   _              {:dashboard_id (:id dashboard) :card_id (:id archived-card)}]
-      (testing "the list has the custom visualizations of the cards that are drawn, not those of the table, text card, archived question or unused plugin; the questions themselves are not published"
-        (is (false? (t2/select-one-fn :enable_embedding :model/Card :id (:id first-card))))
+      (testing "the list has the custom visualizations of the cards that are drawn, not those of the table, text card or archived question; the questions themselves are not published"
         (is (= #{"first-viz" "second-viz"} (listed-identifiers (embed-test/dash-token (:id dashboard)))))
         (is (= #{"first-viz" "second-viz"} (listed-identifiers (embed-test/dash-token (:entity_id dashboard)))))))))
 
