@@ -1001,6 +1001,19 @@
         (is (= (:host moved) (:host (t2/select-one-fn :details :model/Database :id id))))
         (is (= "fresh" (secret/value-as-string :secret-test-driver details "password")))))))
 
+(deftest import-of-overlay-requires-connection-password-test
+  (mt/with-driver :secret-test-driver
+    (mt/with-model-cleanup [:model/Database :model/Secret]
+      (let [[{:keys [id] :as db}] (database/create-databases!
+                                   [{:engine :secret-test-driver :name "Imported warehouse"
+                                     :details {:host "db.example.com" :password-value "saved"}}])
+            entity (first (serialization/export-batch :model/Database [db]))]
+        (doseq [k [:write_data_details :admin_details]]
+          (testing k
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter"
+                                  (serialization/load :model/Database [(assoc entity k {:host "new.example.com" :password-id false})])))
+            (is (nil? (t2/select-one-fn k :model/Database :id id)))))))))
+
 (deftest import-refuses-h2-test
   (testing "serialization import never writes an H2 Database, whether or not the H2 testing flag is set"
     (doseq [allow-h2? [false true]]

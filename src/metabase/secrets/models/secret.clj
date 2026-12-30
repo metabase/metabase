@@ -203,7 +203,7 @@
                fields)
          (some (fn [[k prop]]
                  (and (= :password (keyword (:secret-kind prop)))
-                      (get stored (->id-kw k))
+                      (some? (get stored (->id-kw k)))
                       (not (uploaded-password? incoming prop))))
                props)))))
 
