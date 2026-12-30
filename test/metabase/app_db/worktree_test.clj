@@ -285,8 +285,8 @@
 
 (deftest content-is-isolated-per-worktree-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}       {:branch "test-branch"}
-                   :model/RemoteSyncWorktree {other-worktree-id :id} {:branch "other-branch"}
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}       {}
+                   :model/RemoteSyncWorktree {other-worktree-id :id} {}
                    :model/Collection         {main-collection-id :id} {}
                    :model/Card               {main-card-id :id}       {:collection_id main-collection-id}
                    :model/Dashboard          {main-dashboard-id :id}  {:collection_id main-collection-id}]
@@ -313,7 +313,7 @@
 (deftest same-entity-id-in-main-app-and-worktree-test
   (when config/ee-available?
     (let [entity-id "worktreetestentityid1"]
-      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {}
                      :model/Card               {main-card-id :id} {:entity_id entity-id}]
         (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card {card-id :id} {:entity_id entity-id}]

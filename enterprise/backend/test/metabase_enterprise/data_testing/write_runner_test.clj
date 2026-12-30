@@ -131,7 +131,7 @@
 
 (deftest writing-test-runs-in-a-worktree-test
   (mt/test-drivers (drivers-that-write)
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (let [recorded? (fn [test-id]
                         (t2/exists? :model/DataTestRun :test_type :card :test_id test-id))
             test-id   (mdb/with-worktree-scope worktree-id

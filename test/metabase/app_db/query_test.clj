@@ -298,7 +298,7 @@
 
 (deftest map-query-is-kept-to-worktree-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {}
                    :model/Card               {main-card-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Card {card-id :id} {}]

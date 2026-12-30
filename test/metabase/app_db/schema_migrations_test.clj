@@ -6667,3 +6667,37 @@
         (is (= (select-keys row [:engine :version :lang_code])
                (some-> (t2/select-one :search_index_lease)
                        (select-keys [:engine :version :lang_code]))))))))
+
+(deftest remote-sync-worktree-unique-branch-test
+  (testing "the worktrees of one branch are renamed, all but the first, and a branch then has at most one worktree"
+    (impl/test-migrations ["dq7wbr" "uwb4kq"] [migrate!]
+      (let [worktree! #(t2/insert-returning-pk! :remote_sync_worktree {:branch %})
+            oldest    (worktree! "tickets")
+            second-id (worktree! "tickets")
+            third-id  (worktree! "tickets")
+            other     (worktree! "tasks")
+            capital   (worktree! "Tickets")
+            kept-part (apply str (repeat 213 "a"))
+            longest   (str kept-part (apply str (repeat 41 "b")))
+            long-1    (worktree! longest)
+            long-2    (worktree! longest)]
+        (migrate!)
+        (let [branches (t2/select-pk->fn :branch :remote_sync_worktree
+                                         :id [:in [oldest second-id third-id other capital]])
+              renamed  #"tickets-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"]
+          (is (= {oldest "tickets", other "tasks", capital "Tickets"}
+                 (dissoc branches second-id third-id)))
+          (is (re-matches renamed (branches second-id)))
+          (is (re-matches renamed (branches third-id)))
+          (is (not= (branches second-id) (branches third-id))))
+        (testing "a renamed branch of the longest length is cut to its first 213 characters, so that git can hold it"
+          (let [renamed (t2/select-one-fn :branch :remote_sync_worktree :id long-2)]
+            (is (= longest (t2/select-one-fn :branch :remote_sync_worktree :id long-1)))
+            (is (= 250 (count renamed)))
+            (is (str/starts-with? renamed kept-part))
+            (is (re-matches #"-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}" (subs renamed 213)))))
+        (testing "the default worktree keeps its empty branch"
+          (is (= [""] (t2/select-fn-vec :branch :remote_sync_worktree :is_default true))))
+        (is (thrown? Exception (worktree! "tasks")))
+        (testing "branches that differ only in letter case are two branches"
+          (is (pos-int? (worktree! "Tasks"))))))))

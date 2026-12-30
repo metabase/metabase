@@ -10,6 +10,7 @@
    [metabase-enterprise.remote-sync.task.auto-import :as auto-import]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase-enterprise.remote-sync.util :as remote-sync.util]
    [metabase-enterprise.transforms-python.models.python-library :as python-library]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
@@ -249,10 +250,10 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (let [lookups (atom [])
-            real    (mt/original-fn #'remote-sync.settings/default-branch)]
-        (mt/with-dynamic-fn-redefs [remote-sync.settings/default-branch (fn [settings]
-                                                                          (swap! lookups conj (mdb/in-transaction?))
-                                                                          (real settings))]
+            real    (mt/original-fn #'remote-sync.util/default-branch)]
+        (mt/with-dynamic-fn-redefs [remote-sync.util/default-branch (fn [settings]
+                                                                      (swap! lookups conj (mdb/in-transaction?))
+                                                                      (real settings))]
           (testing "blank branch is resolved to repository's default branch before settings transaction"
             (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-branch ""})
             (is (= "main" (remote-sync.settings/git-sync-branch)))
@@ -872,7 +873,7 @@
   (:id (:worktree (t2/hydrate (t2/select-one :model/User :id (mt/user->id user)) :worktree))))
 
 (deftest worktree-endpoints-require-superuser-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
     (doseq [[method path body] [[:get "ee/remote-sync/worktree" nil]
                                 [:get (str "ee/remote-sync/worktree/" worktree-id) nil]
                                 [:post "ee/remote-sync/worktree" {:branch "main"}]
@@ -885,14 +886,14 @@
       (is (= mdb/default-worktree-id (checked-out-worktree-id :rasta))))))
 
 (deftest worktree-list-and-get-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id, branch :branch} {}]
     (testing "list has default worktree first, then worktree"
       (let [worktrees (mt/user-http-request :crowberto :get 200 "ee/remote-sync/worktree")]
         (is (=? {:id mdb/default-worktree-id :is_default true} (first worktrees)))
-        (is (=? [{:id worktree-id :branch "test-branch" :is_default false}]
+        (is (=? [{:id worktree-id :branch branch :is_default false}]
                 (filter (comp #{worktree-id} :id) worktrees)))))
     (testing "worktree is read by id"
-      (is (=? {:id worktree-id :branch "test-branch" :users []}
+      (is (=? {:id worktree-id :branch branch :users []}
               (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
     (testing "unknown worktree is not found"
       (mt/user-http-request :crowberto :get 404 (str "ee/remote-sync/worktree/" (+ worktree-id 1000))))))
@@ -903,9 +904,34 @@
       (mt/with-model-cleanup [:model/RemoteSyncWorktree]
         (testing "branch repository lacks is refused"
           (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "missing"}))
-        (let [worktree (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"})]
+        (testing "text that git reads as a commit of a branch, or can't read, is refused"
+          (doseq [branch ["main^0" "main "]]
+            (is (= (format "The branch %s doesn't exist in the repository." branch)
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch branch})))
+            (is (not (t2/exists? :model/RemoteSyncWorktree :branch branch)))))
+        (testing "the branch that the main app syncs is refused"
+          (is (= "The main app syncs the branch main."
+                 (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "main"})))
+          (is (not (t2/exists? :model/RemoteSyncWorktree :branch "main"))))
+        (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+        (testing "the branch that an environment variable makes the main app sync is refused"
+          (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "tasks"})
+          (mt/with-temp-env-var-value! [mb-git-sync-branch "tasks"]
+            (is (= "The main app syncs the branch tasks."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "tasks"}))))
+          (is (not (t2/exists? :model/RemoteSyncWorktree :branch "tasks"))))
+        (let [worktree (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "feature"})]
           (testing "created worktree checks out branch"
-            (is (=? {:branch "main" :creator {:id (mt/user->id :crowberto)} :users []} worktree)))
+            (is (=? {:branch "feature" :creator {:id (mt/user->id :crowberto)} :users []} worktree)))
+          (testing "the branch that the main app syncs is refused to a request that works in a worktree"
+            (is (= "The main app syncs the branch main."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree"
+                                         (worktree.tu/worktree-request-options (:id worktree)) {:branch "main"})))
+            (is (not (t2/exists? :model/RemoteSyncWorktree :branch "main"))))
+          (testing "a second worktree for the branch is refused"
+            (is (= "The branch feature already has a worktree."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
+            (is (= 1 (t2/count :model/RemoteSyncWorktree :branch "feature"))))
           (testing "created worktree has built-in rows"
             (mdb/with-worktree-scope (:id worktree)
               (is (t2/exists? :model/Collection :entity_id "trashtrashtrashtrasht"))
@@ -913,8 +939,60 @@
                        (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))
                      (t2/select-fn-set :entity_id :model/TransformTag :built_in_type [:not= nil]))))))))))
 
+(deftest settings-refuse-the-branch-of-a-worktree-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+        (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
+          (testing "a save that repeats the synced branch is accepted while a worktree has that branch"
+            (mt/with-temporary-setting-values [git-sync-auto-import false]
+              (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                    {:git-sync-branch "main" :git-sync-auto-import true})
+              (is (true? (mt/user-http-request :crowberto :get 200 "setting/git-sync-auto-import")))))
+          (testing "a save with a blank branch is accepted while an environment variable sets the synced branch"
+            (mt/with-temp-env-var-value! [mb-git-sync-branch "feature"]
+              (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-branch ""}))
+            (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/git-sync-branch")))))
+        (let [worktree (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "feature"})]
+          (testing "the main app can't switch to the branch of a worktree"
+            (is (= "The branch feature has a worktree. Delete the worktree first."
+                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:git-sync-branch "feature"})))
+            (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/git-sync-branch"))))
+          (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" (:id worktree))))
+        (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-branch "feature"})
+        (let [worktree (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"})]
+          (testing "a save that leaves the branch blank is refused while the repository's default branch has a worktree"
+            (is (= "The branch main has a worktree. Delete the worktree first."
+                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:git-sync-branch ""})))
+            (is (= "feature" (mt/user-http-request :crowberto :get 200 "setting/git-sync-branch"))))
+          (testing "a save is accepted while an environment variable sets the branch of a worktree"
+            (mt/with-temp-env-var-value! [mb-git-sync-branch "main"]
+              (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-branch "main"})))
+          (testing "the same save syncs the default branch once the worktree is deleted"
+            (mt/user-http-request :crowberto :delete 204 (str "ee/remote-sync/worktree/" (:id worktree)))
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-branch ""})
+            (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/git-sync-branch")))))))))
+
+(deftest settings-refuse-a-branch-that-gets-a-worktree-during-the-save-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+        (let [check-repository (mt/original-fn #'remote-sync.util/check-repository)]
+          (mt/with-dynamic-fn-redefs [remote-sync.util/check-repository
+                                      (fn [settings]
+                                        (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                              {:branch "feature"})
+                                        (check-repository settings))]
+            (testing "the main app keeps its branch when a worktree gets the new one while the repository is checked"
+              (is (= "The branch feature has a worktree. Delete the worktree first."
+                     (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                           {:git-sync-branch "feature"})))
+              (is (= "main" (remote-sync.settings/git-sync-branch))))))))))
+
 (deftest checkout-worktree-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
     (testing "checkout makes user work in worktree"
       (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
       (is (= worktree-id (checked-out-worktree-id :crowberto)))
@@ -941,7 +1019,9 @@
                               (into []
                                     (comp (map :data) (filter #(str/starts-with? (get % "event") "remote_sync_worktree")))
                                     (snowplow-test/pop-event-data-and-user-id!)))
-                worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "main"}))]
+                _           (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+                worktree-id (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                       {:branch "feature"}))]
             (testing "creating worktree tracks its id and instance sync type"
               (is (=? [{"event" "remote_sync_worktree_created" "target_id" worktree-id "event_detail" "read-write"}]
                       (tracked))))
@@ -956,7 +1036,7 @@
               (is (=? [{"event" "remote_sync_worktree_deleted" "target_id" worktree-id}] (tracked))))))))))
 
 (deftest delete-worktree-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {:branch "test-branch"}
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}        {}
                  :model/Collection         {main-collection-id :id} {}
                  :model/Card               {main-card-id :id}       {:collection_id main-collection-id}]
     (mdb/with-worktree-scope worktree-id
@@ -1072,6 +1152,34 @@
                  (is (str/includes? (entity-file! url "main" card) "name: Synced card"))
                  (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))
 
+(deftest worktree-with-renamed-branch-can-push-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (let [opts    (worktree.tu/worktree-request-options worktree-id)
+                   renamed (str "feature-" (random-uuid))]
+               (t2/update! :model/RemoteSyncWorktree :id worktree-id {:branch renamed})
+               (testing "a worktree whose branch was renamed keeps its content"
+                 (is (=? {:name "Worktree edit"}
+                         (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts
+                                               {:name "Worktree edit"}))))
+               (testing "a stash pushes its content to a new branch"
+                 (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/stash" opts
+                                                               {:new_branch "saved" :message "Stash"})]
+                   (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id opts)))
+                   (is (str/includes? (entity-file! url "saved" card) "name: Worktree edit"))))
+               (testing "a push works once someone creates the renamed branch"
+                 (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name renamed})
+                 (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts {})]
+                   (is (=? {:status "successful" :outcome {:kind "pushed" :branch renamed}}
+                           (remote-sync.tu/wait-for-task! task_id opts)))
+                   (is (str/includes? (entity-file! url renamed card) "name: Worktree edit"))))))))))))
+
 (deftest read-only-instance-worktrees-only-pull-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -1166,15 +1274,15 @@
                    (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts {:name "Worktree edit"})
                    (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts {})]
                      (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id opts)))))
-                 (testing "worktree of synced branch cannot push anywhere"
-                   (let [main-opts (worktree.tu/worktree-request-options
-                                    (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
-                                                               {:branch "main"})))]
-                     (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export"
-                                                                    main-opts {})))
-                     (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash"
-                                                                    main-opts
-                                                                    {:new_branch "other" :message "Stash"}))))))))))))))
+                 (testing (str "worktree of synced branch, which only a row from before the rule can be, "
+                               "cannot push anywhere")
+                   (mt/with-temp [:model/RemoteSyncWorktree {main-worktree-id :id} {:branch "main"}]
+                     (let [main-opts (worktree.tu/worktree-request-options main-worktree-id)]
+                       (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export"
+                                                                      main-opts {})))
+                       (is (= protected-message
+                              (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash" main-opts
+                                                    {:new_branch "other" :message "Stash"})))))))))))))))
 
 (deftest worktree-pulls-its-branch-test
   (remote-sync.tu/with-repository [url]
@@ -1373,3 +1481,15 @@
                                    (python-library/current-user-can-write?))))
                       (mt/user-http-request :crowberto :post 200 "transform-tag" {:name "Main tag"})
                       (is (t2/exists? :model/Transform :id transform-id)))))))))))))
+
+(deftest settings-with-the-url-refuse-the-branch-of-a-worktree-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+        (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
+        (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree" {:branch "feature"})
+        (testing "a save that repeats the URL, as the settings form sends it, can't switch to the branch of a worktree"
+          (is (= "The branch feature has a worktree. Delete the worktree first."
+                 (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                       {:git-sync-url url :git-sync-branch "feature"})))
+          (is (= "main" (remote-sync.settings/git-sync-branch))))))))

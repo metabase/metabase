@@ -3,9 +3,9 @@
   (:require
    [java-time.api :as t]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
-   [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [trun]]
    [metabase.util.jvm :as u.jvm]
    [metabase.util.log :as log]
@@ -36,7 +36,7 @@
 (defn- liveness-cutoff
   "The instant before which the last sign of life of a running task makes it stale."
   []
-  (t/minus (t/offset-date-time) (t/millis (setting/get :git-sync-task-time-limit-ms))))
+  (t/minus (t/offset-date-time) (t/millis (remote-sync.settings/git-sync-task-time-limit-ms))))
 
 (defn current-task
   "The newest running sync task that showed a sign of life within the time limit, or nil."
@@ -200,7 +200,7 @@
   their ids."
   []
   (let [cutoff  (liveness-cutoff)
-        minutes (max 1 (quot (setting/get :git-sync-task-time-limit-ms) 60000))
+        minutes (max 1 (quot (remote-sync.settings/git-sync-task-time-limit-ms) 60000))
         ids     (remote-sync.db/supersede-stale-tasks!
                  cutoff
                  (trun "The sync stopped because the server didn''t respond for {0} minute. It may have restarted."

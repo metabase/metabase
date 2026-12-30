@@ -63,7 +63,7 @@
 (deftest rows-of-other-worktrees-are-left-out-test
   (testing "tests and runs saved in a branch worktree are not counted in the main app"
     (let [before (#'stats/data-test-metrics)]
-      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch (mt/random-name)}]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
         (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card        {card-id :id}      {}
                          :model/CardTest    {card-test-id :id} {:card_id card-id}

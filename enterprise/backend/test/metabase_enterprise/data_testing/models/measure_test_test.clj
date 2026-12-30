@@ -301,7 +301,7 @@
 
 (deftest measure-tests-belong-to-the-worktree-they-are-created-in-test
   (data-testing.test-util/with-test-features #{:transforms-testing :remote-sync}
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "measure-test-branch"}
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
                    :model/Measure            {main-measure :id} (data-testing.test-util/from-google-measure)]
       (let [entity-id (u/generate-nano-id)
             new-test  (fn [measure-id]

@@ -315,7 +315,7 @@
 (deftest create-permissions!-refuses-worktree-collection-test
   (when config/ee-available?
     (mt/with-temp [:model/PermissionsGroup   {group-id :id}    {}
-                   :model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+                   :model/RemoteSyncWorktree {worktree-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (mt/with-temp [:model/Collection {collection-id :id} {}]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be granted on a Collection of the default worktree"

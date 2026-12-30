@@ -1,0 +1,54 @@
+databaseChangeLog:
+  - changeSet:
+      id: bc5nzj
+      author: ranquild
+      dbms: mysql,mariadb
+      comment: >-
+        Compare remote_sync_worktree.branch byte by byte on MySQL and MariaDB, as H2 and PostgreSQL do. Git holds
+        branches that differ only in letter case as separate branches
+      changes:
+        - sql:
+            sql: ALTER TABLE remote_sync_worktree MODIFY branch VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'The remote sync branch the worktree checks out, empty for the default worktree';
+      # No rollback of the collation: comparing by bytes is right without the unique key too.
+      rollback:
+        - empty: {}
+
+  - changeSet:
+      id: dq7wbr
+      author: ranquild
+      comment: >-
+        Rename all but the first of the worktrees that check out one branch, so that the branch can be unique. The new
+        name ends in a random UUID, so nothing else has it
+      changes:
+        - sql:
+            dbms: postgresql
+            sql: >-
+              UPDATE remote_sync_worktree
+              SET branch = CONCAT(SUBSTRING(branch, 1, 213), '-', md5(random()::text || clock_timestamp()::text)::uuid)
+              WHERE id NOT IN (SELECT keep_id
+                               FROM (SELECT MIN(id) AS keep_id FROM remote_sync_worktree GROUP BY branch) kept)
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              UPDATE remote_sync_worktree
+              SET branch = CONCAT(SUBSTRING(branch, 1, 213), '-', UUID())
+              WHERE id NOT IN (SELECT keep_id
+                               FROM (SELECT MIN(id) AS keep_id FROM remote_sync_worktree GROUP BY branch) kept)
+        - sql:
+            dbms: h2
+            sql: >-
+              UPDATE remote_sync_worktree
+              SET branch = CONCAT(SUBSTRING(branch, 1, 213), '-', CAST(RANDOM_UUID() AS VARCHAR))
+              WHERE id NOT IN (SELECT keep_id
+                               FROM (SELECT MIN(id) AS keep_id FROM remote_sync_worktree GROUP BY branch) kept)
+      rollback:
+
+  - changeSet:
+      id: uwb4kq
+      author: ranquild
+      comment: A branch has at most one worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: remote_sync_worktree
+            columnNames: branch
+            constraintName: uq_remote_sync_worktree_branch

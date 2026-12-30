@@ -111,7 +111,7 @@
   (when config/ee-available?
     (testing "the entries of every remote sync worktree get a position"
       (t2/with-transaction [_conn nil {:rollback-only true}]
-        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
           (let [main  (entry!)
                 other (mdb/with-worktree-scope worktree-id
                         (entry!))]
