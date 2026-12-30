@@ -504,6 +504,9 @@
    [:vector-search                       {:optional true} ::vector-search]
    [:vector-selection                    {:optional true} [:enum :cutoff :floor]]
    [:vector-k                            {:optional true} pos-int?]
+   ;; With the `:floor` selection, also return the nearest hits up to this count, each marked `:extra_candidate`.
+   ;; The caller must drop the ones it does not use.
+   [:candidate-k                         {:optional true} pos-int?]
    [:filter-items-in-personal-collection {:optional true} [:enum "all" "only" "only-mine" "exclude" "exclude-others"]]
    [:limit-int                           {:optional true} ms/Int]
    [:offset-int                          {:optional true} ms/Int]

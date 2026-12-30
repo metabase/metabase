@@ -2808,6 +2808,78 @@
                 (is (some? (metric-block (:output result) metric-id))))
               (is (not (str/includes? (str (:output result)) "Columns:"))))))))))
 
+(deftest document-search-ranks-metrics-by-column-name-test
+  (testing "a metric whose base table has a column named as a keyword query is a close match (BOT-2560)"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temp [:model/Card {product-id :id} (orders-revenue-metric "Quokka orders" nil)
+                     :model/Card {people-id :id}
+                     (let [mp (mt/metadata-provider)]
+                       {:type          :metric
+                        :name          "Quokka people"
+                        :database_id   (mt/id)
+                        :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                                           (lib/aggregate (lib/count)))})]
+        (let [weak       (fn [id] {:id id :model "metric" :name (str "Quokka " id) :weak_match true})
+              strong     (fn [id] (dissoc (weak id) :weak_match))
+              fillers    (range 2000001 2000041)
+              extra      (fn [id] (assoc (weak id) :extra_candidate true))
+              ;; The engine's usual ten hits, then the extra candidates.
+              ranked     (concat (map strong (take 3 fillers)) (map weak (take 7 (drop 3 fillers)))
+                                 (map extra (drop 10 fillers)) [(extra people-id) (extra product-id)])
+              usual      (vec (take 10 fillers))
+              ranking    (fn [terms]
+                           (search/search {:semantic-queries      ["quokka"]
+                                           :term-queries          terms
+                                           :entity-types          ["metric"]
+                                           :limit                 50
+                                           :match-metric-columns? true}))
+              ids        #(mapv :id %)]
+          (do-with-search-stub!
+           [:search.engine/semantic]
+           #(if (= "quokka" %) ranked [])
+           (fn []
+             (mt/with-test-user :crowberto
+               (testing "a keyword that names a column lifts the metric into the close matches"
+                 (doseq [term ["birth date" "Birth Date" "birth_date"]]
+                   (let [rows (ranking [term])
+                         hit  (u/seek #(= people-id (:id %)) rows)]
+                     (is (some? hit) term)
+                     (is (not (:weak_match hit)))
+                     (is (< (.indexOf ^java.util.List (ids rows) people-id) 4))
+                     (is (= usual (filterv (complement #{people-id}) (ids rows)))
+                         "the other hits, and their number, stay as they are")
+                     (is (= {:total 11 :strong-total 4} (select-keys (meta rows) [:total :strong-total]))))))
+               (testing "without a match the ranking is the usual one"
+                 (doseq [terms [[] ["koala"] ["birth"] ["state"] ["birth date of a person"]]]
+                   (is (= usual (ids (ranking terms))) (pr-str terms))))
+               (testing "a keyword that is the name of a hit asks for that hit, not for a column"
+                 (mt/with-dynamic-fn-redefs [search-core/ranked-results
+                                             (fn [{:keys [search-string]}]
+                                               (if (= "quokka" search-string)
+                                                 (cons (assoc (strong (first fillers)) :name "Birth date") (rest ranked))
+                                                 []))]
+                   (is (= usual (ids (ranking ["birth date"]))))))
+               (testing "the match lifts at most three metrics"
+                 (mt/with-dynamic-fn-redefs [search/metric-column-names
+                                             (constantly {(mt/id :people) ["BIRTH_DATE"]})
+                                             search/enrich-with-metric-sources
+                                             (partial mapv #(assoc % :base_table_id (mt/id :people)))]
+                   (is (= {:total 10 :strong-total 3}
+                          (select-keys (meta (ranking ["birth date"])) [:total :strong-total]))
+                       "the first three matches are the usual strong hits")))
+               (testing "a column that the user may not see does not count"
+                 (mt/with-temp-vals-in-db :model/Field (mt/id :people :birth_date) {:visibility_type :sensitive}
+                   (is (= usual (ids (ranking ["birth date"])))))
+                 (mt/with-dynamic-fn-redefs [metabot.perms/sandbox-restricted-fields
+                                             (constantly {(mt/id :people) #{(mt/id :people :id)}})]
+                   (is (= usual (ids (ranking ["birth date"])))))
+                 (mt/with-dynamic-fn-redefs [metabot.perms/data-accessible-table-ids (constantly #{})]
+                   (is (= usual (ids (ranking ["birth date"])))))))
+             (testing "a user who may not query the table gets no match"
+               (mt/with-no-data-perms-for-all-users!
+                 (mt/with-test-user :rasta
+                   (is (= usual (ids (ranking ["birth date"]))))))))))))))
+
 (deftest document-search-metric-columns-permissions-test
   (testing "a metric hit lists the columns of its base table only for a user who may query the table"
     (search.tu/with-legacy-search

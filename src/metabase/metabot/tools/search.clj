@@ -277,29 +277,87 @@
       (cond-> {:column_names (vec (take max-metric-column-names column-names))}
         (pos? more) (assoc :column_names_more more)))))
 
-(defn- enrich-with-metric-columns
-  "Attach the names of the columns of its base table to each metric result with a `:base_table_id`. As for the
+(defn- metric-column-names
+  "A map from the `:base_table_id` of each metric in `results` to the names of the columns of that table. As for the
   base-table dimensions of `metabase://metric/{id}/dimensions`, the table needs unrestricted view-data access, and a
-  sandbox limits the columns to its fields. A metric whose source is a single-stage card has no `:base_table_id`, so
-  it gets no columns. A multi-stage metric that starts from a card gets the columns of the table that the card, or the
-  cards it is built on, reads from, and none when they end in a native query."
+  sandbox limits the columns to its fields. A table that the user may not view has no entry."
   [results]
   ;; [[enrich-with-metric-sources]] sets `:base_table_id` only for a table the user may query.
   (let [table-ids  (into #{} (keep #(when (= "metric" (:type %)) (:base_table_id %))) results)
         visible    (when (seq table-ids) (metabot.perms/data-accessible-table-ids table-ids))
         sandboxed  (when (seq visible) (metabot.perms/sandbox-restricted-fields visible))
-        table-cols (when (seq visible) (metabot.db/visible-columns-by-table visible))
-        names      (fn [table-id]
-                     (let [allowed (get sandboxed table-id)]
-                       (into []
-                             (comp (filter #(or (nil? allowed) (contains? allowed (:id %))))
-                                   (map :name))
-                             (get table-cols table-id))))]
+        table-cols (when (seq visible) (metabot.db/visible-columns-by-table visible))]
+    (u/for-map [table-id visible
+                :let [allowed (get sandboxed table-id)]]
+      [table-id (into []
+                      (comp (filter #(or (nil? allowed) (contains? allowed (:id %))))
+                            (map :name))
+                      (get table-cols table-id))])))
+
+(defn- enrich-with-metric-columns
+  "Attach the [[metric-column-names]] of its base table to each metric result with a `:base_table_id`.
+  A metric whose source is a single-stage card has no `:base_table_id`, so it gets no columns. A multi-stage metric
+  that starts from a card gets the columns of the table that the card, or the cards it is built on, reads from, and
+  none when they end in a native query."
+  [results]
+  (let [table-id->names (metric-column-names results)]
     (mapv (fn [{:keys [type base_table_id] :as result}]
-            (if (and (= "metric" type) (contains? visible base_table_id))
-              (merge result (metric-column-fields (names base_table_id)))
+            (if (= "metric" type)
+              (merge result (metric-column-fields (get table-id->names base_table_id)))
               result))
           results)))
+
+(defn- search-result-id
+  "Generate a unique identifier for a search result based on its id and model."
+  [search-result]
+  ((juxt :id :model) search-result))
+
+(def ^:private column-match-candidate-k
+  "How many of the nearest vector hits a search looks at for metrics whose base tables have a column named as a term.
+  The hits past the usual count are only candidates for that match, and no other part of the ranking uses them."
+  50)
+
+(def ^:private max-column-match-candidates
+  "The most metrics whose definitions and columns the column match of one search reads."
+  100)
+
+(def ^:private max-column-matches
+  "The most metrics that the column match of one search lifts, so that it cannot push the other hits off the page."
+  3)
+
+(defn- snake-case-words
+  "The words of `s` in lower case, joined with `_`, so that \"Event category\" equals the column `event_category`."
+  [s]
+  (str/join "_" (re-seq #"[\p{L}\p{N}]+" (u/lower-case-en s))))
+
+(defn- metrics-with-named-column
+  "The first [[max-column-matches]] metric hits of `ranked` whose base table has a visible column named as one of
+  `terms`, in their order. A term of one word, such as \"status\", names a column of too many tables, so it does not
+  count. A term that is the name of a hit, such as the metric \"Click count\", asks for that hit and not for a column
+  `click_count`, so it does not count either.
+  The number of queries does not grow with the number of hits."
+  [terms ranked]
+  (let [hit-names    (into #{} (comp (keep :name) (map snake-case-words)) ranked)
+        column-names (into #{}
+                           (comp (map snake-case-words)
+                                 (filter #(str/includes? % "_"))
+                                 (remove hit-names))
+                           terms)
+        metrics      (when (seq column-names)
+                       (into []
+                             (comp (filter #(= "metric" (:model %)))
+                                   (m/distinct-by :id)
+                                   (take max-column-match-candidates))
+                             ranked))]
+    (when (seq metrics)
+      (let [sourced         (enrich-with-metric-sources (mapv #(hash-map :type "metric" :id (:id %)) metrics))
+            table-id->names (metric-column-names sourced)
+            matching-ids    (into #{}
+                                  (comp (filter #(some (comp column-names snake-case-words)
+                                                       (get table-id->names (:base_table_id %))))
+                                        (map :id))
+                                  sourced)]
+        (into [] (comp (filter (comp matching-ids :id)) (take max-column-matches)) metrics)))))
 
 (def ^:private card-search-models
   "The search models that are cards."
@@ -360,11 +418,6 @@
                       result)))
             results)
       results)))
-
-(defn- search-result-id
-  "Generate a unique identifier for a search result based on its id and model."
-  [search-result]
-  ((juxt :id :model) search-result))
 
 (defn- reciprocal-rank-fusion
   "Combine multiple ranked search result lists using Reciprocal Rank Fusion (RRF).
@@ -557,6 +610,8 @@
   Cards on a routed destination database are always dropped at that point.
   `first-database-ids`, a set, ranks the results on those databases before all others.
   `include-metric-columns?` lists the column names of its base table on each metric hit of the returned page.
+  `match-metric-columns?` also ranks a metric by its columns: one whose base table has a column named as a term query
+  counts as a close match, also when it is too far by meaning to be a hit without that.
 
   Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
   fused ranking is paginated (`offset`/`limit`) exactly once (`search-results`) — so paging a
@@ -568,7 +623,7 @@
            entity-types limit metabot profile-id weights
            created-by archived collection-id offset filters-only? partial-results? vector-selection debug?
            telemetry-caller skip-native-models-without-metadata? skip-unviewable-models?
-           first-database-ids include-metric-columns?]}]
+           first-database-ids include-metric-columns? match-metric-columns?]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -632,6 +687,8 @@
                                                   (not= :cutoff vector-rule)
                                                   (assoc :vector-selection vector-rule
                                                          :vector-k         vector-k)
+                                                  (and vector-k match-metric-columns?)
+                                                  (assoc :candidate-k column-match-candidate-k)
                                                   use-curated?
                                                   (assoc-in [:filters :curated] true)
                                                   weights
@@ -705,15 +762,23 @@
         ;; Strong and weak hits are fused apart, so a weak hit a boost lifts above strong ones in its own list cannot
         ;; change their order: the page is the strong ranking, then the weak one. A hit is weak only when every search
         ;; that found it marked it weak, since a keyword search that also found one makes it a real match.
-        fuse            (fn [keep-row?]
+        fuse            (fn [keep-row? & more-lists]
                           (reciprocal-rank-fusion
-                           (for [engine-outcome engine-outcomes]
-                             (reciprocal-rank-fusion
-                              (keep #(some->> (:ranked %) (filter keep-row?) seq) engine-outcome) 60 max))))
-        strong          (fuse (complement :weak_match))
+                           (concat (for [engine-outcome engine-outcomes]
+                                     (reciprocal-rank-fusion
+                                      (keep #(some->> (:ranked %) (filter keep-row?) seq) engine-outcome) 60 max))
+                                   more-lists)))
+        ;; Only this match looks at the extra candidates.
+        column-matches  (when match-metric-columns?
+                          (->> (fuse (constantly true))
+                               (metrics-with-named-column terms)
+                               (map #(dissoc % :weak_match :extra_candidate))))
+        strong          (fuse (complement :weak_match) column-matches)
         strong-ids      (into #{} (map search-result-id) strong)
         ;; A hit strong for another query is left out before fusing, so it takes no place in the weak ranking.
-        weak            (fuse #(and (:weak_match %) (not (strong-ids (search-result-id %)))))
+        weak            (fuse #(and (:weak_match %)
+                                    (not (:extra_candidate %))
+                                    (not (strong-ids (search-result-id %)))))
         ;; Filter before paging and counting, so a page still fills and `:total` counts only hits that are kept.
         [strong weak]   (cond->> [strong weak]
                           true                                 (remove-destination-database-cards
@@ -1254,7 +1319,8 @@
   in the whole instance when the Metabot has no collection. It leaves out native models with no stored result
   metadata, because their columns are unknown, and models whose data the user may not view. A metric hit lists the
   columns of its base table when the user may query that table, so that the model can tell metrics on similar tables
-  apart. The results on a database that the user `@`-mentioned come first."
+  apart, and a metric on a table with a column named as a keyword query ranks as a close match. The results on a
+  database that the user `@`-mentioned come first."
   (->SearchTool
    (str "Find the metrics and models to chart, by topic. Results are ranked by relevance. Read the columns of a hit "
         "with `read_resource` on its `uri`, then chart it.")
@@ -1262,4 +1328,5 @@
                                                  :skip-native-models-without-metadata? true
                                                  :skip-unviewable-models?              true
                                                  :mentioned-databases-first?           true
-                                                 :include-metric-columns?              true}))
+                                                 :include-metric-columns?              true
+                                                 :match-metric-columns?                true}))
