@@ -386,7 +386,9 @@
                                     "add them to `entity_types`.")
                                "This Metabot searches only curated content."
                                "This Metabot searches only inside its own collection."
-                               retry-note
+                               (str/replace retry-note
+                                            "tell the user instead of searching again."
+                                            @#'search/document-nothing-fits-step)
                                "</no-results>"]}
                (explain (document-profile-search-tool)
                         {:keyword_queries ["zzz"] :entity_types ["metric"]}
@@ -2710,6 +2712,21 @@
               (is (not (str/includes? text "ask the user to choose"))))))
         (testing "the tool description tells the model to read the columns of a hit"
           (is (str/includes? (:description (tools/declaration search/document-search-tool)) "read_resource")))))))
+
+(deftest document-search-nothing-fits-step-test
+  (testing "when nothing fits, the document search sends the model to a table, and the other searches to the user"
+    (mt/with-test-user :crowberto
+      (let [weak {:id 1 :type "metric" :name "Quokka" :weak_match true}]
+        (doseq [[label results] [["no result" []] ["only weak results" [weak]]]]
+          (testing label
+            (mt/with-dynamic-fn-redefs [search/search (constantly (with-meta results {:total        (count results)
+                                                                                      :strong-total 0}))]
+              (let [document (:output (invoke-document-search {:keyword_queries ["quokka"]} {}))
+                    general  (:output (invoke-search [#'search/search-tool] {:keyword_queries ["quokka"]}))]
+                (is (str/includes? document "metabase://database/{id}/tables"))
+                (is (not (str/includes? document "tell the user")))
+                (is (str/includes? general "tell the user instead of searching again."))
+                (is (not (str/includes? general "metabase://database/{id}/tables")))))))))))
 
 (deftest document-search-hit-fields-test
   (testing "a document search hit carries what the chart query needs, in the text that the model reads"

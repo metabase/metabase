@@ -958,11 +958,15 @@
          ", so its results come first. Use a result of another database only if none of them fits."
          ", but no result is in it. Use a result of another database only if it fits the request.")))
 
+(def ^:private tell-user-step
+  "What the model does when the retry of a search finds nothing either."
+  "tell the user instead of searching again.")
+
 (defn- format-search-output
   "Format search results as an LLM-ready string. `limit` is the page size the search asked for, `restrictions` are the
-  [[search-restrictions]] that explain an empty result, and `first-database-ids` are the databases ranked first because
-  the user mentioned them."
-  [results limit restrictions first-database-ids]
+  [[search-restrictions]] that explain an empty result, `first-database-ids` are the databases ranked first because
+  the user mentioned them, and `nothing-fits-step` is what to do when the retry finds nothing either."
+  [results limit restrictions first-database-ids nothing-fits-step]
   (let [{:keys [total strong-total failed-queries]} (meta results)
         results-xml    (llm-shape/search-results->xml results)
         shown          (count results)
@@ -1013,14 +1017,14 @@
         (str "None of these results is close in meaning to the semantic queries. They are the nearest ones found. "
              "Use one only if its name or description fits the request. Otherwise retry once with shorter "
              "`keyword_queries`: one or two words each, with synonyms as separate entries. If that also finds "
-             "nothing suitable, tell the user instead of searching again.")
+             "nothing suitable, " nothing-fits-step)
         "</no-close-matches>"])
      (when (empty? results)
        ["<no-results>"
         restrictions
         (or candidate-hint
             (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
-                 "If that also finds nothing, tell the user instead of searching again."))
+                 "If that also finds nothing, " nothing-fits-step))
         "</no-results>"])
      "</result>")))
 
@@ -1139,7 +1143,8 @@
                          (search-failed! (search-scope (:metabot opts) (:profile-id opts) (:database-id opts)))))
         restrictions (search-restrictions default-types search-opts args)
         failed-queries (:failed-queries (meta results))]
-    (with-meta {:output            (format-search-output results limit restrictions (:first-database-ids opts))
+    (with-meta {:output            (format-search-output results limit restrictions (:first-database-ids opts)
+                                                         (:nothing-fits-step opts tell-user-step))
                 :structured-output (cond-> {:result-type :search
                                             :data        results
                                             :total_count (count results)}
@@ -1314,6 +1319,11 @@
    [:entity_types {:optional true} (apply entity-types-schema document-entity-types)]
    [:limit {:optional true} limit-schema]])
 
+(def ^:private document-nothing-fits-step
+  "The document profile must return a chart, and nobody reads a reply, so the model goes on with a table."
+  (str "find a table instead of searching again: read `metabase://databases`, then `metabase://database/{id}/tables`, "
+       "with `read_resource`, and chart the table that fits."))
+
 (def document-search-tool
   "The `search` tool of the document profile. It finds metrics and models in the Metabot's collection, or
   in the whole instance when the Metabot has no collection. It leaves out native models with no stored result
@@ -1329,4 +1339,5 @@
                                                  :skip-unviewable-models?              true
                                                  :mentioned-databases-first?           true
                                                  :include-metric-columns?              true
-                                                 :match-metric-columns?                true}))
+                                                 :match-metric-columns?                true
+                                                 :nothing-fits-step                    document-nothing-fits-step}))

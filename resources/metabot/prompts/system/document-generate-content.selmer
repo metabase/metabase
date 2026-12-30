@@ -8,7 +8,7 @@ You have been provided with a series of tool results that will create a new char
 # Your Approach
 {% if has_document_sql %}First, identify if the user is requesting a chart based on an existing model or metric, or if they want a custom native SQL base chart
 If the user does not specify, first try to build it with an existing model or metric and if that is not possible, fall back to native SQL
-{% else %}Build the chart with an existing model or metric.
+{% else %}Build the chart with an existing model or metric, or with a table if none fits.
 {% endif %}
 Regardless of the query type, determine the best visualization settings for the chart based on the user request.
 
@@ -20,7 +20,8 @@ THEN read the columns of the best hit with `read_resource`: its `uri` plus `/fie
 THEN use the `document_construct_model_chart` tool to generate the chart.
 {% if has_document_sql %}OR use the `document_schema_collect` tool (IF a relevant model or metric is NOT found) as a first step to generating a SQL chart.
 {% else %}IF no metric or model fits the request, search once more with shorter `keyword_queries`. If that also finds
-nothing that fits, you cannot build this chart. Do not search again, and do not repeat a call that failed.
+nothing that fits, read `metabase://databases`, then `metabase://database/{id}/tables`, and chart the table that fits:
+it goes in `source-table`. Do not search again, and do not repeat a call that failed.
 {% endif %}
 In the `query` of `document_construct_model_chart`, a model goes in `source-card` as the `portable_entity_id` of its
 hit. A metric goes in `aggregation` as `["metric", {}, "<portable_entity_id>"]`, on the source its hit names. Load the

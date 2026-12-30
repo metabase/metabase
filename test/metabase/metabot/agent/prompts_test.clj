@@ -275,7 +275,9 @@
             (is (not (str/includes? content "document_schema_collect")))
             (is (str/includes? content "search once more with shorter `keyword_queries`")
                 "an empty search result asks for one retry too")
-            (is (str/includes? content "you cannot build this chart. Do not search again, and do not repeat a call"))
+            (is (str/includes? content "`metabase://database/{id}/tables`, and chart the table that fits")
+                "a table is the way out when no metric or model fits")
+            (is (str/includes? content "Do not search again, and do not repeat a call that failed."))
             (is (not (str/includes? content "reply in one sentence"))
                 "the profile requires a tool call in each step, so the model cannot reply in text")))
         (testing "the chart rules are there with and without the SQL capability"
