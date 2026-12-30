@@ -51,28 +51,24 @@ CREATE ROLE analytics WITH LOGIN;
 GRANT CONNECT ON DATABASE "your_database" TO analytics;
 
 -- Create a database user named "metabase".
-CREATE USER metabase WITH PASSWORD "your_password";
+CREATE USER metabase WITH PASSWORD 'your_password';
 
 -- Give the role to the metabase user.
 GRANT analytics TO metabase;
 
--- Add query privileges to the role (options 1-4).
--- We recommend option 4: grant access only to the specific tables used for analytics.
+-- Add query privileges to the role (options 1-3).
+-- We recommend option 3: grant access only to the specific tables used for analytics.
 
 -- Option 1: Uncomment the line below to let users with the analytics role query ALL DATA (In Postgres 14 or higher. See [Predefined Roles](https://www.postgresql.org/docs/current/predefined-roles.html#PREDEFINED-ROLES)).
 -- GRANT pg_read_all_data TO analytics;
 
--- Option 2: Uncomment the line below to let users with the analytics role query anything in the DATABASE.
--- GRANT USAGE ON DATABASE "your_schema" TO analytics;
--- GRANT SELECT ON DATABASE "your_schema"  TO analytics;
-
--- Option 3: Uncomment the line below to let users with the analytics role query anything in a specific SCHEMA.
+-- Option 2: Uncomment the lines below to let users with the analytics role query anything in a specific SCHEMA.
 -- GRANT USAGE ON SCHEMA "your_schema" TO analytics;
 -- GRANT SELECT ON ALL TABLES IN SCHEMA "your_schema" TO analytics;
 
--- Option 4: Uncomment the line below to let users with the analytics role query anything in a specific TABLE.
+-- Option 3: Uncomment the lines below to let users with the analytics role query a specific TABLE.
 -- GRANT USAGE ON SCHEMA "your_schema" TO analytics;
--- GRANT SELECT ON "your_table" IN SCHEMA "your_schema" TO analytics;
+-- GRANT SELECT ON TABLE "your_schema"."your_table" TO analytics;
 ```
 
 Depending on how you use Metabase, you can also additionally grant:
@@ -87,14 +83,18 @@ Remember that when you grant privileges to a role, all users with that role will
 If you don't want to structure your database privileges yet:
 
 - Create a `metabase` database user.
-- Give `metabase` all privileges to the database.
+- Give `metabase` all privileges on the database and on a schema.
 
 ```sql
 -- Create a database user named "metabase".
-CREATE USER metabase WITH PASSWORD "your_password";
+CREATE USER metabase WITH PASSWORD 'your_password';
 
--- Give the user read and write privileges to anything in the database.
-GRANT ALL PRIVILEGES ON "database" TO metabase;
+-- Give the user all privileges on the database: CONNECT, CREATE, and TEMPORARY.
+GRANT ALL PRIVILEGES ON DATABASE "your_database" TO metabase;
+
+-- Give the user read and write privileges to the schema and to all existing tables in it.
+GRANT ALL PRIVILEGES ON SCHEMA "your_schema" TO metabase;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA "your_schema" TO metabase;
 ```
 
 This is a good option if you're connecting to a local database for development or testing. Avoid using this setup in production.
@@ -114,7 +114,7 @@ If you're using actions or editable tables, then in addition to the [minimum dat
 CREATE ROLE metabase_writer WITH LOGIN;
 
 -- Grant write privileges to the TABLE
-GRANT INSERT, UPDATE, DELETE ON "your_table" IN SCHEMA "your_schema" TO metabase_writer;
+GRANT INSERT, UPDATE, DELETE ON TABLE "your_schema"."your_table" TO metabase_writer;
 
 -- Grant role to the metabase user.
 GRANT metabase_writer TO metabase;
@@ -122,13 +122,13 @@ GRANT metabase_writer TO metabase;
 
 ## Privileges to enable model persistence
 
-[Model persistence](../data-modeling/models/model-persistence.md) lets Metabase save query results to a specific schema in your database. Metabase's database user will need the `CREATE` privilege to set up the dedicated schema for model persistence, as well as write access (`INSERT`, `UPDATE`, `DELETE`) to that schema.
+[Model persistence](../data-modeling/models/model-persistence.md) lets Metabase save query results to a specific schema in your database. Metabase's database user will need the `CREATE` privilege to set up the dedicated schema for model persistence, as well as `USAGE` and `CREATE` privileges on that schema, so that it can create, write to, and drop its tables.
 
 In addition to the [minimum database privileges](#minimum-database-privileges):
 
 - Create a new role called `metabase_model_persistence`.
 - Give the role `CREATE` access to the database.
-- Give the role `INSERT`, `UPDATE`, and `DELETE` privileges to the schema used for model persistence.
+- If you [create the schema yourself](../data-modeling/models/model-persistence.md#turn-on-model-persistence-for-each-database), give the role `USAGE` and `CREATE` privileges to the schema used for model persistence, so that it can create, write to, and drop tables there.
 - Give the `metabase_model_persistence` role to the user used for your database connection. We recommend using a [writable connection](./writable-connection.md) and only granting this role to the user used for the writable connection.
 
 ```sql
@@ -136,12 +136,11 @@ In addition to the [minimum database privileges](#minimum-database-privileges):
 CREATE ROLE metabase_model_persistence WITH LOGIN;
 
 -- If you don't want to give CREATE access to your database,
--- add the schema manually before enabling modeling persistence.
-GRANT CREATE ON "database" TO metabase_model_persistence;
+-- add the schema manually before enabling model persistence.
+GRANT CREATE ON DATABASE "your_database" TO metabase_model_persistence;
 
--- Grant write privileges to the SCHEMA used for model persistence.
-GRANT USAGE ON "your_schema" TO metabase_model_persistence;
-GRANT INSERT, UPDATE, DELETE ON "your_model's_table" IN SCHEMA "your_schema" TO metabase_model_persistence;
+-- If you added the schema manually, let the role create, write to, and drop tables in it.
+GRANT USAGE, CREATE ON SCHEMA "your_schema" TO metabase_model_persistence;
 
 -- Grant role to the metabase user.
 GRANT metabase_model_persistence TO metabase;
@@ -162,14 +161,14 @@ In certain cases, Metabase will give you an option to create new schemas for tra
 
 ## Privileges to enable uploads
 
-You can [upload CSVs](../databases/uploads.md) to supported databases. Metabase's database user should have write access (`INSERT`, `UPDATE`, `DELETE`) to the schema where you want to store the uploads. We recommend using a [writable connection](./writable-connection.md) and only granting write access to the user used for the writable connection.
+You can [upload CSVs](../databases/uploads.md) to supported databases. Metabase's database user should have `USAGE` and `CREATE` privileges on the schema where you want to store the uploads, and write access (`INSERT`, `UPDATE`, `DELETE`) to the tables in that schema. We recommend using a [writable connection](./writable-connection.md) and only granting write access to the user used for the writable connection.
 
 You'll first need to create a schema to store uploads (or use an existing schema) and tell Metabase that you want to [use that schema to store uploads](./uploads.md#select-the-database-and-schema-that-you-want-to-store-the-data-in).
 
 In addition to the [minimum database privileges](#minimum-database-privileges):
 
 - Create a new role called `metabase_uploads`.
-- Give the role `INSERT`, `UPDATE`, and `DELETE` privileges to the schema where you want to store uploads.
+- Give the role `USAGE` and `CREATE` privileges to the schema where you want to store uploads, and `INSERT`, `UPDATE`, and `DELETE` privileges to the tables in that schema.
 - Give the `metabase_uploads` role to the user used for your database connection.
 
 ```sql
@@ -177,7 +176,7 @@ In addition to the [minimum database privileges](#minimum-database-privileges):
 CREATE ROLE metabase_uploads WITH LOGIN;
 
 -- Grant write privileges to the SCHEMA used for uploads.
-GRANT USAGE ON "your_schema" TO metabase_uploads;
+GRANT USAGE, CREATE ON SCHEMA "your_schema" TO metabase_uploads;
 GRANT INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "your_schema" TO metabase_uploads;
 
 -- Grant role to the metabase user.
@@ -193,15 +192,15 @@ Let's say you have customers named Tangerine and Lemon:
 - Create new database users `metabase_tangerine` and `metabase_lemon`.
 - Create a `customer_facing_analytics` role with the `CONNECT` privilege.
 - Create roles to bundle privileges specific to each customer's use case. For example:
-  - `tangerine_queries` to bundle read privileges for people to query and create stored procedures against the Tangerine schema.
+  - `tangerine_queries` to bundle read privileges for people to query tables and run functions and stored procedures in the Tangerine schema.
   - `lemon_queries` to bundle read privileges for people to query tables in the Lemon schema.
   - `lemon_actions` to bundle the write privileges needed to create [actions](#privileges-to-enable-actions-and-editable-table-data) on a Lemonade table in the Lemon schema.
 - Add each user to their respective roles.
 
 ```sql
 -- Create one database user per customer.
-CREATE USER metabase_tangerine WITH PASSWORD "orange";
-CREATE USER metabase_lemon WITH PASSWORD "yellow";
+CREATE USER metabase_tangerine WITH PASSWORD 'orange';
+CREATE USER metabase_lemon WITH PASSWORD 'yellow';
 
 -- Create a role to bundle privileges for all customers.
 CREATE ROLE customer_facing_analytics;
@@ -211,7 +210,8 @@ GRANT customer_facing_analytics TO metabase_tangerine, metabase_lemon;
 -- Create a role to bundle analytics read access for customer Tangerine.
 CREATE ROLE tangerine_queries;
 GRANT USAGE ON SCHEMA "tangerine" TO tangerine_queries;
-GRANT SELECT, EXECUTE ON ALL TABLES IN SCHEMA "tangerine" TO tangerine_queries;
+GRANT SELECT ON ALL TABLES IN SCHEMA "tangerine" TO tangerine_queries;
+GRANT EXECUTE ON ALL ROUTINES IN SCHEMA "tangerine" TO tangerine_queries;
 GRANT tangerine_queries TO metabase_tangerine;
 
 -- Create a role to bundle analytics read access for customer Lemon.
@@ -222,7 +222,7 @@ GRANT lemon_queries TO metabase_lemon;
 
 -- Create a role to bundle privileges to Metabase actions for customer Lemon.
 CREATE ROLE lemon_actions;
-GRANT INSERT, UPDATE, DELETE ON TABLE "lemonade" IN SCHEMA "lemon" TO lemon_actions;
+GRANT INSERT, UPDATE, DELETE ON TABLE "lemon"."lemonade" TO lemon_actions;
 GRANT lemon_actions TO metabase_lemon;
 ```
 
