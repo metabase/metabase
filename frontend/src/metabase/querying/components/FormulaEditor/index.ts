@@ -5,12 +5,10 @@ export type {
   FormulaBarOpenedEventDetail,
 } from "./analytics";
 export type {
-  FormulaEditorProps,
   FormulaPosition,
   FormulaRename,
   FormulaSourceStatus,
   NamedExpression,
-  StageExpression,
 } from "./types";
 export {
   editExpression,

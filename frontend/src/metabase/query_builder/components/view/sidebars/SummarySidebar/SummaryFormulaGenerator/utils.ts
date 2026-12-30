@@ -49,7 +49,7 @@ export function truncateGenerateErrorMessage(message: string): string {
     : message;
 }
 
-export function getFormulaMode(
+function getFormulaMode(
   wellId: SummaryWellId,
 ): GenerateCustomExpressionRequest["mode"] {
   return wellId === "values" ? "aggregation" : "expression";
