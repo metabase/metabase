@@ -308,6 +308,8 @@
   ;; negatives, but for now there's not much we can do
   (mdb/setup-db! :create-sample-content? (not config/is-test?))
   (mdb/encrypt-plaintext-columns!)
+  ;; before the token check below, which reads one of them, and before anything can read one inside a transaction
+  (setting/initialize-missing-settings!)
   ;; fetch the premium token status now, so that everything below sees this instance's features
   (premium-features/refresh-at-startup!)
   (premium-features/start-refresher!)

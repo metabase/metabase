@@ -582,6 +582,76 @@
         (finally
           (setting/set! :test-setting-init-masked nil))))))
 
+(defsetting test-setting-init-gated
+  "Test setting - this only shows up in dev (initialized, but only when its feature is on)"
+  :visibility :internal
+  :encryption :no
+  :feature    :test-feature
+  :init       (constantly "gated"))
+
+(def ^:private init-fails? (atom false))
+
+(defsetting test-setting-init-can-fail
+  "Test setting - this only shows up in dev (its initializer can be made to fail)"
+  :visibility :internal
+  :encryption :no
+  :init       (fn [] (if @init-fails? (throw (ex-info "no value today" {})) "generated")))
+
+(defn- stored-setting [setting-key]
+  (t2/select-one-fn :value :model/Setting :key setting-key))
+
+(deftest initialize-missing-settings-test
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (mdb/setup-db! :create-sample-content? false)
+    (t2/insert! :model/Setting {:key "test-setting-init-elsewhere", :value "theirs"})
+    (setting/initialize-missing-settings!)
+    (testing "every setting with an initializer that makes a value has a stored one"
+      (is (= [] (for [{setting-name :name, :keys [init feature]} (vals @setting/registered-settings)
+                      :when (and init
+                                 (not feature)
+                                 (some? (init))
+                                 (nil? (stored-setting (name setting-name))))]
+                  setting-name))))
+    (testing "a value that was already stored is kept"
+      (is (= "theirs" (stored-setting "test-setting-init-elsewhere"))))
+    (testing "running it again generates nothing"
+      (let [generated (stored-setting "test-setting-init-counted")]
+        (reset! init-counted-calls 0)
+        (setting/initialize-missing-settings!)
+        (is (= [generated 0] [(stored-setting "test-setting-init-counted") @init-counted-calls]))))))
+
+(deftest initialize-missing-settings-with-a-feature-test
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (mdb/setup-db! :create-sample-content? false)
+    (testing "a setting whose feature is off is left missing, without a warning"
+      (mt/with-premium-features #{}
+        (mt/with-log-messages-for-level [messages [metabase.settings.models.setting :warn]]
+          (setting/initialize-missing-settings!)
+          (is (not-any? #(str/includes? (:message %) "test-setting-init-gated") (messages)))))
+      (is (nil? (stored-setting "test-setting-init-gated"))))
+    (testing "and is generated once the feature is on"
+      (mt/with-premium-features #{:test-feature}
+        (setting/initialize-missing-settings!))
+      (is (= "gated" (stored-setting "test-setting-init-gated"))))))
+
+(deftest initialize-missing-settings-continues-after-a-failure-test
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (mdb/setup-db! :create-sample-content? false)
+    (try
+      (reset! init-fails? true)
+      (mt/with-log-messages-for-level [messages [metabase.settings.models.setting :warn]]
+        (setting/initialize-missing-settings!)
+        (is (= 1 (count (filter #(str/includes? (:message %) "initialize setting test-setting-init-can-fail") (messages))))))
+      (is (nil? (stored-setting "test-setting-init-can-fail")))
+      (testing "settings after the one that failed are initialized"
+        (is (some? (stored-setting "test-setting-init-counted"))))
+      (testing "its first read tries again"
+        (reset! init-fails? false)
+        (is (= "generated" (test-setting-init-can-fail)))
+        (is (= "generated" (stored-setting "test-setting-init-can-fail"))))
+      (finally
+        (reset! init-fails? false)))))
+
 (deftest init-with-audited-value-test
   (doseq [setting-k [:test-setting-init-audit-getter :test-setting-init-audit-raw-value]]
     (testing (str setting-k " initializes once, without its audit reads initializing it again")
