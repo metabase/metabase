@@ -335,14 +335,17 @@
 
 (defn- normalize-visualization-settings
   "The `settings` with keyword keys all the way down, but for the keys of `:column_settings`, keeping the order of the
-  entries, and with the settings that replaced the deprecated ones of older settings."
+  entries, with the settings that replaced the deprecated ones of older settings, and without nil `:column_settings`."
   [settings]
   (if (map? settings)
     (normalize-pie-percent-visibility
      (into (empty settings)
-           (map (fn [[k v]]
-                  (let [k (keywordize-key k)]
-                    [k (cond-> v (not= k :column_settings) keywordize-keys)])))
+           (keep (fn [[k v]]
+                   (let [k (keywordize-key k)]
+                     ;; Serialization imports up to v64 stored nil column settings on dashcards that had none. Kept,
+                     ;; the nil replaces the card's column settings when the two are merged (#91373).
+                     (when-not (and (= k :column_settings) (nil? v))
+                       [k (cond-> v (not= k :column_settings) keywordize-keys)]))))
            settings))
     settings))
 

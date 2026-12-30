@@ -27,6 +27,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
+   [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.shared :as shared]
@@ -116,11 +117,13 @@
 
   A failure keeps `:output` — the text the model receives and the conversation history stores — next
   to the machine-readable `:error`. Success is the absence of `:error`; nothing has to inspect
-  `:structured-output` to tell the two apart."
+  `:structured-output` to tell the two apart. A failure has `:structured-output` only when the tool
+  kept something with `tools.error/with-kept-output`."
   [:multi {:dispatch #(if (:error %) :failure :success)}
    [:success ::tools/result]
    [:failure [:map {:closed true}
               [:output :string]
+              [:structured-output {:optional true} ::schema.v2/tool-io]
               [:error  [:map {:closed true}
                         [:class        ::tools.error/error-class]
                         [:code         :keyword]
@@ -446,6 +449,14 @@
      :error  (cond-> {:class class :code code}
                user-message (assoc :user-message user-message))}))
 
+(defn- with-kept-output
+  "The failure `outcome` with what `kept`, the `tools.error/kept-output` of its exception, holds. The note comes after
+  the length cap, so a long failure text can't cut it off."
+  [outcome {:keys [note structured-output]}]
+  (-> outcome
+      (update :output str "\n" note)
+      (assoc :structured-output structured-output)))
+
 ;;; ------------------------------------------------ Invocation ----------------------------------------------------
 
 (defn- validation-ex
@@ -583,6 +594,9 @@
             rendered-output))
       (catch Throwable e
         (let [error (cond-> (tools.error/classify e)
-                      (get-in entries [tool-name :declaration :metabot/writes?]) unconfirmed-write)]
+                      (get-in entries [tool-name :declaration :metabot/writes?]) unconfirmed-write)
+              kept  (tools.error/kept-output e)]
           (log-failure! tool-name error e)
-          (with-meta (render error tool-names) {::retry-args @retry-args}))))))
+          (with-meta (cond-> (render error tool-names)
+                       kept (with-kept-output kept))
+                     {::retry-args @retry-args}))))))

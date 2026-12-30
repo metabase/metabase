@@ -1,3 +1,4 @@
+import { QA_DB_CREDENTIALS } from "e2e/support/cypress_data";
 import {
   addMongoDatabase,
   addMySQLDatabase,
@@ -60,6 +61,7 @@ function convertToWritable(engine) {
       name: engine === "postgres" ? "Writable Postgres12" : "Writable MySQL8",
       details: {
         dbname: "writable_db",
+        password: QA_DB_CREDENTIALS.password,
         ...(engine === "mysql" ? { user: "root" } : {}),
       },
       settings: { "database-enable-actions": true },

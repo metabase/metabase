@@ -36,6 +36,7 @@
    [metabase.query-processor.card-test :as qp.card-test]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.test-util :as search.tu]
    [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
    [metabase.staleness.core :as staleness]
@@ -2465,52 +2466,58 @@
 
 (deftest create-cards-statement-count-test
   (testing "creating Cards takes as many statements for many Cards as for few"
-    (mt/with-temp [:model/Collection {collection-id :id} {}
-                   :model/Dashboard  {dashboard-id :id}  {:collection_id collection-id}
-                   :model/Card       {source-id :id}     {}]
-      (let [parameters [{:id                   "param"
-                         :type                 :category
-                         :name                 "Param"
-                         :slug                 "param"
-                         :values_source_type   :card
-                         :values_source_config {:card_id source-id}}]
-            create     (fn [n]
-                         (let [rows  (cards-with-metadata n collection-id :parameters parameters)
-                               cards (volatile! nil)
-                               calls (statement-count #(vreset! cards (card/create-cards! rows)))]
-                           (is (= n (count @cards)))
-                           (is (= n (t2/count :model/ParameterCard :card_id source-id
-                                              :parameterized_object_id [:in (map :id @cards)])))
-                           calls))]
-        (create 2)
-        (is (= (create 2) (create 6)))
-        (testing "in a Dashboard"
-          (let [in-dashboard (fn [n]
-                               (statement-count
-                                #(card/create-cards! (mapv (fn [row] (dissoc row :collection_id))
-                                                           (cards-with-metadata n nil :dashboard_id dashboard-id)))))]
-            (in-dashboard 2)
-            (is (= (in-dashboard 2) (in-dashboard 6)))))))))
+    (mt/initialize-if-needed! :db)
+    ;; Keep indexing the create events without a periodic refresh of the shared index metadata.
+    (search.tu/with-temp-index-table-if-supported
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Dashboard  {dashboard-id :id}  {:collection_id collection-id}
+                     :model/Card       {source-id :id}     {}]
+        (let [parameters [{:id                   "param"
+                           :type                 :category
+                           :name                 "Param"
+                           :slug                 "param"
+                           :values_source_type   :card
+                           :values_source_config {:card_id source-id}}]
+              create     (fn [n]
+                           (let [rows  (cards-with-metadata n collection-id :parameters parameters)
+                                 cards (volatile! nil)
+                                 calls (statement-count #(vreset! cards (card/create-cards! rows)))]
+                             (is (= n (count @cards)))
+                             (is (= n (t2/count :model/ParameterCard :card_id source-id
+                                                :parameterized_object_id [:in (map :id @cards)])))
+                             calls))]
+          (create 2)
+          (is (= (create 2) (create 6)))
+          (testing "in a Dashboard"
+            (let [in-dashboard (fn [n]
+                                 (statement-count
+                                  #(card/create-cards! (mapv (fn [row] (dissoc row :collection_id))
+                                                             (cards-with-metadata n nil :dashboard_id dashboard-id)))))]
+              (in-dashboard 2)
+              (is (= (in-dashboard 2) (in-dashboard 6))))))))))
 
 (deftest update-cards-statement-count-test
   (testing "updating Cards takes as many statements for many Cards as for few"
-    (mt/with-temp [:model/Collection {from-id :id}  {}
-                   :model/Collection {to-id :id}    {}]
-      (let [prepare (fn [n]
-                      (mapv :id (card/create-cards! (cards-with-metadata n from-id))))]
-        (testing "moving"
-          (let [move (fn [n]
-                       (let [ids (prepare n)]
-                         (statement-count #(card/update-cards! (mapv (fn [id] {:id id :collection_id to-id}) ids)))))]
-            (move 2)
-            (is (= (move 2) (move 6)))))
-        (testing "archiving"
-          (let [archive (fn [n]
-                          (let [ids (prepare n)]
-                            (statement-count #(card/update-cards! (mapv (fn [id] {:id id :archived true}) ids)))))]
-            (archive 2)
-            (archive 2)
-            (is (= (archive 2) (archive 6)))))))))
+    (mt/initialize-if-needed! :db)
+    ;; Keep indexing the update events without a periodic refresh of the shared index metadata.
+    (search.tu/with-temp-index-table-if-supported
+      (mt/with-temp [:model/Collection {from-id :id}  {}
+                     :model/Collection {to-id :id}    {}]
+        (let [prepare (fn [n]
+                        (mapv :id (card/create-cards! (cards-with-metadata n from-id))))]
+          (testing "moving"
+            (let [move (fn [n]
+                         (let [ids (prepare n)]
+                           (statement-count #(card/update-cards! (mapv (fn [id] {:id id :collection_id to-id}) ids)))))]
+              (move 2)
+              (is (= (move 2) (move 6)))))
+          (testing "archiving"
+            (let [archive (fn [n]
+                            (let [ids (prepare n)]
+                              (statement-count #(card/update-cards! (mapv (fn [id] {:id id :archived true}) ids)))))]
+              (archive 2)
+              (archive 2)
+              (is (= (archive 2) (archive 6))))))))))
 
 (deftest update-cards-same-query-for-several-cards-test
   (testing "rows that give the same query to several Cards each apply to their own Card"
@@ -2601,12 +2608,19 @@
 
 (deftest collection-archive-cards-statement-count-test
   (testing "archiving a Collection takes as many statements for many Cards as for few"
-    (let [archive (fn [n]
-                    (mt/with-temp [:model/Collection {collection-id :id} {}]
-                      (card/create-cards! (cards-with-metadata n collection-id))
-                      (statement-count #(collection/update-collections! [{:id collection-id :archived true}] nil))))]
-      (archive 2)
-      (is (= (archive 2) (archive 6))))))
+    (mt/initialize-if-needed! :db)
+    ;; Keep indexing the archive events without a periodic refresh of the shared index metadata.
+    (search.tu/with-temp-index-table-if-supported
+      (let [archive (fn [n]
+                      (mt/with-temp [:model/Collection {collection-id :id} {}]
+                        (let [card-ids (mapv :id (card/create-cards! (cards-with-metadata n collection-id)))
+                              calls    (statement-count
+                                        #(collection/update-collections! [{:id collection-id :archived true}] nil))]
+                          (is (true? (t2/select-one-fn :archived :model/Collection :id collection-id)))
+                          (is (= n (t2/count :model/Card :id [:in card-ids] :archived true)))
+                          calls)))]
+        (archive 2)
+        (is (= (archive 2) (archive 6)))))))
 
 (deftest card-hooks-run-no-statement-test
   (testing "plain writes of Cards take as many statements for many Cards as for few, since the hooks run none"

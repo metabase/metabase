@@ -16,4 +16,5 @@
   to-json-hydrate-redacted-secrets
   uploaded-base-64-prefix-pattern
   value-as-file!
-  value-as-string])
+  value-as-string
+  without-secret-ids])
