@@ -455,6 +455,7 @@
                         (nil? slack-connect-client-secret)
                         (nil? metabot-slack-signing-secret))
         signing-secret-changed? (and all-set?
+                                     (not (setting/obfuscated-value? metabot-slack-signing-secret))
                                      (not= metabot-slack-signing-secret
                                            (server.settings/unobfuscated-metabot-slack-signing-secret)))]
     ;; all values must be set together or unset together

@@ -578,6 +578,7 @@ interface SettingsManagerSettings {
   "openai-organization": string | null;
   "slack-app-token": string | null;
   "slack-bug-report-channel": string | null;
+  "slack-configured?": boolean;
   "slack-token-valid?": boolean;
 }
 
@@ -868,6 +869,7 @@ export interface EnterpriseSettings extends Settings {
   "llm-anthropic-api-key"?: string | null;
   "llm-proxy-configured?"?: boolean | null;
   "metabot-slack-signing-secret"?: string | null;
+  "metabot-slack-configured?"?: boolean;
   "slack-connect-enabled"?: boolean | null;
   "slack-connect-client-id"?: string | null;
   "slack-connect-client-secret"?: string | null;
