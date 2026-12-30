@@ -172,6 +172,38 @@
                      (seq (codecs/to-bytes protected-password))))
       (update secret-map :value #(some-> % codecs/to-bytes)))))
 
+(defn- supplied-password? [value]
+  (and (string? value) (not (str/blank? value)) (not= protected-password value)))
+
+(mu/defn- uploaded-password? :- :boolean
+  [incoming :- [:maybe :map]
+   prop     :- :map]
+  ;; Use the driver's upload decoder, but never resolve an id or read a file to prove re-entry.
+  (and (string? (get incoming (:value (->possible-secret-property-names (:name prop)))))
+       (let [{:keys [source value]} (secret-map-from-details incoming prop)]
+         (and (= :uploaded source) (supplied-password? (some-> value u/bytes-to-string))))))
+
+(mu/defn missing-password? :- :boolean
+  "Whether any password saved in `stored` lacks a replacement in the unmerged `incoming` details."
+  [driver   :- :keyword
+   stored   :- [:maybe :map]
+   incoming :- [:maybe :map]]
+  (let [props  (when-let [properties (get-method driver/connection-properties driver)]
+                 (driver.u/collect-all-props-by-name (properties driver)))
+        fields (into #{:password :pass :tunnel-pass :tunnel-private-key-passphrase}
+                     (keep (fn [[k prop]] (when (= :password (keyword (:type prop))) (keyword k))))
+                     props)]
+    (boolean
+     (or (some (fn [k]
+                 (let [old (get stored k)]
+                   (and (some? old) (not= "" old) (not (supplied-password? (get incoming k))))))
+               fields)
+         (some (fn [[k prop]]
+                 (and (= :password (keyword (:secret-kind prop)))
+                      (some? (get stored (->id-kw k)))
+                      (not (uploaded-password? incoming prop))))
+               props)))))
+
 (defn- resolve-secret-map
   "Returns a canonical map containing `:value` and `:source` for the given `secret-property`.
    May also include `:id` if the value is coming from a persisted Secret.
@@ -203,6 +235,16 @@
         secret-value
         (bytes? secret-value)
         (u/bytes-to-string secret-value)))
+
+(defn saved-secret?
+  "Whether `details` hold the same path or uploaded value for `conn-prop` as the saved Secret `id`."
+  [details conn-prop id]
+  (let [sent  (secret-map-from-details details conn-prop)
+        saved (latest-for-id id)]
+    (boolean (and (:value sent)
+                  (:value saved)
+                  (= (:source sent) (keyword (or (:source saved) :uploaded)))
+                  (= (seq (:value sent)) (seq (codecs/to-bytes (bytes-without-uri-encoding (:value saved) conn-prop))))))))
 
 ;;; ---------------------------------------------- Fetching secrets ----------------------------------------------
 
@@ -379,6 +421,14 @@
       (log/infof "Deleting secret IDs %s from app DB because their owning databases are being deleted" (sort secret-ids))
       (secrets.db/delete-secrets! (vec secret-ids)))))
 
+(defn without-secret-ids
+  "`details`, as a client sent them, without the ids of Secrets."
+  [details driver]
+  ;; not [[secret-conn-props-by-name]], which misses a Secret in a list inside a group, as for the SSH tunnel
+  (let [fields (keys (driver.u/collect-all-props-by-name
+                      (driver.u/connection-props-server->client driver (driver/connection-properties driver))))]
+    (apply dissoc details (keep #(some-> (re-find #"(.*)-value$" %) second ->id-kw) fields))))
+
 (defn- handle-secrets-for-details-key
   "Process secret-type connection properties in `details-key` of `database`, converting raw secret
   values into Secret records and storing only the secret ID. Returns the updated database."
@@ -393,8 +443,9 @@
                                     id-kw           (keyword (str conn-prop-nm "-id"))
                                     secret-id       (get original-details id-kw)
                                     secret          (secret-map-from-details db-details conn-prop)
-                                    cleared-details (apply dissoc db-details (vals kws))]
-                                (if secret
+                                    no-secret?      (nil? (get db-details id-kw ::absent))
+                                    cleared-details (apply dissoc db-details id-kw (vals kws))]
+                                (if (or secret no-secret?)
                                   (if (:value secret)
                                     (let [{:keys [id]} (upsert-secret-value!
                                                         secret-id
@@ -406,7 +457,10 @@
                                     (do
                                       (when secret-id
                                         (delete-secrets! [secret-id]))
-                                      (dissoc cleared-details id-kw)))
+                                      ;; without the null, a writable or admin connection would use the main password
+                                      (cond-> cleared-details
+                                        (and (or no-secret? (and secret-id (= :password (keyword (:secret-kind conn-prop)))))
+                                             (not= details-key :details)) (assoc id-kw nil))))
                                   ;; Don't throw out a secret even if the client didn't send it back
                                   (m/assoc-some cleared-details id-kw secret-id)))))]
       (assoc database details-key updated-details))
