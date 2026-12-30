@@ -81,14 +81,12 @@
     (is (str/includes? (mdb.spec/add-mysql-url-options "//localhost/db?PERMITMYSQLSCHEME=true")
                        "&permitMysqlScheme=true"))))
 
-(deftest ^:parallel update-mysql-url-test
+(deftest ^:parallel update-mysql-url-options-test
   (are [expected url] (= (mdb.spec/add-mysql-url-options expected)
-                         (mdb.spec/update-mysql-url url))
+                         (mdb.spec/update-mysql-url-options url))
     "jdbc:mysql://h/db"               "jdbc:mysql://h/db"
     "jdbc:mysql://h/db?useSSL=true"   "jdbc:mysql://h/db?useSSL=true"
     ;; 3.x refuses this value, which 2.x ignored
     "jdbc:mysql://h/db"               "jdbc:mysql://h/db?sslMode=PREFERRED"
     "jdbc:mysql://h/db?a=1&b=2"       "jdbc:mysql://h/db?a=1&sslmode=preferred&b=2"
-    "jdbc:mysql://h/db?sslMode=trust" "jdbc:mysql://h/db?sslMode=trust"
-    ;; 3.x has no aurora mode
-    "jdbc:mysql://h1,h2:3307/db?a=1"  "jdbc:mysql:aurora://h1,h2:3307/db?a=1"))
+    "jdbc:mysql://h/db?sslMode=trust" "jdbc:mysql://h/db?sslMode=trust"))

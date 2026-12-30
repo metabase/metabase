@@ -205,7 +205,14 @@
       "mysql://cam:1234@localhost:3306/metabase"
       "jdbc:mysql:aurora://cam:1234@localhost:3306/metabase"
       "mysql:aurora://cam:1234@localhost:3306/metabase"
-      "jdbc:mysql://cam:1234@localhost:3306/metabase?sslMode=PREFERRED")))
+      "jdbc:mysql://cam:1234@localhost:3306/metabase?sslMode=PREFERRED"))
+  (testing "the options we add don't change how credentials are read"
+    (is (= (->DataSource (mdb.spec/add-mysql-url-options "jdbc:mysql://localhost/metabase")
+                         {"user" "cam", "password" "p?ss"})
+           (mdb.data-source/raw-connection-string->DataSource "mysql://cam:p?ss@localhost/metabase")))
+    (is (= (->DataSource (mdb.spec/add-mysql-url-options "jdbc:mysql://localhost/metabase?user=cam&password=pass@") nil)
+           (mdb.data-source/raw-connection-string->DataSource
+            "jdbc:mysql://localhost/metabase?user=cam&password=pass@")))))
 
 (deftest ^:parallel raw-connection-string-with-separate-username-and-password-test
   (testing "Raw connection string should support separate username and/or password (#20122)"

@@ -82,15 +82,13 @@
        (remove #(re-matches #"(?i)sslMode=PREFERRED" %))
        (str/join "&")))
 
-(defn update-mysql-url
-  "Change a `jdbc:mysql:` URL written for the MariaDB client 2.x into one that 3.x accepts."
+(defn update-mysql-url-options
+  "Change the options of a `jdbc:mysql:` URL written for the MariaDB client 2.x to ones that 3.x accepts."
   [url]
   (let [[address options] (str/split url #"\?" 2)
         options           (some-> options remove-preferred-ssl-mode not-empty)]
-    (add-mysql-url-options
-     ;; 3.x has no `aurora` mode
-     (cond-> (str/replace-first address #"^jdbc:mysql:aurora:" "jdbc:mysql:")
-       options (str "?" options)))))
+    (add-mysql-url-options (cond-> address
+                             options (str "?" options)))))
 
 (defmethod spec :mysql
   [_ {:keys [host port db aws-iam ssl-cert]
