@@ -1814,16 +1814,19 @@
 
 (defn on-other-thread
   "Call `thunk` on a new thread, which inherits no bindings and so is outside this thread's transaction, and return its
-  result. Throws if `thunk` does, or takes longer than 10 seconds. The thread has ended when this returns."
+  result. Throws if `thunk` does, or takes longer than 10 seconds. The thread has ended when this returns, unless it
+  timed out and ignores the interrupt, as one waiting for a lock that the caller's transaction holds can."
   [thunk]
   (let [task   (FutureTask. ^Callable thunk)
-        worker (Thread. task)]
+        worker (doto (Thread. task)
+                 (.setDaemon true))]
     (.start worker)
     (try
       (.get task 10 TimeUnit/SECONDS)
       (finally
         (.interrupt worker)
-        (.join worker)))))
+        ;; Bounded, so that the caller can roll back and release a lock the worker is stuck on.
+        (.join worker 1000)))))
 
 (defn do-poll-until [^Long timeout-ms code thunk]
   (let [result-prom (promise)
