@@ -832,8 +832,8 @@
           _       (system/ensure-started! old (constantly :running) #(swap! stopped conj %))
           new     (system/mutable-component-handle ::reloaded (constantly nil))]
       (try
-        (is (= {:stopped? true, :stopped [:running]}
-               {:stopped? (system/stop! new), :stopped @stopped}))
+        (is (= {:halts? true, :stopped? true, :stopped [:running]}
+               {:halts? (global-system.tu/halts? new), :stopped? (system/stop! new), :stopped @stopped}))
         (finally
           (cleanup! [new]))))))
 

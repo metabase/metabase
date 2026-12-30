@@ -5,8 +5,12 @@
    [metabase.config.core :as config]
    [metabase.core.core :as core]
    [metabase.global-system.system :as global-system]
+   [metabase.global-system.test-util :as global-system.tu]
+   [metabase.mq.init :as mq.init]
+   [metabase.queue-listener.core :as queue-listener]
    [metabase.sample-data.impl :as sample-data.impl]
    [metabase.sync.core :as sync]
+   [metabase.task.impl :as task.impl]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -80,6 +84,23 @@
 (deftest system-dependencies-have-no-cycle-test
   (testing "the halt's dependencies form a graph a halt accepts"
     (is (some? (#'global-system/dependency-graph @#'core/system-dependencies)))))
+
+(deftest app-db-halts-after-the-components-that-use-it-test
+  (testing "the halt's dependencies put the app DB after its users, even when it started last"
+    (let [app-db     @#'mdb/app-db-component
+          users      [@#'task.impl/scheduler-component @#'mq.init/mq-component @#'queue-listener/listeners-component]
+          components (conj users app-db)
+          graph      (#'global-system/dependency-graph @#'core/system-dependencies)
+          halt-last  (fn []
+                       (doseq [component components]
+                         (global-system/start! component (constantly ::fake) (constantly nil)))
+                       (last (filter (set components) (#'global-system/halt-order graph))))
+          ;; each component's root is set aside, so the fakes replace nothing the test JVM uses
+          run        (reduce (fn [thunk component]
+                               #(global-system.tu/do-with-root component nil thunk))
+                             halt-last
+                             components)]
+      (is (identical? app-db (run))))))
 
 (deftest reconcile-sample-database-keeps-deleted-database-deleted-test
   (testing "On an existing install with no sample database the bundled one is not added back"
