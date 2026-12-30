@@ -252,6 +252,12 @@ nav: false
   question's id. Clients that pass the returned id to endpoints that accept only models, such as
   `POST /api/model-index`, must first turn the question into a model with `PUT /api/card/:id` and `"type": "model"`.
 
+- Field values are only stored in the default worktree. In another remote sync worktree, `POST /api/field/:id/values`
+  returns `400 Bad Request` when it would store or change the values of a field, and
+  `POST /api/field/:id/rescan_values` returns `{"status": "success"}` without reading or storing any values.
+  `POST /api/ee/serialization/import` fails and imports nothing when it would store or change field values. To store
+  values, send these requests in the default worktree. There is no deprecation period.
+
 ## Metabase 0.66.4
 
 - `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/ee/<type>-test/:id/run`,

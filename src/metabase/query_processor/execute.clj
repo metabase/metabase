@@ -16,6 +16,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.setup :as qp.setup]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
@@ -95,6 +96,9 @@
                               (assoc query
                                      :stages             [native-stage]
                                      :qp/original-stages (:stages query))))
+        ;; `:qp/compiled`, the SQL that users see, keeps the names of the original tables
+        native-only-query (update-in native-only-query [:stages 0 :native]
+                                     #(remote-sync/remap-sql (:database native-only-query) %))
         query             (cond-> native-only-query
                             (not (driver.u/supports? driver/*driver*
                                                      :mbql-5-native-query-execution

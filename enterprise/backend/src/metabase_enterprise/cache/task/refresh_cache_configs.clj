@@ -259,10 +259,10 @@
      :duration-refreshed   duration-refresh-count}))
 
 (task/defjob Cache
-  "Refresh 'schedule' caches, in each remote sync worktree."
+  "Refresh 'schedule' caches, in the default remote sync worktree only, as the others cache no results."
   {:saved-class    "metabase_enterprise.cache.task.refresh_cache_configs.Cache"
    :concurrent?    false
-   :worktree-scope :each}
+   :worktree-scope :main}
   [_ctx]
   (refresh-cache-configs!))
 

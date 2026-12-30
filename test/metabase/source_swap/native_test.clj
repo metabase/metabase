@@ -259,18 +259,19 @@
 (deftest ^:parallel replace-table-in-native-sql-regenerates-when-in-place-rename-is-refused-test
   (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
     (testing "A reference that cannot be renamed in place is renamed by regenerating the SQL"
-      (let [sql (str "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`\n"
-                     "[[WHERE `ds.orders`.`id` = {{id}}]]\n"
-                     "LIMIT 10) AS `source`")]
+      (let [sql (str "SELECT * FROM public./* all */orders\n"
+                     "[[WHERE id = {{id}}]]\n"
+                     "LIMIT 10")]
         (is (=? {:reason some?}
-                (sql-tools/swap-tables :bigquery-cloud-sdk
+                (sql-tools/swap-tables :postgres
                                        (:sql (#'source-swap.native/sql->placeholders sql))
-                                       {{:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"}}
+                                       {{:schema "public" :table "orders"} {:schema "public" :table "orders_v2"}}
                                        {:alias? false})))
-        (is (= (str "SELECT * FROM (SELECT `ds.orders_v2`.`id` FROM `ds.orders_v2` "
-                    "[[ WHERE `ds.orders_v2`.`id` = {{id}} ]] LIMIT 10) AS `source`")
-               (#'source-swap.native/replace-table-in-native-sql
-                :bigquery-cloud-sdk sql {:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"})))))))
+        (is (= "SELECT * FROM public.orders_v2 [[ WHERE id = {{id}} ]] LIMIT 10"
+               ;; the parsers put the comment in different places
+               (str/replace (#'source-swap.native/replace-table-in-native-sql
+                             :postgres sql {:schema "public" :table "orders"} {:schema "public" :table "orders_v2"})
+                            " /* all */" "")))))))
 
 (deftest ^:parallel replace-table-in-native-sql-regenerates-when-in-place-rename-throws-test
   (testing "When the in-place rename throws, the SQL is regenerated"
@@ -301,12 +302,12 @@
     (mt/with-prometheus-system! [_ system]
       (binding [sql-tools.settings/*parser-backend-override* (sql-tools/sqlglot-backend)]
         (#'source-swap.native/replace-table-in-native-sql
-         :bigquery-cloud-sdk "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`) AS `source`"
-         {:schema "ds" :table "orders"} {:schema "ds" :table "orders_v2"}))
+         :postgres "SELECT * FROM public./* all */orders"
+         {:schema "public" :table "orders"} {:schema "public" :table "orders_v2"}))
       (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/native-table-replacements
-                                                   {:driver :bigquery-cloud-sdk})))
+                                                   {:driver :postgres})))
       (is (prometheus-test/approx= 1 (metric-value system :metabase-source-swap/in-place-rename-failures
-                                                   {:driver :bigquery-cloud-sdk :reason "reference-not-located"})))
+                                                   {:driver :postgres :reason "reference-not-located"})))
       (is (prometheus-test/approx= 1 (prometheus-test/counter-total system :metabase-source-swap/in-place-rename-failures)))
       (is (prometheus-test/approx= 0 (prometheus-test/counter-total system :metabase-source-swap/regenerating-rename-failures))))))
 

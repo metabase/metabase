@@ -521,8 +521,8 @@
   (protocol/replace-names parser dialect sql replacements))
 
 (defn swap-tables
-  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
-  as its replacement, and every other character as given.
+  "`sql` with each table reference that [[replace-names]] would replace under the `:tables` and `:unquoted_case` of
+  `replacements` written as its replacement, and every other character as given.
 
   By default, a replaced table in FROM or a JOIN that has no alias takes its own name as alias, so `orders.id` still
   resolves; `public.orders.id` loses its schema. A name the dialect reserves is quoted in both places. A replaced
@@ -538,6 +538,8 @@
 
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written, or becomes `<replacement>` when it names
   a table given no alias.
+
+  A BigQuery name in one pair of backticks, `` `s.orders` ``, is replaced as `` `s`.`orders` `` is.
 
   Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
   `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap;

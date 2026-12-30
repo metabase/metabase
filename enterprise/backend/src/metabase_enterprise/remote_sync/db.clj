@@ -265,6 +265,16 @@
   (t2/select-one :model/RemoteSyncTableRemapping
                  :database_id database-id, :from_schema schema, :from_table_name table-name))
 
+(mu/defn table-remappings-of-database :- [:sequential ::remote-sync.schema/table-remapping]
+  "The RemoteSyncTableRemappings that the worktree with `worktree-id` has for the Database with `database-id`, by id."
+  [worktree-id :- ms/PositiveInt
+   database-id :- ::lib.schema.id/database]
+  (mdb/with-all-worktrees-scope
+    (t2/select :model/RemoteSyncTableRemapping
+               :worktree_id worktree-id
+               :database_id database-id
+               {:order-by [[:id :asc]]})))
+
 (mu/defn database :- (ms/InstanceOf :model/Database)
   "The Database with `database-id`."
   [database-id :- ::lib.schema.id/database]

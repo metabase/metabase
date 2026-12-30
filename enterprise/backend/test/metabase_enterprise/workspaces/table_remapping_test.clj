@@ -1254,7 +1254,7 @@
             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"without its schema" (rewritten database copies sql)))))
         (testing "with its schema, each is its own copy"
           (doseq [[schema table] copies]
-            (is (= (format "SELECT * FROM \"ws\".\"%s__%s\"" schema table)
+            (is (= (format "SELECT * FROM \"ws\".\"%s__%s\" AS \"%s\"" schema table table)
                    (rewritten database copies (format "SELECT * FROM \"%s\".\"%s\"" schema table))))))))))
 
 (deftest sql-that-names-a-table-differing-only-in-case-from-a-copied-one-is-not-rewritten-test
@@ -1271,7 +1271,7 @@
             (is (= sql (rewritten database [[default "Orders"]] sql))))
           (testing "the copied table is still replaced"
             (doseq [table ["\"Orders\"" (str default ".\"Orders\"")]]
-              (is (= (format "SELECT * FROM \"ws\".\"%s__Orders\"" default)
+              (is (= (format "SELECT * FROM \"ws\".\"%s__Orders\" AS \"Orders\"" default)
                      (str/replace (rewritten database [[default "Orders"]] (str "SELECT * FROM " table))
                                   " ws." " \"ws\".")))))))))
   (testing "where case does not always decide, a name in another case is still the copied table"
@@ -1305,8 +1305,8 @@
         (testing "a copied table of another schema is not what the name means, also when Metabase knows no other table"
           (is (= "SELECT orders.id FROM orders" (rewritten database "SELECT orders.id FROM orders"))))
         (testing "the copied tables are still replaced"
-          (is (= "SELECT * FROM \"ws\".\"sales__orders\"" (rewritten database "SELECT * FROM sales.orders")))
-          (is (= "SELECT * FROM \"ws\".\"appdata__people\"" (rewritten database "SELECT * FROM people"))))
+          (is (= "SELECT * FROM \"ws\".\"sales__orders\" AS orders" (rewritten database "SELECT * FROM sales.orders")))
+          (is (= "SELECT * FROM \"ws\".\"appdata__people\" AS people" (rewritten database "SELECT * FROM people"))))
         (testing "the name is refused when it is not certain which schema the connection uses"
           (are [changes] (refused? (merge database changes))
             {:default_schema nil}
@@ -1335,14 +1335,16 @@
     (testing engine
       (mt/with-temp [:model/Database database {:engine engine :default_schema default}]
         (let [rewritten #(rewritten database [[default "kpi"]] %)
-              copy      (str "\"" default "__kpi\"")]
+              copy      (str "\"ws\".\"" default "__kpi\"")]
           (testing "the copy is quoted: its names are stored as the warehouse has them"
-            (is (= (format "SELECT %1$s.v FROM \"ws\".%1$s" copy)
-                   (rewritten (format "SELECT \"kpi\".v FROM \"%s\".\"kpi\"" default))
+            (is (= (format "SELECT \"kpi\".v FROM %s AS \"kpi\"" copy)
+                   (rewritten (format "SELECT \"kpi\".v FROM \"%s\".\"kpi\"" default))))
+            (is (= (format "SELECT kpi.v FROM %s AS kpi" copy)
                    (rewritten (format "SELECT kpi.v FROM %s.kpi" default))
+                   (rewritten (format "SELECT %1$s.kpi.v FROM %1$s.kpi" default))
                    (rewritten "SELECT kpi.v FROM kpi"))))
           (testing "with and without the schema in one statement"
-            (is (= (format "SELECT %1$s.v FROM \"ws\".%1$s UNION ALL SELECT %1$s.v FROM \"ws\".%1$s" copy)
+            (is (= (format "SELECT kpi.v FROM %1$s AS kpi UNION ALL SELECT kpi.v FROM %1$s AS kpi" copy)
                    (rewritten (format "SELECT kpi.v FROM %s.kpi UNION ALL SELECT kpi.v FROM kpi" default))))))))))
 
 (deftest mysql-copy-replaces-only-the-table-of-its-own-database-test

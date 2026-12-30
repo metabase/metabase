@@ -21,7 +21,7 @@
 (defn prune-no-level
   "Remove map keys whose values are the storage `\"\"` sentinel. Used by callers
    that need to drop absent slots before passing the map to a downstream tool
-   (e.g. SQLGlot's `replace-names` matcher, which treats absent keys as wildcards
+   (e.g. SQLGlot's `swap-tables` matcher, which treats absent keys as wildcards
    but would match an empty string literally)."
   [m]
   (into {} (remove (fn [[_ v]] (= no-level v))) m))
@@ -29,7 +29,7 @@
 (defn table-spec->sqlglot-key
   "Translate our `::table-spec` (`{:db :schema :table}` with our AST-position vocab,
    where `:db` ↔ `Table.catalog` and `:schema` ↔ `Table.db`) into the slot vocabulary
-   [[metabase.sql-tools.core/replace-names]] (SQLGlot) expects: `:schema` for SQLGlot's `db`
+   [[metabase.sql-tools.core/swap-tables]] (SQLGlot) expects: `:schema` for SQLGlot's `db`
    position (the leftmost in `db.tbl`). The catalog position is left out of the key, so a
    key matches a reference in any catalog and the replacement leaves the catalog as written.
 
@@ -53,7 +53,7 @@
 
 (defn build-table-replacements
   "Convert a `{from-spec to-spec}` remappings map into the format expected by
-   [[sql-tools/replace-names]]. SQLGlot handles quoting internally based on the
+   [[sql-tools/swap-tables]]. SQLGlot handles quoting internally based on the
    dialect, so we pass raw identifiers."
   [remappings]
   (into {}
@@ -119,7 +119,7 @@
   "What [[rewrite-sql]] needs to point the SQL that runs on `database` at the replacements in `remappings`, a
   `{from-spec to-spec}` map of table specs:
 
-    - `:tables`, the replacement of each table reference, as [[sql-tools/replace-names]] takes it.
+    - `:tables`, the replacement of each table reference, as [[sql-tools/swap-tables]] takes it.
     - `:unresolved`, a map of placeholder to from-specs. SQL that holds the placeholder after the replacement names a
       table without its schema, and it is not known whether that is one of the from-specs.
 
@@ -157,8 +157,31 @@
                          (str/join ", " (sort (map #(str (:schema %) "." (:table %)) from-specs))))
                     {:type qp.error-type/invalid-query}))))
 
+(defn- unreplaceable-reference
+  "The `invalid-query` error for the `reason` and `detail` that [[sql-tools/swap-tables]] gives."
+  [reason detail]
+  (ex-info (case reason
+             "ambiguous-table-name"
+             (tru (str "This query reads more than one table named {0} without an alias, and Metabase reads "
+                       "replacements for them. Give each an alias, such as `FROM my_schema.my_table AS a`, and "
+                       "qualify its columns with the alias.")
+                  detail)
+
+             "unaliased-name-reused"
+             (tru (str "This query writes to the table {0}, for which Metabase has a replacement, and also gives that "
+                       "name to an alias, a CTE, or another table, so Metabase can''t tell which of them a column "
+                       "belongs to. Rename the alias or CTE, or give the other table an alias.")
+                  detail)
+
+             (if detail
+               (tru (str "Metabase has a replacement for the table {0}, but can''t find its name in the text of this "
+                         "query. Write it as a plain name, such as `my_schema.my_table`, with no comment inside it.")
+                    detail)
+               (tru "Metabase has replacements for tables of this query, but can''t find their names in its text.")))
+           {:type qp.error-type/invalid-query}))
+
 (def ^:private driver->unquoted-case
-  "How the warehouse of a driver reads an unquoted table name, as the `:unquoted-case` of [[sql-tools/replace-names]],
+  "How the warehouse of a driver reads an unquoted table name, as the `:unquoted-case` of [[sql-tools/swap-tables]],
   for the drivers where this is certain: Postgres folds the name to lower case, and ClickHouse takes it as written. For
   the others it depends on a setting or on the collation of the server, so a name matches a remapped table in any case."
   {:postgres   :lower
@@ -168,10 +191,13 @@
   "Parse `sql` and replace every reference to a remapped table with its replacement, as `replacements` of
   [[table-replacements]] say: a reference whose `(schema, table)`, in any catalog, is that of the table, and one without
   a schema that resolves to the table. An unquoted name is compared as the warehouse reads it, see
-  [[driver->unquoted-case]]. Returns the rewritten SQL.
+  [[driver->unquoted-case]]. Returns the rewritten SQL, in which everything but the names of these tables is as in
+  `sql`. A replaced table without an alias takes its own name as alias, so that the columns qualified by it still
+  resolve.
 
   Throws `ex-info` with `:type qp.error-type/qp` when `sql` can't be parsed, and with `:type
-  qp.error-type/invalid-query` when a reference without a schema may name a remapped table.
+  qp.error-type/invalid-query` when a reference without a schema may name a remapped table, or when a reference can't be
+  replaced in the text of `sql`.
 
   The returned SQL can still read or write a remapped table:
 
@@ -183,16 +209,17 @@
   [driver                      :- :keyword
    sql                         :- :string
    {:keys [tables unresolved]} :- ::replacements]
-  (let [rewritten (try
-                    (sql-tools/replace-names driver sql {:tables tables}
-                                             {:allow-unused? true
-                                              :unquoted-case (driver->unquoted-case driver)})
-                    (catch Exception e
-                      (throw (ex-info (tru (str "Metabase can''t find the remapped tables in this SQL, so it didn''t "
-                                                "run the SQL. Check it for syntax errors, or simplify it."))
-                                      {:type   qp.error-type/qp
-                                       :sql    sql
-                                       :driver driver}
-                                      e))))]
+  (let [{:keys [reason detail], rewritten :sql}
+        (try
+          (sql-tools/swap-tables driver sql tables {:unquoted-case (driver->unquoted-case driver)})
+          (catch Exception e
+            (throw (ex-info (tru (str "Metabase can''t find the remapped tables in this SQL, so it didn''t run the "
+                                      "SQL. Check it for syntax errors, or simplify it."))
+                            {:type   qp.error-type/qp
+                             :sql    sql
+                             :driver driver}
+                            e))))]
+    (when reason
+      (throw (unreplaceable-reference reason detail)))
     (check-resolved rewritten unresolved)
     rewritten))

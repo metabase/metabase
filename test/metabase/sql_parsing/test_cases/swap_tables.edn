@@ -1072,4 +1072,82 @@
    :sql          "SELECT partition.id FROM orders partition"
    :replacements {:alias? false
                   :tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
-   :expected     "SELECT partition.id FROM mb_tmp partition"}]}
+   :expected     "SELECT partition.id FROM mb_tmp partition"}
+
+  {:name         "with unquoted names in lower case, only a quoted name is the table whose name has capitals"
+   :dialect      "postgres"
+   :sql          "SELECT public.\"Orders\".v, public.Orders.v FROM public.\"Orders\", public.Orders, ORDERS AS o"
+   :replacements {:unquoted_case "lower"
+                  :tables        [[{:schema "public" :table "Orders"} {:schema "ws" :table "\"copy\""}]
+                                  [{:schema "" :table "Orders"} {:schema "ws" :table "\"copy\""}]]}
+   :expected     "SELECT \"Orders\".v, public.Orders.v FROM ws.\"copy\" AS \"Orders\", public.Orders, ORDERS AS o"}
+
+  {:name         "with unquoted names in lower case, an unquoted name in any case is the table in lower case"
+   :dialect      "postgres"
+   :sql          "SELECT ORDERS.v FROM Orders, \"Orders\" AS p"
+   :replacements {:unquoted_case "lower"
+                  :tables        [[{:schema "" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT ORDERS.v FROM ws.copy AS Orders, \"Orders\" AS p"}
+
+  {:name         "with unquoted names exact, a name is only the table of the same case"
+   :dialect      "clickhouse"
+   :sql          "SELECT * FROM Orders AS a, orders AS b, public.ORDERS AS c"
+   :replacements {:unquoted_case "exact"
+                  :tables        [[{:schema "public" :table "Orders"} {:schema "ws" :table "copy"}]
+                                  [{:schema "" :table "Orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT * FROM ws.copy AS a, orders AS b, public.ORDERS AS c"}
+
+  {:name         "a BigQuery name in one pair of backticks"
+   :dialect      "bigquery"
+   :sql          "SELECT `ds.orders`.`id`, `ds.orders`.* FROM `ds.orders` WHERE `ds.orders`.a[0].b = 1"
+   :replacements {:tables [[{:schema "ds" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT `orders`.`id`, `orders`.* FROM `ws`.`copy` AS `orders` WHERE `orders`.a[0].b = 1"}
+
+  {:name         "a BigQuery name in one pair of backticks keeps its project"
+   :dialect      "bigquery"
+   :sql          "SELECT `my-proj.ds.orders`.id FROM `my-proj.ds.orders`"
+   :replacements {:tables [[{:schema "ds" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT `orders`.id FROM `my-proj`.`ws`.`copy` AS `orders`"}
+
+  {:name         "backticks around a part of a BigQuery name"
+   :dialect      "bigquery"
+   :sql          "SELECT * FROM `my-proj.ds`.orders AS a, `my-proj`.`ds.orders` AS b"
+   :replacements {:tables [[{:schema "ds" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT * FROM `my-proj`.`ws`.copy AS a, `my-proj`.`ws`.`copy` AS b"}
+
+  {:name         "the BigQuery names of other tables, aliases with a dot, text and comments stay as written"
+   :dialect      "bigquery"
+   :sql          "SELECT 1 AS `ds.orders`, 'ds.orders' /* `ds.orders` */ FROM `ds.people`, `ds.orders*`, `ds.INFORMATION_SCHEMA.TABLES`, `ds.orders` o"
+   :replacements {:tables [[{:schema "ds" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT 1 AS `ds.orders`, 'ds.orders' /* `ds.orders` */ FROM `ds.people`, `ds.orders*`, `ds.INFORMATION_SCHEMA.TABLES`, `ws`.`copy` o"}
+
+  {:name         "the target of a BigQuery write takes no alias"
+   :dialect      "bigquery"
+   :sql          "DELETE FROM `ds.orders` WHERE `ds.orders`.a = 1"
+   :replacements {:tables [[{:schema "ds" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "DELETE FROM `ws`.`copy` WHERE `ws`.`copy`.a = 1"}
+
+  {:name         "an unquoted BigQuery project with dashes"
+   :dialect      "bigquery"
+   :sql          "SELECT * FROM my-proj.ds.orders, my-proj-12ab.ds.orders AS b"
+   :replacements {:tables [[{:schema "ds" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT * FROM my-proj.ws.copy AS orders, my-proj-12ab.ws.copy AS b"}
+
+  {:name         "an unquoted BigQuery project that ends in digits"
+   :dialect      "bigquery"
+   :sql          "SELECT ds.orders.id FROM my-proj-123456.ds.orders JOIN my-proj-1.ds.people p ON p.id = ds.orders.id"
+   :replacements {:tables [[{:schema "ds" :table "orders"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT orders.id FROM my-proj-123456.ws.copy AS orders JOIN my-proj-1.ds.people p ON p.id = orders.id"}
+
+  {:name         "the alias for a BigQuery table name with a dash is quoted"
+   :dialect      "bigquery"
+   :sql          "SELECT * FROM ds.orders-2020"
+   :replacements {:tables [[{:schema "ds" :table "orders-2020"} {:schema "ws" :table "copy"}]]}
+   :expected     "SELECT * FROM ws.copy AS `orders-2020`"}
+
+  {:name         "with :alias? false, a BigQuery name in one pair of backticks is replaced, and so is its qualifier"
+   :dialect      "bigquery"
+   :sql          "SELECT orders.id FROM `shop.orders`"
+   :replacements {:alias? false
+                  :tables [[{:schema "shop" :table "orders"} {:db nil :schema "ws" :table "copy"}]]}
+   :expected     "SELECT ws.copy.id FROM `ws`.`copy`"}]}

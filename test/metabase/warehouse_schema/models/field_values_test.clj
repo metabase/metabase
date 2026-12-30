@@ -1054,3 +1054,21 @@
           (is (some? (scanned-at))))
         (finally
           (field-values/get-or-create-full-field-values! (field)))))))
+
+(deftest values-are-not-stored-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
+                   :model/Field              {field-id :id}    {:table_id (mt/id :venues)}
+                   :model/FieldValues        {values-id :id}   {:field_id field-id :type :full :values [1 2]}]
+      (mdb/with-worktree-scope worktree-id
+        (testing "a worktree other than the default one stores no values"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be stored in the default worktree"
+                                (field-values/create-field-values! [{:field_id (mt/id :venues :price)
+                                                                     :type     :advanced
+                                                                     :hash_key "worktree"
+                                                                     :values   [1 2]}])))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only be stored in the default worktree"
+                                (field-values/update-field-values! [{:id values-id :values [1 2 3]}])))
+          (is (= [1 2] (t2/select-one-fn :values :model/FieldValues :id values-id))))
+        (testing "it can still mark the stored values as used"
+          (is (int? (field-values/touch-field-values! (t2/select-one :model/FieldValues :id values-id)))))))))

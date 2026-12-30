@@ -5,15 +5,64 @@
    [clojure.string :as str]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.models.remote-sync-table-remapping :as remote-sync-table-remapping]
+   [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
+   [metabase-enterprise.table-remapping.core :as table-remapping]
    [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.query-processor.error-type :as qp.error-type]
    [metabase.settings.core :as setting]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
+
+;;; ---------------------------------------------------- Queries -----------------------------------------------------
+
+(mu/defn- remappings :- [:sequential ::remote-sync.schema/table-remapping]
+  "The remappings that the current worktree has for the Database with `database-id`, none in the default worktree."
+  [database-id :- ::lib.schema.id/database]
+  (if (mdb/non-default-worktree?)
+    (remote-sync.db/table-remappings-of-database (mdb/worktree-id) database-id)
+    []))
+
+(mu/defn- remapped-sql :- :string
+  "`sql` with the tables that `rows`, remappings of `database`, replace pointed at their replacements. Throws an
+  `invalid-query` error when `sql` can't be parsed, a 400 with `sql` in its message, or when
+  [[table-remapping/rewrite-sql]] refuses `sql`."
+  [database :- (ms/InstanceOf :model/Database)
+   sql      :- :string
+   rows     :- [:sequential ::remote-sync.schema/table-remapping]]
+  (let [driver      (:engine database)
+        table-specs (u/index-by (fn [row] {:schema (:from_schema row), :table (:from_table_name row)})
+                                (fn [row] {:schema (:to_schema row), :table (:to_table_name row)})
+                                rows)]
+    (try
+      (table-remapping/rewrite-sql driver sql (table-remapping/table-replacements driver database table-specs))
+      (catch clojure.lang.ExceptionInfo e
+        (when-not (= qp.error-type/qp (:type (ex-data e)))
+          (throw e))
+        ;; without the cause, whose message is the parser's own text: a query would show that as its error
+        (throw (ex-info (tru (str "Metabase can''t find the remapped tables in this SQL, so it didn''t run the SQL. "
+                                  "Check it for syntax errors, or simplify it: {0}")
+                             sql)
+                        {:type qp.error-type/invalid-query, :status-code 400}))))))
+
+(defenterprise remap-sql
+  "`sql` with other table names, so that it reads the replacements of the tables of the Database with `database-id`
+  that the current worktree remaps. `sql` as given when the worktree remaps no table of that Database, and without the
+  remote sync feature. When the worktree remaps such a table, throws an `invalid-query` error if `sql` can't be parsed,
+  names, without a schema, a table that may be a remapped one, or names a remapped table where its replacement can't
+  stand."
+  :feature :remote-sync
+  [database-id sql]
+  (if-let [rows (when (string? sql)
+                  (seq (remappings database-id)))]
+    (remapped-sql (remote-sync.db/database database-id) sql (vec rows))
+    sql))
 
 ;;; ----------------------------------------------------- Names ------------------------------------------------------
 
