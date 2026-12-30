@@ -63,15 +63,22 @@
     (is (false? (.isInterrupted (Thread/currentThread))))))
 
 (deftest ^:parallel timer-interrupts-worker-and-releases-local-slot-test
-  (let [identity (identity-key)
-        schedule (dynamic-redefs/original-fn #'search.deadline/schedule!)]
+  (let [identity     (identity-key)
+        schedule     (dynamic-redefs/original-fn #'search.deadline/schedule!)
+        interrupted? (atom false)]
     (mt/with-dynamic-fn-redefs [search.settings/search-reindex-timeout-minutes (constantly 60)
                                 search.deadline/interrupt-worker? (constantly true)
                                 search.deadline/report! (fn [& _])
                                 search.deadline/schedule! (fn [ms f] (schedule (if (= ms 3600000) 50 1000) f))]
       (is (= ::search.deadline/exceeded
              (result-or-error-type
-              #(search.deadline/do-with-run identity (fn [] (.await (CountDownLatch. 1) 5 TimeUnit/SECONDS))))))
+              #(search.deadline/do-with-run identity (fn []
+                                                       (try
+                                                         (.await (CountDownLatch. 1) 5 TimeUnit/SECONDS)
+                                                         (catch InterruptedException e
+                                                           (reset! interrupted? true)
+                                                           (throw e))))))))
+      (is (true? @interrupted?) "the timer interrupted the worker, rather than the wait running out")
       (is (false? (.isInterrupted (Thread/currentThread))))
       (is (= :next (search.deadline/do-with-run identity (constantly :next)))))))
 
