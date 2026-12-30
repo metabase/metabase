@@ -89,10 +89,10 @@ describe("scenarios > admin > databases > writable connection", () => {
       getDatabaseConnectionHealthInfo().should("have.text", "Connected");
     });
     getWritableConnectionInfoSection().within(() => {
-      getDatabaseConnectionHealthInfo().should(
-        "contain.text",
-        "Access denied for user",
-      );
+      // MySQL picks a login method for a user that doesn't exist, and rejects the login if it doesn't have that method
+      getDatabaseConnectionHealthInfo()
+        .invoke("text")
+        .should("match", /Access denied for user|Plugin .* is not loaded/);
     });
   });
 
