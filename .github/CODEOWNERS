@@ -239,6 +239,18 @@ src/metabase/embedding_rest.* @metabase/embedding
 test/metabase/embedding_rest @metabase/embedding
 test/metabase/embedding_rest_test.* @metabase/embedding
 
+# metabot.llm (Metabot)
+src/metabase/llm @metabase/metabot
+src/metabase/llm.* @metabase/metabot
+test/metabase/llm @metabase/metabot
+test/metabase/llm_test.* @metabase/metabot
+
+# metabot (Metabot)
+src/metabase/metabot @metabase/metabot
+src/metabase/metabot.* @metabase/metabot
+test/metabase/metabot @metabase/metabot
+test/metabase/metabot_test.* @metabase/metabot
+
 # public-sharing (Embedding)
 src/metabase/public_sharing @metabase/embedding
 src/metabase/public_sharing.* @metabase/embedding
@@ -274,6 +286,12 @@ src/metabase/serialization @metabase/data-apps
 src/metabase/serialization.* @metabase/data-apps
 test/metabase/serialization @metabase/data-apps
 test/metabase/serialization_test.* @metabase/data-apps
+
+# metabot.slackbot (Metabot)
+src/metabase/slackbot @metabase/metabot
+src/metabase/slackbot.* @metabase/metabot
+test/metabase/slackbot @metabase/metabot
+test/metabase/slackbot_test.* @metabase/metabot
 
 # lib.source-swap (Data Apps)
 src/metabase/source_swap @metabase/data-apps
