@@ -14,14 +14,17 @@ import {
   clickCompletion,
   getEditorValue,
   getEditorView,
+  pasteText,
   pressKey,
   setCursorPosition,
   typeText,
   waitForCompletions,
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
 import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockFieldValues } from "metabase-types/api/mocks";
-import { PEOPLE, PRODUCTS } from "metabase-types/api/mocks/presets";
+import { ORDERS_ID, PEOPLE, PRODUCTS } from "metabase-types/api/mocks/presets";
 
 import {
   getFilterStep,
@@ -35,6 +38,29 @@ async function openNewCustomFilter() {
   await userEvent.click(within(getFilterStep()).getByLabelText("add icon"));
   await userEvent.click(await screen.findByText("Custom Expression"));
   await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
+}
+
+async function openNewCustomColumn() {
+  await userEvent.click(screen.getByRole("button", { name: "Custom column" }));
+  await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
+}
+
+async function openNewCustomSummary() {
+  await userEvent.click(screen.getByRole("button", { name: "Summarize" }));
+  await userEvent.click(await screen.findByText("Custom Expression"));
+  await waitFor(() => expect(getEditorView().contentDOM).toHaveFocus());
+}
+
+function createOrdersQuery() {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: ORDERS_ID } }],
+  });
+}
+
+/** Pastes a formula and puts the cursor right after the first occurrence of `beforeCursor`. */
+async function pasteFormula(formula: string, beforeCursor: string) {
+  await pasteText(formula);
+  await setCursorPosition(formula.indexOf(beforeCursor) + beforeCursor.length);
 }
 
 function setupCategoryValues() {
@@ -66,6 +92,9 @@ describe("Notebook > custom filter editor > field values", () => {
       "Widget",
     ]);
     expect(screen.getByText("Values of Category")).toBeInTheDocument();
+
+    await pressKey("Escape");
+    expect(completionStatus(getEditorView().state)).toBeNull();
 
     await typeText("Gi");
     expect(await waitForCompletions()).toEqual(["Gizmo"]);
@@ -147,5 +176,54 @@ describe("Notebook > custom filter editor > field values", () => {
 
     expect(await waitForCompletions()).toContain("lower");
     expect(getRequestCount(`/api/field/${PRODUCTS.CATEGORY}/values`)).toBe(1);
+  });
+});
+
+describe("Notebook > custom column and summary editors > field values", () => {
+  it("should offer the values of the column that a custom column compares when the cursor moves into its empty quotes, close them on Escape, and insert the picked one between them", async () => {
+    setup({ query: createOrdersQuery() });
+    setupCategoryValues();
+    await openNewCustomColumn();
+
+    await pasteFormula("case([Product → Category] = '', 1, 0)", "= '");
+    expect(await waitForCompletions()).toEqual([
+      "Doohickey",
+      "Gadget",
+      "Gizmo",
+      "Widget",
+    ]);
+    expect(screen.getByText("Values of Category")).toBeInTheDocument();
+
+    await typeText("Gi");
+    expect(await waitForCompletions()).toEqual(["Gizmo"]);
+    await pressKey("Enter");
+
+    expect(getEditorValue()).toBe("case([Product → Category] = 'Gizmo', 1, 0)");
+  });
+
+  it("should offer the values of the column that a custom summary compares when the cursor moves into its empty quotes, and insert the picked one between them", async () => {
+    setup({ query: createOrdersQuery() });
+    setupCategoryValues();
+    await openNewCustomSummary();
+
+    await pasteFormula('CountIf([Product → Category] = "")', '= "');
+    expect(await waitForCompletions()).toContain("Widget");
+    await clickCompletion("Widget");
+
+    expect(getEditorValue()).toBe('CountIf([Product → Category] = "Widget")');
+  });
+
+  it("should not open the values when the cursor moves into empty quotes that the formula doesn't compare to a column", async () => {
+    setup({ query: createOrdersQuery() });
+    setupCategoryValues();
+    await openNewCustomColumn();
+
+    await pasteFormula(
+      "case([Product → Category] = 'Gizmo', '', 'Other')",
+      ", '",
+    );
+
+    expect(completionStatus(getEditorView().state)).toBeNull();
+    expect(getRequestCount(`/api/field/${PRODUCTS.CATEGORY}/values`)).toBe(0);
   });
 });

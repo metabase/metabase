@@ -19,6 +19,7 @@ import { type GetColumnValues, suggestColumnValues } from "./values";
 type SetupOpts = {
   values?: string[];
   query?: Lib.Query;
+  expressionMode?: Lib.ExpressionMode;
 };
 
 function setup({
@@ -26,26 +27,27 @@ function setup({
   query = Lib.createTestQuery(SAMPLE_PROVIDER, {
     stages: [{ source: { type: "table", id: ORDERS_ID } }],
   }),
+  expressionMode = "filter",
 }: SetupOpts = {}) {
   const stageIndex = 0;
   const getColumnValues = jest.fn<
     ReturnType<GetColumnValues>,
     Parameters<GetColumnValues>
   >(async () => values);
-  const source = suggestColumnValues({
+  const suggestions = suggestColumnValues({
     query,
     stageIndex,
-    expressionMode: "filter",
+    expressionMode,
     availableColumns: columnsForExpressionMode({
       query,
       stageIndex,
-      expressionMode: "filter",
+      expressionMode,
     }),
     getColumnValues,
   });
 
   async function getResult(doc: string) {
-    return complete(source, doc);
+    return complete(suggestions?.source ?? null, doc);
   }
   async function getLabels(doc: string) {
     return (await getResult(doc))?.options.map((option) => option.label);
@@ -242,6 +244,46 @@ describe("suggestColumnValues", () => {
     expect(await getResult('[A → B.C] = "|"')).not.toBeNull();
     expect(getRequests()).toEqual([{ column: "A → B.C", search: "" }]);
   });
+
+  it.each<[Lib.ExpressionMode, string, string]>([
+    ["expression", "case([Product → Category] = '|', 1, 0)", "''"],
+    ["expression", 'if(contains([Product → Category], "|"), 1, 0)', '""'],
+    ["aggregation", "CountIf([Product → Category] = '|')", "''"],
+    [
+      "aggregation",
+      'SumIf([Total], [Total] > 1 and [Product → Category] != "|")',
+      '""',
+    ],
+  ])(
+    "should offer values in a comparison of a %s in %s",
+    async (expressionMode, doc, replacedText) => {
+      const { getResult, getRequests } = setup({ expressionMode });
+
+      const result = await getResult(doc);
+
+      expect(getRequests()).toEqual([
+        { column: "Product → Category", search: "" },
+      ]);
+      expect(doc.replace("|", "").slice(result?.from, result?.to)).toBe(
+        replacedText,
+      );
+    },
+  );
+
+  it.each<[Lib.ExpressionMode, string]>([
+    ["expression", "case([Product → Category] = 'Gizmo', '|', 'Other')"],
+    ["expression", "case([Product → Category] = 'Gizmo', 'G', '|')"],
+    ["expression", 'replace([Product → Category], "|", "x")'],
+    ["aggregation", 'CountIf(contains("|", [Product → Category]))'],
+  ])(
+    "should offer nothing for a text that a %s doesn't compare in %s",
+    async (expressionMode, doc) => {
+      const { getResult, getRequests } = setup({ expressionMode });
+
+      expect(await getResult(doc)).toBeNull();
+      expect(getRequests()).toEqual([]);
+    },
+  );
 
   it("should offer nothing when no value matches", async () => {
     const { getResult } = setup({ values: [] });

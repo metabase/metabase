@@ -1,9 +1,14 @@
-import type {
-  CompletionContext,
-  CompletionSource,
+import {
+  type CompletionContext,
+  type CompletionSource,
+  completionStatus,
+  startCompletion,
 } from "@codemirror/autocomplete";
+import type { EditorState, Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { c } from "ttag";
 
+import { memoize } from "metabase/utils/memoize";
 import * as Lib from "metabase-lib";
 
 import { getMBQLName } from "../clause";
@@ -88,13 +93,32 @@ type Options = {
   getColumnValues?: GetColumnValues;
 };
 
-export function suggestColumnValues(options: Options): CompletionSource | null {
+type ColumnValueSuggestions = {
+  source: CompletionSource;
+  openInEmptyQuotes: Extension;
+};
+
+type TextColumnFinder = ReturnType<typeof textColumnFinder>;
+
+export function suggestColumnValues(
+  options: Options,
+): ColumnValueSuggestions | null {
   const { getColumnValues } = options;
   if (getColumnValues === undefined) {
     return null;
   }
-  const findTextColumn = textColumnFinder(options);
+  // built on first use, because it reads the display info of every column
+  const getTextColumnFinder = memoize(() => textColumnFinder(options));
+  return {
+    source: valueSource(getColumnValues, getTextColumnFinder),
+    openInEmptyQuotes: openInEmptyQuotes(getTextColumnFinder),
+  };
+}
 
+function valueSource(
+  getColumnValues: GetColumnValues,
+  getTextColumnFinder: () => TextColumnFinder,
+): CompletionSource {
   return async function (
     context: CompletionContext,
   ): Promise<CompletionResult | null> {
@@ -108,7 +132,7 @@ export function suggestColumnValues(options: Options): CompletionSource | null {
     if (position === null) {
       return null;
     }
-    const match = findTextColumn(position.columnName);
+    const match = getTextColumnFinder()(position.columnName);
     if (match === null) {
       return null;
     }
@@ -146,6 +170,42 @@ export function suggestColumnValues(options: Options): CompletionSource | null {
     );
     return { from: position.from, to: position.to, options, filter: false };
   };
+}
+
+/**
+ * Opens the values when the cursor moves into empty quotes, as in `[Plan] = '|'`, where no typed
+ * text would open them.
+ */
+function openInEmptyQuotes(
+  getTextColumnFinder: () => TextColumnFinder,
+): Extension {
+  return EditorView.updateListener.of((update) => {
+    const { view, state } = update;
+    const { head, empty } = state.selection.main;
+    const isCaretMove = update.selectionSet && !update.docChanged && empty;
+    const canOpen =
+      isCaretMove &&
+      view.hasFocus &&
+      completionStatus(state) === null &&
+      isBetweenQuotes(state, head);
+    if (!canOpen) {
+      return;
+    }
+    const position = getValuePosition(state.doc.toString(), head);
+    const isEmptyValue =
+      position !== null &&
+      state.sliceDoc(position.from, position.to) === position.quote.repeat(2);
+    if (isEmptyValue && getTextColumnFinder()(position.columnName) !== null) {
+      startCompletion(view);
+    }
+  });
+}
+
+function isBetweenQuotes(state: EditorState, pos: number) {
+  const quote = state.sliceDoc(pos - 1, pos);
+  return (
+    (quote === '"' || quote === "'") && state.sliceDoc(pos, pos + 1) === quote
+  );
 }
 
 /**
