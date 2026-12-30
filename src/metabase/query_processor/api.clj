@@ -103,19 +103,20 @@
                            (= (:type source-card) :model)
                            (assoc :metadata/model-metadata (:result_metadata source-card)))]
       (qp.streaming/streaming-response [rff export-format]
-        (if was-pivot
-          (let [constraints (if (= export-format :api)
-                              (qp.constraints/default-query-constraints)
-                              (:constraints query))]
-            (qp.pivot/run-pivot-query (-> query
-                                          (assoc :constraints constraints)
-                                          ;; Use assoc rather than merge so :info comes entirely from the
-                                          ;; server-built map. :info carries :card-id and similar fields the
-                                          ;; server derives, so we replace it rather than combining it with
-                                          ;; whatever was on the incoming query.
-                                          (assoc :info info))
-                                      rff))
-          (qp/process-query (assoc query :info info) rff))))))
+        (binding [qp.i/*check-required-filter* true]
+          (if was-pivot
+            (let [constraints (if (= export-format :api)
+                                (qp.constraints/default-query-constraints)
+                                (:constraints query))]
+              (qp.pivot/run-pivot-query (-> query
+                                            (assoc :constraints constraints)
+                                            ;; Use assoc rather than merge so :info comes entirely from the
+                                            ;; server-built map. :info carries :card-id and similar fields the
+                                            ;; server derives, so we replace it rather than combining it with
+                                            ;; whatever was on the incoming query.
+                                            (assoc :info info))
+                                        rff))
+            (qp/process-query (assoc query :info info) rff)))))))
 
 (def ^:private EditedQuestionParams
   "The query parameters of the dataset endpoints that run a query: the id of the question being edited."
@@ -315,7 +316,8 @@
   (api/read-check :model/Database database)
   (let [info {:executed-by api/*current-user-id*
               :context     :ad-hoc}]
-    (binding [qp.i/*edited-question-id* question-id]
+    (binding [qp.i/*edited-question-id*    question-id
+              qp.i/*check-required-filter* true]
       (qp.streaming/streaming-response [rff :api]
         (qp.pivot/run-pivot-query (assoc (-> query
                                              (dissoc :cache-strategy)

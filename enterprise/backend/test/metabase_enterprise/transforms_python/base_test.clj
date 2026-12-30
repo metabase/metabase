@@ -1,10 +1,15 @@
 (ns metabase-enterprise.transforms-python.base-test
   (:require
    [clojure.core.async :as a]
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase-enterprise.transforms-python.base :as base]
    [metabase-enterprise.transforms-python.python-runner :as python-runner]
    [metabase-enterprise.transforms-python.s3 :as s3]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.test :as mt]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.instrumentation :as transforms.instrumentation]
    [metabase.util :as u])
@@ -94,3 +99,19 @@
                   "existing keys on the response are preserved"))
             (testing "record-data-transfer! receives the same row count instead of the historical hardcoded nil"
               (is (= 3 @recorded-rows)))))))))
+
+(deftest read-source-table-with-required-filter-test
+  (testing "a user's run of a Python transform reads a source Table with a required filter"
+    (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+      {:required_filter_field_id (mt/id :orders :created_at)
+       :required_filter_set_at   (t/offset-date-time)}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [mp   (mt/metadata-provider)
+              file (jsonl-temp-file "")]
+          (#'python-runner/write-query-data-to-file!
+           {:query       (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                             (lib/limit 3))
+            :fields-meta [{:name "ID" :base_type :type/Integer}]
+            :temp-file   file
+            :cancel-chan nil})
+          (is (= 3 (count (str/split-lines (slurp file))))))))))

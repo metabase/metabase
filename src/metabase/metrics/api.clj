@@ -16,6 +16,7 @@
    [metabase.metrics.dimension :as metrics.dimension]
    [metabase.metrics.permissions :as metrics.perms]
    [metabase.query-processor.core :as qp]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.streaming :as qp.streaming]
@@ -224,10 +225,12 @@
 
 (defn- process-leaf-query
   ([query metric-card-id]
-   (binding [qp.perms/*card-id* metric-card-id]
+   (binding [qp.perms/*card-id*           metric-card-id
+             qp.i/*check-required-filter* true]
      (qp/process-query (qp/userland-query (with-metric-exec-info query)))))
   ([query metric-card-id rff]
-   (binding [qp.perms/*card-id* metric-card-id]
+   (binding [qp.perms/*card-id*           metric-card-id
+             qp.i/*check-required-filter* true]
      (qp/process-query (qp/userland-query (with-metric-exec-info query)) rff))))
 
 (defn- execute-leaf-queries

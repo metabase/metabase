@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metrics.api-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -337,6 +338,20 @@
             (is (= "completed" (:status response)))
             (is (= 1 (:row_count response)))
             (is (= [[100]] (get-in response [:data :rows])))))))))
+
+(deftest dataset-endpoint-measure-required-filter-test
+  (testing "POST /api/metric/dataset rejects a measure with no filter on its Table's required field"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+        {:required_filter_field_id (mt/id :orders :created_at)
+         :required_filter_set_at   (t/minus (t/offset-date-time) (t/minutes 1))}
+        (mt/with-temp [:model/Measure measure {:name       "Number of orders"
+                                               :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                               (lib/aggregate (lib/count)))}]
+          (is (=? {:status "failed"
+                   :error  "Queries on Orders need a filter on Created At."}
+                  (mt/user-http-request :crowberto :post 400 "metric/dataset"
+                                        {:definition {:expression [:measure {:lib/uuid "a"} (:id measure)]}}))))))))
 
 (deftest dataset-endpoint-metric-not-found-test
   (testing "POST /api/metric/dataset returns 404 for non-existent metric"
