@@ -8,7 +8,7 @@ redirect_from:
 
 # Migrate to a production application database
 
-To learn why you should use Postgres as your app DB, check out [How to run Metabase in production](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/metabase-in-production).
+To learn why you should use Postgres as your app DB, check out [How to run Metabase in production](../administration/guides/metabase-in-production.md).
 
 If you'd rather move to Metabase Cloud, check out [Migrate to Metabase Cloud](https://www.metabase.com/docs/latest/cloud/migrate/guide).
 

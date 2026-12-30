@@ -86998,7 +86998,7 @@
       "post" : {
         "operationId" : "post-api-search-re-init",
         "summary" : "POST /api/search/re-init",
-        "description" : "This will blow away any search indexes, re-create, and re-populate them.",
+        "description" : "Rebuild the search indexes. The current app DB index serves searches until its replacement is ready.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {

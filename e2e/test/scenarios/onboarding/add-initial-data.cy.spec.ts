@@ -227,6 +227,25 @@ describe("Add data modal", () => {
   });
 
   describe("'CSV' tab", () => {
+    afterEach(() => {
+      cy.log("Drop tables uploaded to the shared sample database");
+      cy.signInAsAdmin();
+      H.activateToken("pro-self-hosted");
+      cy.request<{ id: number; db_id: number }[]>(
+        "GET",
+        "/api/ee/upload-management/tables",
+      ).then(({ body }) => {
+        body
+          .filter((table) => table.db_id === SAMPLE_DB_ID)
+          .forEach((table) => {
+            cy.request(
+              "DELETE",
+              `/api/ee/upload-management/tables/${table.id}`,
+            );
+          });
+      });
+    });
+
     it("admins should be able to enable uploads initially", () => {
       cy.signInAsAdmin();
       cy.visit("/");
