@@ -511,8 +511,12 @@ async function handleQBInit(
   });
 
   if (uiControls.queryBuilderMode !== "notebook") {
-    const { isNative } = Lib.queryDisplayInfo(question.query());
-    if (question.canRun() && (question.isSaved() || !isNative)) {
+    // SQL that arrives in a link must wait for the user to run it. Only SQL that
+    // the server handed over, as a saved question, runs by itself.
+    const isLoadedFromServer = question.isSaved() && card !== deserializedCard;
+    const canRunAutomatically =
+      isLoadedFromServer || !Lib.hasNativeStage(question.query());
+    if (question.canRun() && canRunAutomatically) {
       // Timeout to allow Parameters widget to set parameterValues
       setTimeout(
         () => dispatch(runQuestionQuery({ shouldUpdateUrl: false })),

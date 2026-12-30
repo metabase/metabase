@@ -170,8 +170,12 @@ export function deserializeCardFromQuery(query: string): Card {
   return JSON.parse(b64url_to_utf8(base64));
 }
 
-export function deserializeCard(serializedCard: string) {
-  const card = deserializeCardFromUrl(serializedCard);
+/**
+ * Decodes the card of a question link. The result never has an `id`: anyone can
+ * write a link, so it can't claim that its card is a saved one.
+ */
+export function deserializeCard(serializedCard: string): Omit<Card, "id"> {
+  const { id: _id, ...card } = deserializeCardFromUrl(serializedCard);
   if (card.dataset_query.database != null) {
     card.dataset_query = normalize(card.dataset_query);
   }
@@ -218,7 +222,10 @@ export function cardQueryIsEquivalent(cardA: UnsavedCard, cardB: UnsavedCard) {
   return Lib.areQueriesEqual(datasetQueryA, datasetQueryB);
 }
 
-export function cardParametersAreEquivalent(cardA: Card, cardB: Card) {
+export function cardParametersAreEquivalent(
+  cardA: UnsavedCard,
+  cardB: UnsavedCard,
+) {
   return _.isEqual(cardA.parameters || [], cardB.parameters || []);
 }
 

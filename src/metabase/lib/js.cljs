@@ -2018,6 +2018,14 @@
   [a-query]
   (lib.core/native-only-query? a-query))
 
+(defn ^:export has-native-stage?
+  "Whether any stage of `a-query` is native, including the stages inside joins. `isNative` in [[display-info]] is only
+  about the first stage. Native queries of the source cards of `a-query` don't count.
+
+  > **Code health:** Healthy"
+  [a-query]
+  (lib.core/any-native-stage? a-query))
+
 (defn ^:export with-native-query
   "Update the raw native query. The first stage of `a-query` must already be a native stage.
 

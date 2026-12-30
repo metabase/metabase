@@ -224,6 +224,29 @@
     (testing "an MBQL query"
       (is (false? (lib.js/native-only-query? (lib.tu/venues-query)))))))
 
+(deftest ^:parallel has-native-stage?-test
+  (let [native-query (lib.js/native-query (:id meta/database) meta/metadata-provider "select 1")]
+    (testing "a native query"
+      (is (true? (lib.js/has-native-stage? native-query))))
+    (testing "MBQL stages after a native first stage"
+      (is (true? (lib.js/has-native-stage? (lib/append-stage native-query)))))
+    (testing "a native stage inside a join of an MBQL query"
+      (let [query (lib/query meta/metadata-provider
+                             {:database (meta/id)
+                              :type     :query
+                              :query    {:source-table (meta/id :venues)
+                                         :joins        [{:alias        "J"
+                                                         :source-query {:native "select 1 as M"}
+                                                         :condition    [:=
+                                                                        [:field (meta/id :venues :id) nil]
+                                                                        [:field "M" {:base-type  :type/Integer
+                                                                                     :join-alias "J"}]]}]}})]
+        (is (true? (lib.js/has-native-stage? query)))))
+    (testing "an MBQL query"
+      (is (false? (lib.js/has-native-stage? (lib.tu/venues-query)))))
+    (testing "a query on top of a saved native question"
+      (is (false? (lib.js/has-native-stage? (lib.tu/query-with-source-card)))))))
+
 (deftest ^:parallel column-metadata?-test
   (is (true? (lib.js/column-metadata? (meta/field-metadata :venues :id))))
   (is (false? (lib.js/column-metadata? 1))))

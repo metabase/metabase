@@ -20,6 +20,7 @@ import type { PendingMetabotCard } from "metabase/redux/store";
 import * as tableActions from "metabase/redux/tables";
 import type { Location } from "metabase/router";
 import * as Urls from "metabase/urls";
+import { utf8_to_b64url } from "metabase/utils/encoding";
 import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import type { JsMetadata } from "metabase-lib";
@@ -658,6 +659,103 @@ describe("QB Actions > initializeQB", () => {
 
         expect(addedBaselines(dispatch)).toEqual([]);
       });
+    });
+  });
+
+  describe("questions with SQL that arrive in a link", () => {
+    const NATIVE_JOIN_COLUMN = [
+      "field",
+      "M",
+      { "base-type": "type/Text", "join-alias": "J" },
+    ];
+
+    const NATIVE_JOIN = {
+      alias: "J",
+      "source-query": { native: "select 'a' as M" },
+      condition: ["=", NATIVE_JOIN_COLUMN, NATIVE_JOIN_COLUMN],
+      fields: [NATIVE_JOIN_COLUMN],
+    };
+
+    function createLinkLocation(card: Record<string, unknown>) {
+      return createMockLocation({
+        pathname: "/question",
+        hash: `#${utf8_to_b64url(JSON.stringify(card))}`,
+      });
+    }
+
+    function createLegacyCard(query: Record<string, unknown>) {
+      return {
+        dataset_query: {
+          database: SAMPLE_DB_ID,
+          type: "query",
+          query: { "source-table": ORDERS_ID, limit: 1, ...query },
+        },
+        display: "table",
+        visualization_settings: {},
+      };
+    }
+
+    async function setupLink(card: Record<string, unknown>) {
+      const runQuestionQuerySpy = jest.spyOn(querying, "runQuestionQuery");
+      const { result } = await baseSetup({
+        location: createLinkLocation(card),
+        params: {},
+      });
+      return { result, runQuestionQuerySpy };
+    }
+
+    it("doesn't run a native question that claims to be saved", async () => {
+      const { result, runQuestionQuerySpy } = await setupLink({
+        ...createAdHocNativeCard(),
+        id: 1,
+      });
+
+      expect(result.card).not.toHaveProperty("id");
+      expect(result.uiControls.isNativeEditorOpen).toBe(true);
+      expect(runQuestionQuerySpy).not.toHaveBeenCalled();
+    });
+
+    it("doesn't run a question with SQL inside a join", async () => {
+      const { result, runQuestionQuerySpy } = await setupLink(
+        createLegacyCard({ joins: [NATIVE_JOIN] }),
+      );
+
+      expect(result.card).toBeDefined();
+      expect(runQuestionQuerySpy).not.toHaveBeenCalled();
+    });
+
+    it("doesn't run a question with SQL inside a join that claims to be saved", async () => {
+      const { result, runQuestionQuerySpy } = await setupLink({
+        ...createLegacyCard({ joins: [NATIVE_JOIN] }),
+        id: 1,
+      });
+
+      expect(result.card).toBeDefined();
+      expect(runQuestionQuerySpy).not.toHaveBeenCalled();
+    });
+
+    it("doesn't run a question with SQL inside a nested join", async () => {
+      const { result, runQuestionQuerySpy } = await setupLink(
+        createLegacyCard({
+          joins: [
+            {
+              ...NATIVE_JOIN,
+              "source-query": {
+                "source-table": ORDERS_ID,
+                joins: [NATIVE_JOIN],
+              },
+            },
+          ],
+        }),
+      );
+
+      expect(result.card).toBeDefined();
+      expect(runQuestionQuerySpy).not.toHaveBeenCalled();
+    });
+
+    it("runs a question without SQL", async () => {
+      const { runQuestionQuerySpy } = await setupLink(createLegacyCard({}));
+      expect(runQuestionQuerySpy).toHaveBeenCalledTimes(1);
     });
   });
 

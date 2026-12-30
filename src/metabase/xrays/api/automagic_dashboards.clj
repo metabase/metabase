@@ -144,9 +144,19 @@
                  (merge (queries/query->database-and-table-ids query)
                         {:dataset_query query}))))
 
+(defn- check-no-native-stage
+  "Return `query` if none of its stages is native; otherwise throw a 400."
+  [query]
+  (api/check-400 (not (lib/any-native-stage? (:dataset_query query)))
+                 (deferred-tru "X-rays of ad-hoc queries can''t contain SQL."))
+  query)
+
 (defmethod ->entity :adhoc
   [_entity-type encoded-query]
-  (adhoc-query-read-check (adhoc-query-instance (decode-base64-json encoded-query))))
+  (-> (decode-base64-json encoded-query)
+      adhoc-query-instance
+      check-no-native-stage
+      adhoc-query-read-check))
 
 (defmethod ->entity :field
   [_entity-type field-id-str]

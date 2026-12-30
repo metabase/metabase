@@ -726,6 +726,42 @@
         (is (every? (fn [stage] (not (contains? stage :qp/stage-had-source-card))) (:stages dq))
             "internal keys are stripped from every stage")))))
 
+(deftest adhoc-query-with-native-stage-test
+  (testing "SQL that arrives in the address of an ad-hoc x-ray must not run"
+    (let [venue-id     [:field (mt/id :venues :id) nil]
+          native-join  {:alias        "J"
+                        :source-query {:native "SELECT 1 AS M"}
+                        :condition    [:= venue-id [:field "M" {:base-type :type/Integer, :join-alias "J"}]]}
+          mbql-query   (fn [inner-query]
+                         {:database (mt/id)
+                          :type     :query
+                          :query    (merge {:source-table (mt/id :venues)} inner-query)})
+          plain-query  (magic.util/encode-base64-json (mbql-query {}))
+          cell-query   (magic.util/encode-base64-json (mbql5-cell-query [:> venue-id 1]))]
+      (doseq [[description query] {"a native query"
+                                   (mt/native-query {:query "SELECT 1 AS M"})
+
+                                   "a native source query"
+                                   {:database (mt/id)
+                                    :type     :query
+                                    :query    {:source-query {:native "SELECT 1 AS M"}}}
+
+                                   "a native query inside a join"
+                                   (mbql-query {:joins [native-join]})
+
+                                   "a native query inside a nested join"
+                                   (mbql-query {:joins [(assoc native-join
+                                                               :source-query {:source-table (mt/id :venues)
+                                                                              :joins        [native-join]})]})}
+              :let                [query (magic.util/encode-base64-json query)]
+              path                [(str "adhoc/" query)
+                                   (format "adhoc/%s/cell/%s" query cell-query)
+                                   (format "adhoc/%s/compare/table/%s" query (mt/id :venues))
+                                   (format "adhoc/%s/compare/adhoc/%s" plain-query query)]]
+        (testing (str description "\n" path)
+          (is (= "X-rays of ad-hoc queries can't contain SQL."
+                 (mt/user-http-request :crowberto :get 400 (str "automagic-dashboards/" path)))))))))
+
 (deftest sample-database-number-field-xray-cards-run-test
   (testing "cards of x-ray for numeric field of sample database only use aggregations its driver supports (#78686)"
     (mt/with-sample-h2-app-db!

@@ -43,6 +43,16 @@ describe("deserializeCard", () => {
 
     expect(deserializeCard(serializedCard).dataset_query).toEqual(datasetQuery);
   });
+
+  it("should drop the id, because a card from a link is never a saved one", () => {
+    const card = createMockUnsavedCard();
+    const serializedCard = utf8_to_b64url(JSON.stringify({ ...card, id: 1 }));
+
+    const deserializedCard = deserializeCard(serializedCard);
+
+    expect(deserializedCard).not.toHaveProperty("id");
+    expect(deserializedCard.display).toBe(card.display);
+  });
 });
 
 describe("getMetricSeriesWithDefaultDisplay", () => {

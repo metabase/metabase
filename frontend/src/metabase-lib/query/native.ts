@@ -43,6 +43,15 @@ export function isNativeOnlyQuery(query: Query): boolean {
   return ML.native_only_query_QMARK_(query);
 }
 
+/**
+ * Whether any stage of the query is native, including the stages inside joins.
+ * Unlike `queryDisplayInfo(query).isNative`, it doesn't stop at the first stage.
+ * SQL of the saved questions that the query is based on doesn't count.
+ */
+export function hasNativeStage(query: Query): boolean {
+  return ML.has_native_stage_QMARK_(query);
+}
+
 export function rawNativeQuery(query: Query): string {
   return ML.raw_native_query(query);
 }

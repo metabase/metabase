@@ -15,6 +15,7 @@ import type {
   Parameter,
   ParameterValuesMap,
   SeriesCard,
+  UnsavedCard,
 } from "metabase-types/api";
 
 function shouldPropagateDashboardParameters({
@@ -23,7 +24,7 @@ function shouldPropagateDashboardParameters({
   originalCard,
 }: {
   cardId?: number;
-  deserializedCard: Card;
+  deserializedCard: UnsavedCard;
   originalCard?: Card | null;
 }): boolean {
   if (cardId && deserializedCard.parameters) {
@@ -104,7 +105,7 @@ export async function propagateDashboardParameters({
   dispatch,
 }: {
   card: SeriesCard;
-  deserializedCard: Card; // DashCard (has dashboardId and dashcardId)
+  deserializedCard: UnsavedCard; // DashCard (has dashboardId and dashcardId)
   originalCard?: Card | null;
   dispatch: Dispatch;
 }) {
