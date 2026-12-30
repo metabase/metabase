@@ -145,9 +145,9 @@
                   "It needs " (:needs (requirements chart-type)) ". "
                   "The query returns " columns " " (u/format-plural columns "column") ": " counts ". "
                   "Chart types that fit these columns: " (str/join ", " fitting) ".")
-   :recovery [{:uses #{"construct_notebook_query"}
-               :text (str "To keep this chart type, call `construct_notebook_query` with a query that returns the "
-                          "columns it needs.")}]})
+   ;; Names no tool: `run_query`, `create_chart` and `edit_chart` refuse with this error too.
+   :recovery [{:uses #{}
+               :text "To keep this chart type, use a query that returns the columns it needs."}]})
 
 (defn- with-result-type
   "`col` with the type of the values that the query returns in it.

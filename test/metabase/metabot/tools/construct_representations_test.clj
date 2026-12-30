@@ -32,11 +32,11 @@
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.field-stats :as field-stats]
    [metabase.metabot.tools.resources :as resources]
-   [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
+   [metabase.metabot.tools.shared.readable :as readable]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
    [metabase.metabot.tools.test-util :as tools.tu]
    [metabase.metabot.tools.util :as metabot.tools.util]
@@ -3670,7 +3670,7 @@
 (deftest hidden-join-clauses-in-model-output-test
   (with-mp-and-stubs!
     (fn []
-      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)]
+      (mt/with-dynamic-fn-redefs [readable/results-readable? (constantly true)]
         (let [query (query-data (smallest-order-query "min"))]
           (doseq [[tool args] [[construct/construct-notebook-query-tool {:show_chart true}]
                                [construct/construct-notebook-query-tool {:show_chart false}]
@@ -3690,7 +3690,7 @@
 (deftest redundant-clause-removed-before-delivery-test
   (with-mp-and-stubs!
     (fn []
-      (mt/with-dynamic-fn-redefs [tools.run-query/results-readable? (constantly true)
+      (mt/with-dynamic-fn-redefs [readable/results-readable? (constantly true)
                                   shared/tool-offered?             (constantly true)]
         (let [query {:lib/type "mbql/query"
                      :database "Sample"
