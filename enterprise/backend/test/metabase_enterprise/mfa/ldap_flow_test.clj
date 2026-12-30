@@ -110,6 +110,16 @@
                 (is (=? {:errors {:password some?}}
                         (mt/client session-key :post 400 "ee/mfa/enroll"
                                    {:password sally-directory-password}))))
+              (testing "so is losing the directory between the lookup and the password check"
+                (let [checked? (atom false)]
+                  (mt/with-dynamic-fn-redefs [sso/ldap-directory-user (constantly {:dn "cn=sally"})
+                                              sso/verify-password     (fn [& _]
+                                                                        (reset! checked? true)
+                                                                        (throw (ex-info "connection refused" {})))]
+                    (is (=? {:errors {:password some?}}
+                            (mt/client session-key :post 400 "ee/mfa/enroll"
+                                       {:password sally-directory-password})))
+                    (is (true? @checked?)))))
               (testing "the enrollment is untouched"
                 (is (= :totp (enrollment/enrolled-method user-id))))
               (testing "admin/remove needs no directory and still recovers the account"
