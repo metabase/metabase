@@ -1,5 +1,10 @@
 import { setupRecentViewsEndpoints } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import {
+  renderWithProviders,
+  screen,
+  waitForLoaderToBeRemoved,
+} from "__support__/ui";
+import type { RecentItem } from "metabase-types/api";
 import {
   createMockRecentCollectionItem,
   createMockRecentTableItem,
@@ -7,7 +12,7 @@ import {
 
 import { RecentsList } from "./RecentsList";
 
-const recentsData = [
+const recentsData: RecentItem[] = [
   createMockRecentCollectionItem({
     model: "card",
     id: 83,
@@ -30,18 +35,37 @@ const recentsData = [
   }),
 ];
 
-async function setup(recents = recentsData) {
+type SetupOpts = {
+  recents?: RecentItem[];
+};
+
+function setup({ recents = recentsData }: SetupOpts = {}) {
   setupRecentViewsEndpoints(recents);
 
   renderWithProviders(<RecentsList />);
-
-  await screen.findByText("Recently viewed");
 }
 
 describe("RecentsList", () => {
+  it("shows the title over a skeleton of the list while the recents load", async () => {
+    setup();
+
+    expect(
+      screen.getByRole("heading", { name: "Recently viewed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+    expect(screen.queryByText("Question I visited")).not.toBeInTheDocument();
+
+    await waitForLoaderToBeRemoved();
+
+    expect(
+      screen.getByRole("heading", { name: "Recently viewed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Question I visited")).toBeInTheDocument();
+  });
+
   it("shows list of recents", async () => {
-    await setup();
-    await screen.findByText("Question I visited");
+    setup();
+    await waitForLoaderToBeRemoved();
     expect(screen.getByText("Recently viewed")).toBeInTheDocument();
 
     const [questionType, dashboardType, tableType] = screen.queryAllByTestId(
@@ -59,7 +83,8 @@ describe("RecentsList", () => {
   });
 
   it("shows an empty state when there are no recents", async () => {
-    await setup([]);
+    setup({ recents: [] });
+    await waitForLoaderToBeRemoved();
 
     expect(screen.getByText("Recently viewed")).toBeInTheDocument();
     expect(screen.getByText("Nothing here")).toBeInTheDocument();

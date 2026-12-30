@@ -4,17 +4,19 @@ import { t } from "ttag";
 import { useListApiKeysQuery } from "metabase/admin/settings/api/api-key";
 import { DateTime } from "metabase/common/components/DateTime";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import {
   Box,
   Card,
   Ellipsified,
   Flex,
-  Skeleton,
   Text,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -49,27 +51,45 @@ export function compareByLastUsedAtDesc(
   return b.last_used_at.localeCompare(a.last_used_at);
 }
 
-type DataSources = {
+const TABLE_HEIGHT = 500;
+
+// Typical keys, so the skeleton has realistic line lengths
+const SAMPLE_ROWS: ApiKeyActivityRow[] = [
+  {
+    name: "Production ETL",
+    group: "Administrators",
+    lastUsedAt: "2026-11-24T09:12:00Z",
+  },
+  {
+    name: "Slack reporting bot",
+    group: "Marketing",
+    lastUsedAt: "2026-11-23T17:45:00Z",
+  },
+  {
+    name: "dbt Cloud sync",
+    group: "Data team",
+    lastUsedAt: "2026-11-20T06:00:00Z",
+  },
+  { name: "Embedding service", group: "All Users", lastUsedAt: null },
+].map(({ name, group, lastUsedAt }, index) => ({
+  id: -(index + 1),
+  name,
+  group: { id: -(index + 1), name: group },
+  creator_id: -1,
+  masked_key: "mb_x7Rk****",
+  created_at: "2026-10-14T16:32:00Z",
+  updated_at: "2026-10-14T16:32:00Z",
+  updated_by: { id: -1, common_name: "Maria Chen" },
+  last_used_at: lastUsedAt,
+}));
+
+type ApiKeyActivityTableProps = ApiKeyUsageFilters & {
   provider: MetadataProvider | null;
   table: TableMetadata | CardMetadata | null;
   groupMembersTable: TableMetadata | CardMetadata | null;
-};
-
-type Props = DataSources &
-  ApiKeyUsageFilters & {
-    title: string;
-    h?: number;
-  };
-
-type InnerProps = ApiKeyUsageFilters & {
-  provider: MetadataProvider;
-  table: TableMetadata | CardMetadata;
-  groupMembersTable: TableMetadata | CardMetadata;
   title: string;
-  h: number;
+  h?: number;
 };
-
-const TABLE_HEIGHT = 500;
 
 /**
  * Per-key activity table: name, group, and most recent activity for every API key matching the
@@ -83,51 +103,34 @@ export function ApiKeyActivityTable({
   provider,
   table,
   groupMembersTable,
-  h = TABLE_HEIGHT,
-  ...filters
-}: Props) {
-  if (!provider || !table || !groupMembersTable) {
-    return <Skeleton h={h} />;
-  }
-  return (
-    <ApiKeyActivityTableInner
-      provider={provider}
-      table={table}
-      groupMembersTable={groupMembersTable}
-      h={h}
-      {...filters}
-    />
-  );
-}
-
-function ApiKeyActivityTableInner({
-  provider,
-  table,
-  groupMembersTable,
   dateFilter,
   apiKeyId,
   userId,
   groupId,
   title,
-  h,
-}: InnerProps) {
+  h = TABLE_HEIGHT,
+}: ApiKeyActivityTableProps) {
   const {
     data: apiKeys,
     isLoading: isLoadingKeys,
     error: keysError,
   } = useListApiKeysQuery();
 
+  // Null until the metadata has loaded. That and the activity query are one
+  // loading state here, so a single skeleton spans both.
   const activityQuery = useMemo(
     () =>
-      buildKeyActivityQuery({
-        provider,
-        table,
-        groupMembersTable,
-        dateFilter,
-        apiKeyId,
-        userId,
-        groupId,
-      }),
+      provider && table && groupMembersTable
+        ? buildKeyActivityQuery({
+            provider,
+            table,
+            groupMembersTable,
+            dateFilter,
+            apiKeyId,
+            userId,
+            groupId,
+          })
+        : null,
     [provider, table, groupMembersTable, dateFilter, apiKeyId, userId, groupId],
   );
   const {
@@ -172,6 +175,42 @@ function ApiKeyActivityTableInner({
     [apiKeys, apiKeyId, userId, groupId, lastActivityByKeyId],
   );
 
+  const error = keysError ?? activityError;
+  const isLoading =
+    isLoadingKeys || !activityQuery || (isFetchingActivity && !activityData);
+
+  return (
+    <Card withBorder shadow="none" px="xl" pt="lg" pb="lg" h={h}>
+      <Text fw="bold" mb="lg">
+        {title}
+      </Text>
+      <Box
+        h="calc(100% - 2rem)"
+        style={{ overflow: "auto" }}
+        data-testid="api-key-activity-table"
+      >
+        {error ? (
+          <Flex mih="60%" align="center" justify="center">
+            <LoadingAndErrorWrapper loading={false} error={error} />
+          </Flex>
+        ) : (
+          <SkeletonSwap
+            loading={isLoading}
+            skeleton={
+              <MeasuredSkeleton>
+                <ApiKeyActivityTreeTable rows={SAMPLE_ROWS} />
+              </MeasuredSkeleton>
+            }
+          >
+            <ApiKeyActivityTreeTable rows={rows ?? []} />
+          </SkeletonSwap>
+        )}
+      </Box>
+    </Card>
+  );
+}
+
+function ApiKeyActivityTreeTable({ rows }: { rows: ApiKeyActivityRow[] }) {
   const columns = useMemo<TreeTableColumnDef<ApiKeyActivityRow>[]>(
     () => [
       {
@@ -208,43 +247,18 @@ function ApiKeyActivityTableInner({
   );
 
   const treeTableInstance = useTreeTableInstance<ApiKeyActivityRow>({
-    data: rows ?? [],
+    data: rows,
     columns,
     getNodeId,
   });
 
-  const isLoading = isLoadingKeys || (isFetchingActivity && !activityData);
-  const error = keysError ?? activityError;
-
   return (
-    <Card withBorder shadow="none" px="xl" pt="lg" pb="lg" h={h}>
-      <Text fw="bold" mb="lg">
-        {title}
-      </Text>
-      <Box
-        h="calc(100% - 2rem)"
-        style={{ overflow: "auto" }}
-        data-testid="api-key-activity-table"
-        aria-busy={isLoading}
-      >
-        {error ? (
-          <Flex mih="60%" align="center" justify="center">
-            <LoadingAndErrorWrapper loading={false} error={error} />
-          </Flex>
-        ) : isLoading ? (
-          <TreeTableSkeleton
-            columnWidths={columns.map(() => 1 / columns.length)}
-          />
-        ) : (
-          <TreeTable
-            instance={treeTableInstance}
-            static
-            hierarchical={false}
-            ariaLabel={t`API keys`}
-            emptyState={<MonitorEmptyState label={t`No key activity`} />}
-          />
-        )}
-      </Box>
-    </Card>
+    <TreeTable
+      instance={treeTableInstance}
+      static
+      hierarchical={false}
+      ariaLabel={t`API keys`}
+      emptyState={<MonitorEmptyState label={t`No key activity`} />}
+    />
   );
 }
