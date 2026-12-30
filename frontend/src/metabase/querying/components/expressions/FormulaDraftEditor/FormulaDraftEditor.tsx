@@ -234,7 +234,7 @@ export function FormulaDraftEditor({
     hasLinter: false,
     hasCodeAssistance: true,
     openExpressionList: hasExpressionList ? expressionList.open : undefined,
-    getColumnValues: expressionMode === "filter" ? getColumnValues : undefined,
+    getColumnValues,
     extensions: [
       customTooltip,
       functionHover,

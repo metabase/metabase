@@ -85,11 +85,12 @@ function assistedSuggestions(options: SuggestOptions): Extension {
     quietOnPlaceholder(suggestSegments(options)),
   ].filter(isNotNull);
   const complete = inSections(combine(sources.map(withOwnFilter)));
+  const columnValues = suggestColumnValues(options);
   const completion = autocompletion({
     ...AUTOCOMPLETION_CONFIG,
     override: [
       // values load in their own source, so the other suggestions don't wait for them
-      suggestColumnValues(options),
+      columnValues?.source ?? null,
       options.openExpressionList !== undefined
         ? withExpressionListOption(
             complete,
@@ -110,7 +111,8 @@ function assistedSuggestions(options: SuggestOptions): Extension {
     argumentPlaceholders(getClause),
     placeholderTyping(),
     openWhenEmpty(),
-  ];
+    columnValues?.openInEmptyQuotes,
+  ].filter(isNotNull);
 }
 
 function combine(sources: SyncCompletionSource[]) {
