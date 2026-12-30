@@ -347,10 +347,20 @@
                              (binding [t2.pipeline/*call-count-thunk* nil]
                                (restore-if-out-of-date! state attempts txn)))
                            (catch Throwable e
+                             ;; Counted from the failure, since a check can take longer than the wait to fail.
                              (.compareAndSet last-update-check started-at
-                                             (- started-at (* 1000000 (- cache-update-check-interval-ms
-                                                                         failed-check-retry-ms))))
-                             (throw e)))]
+                                             (- (System/nanoTime) (* 1000000 (- cache-update-check-interval-ms
+                                                                                failed-check-retry-ms))))
+                             (when-not (and (instance? Exception e)
+                                            (not requested-at)
+                                            ;; the failed statement may have aborted the transaction
+                                            (not in-transaction?)
+                                            (cache state)
+                                            (not (.isInterrupted (Thread/currentThread))))
+                               (throw e))
+                             (log/errorf "Failed to check for changed Settings; using the cached values: %s"
+                                         (ex-message e))
+                             :not-checked))]
           (if (or (= status :not-checked)
                   ;; It checked the transaction's own view, so the shared cache's check is still due.
                   (transaction-view))

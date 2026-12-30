@@ -202,16 +202,34 @@
                                     (when (= 1 (swap! attempts inc))
                                       (throw (ex-info "marker unavailable" {})))
                                     (setting.cache/cached-marker))]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"marker unavailable"
-                              (setting.cache/restore-cache-if-needed!)))
-        (testing "the next reads use the cache, so an app DB outage doesn't fail each of them"
-          (setting.cache/restore-cache-if-needed!)
+        (testing "a read whose check fails uses the cache, and so do the reads that follow"
+          (is (nil? (setting.cache/restore-cache-if-needed!)))
+          (is (nil? (setting.cache/restore-cache-if-needed!)))
           (is (= 1 @attempts)))
         (testing "a check is due again seconds later, not at the next ordinary interval"
           (.addAndGet ^java.util.concurrent.atomic.AtomicLong (:last-update-check (setting.cache/current-state))
                       (* -1000000 (inc @#'setting.cache/failed-check-retry-ms)))
           (setting.cache/restore-cache-if-needed!)
           (is (= 2 @attempts)))))))
+
+(deftest failed-check-that-cannot-use-the-cache-throws-test
+  (with-own-cache-state
+    (let [fails? (fn [thunk]
+                   (reset-last-update-check!)
+                   (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
+                                               (fn [] (throw (ex-info "marker unavailable" {})))
+                                               settings.db/setting-values-by-key
+                                               (fn [] (throw (ex-info "values unavailable" {})))]
+                     (try (thunk) false (catch clojure.lang.ExceptionInfo _ true))))]
+      (testing "the cache isn't loaded"
+        (is (true? (fails? #(setting.cache/restore-cache-if-needed!)))))
+      (setting.cache/restore-cache!)
+      (testing "the caller asked for a check"
+        (is (true? (fails? #(setting.cache/restore-cache-if-needed! :force-check? true)))))
+      (testing "the check runs in a transaction, which the failure may have aborted"
+        (is (true? (fails? #(t2/with-transaction [_conn] (setting.cache/restore-cache-if-needed!))))))
+      (testing "otherwise the cache is used"
+        (is (false? (fails? #(setting.cache/restore-cache-if-needed!))))))))
 
 (deftest forced-check-does-not-reenter-a-restore-test
   (setting.cache/restore-cache!)
