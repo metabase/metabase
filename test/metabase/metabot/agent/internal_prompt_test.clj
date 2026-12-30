@@ -224,6 +224,15 @@
     (testing (str description ": the prompt does not ask for a value that the model cannot see")
       (is (not (str/includes? (render! (restricted-classes description)) value-clause))))))
 
+(deftest internal-prompt-hides-the-chart-of-a-value-question-test
+  (doseq [description ["full" "no SQL" "SQL execution off" ":internal-sql"]]
+    (testing (str description ": a question that asks only for a value gets the value and no chart")
+      (let [prompt (render! (get restricted-classes description {}))]
+        (is (str/includes? prompt (str "Pass `show_chart: false` for lookups, checks, intermediate steps and "
+                                       "questions that ask only for a value; state the value in your answer.")))
+        (is (str/includes? prompt "Pass `true` when the user asked to see the data, a list or a chart."))
+        (is (not (str/includes? prompt "Show the chart of the query that answers the question")))))))
+
 (def ^:private chart-link-rule
   "The sentence that asks for the link of a new chart. It is master's text, from communication.selmer."
   "When you build a chart, always include its link in your final message.")

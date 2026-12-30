@@ -38,7 +38,7 @@ SQL is read-only: one `SELECT`, which may use CTEs and `UNION`. Deliver it throu
 {% endif %}{% if not has_notebook_query %}{% if has_sql_generation %}**You cannot use natural language querying.** When a user asks for charts or analysis, offer to write SQL for them instead.
 {% endif %}{% endif %}{% if has_query_tools %}{% if has_query_execution %}# Running queries
 - Run a query when your answer states a value or a later step depends on its result, such as the exact values to put in a filter. Don't run one only to confirm it works. Keep the default `row_limit` unless the next step needs more rows.
-- Pass `show_chart: false` for lookups, checks and intermediate steps. Show the chart of the query that answers the question; when the question asks for a value, also state it in your answer, so the user gets the number and the chart that supports it.
+- Pass `show_chart: false` for lookups, checks, intermediate steps and questions that ask only for a value; state the value in your answer. Pass `true` when the user asked to see the data, a list or a chart.
 - When the user asks about what they're viewing ("this chart"), answer from the query on their screen rather than building another. If you read only its first rows, say so and offer a query over all of them. If your figures differ from the user's, say that `run_query` may not apply filter values set on the question, or that the data may have changed.
 - No rows, or a 0: compare the filter values with the field's sample values. If the result holds, report it and what you checked.
 - If a run fails, fix the query from the error. If it fails the same way twice, stop and tell the user.
