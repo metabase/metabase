@@ -2,6 +2,9 @@
   "Document-generation specific tool wrappers."
   (:require
    [clojure.string :as str]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.query-execution :as query-execution]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.table-utils :as table-utils]
@@ -13,6 +16,7 @@
    [metabase.metabot.tools.sql.create :as create-sql-query-tools]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.middleware.catch-exceptions :as qp.catch-exceptions]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.warehouses.core :as warehouses]))
 
@@ -236,6 +240,48 @@
    [:viz_settings [:map {:closed true}
                    [:chart_type chart-type-enum]]]])
 
+(tools/defrecoverable breakout-repeats-metric-name!
+  "A chart groups a metric such as \"Revenue per user\" by the user and by another column."
+  {:payload [:map {:closed true} [:metric-name :string] [:column-names [:sequential :string]]]}
+  [{:keys [metric-name column-names]}]
+  (let [columns (str/join ", " (map #(str "`" % "`") column-names))]
+    {:message  (str "The metric \"" metric-name "\" already calculates what its name says. Those words in the request "
+                    "name the metric, so they do not ask for a breakout on " columns ".")
+     :recovery [{:uses #{"document_construct_model_chart"}
+                 :text (str "Remove " columns " from `breakout`, keep the other breakouts, and call "
+                            "`document_construct_model_chart` again.")}
+                {:uses #{"document_construct_model_chart"}
+                 :text (str "Send the same `query` again only if the request asks for " columns
+                            " in other words than the name of the metric.")}]}))
+
+(defn- breakouts-in-metric-name
+  "When `query` groups one metric named \"... per X\" by two or more columns, and some of them are `x`, `x_id` or
+  `x_name`, a map of the `:metric-name` and those `:column-names`. Otherwise nil."
+  [query]
+  (when (and (:database query) (= 1 (count (:stages query))))
+    (let [mp         (lib-be/application-database-metadata-provider (:database query))
+          query      (lib/query mp query)
+          metric-ids (lib/all-metric-ids query)
+          columns    (map :name (lib/breakouts-metadata query))]
+      (when (and (= 1 (count metric-ids)) (< 1 (count columns)))
+        (let [metric-name (:name (lib.metadata/metric mp (first metric-ids)))]
+          (when-let [[_ entity] (re-find #"(?i)\bper\s+(\w+)\s*$" (or metric-name ""))]
+            (let [entity   (u/lower-case-en entity)
+                  repeats? (comp #{entity (str entity "_id") (str entity "_name")} u/lower-case-en)]
+              (when-let [repeated (not-empty (filterv repeats? columns))]
+                ;; With no other breakout left, the user asked for the metric by that column alone.
+                (when (< (count repeated) (count columns))
+                  {:metric-name metric-name, :column-names repeated})))))))))
+
+(defn- check-breakouts!
+  "Refuse the chart of `query` once in a turn when it has [[breakouts-in-metric-name]]. The next chart with the same
+  metric and columns passes, because the user can really want it."
+  [query memory-atom]
+  (when-let [repeated (and memory-atom (breakouts-in-metric-name query))]
+    (when-not (contains? (::refused-breakouts @memory-atom) repeated)
+      (swap! memory-atom update ::refused-breakouts (fnil conj #{}) repeated)
+      (breakout-repeats-metric-name! repeated))))
+
 (defrecord DocumentConstructModelChartTool []
   tools/Tool
   (declaration [_]
@@ -252,6 +298,7 @@
                                            :description   description
                                            :visualization {:chart_type chart-type}}
                                           ctx))]
+      (check-breakouts! dataset-query (:memory-atom ctx))
       {:output            "Draft chart payload generated from model/notebook query."
        :structured-output {:tool          "document_construct_model_chart"
                            :name          name
