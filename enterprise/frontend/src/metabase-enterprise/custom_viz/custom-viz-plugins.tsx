@@ -198,10 +198,12 @@ export function useAutoLoadCustomVizPlugin(
 } {
   const { sandboxMode = "hosted" } = options;
   const { token } = useEmbeddingEntityContext();
+  // A static embed has a token too, but it doesn't run in the SDK.
+  const isGuestEmbed = Boolean(token) && isEmbeddingSdk();
   const { plugins, isError, disabled } = useCustomVizPlugins({
     // Guest tokens don't share a list, so each embed on a page would add a
     // request, even one with no custom visualization to show.
-    enabled: !token || isCustomVizDisplay(display),
+    enabled: !isGuestEmbed || isCustomVizDisplay(display),
   });
   const [sendToast] = useToast();
   const onMessage = options.onMessage ?? sendToast;
@@ -284,7 +286,7 @@ export function useAutoLoadCustomVizPlugin(
   ) {
     // All embeds on an SDK page share the registry, but each guest token has
     // its own list: another embed may still draw a display missing from this one.
-    if (!token) {
+    if (!isGuestEmbed) {
       unregisterCustomVizDisplay(display);
     }
     return { loading: false };
@@ -308,7 +310,7 @@ export function useAutoLoadCustomVizPlugin(
     // Another guest embed may have loaded a newer bundle than the one in this
     // token's list. This embed won't request the older bundle again, so waiting
     // for that bundle would never end.
-    if (token) {
+    if (isGuestEmbed) {
       return true;
     }
     const currentHash = matchedPlugin.bundle_hash ?? null;

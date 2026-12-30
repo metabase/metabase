@@ -229,10 +229,11 @@ export function initializeSdkCustomVizPlugin() {
     useCustomVizPlugins: (opts?: { enabled?: boolean }) => {
       const allowlist = useAllowlist();
       const { token } = useEmbeddingEntityContext();
+      const isGuestEmbed = Boolean(token);
+      const isNothingAllowed = allowlist.length === 0;
       const result = eeUseCustomVizPlugins({
         ...opts,
-        // A guest embed has nothing to request when the page allows nothing.
-        enabled: opts?.enabled !== false && (!token || allowlist.length > 0),
+        enabled: opts?.enabled !== false && !(isGuestEmbed && isNothingAllowed),
       });
       // Key on the allowlist contents, not the array identity: the host may
       // pass a new (inline) array on every render.
@@ -253,7 +254,7 @@ export function initializeSdkCustomVizPlugin() {
       useEffect(() => {
         // A guest only gets the plugins of its own question or dashboard, so a
         // missing one says nothing about what is installed.
-        if (result.isLoading || !result.plugins || token) {
+        if (result.isLoading || !result.plugins || isGuestEmbed) {
           return;
         }
         const installed: string[] = result.plugins.map((p) =>
@@ -263,7 +264,7 @@ export function initializeSdkCustomVizPlugin() {
           .filter((name) => !installed.includes(name))
           .forEach(warnUnknownCustomViz);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- allowlistKey stands in for `allowlist`
-      }, [result.plugins, result.isLoading, allowlistKey, token]);
+      }, [result.plugins, result.isLoading, allowlistKey, isGuestEmbed]);
 
       return { ...result, plugins };
     },
@@ -273,8 +274,11 @@ export function initializeSdkCustomVizPlugin() {
       const allowlist = useAllowlist();
 
       const { token } = useEmbeddingEntityContext();
+      const isGuestEmbed = Boolean(token);
       // Guests get no plugin icons: the icon endpoint takes no guest token.
-      const { plugins, isLoading } = useCustomVizPlugins({ enabled: !token });
+      const { plugins, isLoading } = useCustomVizPlugins({
+        enabled: !isGuestEmbed,
+      });
 
       const allowlistKey = JSON.stringify(allowlist); // stable reference as the array can be a new one on every render
 
