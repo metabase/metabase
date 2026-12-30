@@ -260,8 +260,14 @@ Metabase's reference documentation.
   - [Metabase application database](./installation-and-operation/configuring-application-database.md)
   - [Migrate to a production application database](./installation-and-operation/migrating-from-h2.md)
   - [Activate Pro/Enterprise features](./installation-and-operation/activating-the-enterprise-edition.md)
+- Guides
+  - [Metabase in production](./administration/guides/metabase-in-production.md)
+  - [Metabase at scale](./administration/guides/metabase-at-scale.md)
+  - [Making dashboards faster](./administration/guides/making-dashboards-faster.md)
+  - [Metabase for data engineers](./administration/guides/data-engineering.md)
 - [Connect data](./databases/start.md)
   - [Connecting a database](./databases/connecting.md)
+  - [How Metabase works with your database](./databases/metabase-and-your-db.md)
   - Databases
     - [Database feature support](./databases/feature-support.md)
     - [Athena](./databases/connections/athena.md)

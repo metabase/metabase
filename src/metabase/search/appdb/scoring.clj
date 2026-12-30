@@ -23,11 +23,17 @@
 ;; MySQL's `name` column has the table's accent-insensitive `utf8mb4_unicode_ci` collation, while its text match is
 ;; accent-sensitive. A binary collation on the lower-cased title makes the title scorers ignore case but not accents.
 ;; MySQL's `LOWER` turns a final sigma into `σ`, unlike the JVM, so a Greek title ending in `Σ` misses these scores.
-(defn- normalized-title-expr []
-  (let [title (search.scoring/normalize-text-expr :search_index.name)]
+(defn- normalized-title-expr [column]
+  (let [title (search.scoring/normalize-text-expr column)]
     (if (= :mysql (mdb/db-type))
       [:collate title "utf8mb4_bin"]
       title)))
+
+(defn- title-score [scorer term]
+  ;; The physical and display names are both searchable. Award the boost only once when both match.
+  (let [raw (scorer (normalized-title-expr :search_index.name) term)]
+    [:case [:= :search_index.display_name nil] raw
+     :else [:greatest raw (scorer (normalized-title-expr :search_index.display_name) term)]]))
 
 (defn- scored-at
   "The time that the recency scores of `search-ctx` count from: its `:scored-at`, else the database's current time."
@@ -60,13 +66,11 @@
      :mine         (search.scoring/equal :search_index.creator_id (:current-user-id search-ctx))
      :exact        (if search-string
                      ;; normalize both sides in the database, in case it behaves differently to our helper
-                     (search.scoring/equal (normalized-title-expr)
-                                           (search.scoring/normalize-text-expr search-string))
+                     (title-score search.scoring/equal (search.scoring/normalize-text-expr search-string))
                      [:inline 0])
      :prefix       (if search-string
                      ;; in this case, we need to transform the string into a pattern in code, so forced to use helper
-                     (search.scoring/prefix (normalized-title-expr)
-                                            (search.scoring/normalize-text search-string))
+                     (title-score search.scoring/prefix (search.scoring/normalize-text search-string))
                      [:inline 0])
      :official-collection (search.scoring/official-collection-score-expr
                            search-ctx
