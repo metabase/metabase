@@ -234,6 +234,32 @@
       (is (= [[100]]
              (mt/rows (run-query-for-card card)))))))
 
+(deftest ^:parallel dashcard-nil-column-settings-keep-card-column-settings-test
+  (testing "A dashcard's nil `:column_settings`, or nil entries in it, keep the column settings of its card"
+    (let [mp           (mt/metadata-provider)
+          card-query   (lib/query mp (lib.metadata/table mp (mt/id :products)))
+          category-key (json/encode ["name" "CATEGORY"])
+          price-key    (json/encode ["name" "PRICE"])
+          card-viz     {:column_settings {category-key {:column_title "CUSTOM"}
+                                          price-key    {:column_title "COST"}}}]
+      (doseq [dashcard-viz [{:column_settings nil}
+                            {:column_settings {category-key nil}}]]
+        (testing (pr-str dashcard-viz)
+          (mt/with-temp [:model/Card          card      {:dataset_query          card-query
+                                                         :visualization_settings card-viz}
+                         :model/Dashboard     dashboard {}
+                         :model/DashboardCard dashcard  {:dashboard_id           (:id dashboard)
+                                                         :card_id                (:id card)
+                                                         :visualization_settings dashcard-viz}]
+            (is (=? {:viz-settings card-viz}
+                    (mt/as-admin
+                      (qp.card/process-query-for-card
+                       card :csv
+                       :context      :dashboard
+                       :dashboard-id (:id dashboard)
+                       :dashcard     (t2/select-one :model/DashboardCard :id (:id dashcard))
+                       :make-run     (constantly (fn [query _info] query))))))))))))
+
 (deftest ^:parallel ^:mb/driver-tests pivot-tables-should-not-override-the-run-function
   (testing "Pivot tables should not override the run function (#44160)"
     (mt/test-drivers (conj (mt/normal-drivers-with-feature :native-pivot-tables) :h2)
