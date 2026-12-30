@@ -141,17 +141,16 @@
   "A map of Table ID to the ID of the default Segment in its user settings, for the Tables among `table-ids` that have
   one. An archived default Segment, or one of another Table, is left out, as in the Segments of a Table."
   [table-ids :- [:set ::lib.schema.id/table]]
-  (app-db/select-batched-map #(t2/select-fn->fn :table_id :default_segment_id
-                                                [:model/TableUserSettings :table_id :default_segment_id]
-                                                :table_id [:in %]
-                                                :default_segment_id [:in ^:allow-subquery
-                                                                     {:select [:id]
-                                                                      :from   [(t2/table-name :model/Segment)]
-                                                                      :where  [:and
-                                                                               [:= :archived false]
-                                                                               [:= :segment.table_id
-                                                                                :metabase_table_user_settings.table_id]]}])
-                             table-ids))
+  (let [usable-segment-ids ^:allow-subquery {:select [:id]
+                                             :from   [(t2/table-name :model/Segment)]
+                                             :where  [:and
+                                                      [:= :archived false]
+                                                      [:= :segment.table_id :metabase_table_user_settings.table_id]]}]
+    (app-db/select-batched-map #(t2/select-fn->fn :table_id :default_segment_id
+                                                  [:model/TableUserSettings :table_id :default_segment_id]
+                                                  :table_id [:in %]
+                                                  :default_segment_id [:in usable-segment-ids])
+                               table-ids)))
 
 (mu/defn columns
   "The `:metadata/column` rows for `database-id` picked out by `metadata-spec`."

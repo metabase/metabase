@@ -23,8 +23,8 @@
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *check-required-filter*
-  "True while an entry point runs a query that a person or an agent wrote. Only such a query is checked for its
-  Table's required filter."
+  "Whether to check a query for its Table's required filter. An entry point that runs a query a person or an agent wrote
+  binds it to true."
   false)
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}

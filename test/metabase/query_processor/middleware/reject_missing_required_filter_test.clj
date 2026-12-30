@@ -100,6 +100,14 @@
         (is (= 1 (count (mt/rows (qp/process-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                                        (lib/limit 1)))))))))))
 
+(deftest ^:parallel skip-inside-entry-point-test
+  (testing "a query Metabase builds while it runs a user's query is not checked"
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [mp (orders-rule-provider)]
+        (binding [qp.i/*skip-required-filter-check* true]
+          (is (= 1 (count (run mp (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                      (lib/limit 1)))))))))))
+
 (deftest ^:parallel no-user-test
   (testing "a query with no user, such as sync, runs"
     (is (= 1 (count (run (orders-rule-provider) (mt/mbql-query orders {:limit 1})))))))

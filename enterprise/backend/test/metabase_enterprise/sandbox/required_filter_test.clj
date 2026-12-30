@@ -70,14 +70,17 @@
 (deftest ^:synchronized exploration-query-hidden-required-field-test
   (testing "an exploration of a metric with no filter does not name or add a required field the creator cannot see"
     (met/with-gtaps! {:gtaps {:orders {:query (let [query (orders-query)]
-                                                (lib/with-fields query (for [column [:id :user_id :product_id :total]]
-                                                                         (lib.metadata/field query (mt/id :orders column)))))}}}
+                                                (lib/with-fields query
+                                                  (for [column [:id :user_id :product_id :total]]
+                                                    (lib.metadata/field query
+                                                                        (mt/id :orders column)))))}}}
       (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                                {:required_filter_field_id (mt/id :orders :created_at)
                                 :required_filter_default  {:type "relative-date", :value -30, :unit "day"}
                                 :required_filter_set_at   (t/offset-date-time)}
         (mt/with-temp [:model/Card              {card-id :id}        {:type          :metric
-                                                                      :dataset_query (lib/aggregate (orders-query) (lib/count))}
+                                                                      :dataset_query (lib/aggregate (orders-query)
+                                                                                                    (lib/count))}
                        :model/Exploration       {exploration-id :id} {:name "x"}
                        :model/ExplorationThread {thread-id :id}      {:exploration_id exploration-id}
                        :model/ExplorationBlock  {block-id :id}       {:exploration_thread_id thread-id

@@ -22,6 +22,7 @@
    [metabase.explorations.runner :as runner]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.mq.core :as mq]
    [metabase.mq.queue.registry :as q.registry]
@@ -320,15 +321,18 @@
       (is (= [] @failed)
           "and nothing was stamped terminally on the way out — the batch is going to be retried"))))
 
+(defn- missing-required-filter-error []
+  (let [mp (lib.tu/merged-mock-metadata-provider
+            meta/metadata-provider
+            {:tables [{:id (meta/id :orders), :required-filter-field-id (meta/id :orders :created-at)}]})]
+    (-> (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+        lib/required-filter-violation
+        (lib/required-filter-violation-error true))))
+
 (deftest whole-batch-of-required-filter-failures-is-recorded-not-rethrown-test
   (testing "a retry cannot add a filter that a Table's rule needs, so a batch in which every message lacks one is
             recorded at once and the user does not wait out the backoff ladder"
-    (let [mp      (lib.tu/merged-mock-metadata-provider
-                   (mt/metadata-provider)
-                   {:tables [{:id (mt/id :orders), :required-filter-field-id (mt/id :orders :created_at)}]})
-          error   (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                      lib/required-filter-violation
-                      (lib/required-filter-violation-error true))
+    (let [error   (missing-required-filter-error)
           failed  (atom [])
           handle! (fn [_] (throw error))
           fail!   (fn [msg e] (swap! failed conj [msg (ex-message e)]) 7)]
@@ -336,6 +340,19 @@
       (is (= [[{:id 1} "Queries on Orders need a filter on Created At."]
               [{:id 2} "Queries on Orders need a filter on Created At."]]
              @failed)))))
+
+(deftest outage-with-a-required-filter-failure-is-rethrown-test
+  (testing "a query that lacks a Table's required filter does not stop the retry of batch-mates that hit an outage"
+    (let [failed  (atom [])
+          handle! (fn [{:keys [id]}]
+                    (throw (if (= id 1)
+                             (missing-required-filter-error)
+                             (ex-info "the warehouse is down" {}))))
+          fail!   (fn [msg _e] (swap! failed conj msg) 7)]
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo #"the warehouse is down"
+           (#'explorations.queues/deliver-batch! [{:id 1} {:id 2} {:id 3}] handle! fail!)))
+      (is (= [] @failed)))))
 
 (deftest lone-failing-message-is-recorded-not-rethrown-test
   (testing "a batch of one that fails is far more likely a bad query than an outage — there are no

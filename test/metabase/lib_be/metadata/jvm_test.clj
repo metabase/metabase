@@ -286,7 +286,8 @@
                  :model/Segment           segment      {:definition (segment-definition with-rule)}
                  :model/TableUserSettings _            {:table_id (:id with-rule) :default_segment_id (:id segment)}
                  :model/Table             archived-default {:name "ARCHIVED_DEFAULT" :db_id (:id db)}
-                 :model/Segment           archived-segment {:definition (segment-definition archived-default) :archived true}
+                 :model/Segment           archived-segment {:definition (segment-definition archived-default)
+                                                            :archived   true}
                  :model/TableUserSettings _            {:table_id           (:id archived-default)
                                                         :default_segment_id (:id archived-segment)}
                  :model/Table             other-tables-default {:name "OTHER_TABLES_DEFAULT" :db_id (:id db)}

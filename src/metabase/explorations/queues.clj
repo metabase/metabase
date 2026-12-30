@@ -17,6 +17,7 @@
   thread that never finishes. The handlers write the terminal state the UI renders instead.
   [[deliver-batch!]] decides which failures get that far."
   (:require
+   [medley.core :as m]
    [metabase.explorations.runner :as runner]
    [metabase.explorations.settings :as explorations.settings]
    [metabase.mq.core :as mq]
@@ -53,8 +54,7 @@
       {:message message :error e})))
 
 (defn- missing-required-filter?
-  "Whether the message of `result` failed because its query lacks a Table's required filter. It fails the same way on
-  every retry."
+  "Whether the message of `result` failed because its query lacks a Table's required filter."
   [{:keys [error]}]
   (= :metabase.lib.required-filter/missing-required-filter (:type (ex-data error))))
 
@@ -62,19 +62,23 @@
   "Runs `handle!` on every message of a batch. Returns the distinct non-nil thread-ids it touched.
 
   A failure is recorded terminally via `fail!` and swallowed, so it never costs its batch-mates.
-  The exception is a multi-message batch in which *every* message failed, none of them for a missing
-  required filter: that is rethrown for mq to redeliver, and nothing is recorded.
+  The exception is a multi-message batch in which *every* message failed, at least one of them for a
+  reason other than a missing required filter: that is rethrown for mq to redeliver, and nothing is
+  recorded.
 
   Both `handle!` and `fail!` return the affected thread-id (or nil). The caller runs those threads'
   completion checks, OUTSIDE this per-message swallow, so a failing check can still reach mq."
   [messages handle! fail!]
   (let [results (mapv #(attempt-message! handle! %) messages)]
-    (if (and (next results) (every? :error results) (not-any? missing-required-filter? results))
+    (if-let [{e :error} (and (next results)
+                             (every? :error results)
+                             (m/find-first (complement missing-required-filter?) results))]
       ;; No single message can be blamed when they all failed, so read it as an outage and let mq's
       ;; backoff ladder run instead of burning a transient blip into terminal, user-visible state.
       ;; A lone failure gets no such benefit of the doubt: with no batch-mates to compare against,
       ;; making the user wait out the ladder for a query that was never going to work is worse.
-      (let [e (:error (first results))]
+      ;; Nor does a missing required filter, which fails the same way on every retry.
+      (do
         (log/warnf e "All %d messages of an exploration batch failed; letting mq retry it with backoff"
                    (count results))
         (throw e))

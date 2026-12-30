@@ -444,12 +444,12 @@
   row."
   [user-id card-id query-type params]
   (let [thread-id (:id (temp-thread! user-id))
+        mapping   {:dimension-id "d1"
+                   :table-id     (mt/id :orders)
+                   :target       ["field" {} (mt/id :orders :quantity)]}
         block-id  (t2/insert-returning-pk! :model/ExplorationBlock
                                            {:exploration_thread_id thread-id
-                                            :metrics    [{:card_id            card-id
-                                                          :dimension_mappings [{:dimension-id "d1"
-                                                                                :table-id     (mt/id :orders)
-                                                                                :target       ["field" {} (mt/id :orders :quantity)]}]}]
+                                            :metrics    [{:card_id card-id, :dimension_mappings [mapping]}]
                                             :dimensions [{:dimension-id   "d1"
                                                           :display-name   "Quantity"
                                                           :effective-type "type/Integer"}]})
@@ -475,7 +475,8 @@
   (lib/filters (lib/query (mt/metadata-provider) (:dataset_query row)) 0))
 
 (deftest exploration-query-gets-the-required-filter-default-test
-  (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-count-query)}]
+  (mt/with-temp [:model/User {user-id :id} {:is_superuser true}
+                 :model/Card {card-id :id} {:type :metric, :dataset_query (orders-count-query)}]
     (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                              {:required_filter_field_id (mt/id :orders :created_at)
                               :required_filter_default  {:type "relative-date", :value -30, :unit "year"}
@@ -485,37 +486,41 @@
         (testing (str "a " query-type " query of a metric with no filter gets the default filter and returns rows")
           (let [warehouse-queries (atom [])
                 preprocess        (mt/original-fn #'qp.preprocess/preprocess)
-                row               (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fn [query]
-                                                                                         (swap! warehouse-queries conj query)
-                                                                                         (preprocess query))]
-                                    (run-orders-by-quantity! (mt/user->id :crowberto) card-id query-type params))]
+                capture           (fn [query]
+                                    (swap! warehouse-queries conj query)
+                                    (preprocess query))
+                row               (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess capture]
+                                    (run-orders-by-quantity! user-id card-id query-type params))]
             (is (=? {:status "done", :error_message nil} row))
             (is (=? [[:time-interval {} [:field {} (mt/id :orders :created_at)] -30 :year]]
                     (first-stage-filters row)))
             (is (pos? (:row_count (stored-result-for (:id row)))))
             (testing "and so does every other query it runs"
+              (is (seq @warehouse-queries))
               (is (every? #(= 1 (count (lib/filters % 0))) @warehouse-queries)))))))))
 
 (deftest exploration-query-with-no-required-filter-default-test
   (testing "a query of a metric with no filter fails with the rule's message when the rule has no default value"
-    (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-count-query)}]
+    (mt/with-temp [:model/User {user-id :id} {:is_superuser true}
+                   :model/Card {card-id :id} {:type :metric, :dataset_query (orders-count-query)}]
       (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                                {:required_filter_field_id (mt/id :orders :created_at)
                                 :required_filter_set_at   (t/offset-date-time)}
         (is (=? {:status        "error"
                  :error_message "Queries on Orders need a filter on Created At."}
-                (run-orders-by-quantity! (mt/user->id :crowberto) card-id "default" {})))))))
+                (run-orders-by-quantity! user-id card-id "default" {})))))))
 
 (deftest exploration-query-keeps-its-own-required-filter-test
   (testing "a query of a metric that filters on the required field gets no second filter"
     (let [query (orders-count-query)
           query (lib/filter query (lib/> (lib.metadata/field query (mt/id :orders :created_at)) "2019-01-01"))]
-      (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query query}]
+      (mt/with-temp [:model/User {user-id :id} {:is_superuser true}
+                     :model/Card {card-id :id} {:type :metric, :dataset_query query}]
         (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                                  {:required_filter_field_id (mt/id :orders :created_at)
                                   :required_filter_default  {:type "relative-date", :value -30, :unit "year"}
                                   :required_filter_set_at   (t/offset-date-time)}
-          (let [row (run-orders-by-quantity! (mt/user->id :crowberto) card-id "default" {})]
+          (let [row (run-orders-by-quantity! user-id card-id "default" {})]
             (is (=? {:status "done"} row))
             (is (=? [[:> {} [:field {} (mt/id :orders :created_at)] "2019-01-01"]]
                     (first-stage-filters row)))))))))

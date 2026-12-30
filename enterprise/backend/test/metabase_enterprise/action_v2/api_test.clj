@@ -49,7 +49,9 @@
       (action-v2.tu/with-test-tables! [table-id [{:id 'auto-inc-type, :name [:text], :made [:timestamp]}
                                                  {:primary-key [:id]}]]
         (mt/with-temp-vals-in-db :model/Table table-id
-                                 {:required_filter_field_id (t2/select-one-pk :model/Field :table_id table-id :name "made")
+                                 {:required_filter_field_id (t2/select-one-pk :model/Field
+                                                                              :table_id table-id
+                                                                              :name "made")
                                   :required_filter_set_at   (t/offset-date-time)}
           (is (=? {:outputs [{:op "created", :row {:id 1, :name "a"}}]}
                   (action-v2.tu/create-rows! table-id [{:name "a", :made "2020-01-01T00:00:00"}])))

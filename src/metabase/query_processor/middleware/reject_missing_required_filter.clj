@@ -12,8 +12,8 @@
    [metabase.query-processor.middleware.permissions :as qp.perms]))
 
 (defn- skip-check?
-  "Only an entry point that binds [[qp.i/*check-required-filter*]] runs a query that a person or an agent wrote. Saved
-  cards and dashboard filter values come from saved content."
+  "Only a query run with [[qp.i/*check-required-filter*]] bound is checked. Saved cards and dashboard filter values come
+  from saved content."
   []
   (or (not qp.i/*check-required-filter*)
       (nil? api/*current-user-id*)
@@ -41,9 +41,9 @@
                false))))))
 
 (defn reject-missing-required-filter
-  "Around middleware. Throw a 400 if a query that a person or an agent wrote, run with [[qp.i/*check-required-filter*]]
-  bound, starts from a Table whose required filter is in effect and has no first-stage filter on the required field.
-  Superusers are checked too. Runs before preprocessing expands segments, so
+  "Around middleware. Throw a 400 if a query run with [[qp.i/*check-required-filter*]] bound starts from a Table whose
+  required filter is in effect and has no first-stage filter on the required field. Superusers are checked too. Runs
+  before preprocessing expands segments, so
   only the filters the user wrote count. A user who can't build queries on the Table gets the error of the permissions
   check instead, because this error names the Table. It names the field only when the user's column sandbox keeps it.
   A query run as an edit of a pre-existing question the user can read, named by [[qp.i/*edited-question-id*]], is not

@@ -150,8 +150,8 @@
 
 (mu/defn required-filter-rule :- [:maybe ::rule]
   "The parts of the rule of the Table that `query` starts from that are in effect, or nil when none is. A required field
-  that is inactive, sensitive or retired, a default value that does not fit the field, and an archived default segment
-  are left out."
+  that is inactive, sensitive, retired or of another Table, a default value that does not fit the field, and a default
+  segment that is archived or of another Table are left out."
   [query :- ::lib.schema/query]
   (when-let [table (starting-table query)]
     (let [field   (required-field query table)
