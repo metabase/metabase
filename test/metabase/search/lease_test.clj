@@ -1593,3 +1593,14 @@
             (deliver release true)))
         (is (= ::search.deadline/exceeded (deref worker 5000 ::timeout)))
         (is (=? {:acquired? true} (lease/do-with-lease coordinate (constantly :next))))))))
+
+(deftest coordinates-read-the-locale-setting-once-test
+  (let [settings (atom ["en" "fr"])]
+    (mt/with-dynamic-fn-redefs [i18n/site-locale-string (fn [] (or i18n/*site-locale-override*
+                                                                   (ffirst (swap-vals! settings rest))))]
+      (testing "the index locale and the configured locale come from one read of the setting"
+        (is (=? {:lang_code "en", :site-locale "en"} (lease/coordinates :search.engine/appdb))))
+      (testing "an outer override sets the index locale and leaves the configured one"
+        (reset! settings ["fr"])
+        (binding [i18n/*site-locale-override* "eo"]
+          (is (=? {:lang_code "eo", :site-locale "fr"} (lease/coordinates :search.engine/appdb))))))))

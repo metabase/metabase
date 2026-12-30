@@ -70,12 +70,14 @@
 (defn coordinates
   "The serialization coordinate for `engine` at the current search specification and effective site locale."
   [engine]
-  {:engine      (name engine)
-   :version     (if (= engine :search.engine/semantic) "initialization-1" (search.spec/effective-index-version))
-   :lang_code   (if (= engine :search.engine/semantic) "" (i18n/site-locale-string))
-   ;; Keep the configured locale separately so an intentional outer locale override is not mistaken for a setting
-   ;; change while the rebuild is running.
-   :site-locale (configured-site-locale)})
+  ;; Read the setting once, so a change between two reads cannot pair one locale's index with another's setting.
+  (let [configured (configured-site-locale)]
+    {:engine      (name engine)
+     :version     (if (= engine :search.engine/semantic) "initialization-1" (search.spec/effective-index-version))
+     :lang_code   (if (= engine :search.engine/semantic) "" (or i18n/*site-locale-override* configured))
+     ;; Keep the configured locale separately so an intentional outer locale override is not mistaken for a setting
+     ;; change while the rebuild is running.
+     :site-locale configured}))
 
 (defn- where-coordinate [coordinate]
   (select-keys coordinate [:engine :version :lang_code]))
