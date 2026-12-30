@@ -49,18 +49,19 @@
   directly (not via `mi/non-internal-filter-clause`) so the scope is visible here and stable against
   platform changes to \"internal content\". Content-diagnostics analyzes real user content only, so a
   collection tree that structurally cannot hold it is out. Included: the default (nil), transforms, and
-  tenant namespaces, library-metrics trees, and tenant-specific root collections. Excluded: the snippet
-  and analytics namespaces, the Trash, instance-analytics, library, and library-data types, archived
+  tenant namespaces, library-metrics trees, and tenant-specific root collections. Excluded: the snippet,
+  analytics and sandbox-questions namespaces, the Trash, instance-analytics, library, and library-data types, archived
   collections, and sample content. Personal collections ARE included (the scan is permission-agnostic;
   serve-time filters handle exclusion). The single definition of what a collection subject is, so no two
   checkers can ever scan divergent collection sets."
   [:and
    [:= :archived false]
    [:= :is_sample false]
-   ;; namespace denylist: drop snippets + analytics (the audit tree); keep default/transforms/tenant.
+   ;; namespace denylist: drop snippets, analytics (the audit tree) and sandbox questions; keep
+   ;; default/transforms/tenant.
    ;; NULL-safe - the nil arm keeps default-namespace collections the NOT-IN would otherwise drop.
    [:or [:= :namespace nil]
-    [:not-in :namespace [(name collection/snippets-ns) "analytics"]]]
+    [:not-in :namespace [(name collection/snippets-ns) "analytics" (name collection/sandbox-questions-ns)]]]
    ;; type denylist: Trash lives in the default namespace, so only this arm drops it; instance-analytics is
    ;; already dropped by the analytics-namespace arm, listed here too to mirror the spec. The library root
    ;; holds nothing but the two sub-roots and library-data is a Tables-only tree; library-metrics stays in.

@@ -87,7 +87,10 @@
                     (is (= (into #{}
                                  (concat (instance-analytics-collection-names)
                                          public-collection-names
-                                         (t2/select-fn-set :name :model/Collection {:where [:and [:= :type nil] [:= :archived false]]})))
+                                         (t2/select-fn-set :name :model/Collection {:where [:and
+                                                                                            [:= :type nil]
+                                                                                            [:= :archived false]
+                                                                                            [:or [:= :namespace nil] [:not= :namespace "sandbox-questions"]]]})))
                            crowbertos))
                     (is (= (into #{"Crowberto Corv's Personal Collection" "Crowberto's Child Collection"}
                                  (concat (instance-analytics-collection-names) public-collection-names))
@@ -97,3 +100,21 @@
                     (is (= (conj public-collection-names (:name collection) "Lucky Pigeon's Personal Collection")
                            luckys))
                     (is (false? (contains? luckys "Crowberto Corv's Personal Collection")))))))))))))
+
+(deftest v-content-omits-sandbox-questions-test
+  (testing "The Usage analytics view v_content lists neither sandbox questions nor the Collection of sandbox questions"
+    (mt/with-temp [:model/Card {ordinary-id :id} {}]
+      (let [sandbox-questions-coll-id (collection/sandbox-questions-collection-id)]
+        (mt/with-temp [:model/Card {sandbox-question-id :id} {:collection_id sandbox-questions-coll-id}]
+          (let [v-content-ids (fn [entity-type]
+                                (set (map :entity_id (t2/query {:select [:entity_id]
+                                                                :from   [:v_content]
+                                                                :where  [:= :entity_type entity-type]}))))
+                question-ids  (v-content-ids "question")]
+            (testing "an ordinary card is listed"
+              (is (contains? question-ids ordinary-id)))
+            (testing "a sandbox question is not listed"
+              (is (not (contains? question-ids sandbox-question-id))))
+            (testing "the Collection of sandbox questions is not listed"
+              (is (some? sandbox-questions-coll-id))
+              (is (not (contains? (v-content-ids "collection") sandbox-questions-coll-id))))))))))

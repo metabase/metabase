@@ -217,6 +217,25 @@
                   (is (= 1 (:duplicate_count f)))
                   (is (= [trio-b] (get-in f [:details :duplicate_entity_ids]))))))))))))
 
+(deftest scan-excludes-sandbox-questions-test
+  (mt/initialize-if-needed! :test-users)
+  (testing "a sandbox question is not a duplicate of the question with its name, and its Collection is no subject"
+    (mt/with-premium-features #{:content-diagnostics :advanced-permissions}
+      (mt/with-model-cleanup [:model/ContentDiagnosticsFinding]
+        (let [prefix        (scope-prefix)
+              collection-id (collection/sandbox-questions-collection-id)]
+          (mt/with-temp [:model/Card {original :id} {:name (str prefix " q")}
+                         :model/Card {copy :id}     {:name (str prefix " q") :collection_id collection-id}
+                         :model/Card {dup-a :id}    {:name (str prefix " control")}
+                         :model/Card {dup-b :id}    {:name (str prefix " control")}]
+            (let [scan-id (:scan_id (scan/scan!))
+                  found?  (fn [entity-type id]
+                            (t2/exists? :model/ContentDiagnosticsFinding
+                                        :scan_id scan-id :entity_type entity-type :entity_id id))]
+              (is (= {dup-a true, dup-b true, original false, copy false}
+                     (into {} (map (juxt identity #(found? :card %))) [dup-a dup-b original copy])))
+              (is (not (found? :collection collection-id))))))))))
+
 (deftest duplicated-checker-skips-blank-names-test
   (testing "names of Unicode whitespace and zero-width invisibles never cluster; unknown is not duplicate"
     (mt/with-premium-features #{:content-diagnostics :advanced-permissions}
