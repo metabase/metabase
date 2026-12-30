@@ -8,14 +8,16 @@ summary: Learn how Metabase stays in sync with your database by running periodic
 Metabase periodically runs different types of queries on your data warehouse to stay up to date with your database's metadata. Knowing information about your data helps Metabase do things like display the right chart for the results automatically and populate dropdown menus in filter widgets.
 
 - [Sync database schema](#how-database-syncs-work): grabs database schema, table structures, fields, constraints (primary and foreign keys), and deactivates deleted tables.
-- [Scan field values](#how-database-scans-work): takes samples of column values to populate filter dropdown menus, find distinct values, and identify valid visualizations. Metabase doesn't store _complete_ tables from your database.
-- [Fingerprinting](#how-database-fingerprinting-works): samples the first 10,000 rows of the table to compute statistics for each field in the sample depending on their type, notably: distinct values count, % of null values (all field types), average, median, min, max, and quartiles (numeric types).
+- [Scan field values](#how-database-scans-work): caches distinct column values to populate filter dropdown menus. Metabase doesn't store _complete_ tables from your database.
+- [Fingerprinting](#how-database-fingerprinting-works): samples about 10,000 rows of the table to compute statistics for each field in the sample depending on their type, notably: distinct values count, % of null values (all field types), average, min, max, and quartiles (numeric types).
 
 ## Initial sync, scan, and fingerprinting
 
-When Metabase first connects to your database, it performs a [sync](#how-database-syncs-work) to determine the metadata of the columns in your tables and automatically assign each column a [semantic type](../data-modeling/metadata/semantic-types.md).
+When Metabase first connects to your database, it performs a [sync](#how-database-syncs-work) to determine the metadata of the columns in your tables. Metabase then [fingerprints](#how-database-fingerprinting-works) those columns, and uses their names and fingerprints to assign [semantic types](../data-modeling/metadata/semantic-types.md).
 
-You can follow the progress of these queries from **grid icon** >**Admin** > **Tools** > **Tasks** and filtering by the various sync tasks.
+The first sync doesn't scan field values. Metabase scans a field the first time someone uses it in a filter with a dropdown list.
+
+To follow the progress of these queries, click the **grid** icon, go to _Monitor > Tasks_, and filter by the various sync tasks.
 
 Once the queries are done running, you can view and edit the synced metadata from **Admin** > **Table Metadata**. For more info, see [editing metadata](../data-modeling/metadata/metadata-editing.md).
 
@@ -42,7 +44,7 @@ Options include:
 
 ### Scanning for filter values
 
-Scans will only include "active fields": fields that people have used within the past fourteen days. Metabase won't scan fields that haven't been used in over fourteen days. Fields that have become inactive will become active again when someone uses them, and Metabase will include them in the next scan.
+Scans only include "active fields": fields with cached values that people have used in a filter within the past 14 days. When someone uses an inactive field in a filter, Metabase gets that field's values from your database, and includes the field in later scans.
 
 Options include:
 
@@ -50,29 +52,35 @@ Options include:
 - **Only when adding a new filter widget** is a great option if you want scan queries to run on demand. Turning this option **ON** means that Metabase will only scan and cache the values of the field(s) that are used when someone adds a new filter widget to a dashboard or SQL question (i.e., they add a parameter to their SQL query).
 - **Never, I'll do this manually if I need to** is an option for databases that are either prohibitively large or which never have new values added. Use the [Re-scan field values](#manually-scanning-column-values) button to run a manual scan and bring your filter values up to date.
 
-Regardless of which option you pick, if you [set a field to use a dropdown list in filter widgets](../data-modeling/metadata/metadata-editing.md#filtering), Metabase will need to get values for that dropdown. Whenever someone uses that filter widget, Metabase will first look for cached values (valid for fourteen days) to populate that dropdown; otherwise, it will re-scan that field for the most up-to-date values.
+If you pick **Only when adding a new filter widget** or **Never, I'll do this manually if I need to**, Metabase also stops [fingerprinting](#how-database-fingerprinting-works) on a schedule. To fingerprint new columns, [sync the database manually](#manually-syncing-tables-and-columns).
+
+Regardless of which option you pick, if you [set a field to use a dropdown list in filter widgets](../data-modeling/metadata/metadata-editing.md#filtering), Metabase will need to get values for that dropdown. Whenever someone uses that filter widget, Metabase first looks for cached values to populate that dropdown. If the field has no cached values, or no one has used them in the past 14 days, Metabase re-scans the field. The 14 days count from the last time someone used the values, not from the last scan. So if you turn off scheduled scans, a filter that people use often can keep showing old values until you re-scan the field.
 
 ## Manually syncing tables and columns
 
 1. Go to **Admin** > **Databases** > your database.
 2. Click **Sync database schema**.
 
+Metabase syncs the database, then [fingerprints](#how-database-fingerprinting-works) any columns that need it.
+
 ## Manually scanning column values
 
-To scan values from all the columns in a table:
+To update the cached values for a table's [active fields](#scanning-for-filter-values):
 
 1. Go to **Admin** > **Table Metadata** > your database.
 2. Select the table that you want to bring up to date with your database.
-3. Click the **gear icon** at the top of the page.
-4. Click **Re-scan this table**.
+3. Click **Sync options**.
+4. Click **Re-scan table**.
+
+Re-scanning a table, or a whole database with **Re-scan field values**, skips fields that have no cached values and fields that no one has used in the past 14 days. To scan one of those fields, re-scan the field itself.
 
 To scan values from a specific column:
 
 1. Go to **Admin** > **Table Metadata** > your database.
 2. Select the table.
 3. Find the column you want to bring up to date with your database.
-4. Click the **gear icon** in the panel for that column.
-5. Click **Re-scan this field**.
+4. Click **Field values** in the panel for that column.
+5. Click **Re-scan field**.
 
 ## Clearing cached values for a table or field
 
@@ -80,10 +88,10 @@ To clear the [scanned field values for a table](#syncing-and-scanning-databases)
 
 1. Go to **Admin** > **Table Metadata**.
 2. Select the database and table.
-3. Click the **gear icon** in the upper right.
+3. Click **Sync options**.
 4. Click **Discard cached field values**.
 
-You can also tell Metabase to forget the cached values for individual fields by clicking the **gear** icon on a field and clicking on **Discard cached field values**.
+You can also tell Metabase to forget the cached values for individual fields by selecting the field, clicking **Field values**, and then clicking **Discard cached field values**.
 
 ## Disabling syncing and scanning for specific tables
 
@@ -108,7 +116,7 @@ You can use these endpoints by authenticating with a user ID and passing a sessi
 
 ### Sync a single table
 
-- `/api/notify/db/{id}` to tell Metabase to sync a database, or optionally a specific table.
+- `/api/notify/db/{id}` to tell Metabase to sync a database, or optionally a specific table. By default, Metabase also fingerprints and scans. To only sync the schema, include `"scan": "schema"` in the request body.
 - `/api/notify/db/{id}/new-table` to sync a new table, without syncing the whole database. Requires `schema_name` and `table_name`.
 
 To use this endpoint, you must pass a string via the [`MB_API_KEY`](../configuring-metabase/environment-variables.md#mb_api_key) environment variable. This string is distinct from Metabase's [API keys](../authentication/api-keys.md).
@@ -119,7 +127,9 @@ See our [API docs](../api.html).
 
 ## How database syncs work
 
-A Metabase **sync** is a query that gets a list of updated table and view names, column names, and column data types from your database:
+A Metabase **sync** gets a list of updated table and view names, column names, and column data types from your database. Metabase reads this metadata from your database's system catalog or through its driver, so the queries depend on your database.
+
+Metabase only syncs the tables that its database user can read. For some databases, Metabase checks each table by running a query that returns no rows:
 
 ```sql
 SELECT
@@ -131,7 +141,9 @@ WHERE
 LIMIT 0
 ```
 
-By default, this query runs against your database during setup and again every hour. This scanning query is fast with most relational databases but can be slower with MongoDB and some [community-built database drivers](../developers-guide/community-drivers.md). Syncing can't be turned off completely, otherwise Metabase wouldn't work.
+By default, Metabase syncs your database during setup and again every hour. Syncs are fast with most relational databases but can be slower with MongoDB and some [community-built database drivers](../developers-guide/community-drivers.md).
+
+You can't turn off scheduled syncs for a single database. To stop all automatic syncs and scans in your Metabase, including the first sync of a new database, set the [`MB_DISABLE_AUTO_SYNC`](../configuring-metabase/environment-variables.md#mb_disable_auto_sync) environment variable to `true`. You can still sync a database manually.
 
 Here's the kind of data that gets synced and why:
 
@@ -157,7 +169,7 @@ Metabase only fills in descriptions that are blank in Metabase, so a sync won't 
 
 ## How database scans work
 
-A Metabase **scan** is a query that caches the column _values_ for filter dropdowns by looking at the first 1,000 distinct records from each table, in ascending order:
+A Metabase **scan** is a query that caches the column _values_ for filter dropdowns by getting up to 1,000 distinct values from each column. The query depends on your database, but for a single column it looks something like this:
 
 ```sql
 SELECT
@@ -166,34 +178,35 @@ FROM
     "your_schema"."your_table_or_view"
 GROUP BY
     "your_table_or_view"."column"
-ORDER BY
-    "your_table_or_view"."column" ASC
 LIMIT 1000
 ```
 
-For each record, Metabase only stores the first 100 kilobytes of text, so if you have data with 1,000 characters each (like addresses) and your column has more than 100 unique addresses, Metabase will only cache the first 100 values from the scan query.
+If a column has more than 1,000 distinct values, which values Metabase caches depends on your database.
 
-Cached column values are displayed in filter dropdown menus. If people type in the filter search box for values that aren't in the first 1,000 distinct records or 100 kB of text, Metabase will run a query against your database to look for those values on the fly.
+For each column, Metabase stores up to 100,000 characters in total. So if your column has values with 1,000 characters each (like long descriptions), Metabase only caches 100 of them.
 
-A scan is more intensive than a sync query, so it only runs once during setup and again once a day by default. If you [disable scans](#scanning-for-filter-values) entirely, you'll need to bring things up to date by running [manual scans](#manually-scanning-column-values).
+Cached column values are displayed in filter dropdown menus. If people type in the filter search box for values that aren't in the cached values, Metabase will run a query against your database to look for those values on the fly.
 
-To reduce the number of tables and fields Metabase needs to scan to stay current with your connected database, Metabase will only scan values for fields that someone has used in the last fourteen days.
+A scan is more intensive than a sync query, so by default it only runs once a day. If you [disable scans](#scanning-for-filter-values) entirely, you'll need to bring things up to date by running [manual scans](#manually-scanning-column-values).
+
+To reduce the load on your database, scheduled scans only include [active fields](#scanning-for-filter-values).
 
 Here's the kind of data that scans get and why:
 
-| What                                           | Why                                                          |
-| ---------------------------------------------- | ------------------------------------------------------------ |
-| Distinct values for category fields            | Dropdown filter UI instead of text entry                     |
-| Cached values for active fields                | Improves filter UI experience                                |
-| Advanced field values (with filtering context) | Values when the data is restricted by row or column security |
+| What                                | Why                                      |
+| ----------------------------------- | ---------------------------------------- |
+| Distinct values for category fields | Dropdown filter UI instead of text entry |
+| Cached values for active fields     | Improves filter UI experience            |
+
+Scans don't get the values for people whose data is restricted by row and column security, or for [linked filters](../dashboards/linked-filters.md). Metabase gets and caches those values when someone uses the filter.
 
 ## Periodically refingerprint tables
 
 > Periodic refingerprinting will increase the load on your database.
 
-By default, Metabase only runs [fingerprinting](#how-database-fingerprinting-works) queries when you first connect your database.
+By default, Metabase doesn't update a column's [fingerprint](#how-database-fingerprinting-works) when the column's data changes.
 
-Turn this setting on if you want Metabase to use larger samples of column values when making suggestions in the UI:
+Turn this setting on if you want Metabase to refresh fingerprints with new samples of your data. Metabase refreshes about 1,000 fields at a time, after scheduled syncs that find no other columns to fingerprint:
 
 1. Go to **Admin** > **Databases** > your database.
 2. Click on **Edit connection details**.
@@ -202,21 +215,28 @@ Turn this setting on if you want Metabase to use larger samples of column values
 
 ## How database fingerprinting works
 
-The fingerprinting query looks at the first 10,000 rows from a given table or view in your database:
+The fingerprinting query samples about 10,000 rows from a given table or view in your database:
 
 ```sql
 SELECT
-    *
+    "column_1",
+    "column_2"
 FROM
     "your_schema"."your_table_or_view"
 LIMIT 10000
 ```
 
+For large tables in PostgreSQL and SQL Server, Metabase can take a random sample instead of the first rows.
+
 Metabase uses the results of this query to provide better suggestions in the Metabase UI (such as auto-binning).
 
-To avoid putting strain on your database, Metabase only runs fingerprinting queries the [first time](#initial-sync-scan-and-fingerprinting) you set up a database connection.
+To avoid putting strain on your database, Metabase skips columns that already have an up-to-date fingerprint. After a sync, Metabase only fingerprints:
 
-By default, Metabase won't re-fingerprint your database after that initial fingerprinting. To re-fingerprint your data, you can turn ON [Periodically refingerprint tables](#periodically-refingerprint-tables).
+- New columns
+- Columns whose data type changed
+- Columns whose fingerprints are outdated after a Metabase upgrade
+
+To also refresh up-to-date fingerprints, turn on [Periodically refingerprint tables](#periodically-refingerprint-tables).
 
 Here's the kind of data that fingerprinting gets and why:
 
@@ -227,7 +247,7 @@ Here's the kind of data that fingerprinting gets and why:
 | Date range (min/max dates)                                           | Date filter defaults and timeline display   |
 | Special type detection (URL, email, JSON, Geo data (like US States)) | Field rendering and filtering               |
 | Null value ratio                                                     | Data quality assessment                     |
-| Average/median values                                                | Visualization defaults                      |
+| Average and quartiles                                                | Visualization defaults                      |
 | Text length metrics                                                  | Hide long text fields from UI               |
 
 ## Limits for tables with lots of fields
@@ -250,7 +270,7 @@ If you raise the scan or fingerprinting limit, Metabase loads more fields into m
 
 ## Further reading
 
-Metabase doesn't do any caching or rate limiting during the sync and scan process. If your data appears to be missing or out of date, check out:
+Metabase doesn't do any rate limiting during the sync and scan process. If your data appears to be missing or out of date, check out:
 
 - [Can't see tables](../troubleshooting-guide/cant-see-tables.md).
 - [Data in Metabase doesn't match my database](../troubleshooting-guide/sync-fingerprint-scan.md).
