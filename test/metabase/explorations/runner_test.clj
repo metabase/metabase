@@ -439,31 +439,35 @@
     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
         (lib/aggregate (lib/count)))))
 
+(defn- quantity-page!
+  "Create a block and a page that break the metric `card-id` on orders out by Quantity. Returns the page id."
+  [thread-id card-id query-type]
+  (let [mapping  {:dimension-id "d1"
+                  :table-id     (mt/id :orders)
+                  :target       ["field" {} (mt/id :orders :quantity)]}
+        block-id (t2/insert-returning-pk! :model/ExplorationBlock
+                                          {:exploration_thread_id thread-id
+                                           :metrics    [{:card_id card-id, :dimension_mappings [mapping]}]
+                                           :dimensions [{:dimension-id   "d1"
+                                                         :display-name   "Quantity"
+                                                         :effective-type "type/Integer"}]})]
+    (t2/insert-returning-pk! :model/ExplorationPage
+                             {:exploration_block_id block-id
+                              :card_id              card-id
+                              :dimension_id         "d1"
+                              :query_type           query-type})))
+
 (defn- run-orders-by-quantity!
   "Run a new deferred row of `query-type` that breaks the metric `card-id` on orders out by Quantity. Returns the final
   row."
   [user-id card-id query-type params]
-  (let [thread-id (:id (temp-thread! user-id))
-        mapping   {:dimension-id "d1"
-                   :table-id     (mt/id :orders)
-                   :target       ["field" {} (mt/id :orders :quantity)]}
-        block-id  (t2/insert-returning-pk! :model/ExplorationBlock
-                                           {:exploration_thread_id thread-id
-                                            :metrics    [{:card_id card-id, :dimension_mappings [mapping]}]
-                                            :dimensions [{:dimension-id   "d1"
-                                                          :display-name   "Quantity"
-                                                          :effective-type "type/Integer"}]})
-        page-id   (t2/insert-returning-pk! :model/ExplorationPage
-                                           {:exploration_block_id block-id
-                                            :card_id              card-id
-                                            :dimension_id         "d1"
-                                            :query_type           query-type})]
+  (let [thread-id (:id (temp-thread! user-id))]
     (drain-until-terminal!
      (t2/insert-returning-pk! :model/ExplorationQuery
                               {:exploration_thread_id thread-id
                                :card_id               card-id
                                :database_id           (mt/id)
-                               :page_id               page-id
+                               :page_id               (quantity-page! thread-id card-id query-type)
                                :dimension_id          "d1"
                                :query_type            query-type
                                :params                params

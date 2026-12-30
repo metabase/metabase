@@ -95,7 +95,8 @@
                               :required_filter_set_at   (t/offset-date-time)}
       (is (png? (mt/user-http-request
                  :crowberto :get 200 "tiles/4/2/4"
-                 :query (json/encode (venues-query))
+                 :query (json/encode (let [mp (mt/metadata-provider)]
+                                       (lib/query mp (lib.metadata/table mp (mt/id :people)))))
                  :latField (encoded-lat-field-ref :mbql)
                  :lonField (encoded-lon-field-ref :mbql)))))))
 

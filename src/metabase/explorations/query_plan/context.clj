@@ -19,9 +19,11 @@
    [metabase.explorations.query-plan.mbql :as qp.mbql]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.metrics.core :as metrics]
    [metabase.permissions.core :as perms]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -338,11 +340,12 @@
           card
           explore-filters))
 
-(defn- apply-required-filter-default
+(mu/defn- apply-required-filter-default :- [:map [:dataset_query :map]]
   "The metric `card` with the default of the starting Table's required filter added to its `dataset_query`, unchanged
   when the query needs none. Throws a 400 when the rule has no default value that fits the field, or when the current
   user's column sandbox hides the field, which the default would show."
-  [mp card]
+  [mp   :- ::lib.schema.metadata/metadata-provider
+   card :- [:map [:dataset_query :map]]]
   (let [query (lib/query mp (:dataset_query card))]
     (if-let [violation (lib/required-filter-violation query)]
       (let [visible?                    (perms/sandbox-keeps-field? (:field violation))

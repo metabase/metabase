@@ -341,6 +341,19 @@
               [{:id 2} "Queries on Orders need a filter on Created At."]]
              @failed)))))
 
+(deftest required-filter-rejection-is-counted-once-test
+  (testing "an exploration query that fails for a missing required filter counts as one rejection, whatever its retries"
+    (mt/with-prometheus-system! [_ system]
+      (let [rejections (fn [] (mt/metric-value system :metabase-required-filter/rejections {:source "exploration"}))
+            deliver!   (fn [error]
+                         (#'explorations.queues/deliver-batch! [{:query-id Integer/MAX_VALUE}]
+                                                               (fn [_] (throw error))
+                                                               @#'explorations.queues/mark-query-errored!))]
+        (deliver! (ex-info "the warehouse is down" {}))
+        (is (== 0 (rejections)))
+        (deliver! (missing-required-filter-error))
+        (is (== 1 (rejections)))))))
+
 (deftest outage-with-a-required-filter-failure-is-rethrown-test
   (testing "a query that lacks a Table's required filter does not stop the retry of batch-mates that hit an outage"
     (let [failed  (atom [])
