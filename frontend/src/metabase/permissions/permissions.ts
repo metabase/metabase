@@ -99,16 +99,18 @@ const LOAD_DATA_PERMISSIONS_FOR_GROUP =
   "metabase/admin/permissions/LOAD_DATA_PERMISSIONS_FOR_GROUP";
 export const loadDataPermissionsForGroup = createThunkAction(
   LOAD_DATA_PERMISSIONS_FOR_GROUP,
-  (groupId: number | undefined) => async (dispatch) =>
-    runRtkEndpoint(
+  (groupId: GroupId | undefined) => async (dispatch) => {
+    const graph: PermissionsGraph = await runRtkEndpoint(
       groupId,
       dispatch,
       permissionApi.endpoints.getGroupPermissionsGraph,
-    ),
+    );
+    return { ...graph, groupId };
+  },
 );
 function isLoadDataPermissionsForGroupAction(
   action: UnknownAction,
-): action is PayloadAction<PermissionsGraph> {
+): action is PayloadAction<PermissionsGraph & { groupId?: GroupId }> {
   return (
     !isErrorAction(action) && action.type === LOAD_DATA_PERMISSIONS_FOR_GROUP
   );
@@ -118,16 +120,18 @@ const LOAD_DATA_PERMISSIONS_FOR_DB =
   "metabase/admin/permissions/LOAD_DATA_PERMISSIONS_FOR_DB";
 export const loadDataPermissionsForDb = createThunkAction(
   LOAD_DATA_PERMISSIONS_FOR_DB,
-  (databaseId: number | undefined) => async (dispatch) =>
-    runRtkEndpoint(
+  (databaseId: DatabaseId | undefined) => async (dispatch) => {
+    const graph: PermissionsGraph = await runRtkEndpoint(
       databaseId,
       dispatch,
       permissionApi.endpoints.getDatabasePermissionsGraph,
-    ),
+    );
+    return { ...graph, databaseId };
+  },
 );
 function isLoadDataPermissionsForDbAction(
   action: UnknownAction,
-): action is PayloadAction<PermissionsGraph> {
+): action is PayloadAction<PermissionsGraph & { databaseId?: DatabaseId }> {
   return !isErrorAction(action) && action.type === LOAD_DATA_PERMISSIONS_FOR_DB;
 }
 
@@ -798,6 +802,39 @@ function databasesWithTables(
   return state;
 }
 
+/**
+ * Groups and databases whose permissions have loaded at least once. The pages
+ * refetch them on every visit, but only the first load has nothing to show.
+ * The graph alone can't tell: a group without access to a database has no
+ * entry for it.
+ */
+type LoadedDataPermissions = {
+  groupIds: GroupId[];
+  databaseIds: DatabaseId[];
+};
+
+const loadedDataPermissions = createReducer<LoadedDataPermissions>(
+  { groupIds: [], databaseIds: [] },
+  (builder) => {
+    builder.addMatcher(
+      isLoadDataPermissionsForGroupAction,
+      (state, { payload: { groupId } }) => {
+        if (groupId != null && !state.groupIds.includes(groupId)) {
+          state.groupIds.push(groupId);
+        }
+      },
+    );
+    builder.addMatcher(
+      isLoadDataPermissionsForDbAction,
+      (state, { payload: { databaseId } }) => {
+        if (databaseId != null && !state.databaseIds.includes(databaseId)) {
+          state.databaseIds.push(databaseId);
+        }
+      },
+    );
+  },
+);
+
 const dataPermissionsRevision = createReducer<number | null>(
   null,
   (builder) => {
@@ -1093,6 +1130,7 @@ export const permissions = combineReducers({
   saveError,
   dataPermissions,
   databasesWithTables,
+  loadedDataPermissions,
   originalDataPermissions,
   dataPermissionsRevision,
   collectionPermissions,

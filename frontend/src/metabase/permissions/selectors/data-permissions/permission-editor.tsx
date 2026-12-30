@@ -18,7 +18,9 @@ import {
 import type { State } from "metabase/redux/store";
 import { getPlan, getSetting, getTokenFeature } from "metabase/settings";
 import type {
+  DatabaseId,
   Group,
+  GroupId,
   GroupsPermissions,
   PermissionEntityId,
   PermissionSubject,
@@ -111,6 +113,22 @@ const getRouteParams = createSelector(
 
 export const getDataPermissions = (state: State) =>
   state.admin.permissions.dataPermissions;
+
+export const getHasLoadedGroupDataPermissions = (
+  state: State,
+  groupId: GroupId | undefined,
+) =>
+  groupId != null &&
+  state.admin.permissions.loadedDataPermissions.groupIds.includes(groupId);
+
+export const getHasLoadedDatabaseDataPermissions = (
+  state: State,
+  databaseId: DatabaseId | undefined,
+) =>
+  databaseId != null &&
+  state.admin.permissions.loadedDataPermissions.databaseIds.includes(
+    databaseId,
+  );
 
 const getOriginalDataPermissions = (state: State) =>
   state.admin.permissions.originalDataPermissions;

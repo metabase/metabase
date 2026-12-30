@@ -132,7 +132,7 @@ export type PermissionEditorType = {
   title: string;
   description?: string | null;
   filterPlaceholder: string;
-  columns: { name: string; hint?: string }[];
+  columns: { name: string; hint?: ReactNode }[];
   entities: PermissionEditorEntity[];
   breadcrumbs?: PermissionEditorBreadcrumb[] | null;
   hasLegacyNoSelfServiceValueInPermissionGraph?: boolean;

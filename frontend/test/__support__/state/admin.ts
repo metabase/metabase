@@ -32,6 +32,7 @@ export const createMockPermissionsState = (
     dataPermissions: {},
     originalDataPermissions: {},
     databasesWithTables: {},
+    loadedDataPermissions: { groupIds: [], databaseIds: [] },
     dataPermissionsRevision: null,
     collectionPermissions: {},
     originalCollectionPermissions: {},

@@ -1,6 +1,7 @@
 import type {
   CollectionPermissions,
   DatabaseId,
+  GroupId,
   GroupsPermissions,
   PermissionsDatabase,
   Revision,
@@ -35,6 +36,11 @@ export interface AdminState {
     originalDataPermissions: GroupsPermissions;
     /** Databases whose tables the permissions tree has seen, kept while the page is open. */
     databasesWithTables: Record<DatabaseId, PermissionsDatabase>;
+    /** Groups and databases whose permissions have loaded at least once. */
+    loadedDataPermissions: {
+      groupIds: GroupId[];
+      databaseIds: DatabaseId[];
+    };
     dataPermissionsRevision: number | null;
     collectionPermissions: CollectionPermissions;
     originalCollectionPermissions: CollectionPermissions;
