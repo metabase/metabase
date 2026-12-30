@@ -14,7 +14,7 @@ export const SlackSettingsModal = ({
   isOpen: boolean;
   onClose: () => void;
 }) => {
-  const { value: isApp, isLoading } = useAdminSetting("slack-app-token");
+  const { value: isApp, isLoading } = useAdminSetting("slack-app-configured?");
 
   useEffect(() => {
     if (isApp) {

@@ -20,7 +20,7 @@ const setup = async ({
   botToken?: boolean;
 }) => {
   const settings = createMockSettings({
-    "slack-app-token": null,
+    "slack-app-configured?": false,
     "slack-token": botToken ? "bot-token" : null,
     "bug-reporting-enabled": !!bugReporting,
   });

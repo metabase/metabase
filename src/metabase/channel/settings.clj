@@ -29,6 +29,7 @@
         "This should be used for all new Slack integrations starting in Metabase v0.42.0."))
   :encryption :when-encryption-key-set
   :visibility :settings-manager
+  :sensitive? true
   :getter (fn []
             (-> (setting/get-value-of-type :string :slack-app-token)
                 (u.str/mask 9))))
@@ -37,6 +38,15 @@
   "Get the unobfuscated value of [[slack-app-token]]."
   []
   (setting/get-value-of-type :string :slack-app-token))
+
+(defsetting slack-app-configured?
+  "Whether a Slack app token is set."
+  :type       :boolean
+  :visibility :settings-manager
+  :getter     (fn [] (boolean (unobfuscated-slack-app-token)))
+  :export?    false
+  :doc        false
+  :setter     :none)
 
 (defsetting slack-token-valid?
   (deferred-tru

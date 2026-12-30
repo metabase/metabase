@@ -1,8 +1,14 @@
 import { useDisclosure } from "@mantine/hooks";
 import { jt, t } from "ttag";
 
-import { AdminSettingInput } from "metabase/admin/settings/components/widgets/AdminSettingInput";
+import { SettingHeader } from "metabase/admin/settings/components/SettingHeader";
 import {
+  AdminSettingInput,
+  BasicAdminSettingInput,
+  SetByEnvVar,
+} from "metabase/admin/settings/components/widgets/AdminSettingInput";
+import {
+  useGetAdminSettingsDetailsQuery,
   useGetSettingsQuery,
   useUpdateSlackSettingsMutation,
 } from "metabase/api";
@@ -20,6 +26,11 @@ export const SlackStatus = () => {
   const { url: docsUrl } = useDocsUrl("configuring-metabase/slack");
 
   const { data: settings } = useGetSettingsQuery();
+  // This query has no cache tags, so a token saved on this page needs a refetch to show up.
+  const { data: settingsDetails } = useGetAdminSettingsDetailsQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+  });
+  const tokenDetails = settingsDetails?.["slack-app-token"];
   const isValid = settings?.["slack-token-valid?"] ?? false;
   const bugReportChannel = settings?.["slack-bug-report-channel"] ?? "";
   const bugReportingEnabled = settings?.["bug-reporting-enabled"] ?? false;
@@ -45,13 +56,24 @@ export const SlackStatus = () => {
         )}
       </Flex>
       <Stack my="xl" gap="lg">
-        <AdminSettingInput
-          name="slack-app-token"
-          title={t`Slack token`}
-          description={""}
-          inputType="text"
-          disabled
-        />
+        <Box data-testid="slack-app-token-setting">
+          <SettingHeader
+            id="slack-app-token"
+            title={t`Slack token`}
+            description=""
+          />
+          {tokenDetails?.is_env_setting && tokenDetails.env_name ? (
+            <SetByEnvVar varName={tokenDetails.env_name} />
+          ) : (
+            <BasicAdminSettingInput
+              name="slack-app-token"
+              value={tokenDetails?.value ?? ""}
+              onChange={() => {}}
+              inputType="text"
+              disabled
+            />
+          )}
+        </Box>
         <AdminSettingInput
           name="slack-bug-report-channel"
           title={t`Slack bug report channel`}

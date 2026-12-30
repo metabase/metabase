@@ -16,14 +16,14 @@ import { NotificationSettingsPage } from "./NotificationSettingsPage";
 
 const setup = async ({
   isSlackTokenValid = true,
-  slackAppToken = "xoxb-test-token",
+  isSlackAppConfigured = true,
 }: {
   isSlackTokenValid?: boolean;
-  slackAppToken?: string | null;
+  isSlackAppConfigured?: boolean;
 } = {}) => {
   const settings = createMockSettings({
     "slack-token-valid?": isSlackTokenValid,
-    "slack-app-token": slackAppToken,
+    "slack-app-configured?": isSlackAppConfigured,
   });
 
   setupPropertiesEndpoints(settings);
@@ -58,7 +58,7 @@ describe("NotificationSettingsPage", () => {
   });
 
   it("shows connect CTA when the Slack app is not configured", async () => {
-    await setup({ slackAppToken: null });
+    await setup({ isSlackAppConfigured: false });
 
     expect(screen.getByText("Connect to Slack")).toBeInTheDocument();
   });

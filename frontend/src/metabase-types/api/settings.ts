@@ -495,6 +495,7 @@ interface SettingsManagerSettings {
   "openai-available-models"?: OpenAiModel[];
   "openai-model": string | null;
   "openai-organization": string | null;
+  "slack-app-configured?": boolean;
   "slack-app-token": string | null;
   "slack-bug-report-channel": string | null;
   "slack-token": string | null;
