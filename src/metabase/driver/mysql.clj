@@ -800,8 +800,10 @@
 
 (defn- maybe-set-collation [jdbc-spec additional-options]
   (cond-> jdbc-spec
-    ;; an `initSql` in the options would replace ours anyway
-    (not (some->> additional-options (re-find #"(?i)collation|initSql")))
+    ;; `collation_connection` can be in `sessionVariables`. An `initSql` in the options would replace ours anyway.
+    (not (or (some jdbc-spec [:connectionCollation :initSql])
+             (some->> additional-options
+                      (re-find #"(?i)(?:^|&)(?:connectionCollation|initSql)=|collation_connection"))))
     (assoc :initSql set-mysql-collation-sql)))
 
 (defn- set-local-infile

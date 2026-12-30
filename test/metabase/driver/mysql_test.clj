@@ -488,16 +488,20 @@
 
 (deftest ^:parallel collation-option-wins-test
   (testing "we don't set the collation of a connection whose options do"
-    (are [ours? additional-options]
-         (= ours? (contains? (sql-jdbc.conn/connection-details->spec
-                              :mysql
-                              (assoc sample-connection-details :additional-options additional-options))
-                             :initSql))
-      true  nil
-      true  "tinyInt1isBit=false"
-      false "connectionCollation=utf8mb4_bin"
-      false "sessionVariables=collation_connection=utf8mb4_bin"
-      false "initSql=SET @a=1")))
+    (are [ours? details]
+         (= ours? (str/includes? (:initSql (sql-jdbc.conn/connection-details->spec
+                                            :mysql
+                                            (merge sample-connection-details details))
+                                           "")
+                                 "collation_connection"))
+      true  {}
+      true  {:additional-options "tinyInt1isBit=false"}
+      true  {:additional-options "connectionAttributes=program_name:collation-check"}
+      false {:additional-options "tinyInt1isBit=false&connectionCollation=utf8mb4_bin"}
+      false {:additional-options "sessionVariables=collation_connection=utf8mb4_bin"}
+      false {:additional-options "initSql=SET @a=1"}
+      false {:connectionCollation "utf8mb4_bin"}
+      false {:initSql "SET @a=1"})))
 
 (defn- spec->allow-local-infile?
   "Whether the MariaDB client would let a server ask `spec`'s connection to read a file off the Metabase host."
