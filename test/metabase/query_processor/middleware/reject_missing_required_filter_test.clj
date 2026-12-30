@@ -96,8 +96,9 @@
 (deftest ^:parallel query-built-by-metabase-test
   (testing "a query with a user runs without the filter unless an entry point turns the check on"
     (mt/with-current-user (mt/user->id :rasta)
-      (is (= 1 (count (mt/rows (qp/process-query (lib/query (orders-rule-provider)
-                                                            (mt/mbql-query orders {:limit 1}))))))))))
+      (let [mp (orders-rule-provider)]
+        (is (= 1 (count (mt/rows (qp/process-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                       (lib/limit 1)))))))))))
 
 (deftest ^:parallel no-user-test
   (testing "a query with no user, such as sync, runs"

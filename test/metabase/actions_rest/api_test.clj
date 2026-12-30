@@ -1477,7 +1477,8 @@
 (deftest fetch-values-on-table-with-required-filter-test
   (testing "POST /api/action/:id/execute/values returns the row of a Table with a required filter"
     (mt/with-actions-test-data-and-actions-enabled
-      (mt/with-actions [_ {:type :model :dataset_query (mt/mbql-query categories)}
+      (mt/with-actions [_ {:type :model :dataset_query (let [mp (mt/metadata-provider)]
+                                                         (lib/query mp (lib.metadata/table mp (mt/id :categories))))}
                         {action-id :action-id} {:type :implicit :kind "row/update"}]
         (mt/with-temp-vals-in-db :model/Table (mt/id :categories)
                                  {:required_filter_field_id (mt/id :categories :name)
