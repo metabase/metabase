@@ -1,5 +1,5 @@
 export { FilterBar } from "./components/FilterBar/FilterBar";
-export { emptyTree } from "./model/tree";
+export { emptyTree, getTreeFilters } from "./model/tree";
 export type {
   ColumnGroup,
   ColumnItem,
@@ -11,6 +11,7 @@ export type {
   FilterColumn,
   ExternalEditorProps,
   FilterTree,
+  IsFilterLocked,
   KeyHandler,
   FilterOperator,
   FilterParts,

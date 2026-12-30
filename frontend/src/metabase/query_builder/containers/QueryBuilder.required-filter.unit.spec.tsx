@@ -2,17 +2,22 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { getCallFirstStageFilters } from "__support__/server-mocks";
-import { screen, waitFor } from "__support__/ui";
+import { act, screen, waitFor, within } from "__support__/ui";
 import {
   AFTER_RULE,
   BEFORE_RULE,
   DEFAULT_SEGMENT_ID,
   createRequiredFilterDatabase,
 } from "metabase/querying/required-filter/test-utils";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { createMockUnsavedCard } from "metabase-types/api/mocks";
+import {
+  createMockColumn,
+  createMockDataset,
+  createMockUnsavedCard,
+} from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
@@ -20,7 +25,14 @@ import {
   SAMPLE_DB_ID,
 } from "metabase-types/api/mocks/presets";
 
-import { TEST_STRUCTURED_CARD, setup } from "./test-utils";
+import { updateQuestion } from "../actions";
+import { getQuestion } from "../store/selectors";
+
+import {
+  TEST_STRUCTURED_CARD,
+  setup,
+  waitForQueryToFinish,
+} from "./test-utils";
 
 registerVisualizations();
 
@@ -44,6 +56,9 @@ describe("QueryBuilder > required filter", () => {
     expect(screen.getByTestId("required-filter-pill")).toHaveTextContent(
       "Total (required)",
     );
+    const visibilityControl = screen.getByTestId("filters-visibility-control");
+    expect(visibilityControl).toHaveAttribute("data-expanded", "true");
+    expect(visibilityControl).toBeDisabled();
     const trigger = await screen.findByRole("button", { name: "Total" });
     expect(screen.getByText(/to run this question/)).toHaveTextContent(
       "Pick a value for Total above to run this question",
@@ -80,6 +95,125 @@ describe("QueryBuilder > required filter", () => {
     expect(
       screen.queryByRole("button", { name: "Total" }),
     ).not.toBeInTheDocument();
+    expect(screen.getByTestId("filters-visibility-control")).toBeEnabled();
+    const filterPanel = screen.getByTestId("qb-filters-panel");
+    const totalPill = within(filterPanel)
+      .getAllByTestId("filter-pill")
+      .find((pill) => pill.textContent?.includes("Total"));
+    expect(totalPill).toBeDefined();
+    expect(
+      totalPill && within(totalPill).queryByLabelText("Remove filter"),
+    ).toBeNull();
+  });
+
+  it("shows the required filter pill in the notebook FilterBarStep and locks the added required filter", async () => {
+    await setup({
+      card: null,
+      database: {
+        ...createRequiredFilterDatabase({
+          required_filter_field_id: ORDERS.TOTAL,
+          required_filter_default: null,
+          default_segment_id: null,
+        }),
+        auto_run_queries: true,
+      },
+      initialRoute: `/question/notebook#?db=${SAMPLE_DB_ID}&table=${ORDERS_ID}`,
+    });
+
+    const filterStep = await screen.findByTestId("notebook-filter-bar");
+    const pill = within(filterStep).getByTestId("required-filter-pill");
+    expect(pill).toHaveTextContent("Total (required)");
+
+    await userEvent.click(pill);
+    const minInput = await screen.findByPlaceholderText("Min");
+    await userEvent.type(minInput, "10");
+    await userEvent.type(screen.getByPlaceholderText("Max"), "100");
+    await userEvent.click(screen.getByRole("button", { name: "Add filter" }));
+
+    await waitFor(() =>
+      expect(
+        within(filterStep).queryByTestId("required-filter-pill"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(within(filterStep).getByTestId("filter-pill")).toHaveTextContent(
+      /Total/,
+    );
+    expect(
+      within(filterStep).queryByLabelText("Remove filter"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(filterStep).queryByLabelText("Clear all filters"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("clears stale query results when an update introduces a required-filter violation with auto-run off", async () => {
+    const database = {
+      ...createRequiredFilterDatabase({
+        required_filter_field_id: ORDERS.TOTAL,
+        required_filter_default: null,
+        default_segment_id: null,
+      }),
+      auto_run_queries: false,
+    };
+    const filteredQuery = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", fieldId: ORDERS.TOTAL },
+                { type: "literal", value: 10 },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const dataset = createMockDataset({
+      row_count: 1,
+      data: {
+        cols: [
+          createMockColumn({ id: ORDERS.ID, name: "ID" }),
+          createMockColumn({ id: ORDERS.TOTAL, name: "TOTAL" }),
+        ],
+        rows: [[1, 42]],
+      },
+    });
+    const { store } = await setup({
+      card: createMockUnsavedCard({
+        dataset_query: Lib.toJsQuery(filteredQuery),
+      }),
+      database,
+      dataset,
+    });
+    await waitForQueryToFinish(store);
+    expect(await screen.findByTestId("question-row-count")).toHaveTextContent(
+      "Showing 1 row",
+    );
+    expect(screen.queryByText(/to run this question/)).not.toBeInTheDocument();
+
+    const activeQuestion = checkNotNull(getQuestion(store.getState()));
+    const currentQuery = activeQuestion.query();
+    const unfilteredQuery = Lib.removeClause(
+      currentQuery,
+      0,
+      Lib.filters(currentQuery, 0)[0],
+    );
+    await act(async () => {
+      await store.dispatch(
+        updateQuestion(activeQuestion.setQuery(unfilteredQuery), {
+          run: false,
+        }),
+      );
+    });
+
+    expect(screen.queryByTestId("question-row-count")).not.toBeInTheDocument();
+    expect(screen.getByText(/to run this question/)).toHaveTextContent(
+      "Pick a value for Total above to run this question",
+    );
   });
 
   it("renders plain text with no trigger when the question is not editable", async () => {

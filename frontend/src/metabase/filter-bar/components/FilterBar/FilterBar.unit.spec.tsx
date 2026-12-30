@@ -40,6 +40,7 @@ import type {
   ExternalEditorProps,
   FilterBarAdapter,
   FilterBarHandle,
+  FilterBarTreeAdapter,
   FilterColumn,
   FilterTrees,
   KeyHandler,
@@ -126,11 +127,13 @@ const EDITOR_COLUMN: FilterColumn = {
 
 const createAdapter = (
   renderValuePicker: (props: ValuePickerProps<MockFilter>) => ReactNode,
+  isLocked?: FilterBarTreeAdapter<MockFilter>["isLocked"],
 ): FilterBarAdapter<MockFilter> => ({
   tree: (treeIndex) => {
     const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
     return {
       ...mockTreeAdapter,
+      isLocked,
       columnGroups: () => [
         ...mockTreeAdapter.columnGroups(),
         {
@@ -161,12 +164,14 @@ type SetupOpts = {
   value?: Trees;
   autoFocus?: boolean;
   onPickerKeyDown?: KeyHandler;
+  isLocked?: FilterBarTreeAdapter<MockFilter>["isLocked"];
 };
 
 const setup = async ({
   value = [],
   autoFocus,
   onPickerKeyDown = () => false,
+  isLocked,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Trees]>();
   const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps<MockFilter>]>(
@@ -182,7 +187,7 @@ const setup = async ({
     },
   );
   const ref = createRef<FilterBarHandle<MockFilter>>();
-  const adapter = createAdapter(renderValuePicker);
+  const adapter = createAdapter(renderValuePicker, isLocked);
   const renderBar = () => (
     <FilterBar
       ref={ref}
@@ -382,6 +387,95 @@ describe("FilterBar", () => {
       expect(
         screen.queryByLabelText("Clear all filters"),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("locked pills", () => {
+    const isIdLocked = (filter: MockFilter) =>
+      filter.type === "column" && filter.column === "id";
+
+    it("hides remove and clear buttons when only a locked pill is present and resists Backspace", async () => {
+      const locked = mockFilter("id", "=", "1");
+      const { onChange } = await setup({
+        value: [leaf(locked)],
+        isLocked: isIdLocked,
+      });
+
+      expect(screen.queryByLabelText("Remove filter")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Clear all filters"),
+      ).not.toBeInTheDocument();
+
+      await focusBar();
+      await userEvent.keyboard("{Backspace}");
+      await userEvent.keyboard("{Control>}a{/Control}{Backspace}");
+
+      expect(getPillTexts()).toEqual(["ID=1"]);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps locked pills when clearing all filters", async () => {
+      const locked = mockFilter("id", "=", "1");
+      const unlocked = mockSegment("Active users");
+      const { onChange } = await setup({
+        value: [and(leaf(locked), leaf(unlocked))],
+        isLocked: isIdLocked,
+      });
+
+      expect(screen.getAllByLabelText("Remove filter")).toHaveLength(1);
+      await userEvent.click(screen.getByLabelText("Clear all filters"));
+
+      expect(getPillTexts()).toEqual(["ID=1"]);
+      expect(onChange).toHaveBeenCalledWith([and(leaf(locked))]);
+      expect(
+        screen.queryByLabelText("Clear all filters"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("allows editing values of a locked pill while blocking column switching", async () => {
+      const locked = mockFilter("id", "=", "1");
+      const { onChange } = await setup({
+        value: [leaf(locked)],
+        isLocked: isIdLocked,
+      });
+
+      await userEvent.click(screen.getByText("ID"));
+      expect(
+        screen.queryByRole("option", { name: /Subtotal/ }),
+      ).not.toBeInTheDocument();
+
+      await editPill(0);
+      expect(screen.queryByLabelText("Remove filter")).not.toBeInTheDocument();
+      await userEvent.keyboard("{Backspace}{Backspace}{Backspace}");
+      expect(
+        screen.queryByRole("option", { name: /Subtotal/ }),
+      ).not.toBeInTheDocument();
+      await userEvent.keyboard("{Escape}{Escape}");
+      expect(getPillTexts()).toEqual(["ID=1"]);
+
+      await editPill(0);
+      await userEvent.keyboard("{Backspace}2{Enter}");
+
+      expect(getPillTexts()).toEqual(["ID=2"]);
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects external-editor replacements that drop a locked pill's constraint", async () => {
+      const lockedExpression = mockExpression("ID > Discount");
+      const { onChange } = await setup({
+        value: [leaf(lockedExpression)],
+        isLocked: (filter) =>
+          filter.type === "expression" && filter.expression.includes("ID"),
+      });
+
+      await editPill(0);
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+      expect(getPillTexts()).toEqual(["ID > Discount"]);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(
+        screen.getByText("Editor for custom-expression"),
+      ).toBeInTheDocument();
     });
   });
 

@@ -1,9 +1,11 @@
 import { match } from "ts-pattern";
+import { c } from "ttag";
 
 import type {
   ExternalEditorProps,
   FilterBarAdapter,
   FilterParts,
+  IsFilterLocked,
   PillContent,
   ValueKind,
 } from "metabase/filter-bar";
@@ -11,6 +13,10 @@ import {
   getDateFilterValueLabel,
   isDatePickerValue,
 } from "metabase/querying/filters/utils/dates";
+import {
+  type RequiredFilterState,
+  getRequiredColumnName,
+} from "metabase/querying/required-filter";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DateFormattingSettings } from "metabase-types/api";
@@ -18,6 +24,7 @@ import type { DateFormattingSettings } from "metabase-types/api";
 import {
   ExpressionWidget,
   ExpressionWidgetHeader,
+  type ExpressionWidgetProps,
 } from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
@@ -36,7 +43,7 @@ import {
   isCaseSensitive,
   readValue,
 } from "./operators";
-import { toFilterClause } from "./query-to-trees";
+import { replaceFilters, toFilterClause } from "./query-to-trees";
 import { StatsContextProvider } from "./stats/StatsContext";
 import { renderValuePicker } from "./value-pickers/value-pickers";
 
@@ -177,12 +184,61 @@ const toPill = (
       };
 };
 
-type QueryAdapterCallbacks = {
-  onCustomExpressionCreate?: () => void;
+type StageRequiredFilterChecker = {
+  isLocked: IsFilterLocked<Lib.FilterClause>;
+  validateClause: NonNullable<ExpressionWidgetProps["validateClause"]>;
+};
+
+const createStageRequiredFilterChecker = (
+  query: Lib.Query,
+  stageIndex: number | undefined,
+  requiredFilter: RequiredFilterState | undefined,
+): StageRequiredFilterChecker | null => {
+  if (
+    stageIndex === undefined ||
+    requiredFilter?.isEnforced !== true ||
+    Lib.stageIndexes(query).at(stageIndex) !== 0
+  ) {
+    return null;
+  }
+  const unfilteredStageQuery = replaceFilters(query, 0, []);
+  const violation = Lib.requiredFilterViolation(unfilteredStageQuery);
+  if (violation === null) {
+    return null;
+  }
+  const requiredColumnName = getRequiredColumnName(
+    unfilteredStageQuery,
+    violation,
+  );
+  const cache = new WeakMap<Lib.FilterClause, boolean>();
+  const satisfies = (filter: Lib.FilterClause): boolean => {
+    const cached = cache.get(filter);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const result =
+      Lib.requiredFilterViolation(
+        Lib.filter(unfilteredStageQuery, 0, filter),
+      ) === null;
+    cache.set(filter, result);
+    return result;
+  };
+  return {
+    isLocked: (filter, treeFilters) =>
+      satisfies(filter) && treeFilters.filter(satisfies).length === 1,
+    validateClause: (clause) =>
+      satisfies(toFilterClause(unfilteredStageQuery, 0, clause))
+        ? null
+        : new Error(
+            c("{0} is a column name")
+              .t`Filter must include ${requiredColumnName}.`,
+          ),
+  };
 };
 
 type QueryExternalEditorProps = ExternalEditorProps<Lib.FilterClause> &
-  QueryAdapterCallbacks;
+  Pick<QueryAdapterOptions, "onCustomExpressionCreate"> &
+  Pick<ExpressionWidgetProps, "validateClause">;
 
 const renderExternalEditor = (
   query: Lib.Query,
@@ -190,10 +246,12 @@ const renderExternalEditor = (
   {
     editor,
     filter,
+    isLocked,
     column: filterColumn,
     onChange,
     onClose,
     onCustomExpressionCreate,
+    validateClause,
   }: QueryExternalEditorProps,
 ) => {
   const handleChange = (filter: Lib.Filterable) =>
@@ -207,6 +265,7 @@ const renderExternalEditor = (
         clause={filter}
         expressionMode="filter"
         header={<ExpressionWidgetHeader onBack={onClose} />}
+        validateClause={isLocked ? validateClause : undefined}
         onChangeClause={(_name, clause) => {
           handleChange(clause);
           if (!filter) {
@@ -234,28 +293,42 @@ const renderExternalEditor = (
     .otherwise(() => null);
 };
 
+type QueryAdapterOptions = {
+  onCustomExpressionCreate?: () => void;
+  requiredFilter?: RequiredFilterState;
+};
+
 export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  { onCustomExpressionCreate }: QueryAdapterCallbacks = {},
-): FilterBarAdapter<Lib.FilterClause> => ({
-  PopoverContext: StatsContextProvider,
-  tree: (treeIndex) => {
-    const stageIndex = stageIndexes[treeIndex];
-    return {
-      columnGroups: () => getColumnGroups(query, stageIndexes, stageIndex),
-      operators: ({ value: column }) =>
-        Lib.isColumnMetadata(column) ? getOperators(column) : [],
-      toFilter: (parts) => toFilter(query, stageIndex, parts),
-      toPill: (filter) => toPill(query, stageIndex, filter),
-      formatValues: (parts) => formatValues(parts, dateFormatting),
-      renderExternalEditor: (props) =>
-        renderExternalEditor(query, stageIndex, {
-          ...props,
-          onCustomExpressionCreate,
-        }),
-      renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
-    };
-  },
-});
+  { onCustomExpressionCreate, requiredFilter }: QueryAdapterOptions = {},
+): FilterBarAdapter<Lib.FilterClause> => {
+  const checkersByTree = stageIndexes.map((stageIndex) =>
+    createStageRequiredFilterChecker(query, stageIndex, requiredFilter),
+  );
+  return {
+    PopoverContext: StatsContextProvider,
+    tree: (treeIndex) => {
+      const stageIndex = stageIndexes[treeIndex];
+      const requiredFilterChecker = checkersByTree[treeIndex] ?? null;
+      return {
+        columnGroups: () => getColumnGroups(query, stageIndexes, stageIndex),
+        operators: ({ value: column }) =>
+          Lib.isColumnMetadata(column) ? getOperators(column) : [],
+        toFilter: (parts) => toFilter(query, stageIndex, parts),
+        toPill: (filter) => toPill(query, stageIndex, filter),
+        formatValues: (parts) => formatValues(parts, dateFormatting),
+        isLocked: requiredFilterChecker?.isLocked,
+        renderExternalEditor: (props) =>
+          renderExternalEditor(query, stageIndex, {
+            ...props,
+            onCustomExpressionCreate,
+            validateClause: requiredFilterChecker?.validateClause,
+          }),
+        renderValuePicker: (props) =>
+          renderValuePicker(query, stageIndex, props),
+      };
+    },
+  };
+};

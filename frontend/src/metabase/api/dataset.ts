@@ -150,10 +150,11 @@ export const datasetApi = Api.injectEndpoints({
       providesTags: () => provideAdhocDatasetTags(),
       keepUnusedDataFor: 0,
     }),
-    getAdhocStatsQuery: builder.query<Dataset, JsonQuery>({
-      query: (body) => ({
+    getAdhocStatsQuery: builder.query<Dataset, JsonQuery & EditedQuestionArg>({
+      query: ({ question_id, ...body }) => ({
         method: "POST",
         url: "/api/dataset/stats",
+        params: getEditedQuestionParams(question_id),
         body,
         noEvent: true,
       }),

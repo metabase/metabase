@@ -31,6 +31,8 @@ import {
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { selectMetadataProvider } from "metabase/metadata-store";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
+import { createRequiredFilterFixture } from "metabase/querying/required-filter/test-utils";
 import type { State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -87,6 +89,7 @@ type SetupOpts = {
   query?: Lib.Query;
   database?: Database;
   state?: State;
+  requiredFilter?: RequiredFilterState;
 };
 
 type HostHandle = {
@@ -97,6 +100,7 @@ const setup = async ({
   query = createQuery(),
   database = createSampleDatabase(),
   state = storeInitialState,
+  requiredFilter,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Lib.Query]>();
 
@@ -116,6 +120,7 @@ const setup = async ({
       <QueryFilterBar
         query={filterQuery}
         location="question_header"
+        requiredFilter={requiredFilter}
         onChange={handleChange}
       />
     );
@@ -2153,6 +2158,206 @@ describe("QueryFilterBar", () => {
           ).toBeChecked();
         },
       );
+    });
+  });
+
+  describe("required filter locking", () => {
+    const createTotalRequiredSetup = () => {
+      const { database, tableQuery } = createRequiredFilterFixture({
+        required_filter_field_id: ORDERS.TOTAL,
+        required_filter_default: null,
+        default_segment_id: null,
+      });
+      const findColumn = columnFinder(
+        tableQuery,
+        Lib.filterableColumns(tableQuery, 0),
+      );
+      return {
+        database,
+        tableQuery,
+        totalColumn: findColumn("ORDERS", "TOTAL"),
+        discountColumn: findColumn("ORDERS", "DISCOUNT"),
+        categoryColumn: findColumn("PRODUCTS", "CATEGORY"),
+      };
+    };
+
+    it("blocks replacing a locked custom expression without the required field, allows edits retaining it, and allows host sync", async () => {
+      const { database, tableQuery, totalColumn, discountColumn } =
+        createTotalRequiredSetup();
+      const query = Lib.filter(
+        tableQuery,
+        0,
+        Lib.expressionClause(">", [totalColumn, discountColumn]),
+      );
+      const { getNewQuery, onChange, sendQuery } = await setup({
+        query,
+        database,
+        requiredFilter: { isEnforced: true, violation: null },
+      });
+
+      expect(screen.queryByLabelText("Remove filter")).not.toBeInTheDocument();
+
+      await editPill(0);
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+      await userEvent.clear(input);
+      await userEvent.type(input, "[[Discount] > 5");
+      await userEvent.tab();
+
+      expect(
+        await screen.findByText("Filter must include Total."),
+      ).toBeInTheDocument();
+      const updateButton = screen.getByRole("button", { name: "Update" });
+      expect(updateButton).toBeDisabled();
+      expect(onChange).not.toHaveBeenCalled();
+
+      await userEvent.clear(input);
+      await userEvent.type(input, "[[Total] > 5");
+      await userEvent.tab();
+      await waitFor(() => expect(updateButton).toBeEnabled());
+      await userEvent.click(updateButton);
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 5",
+      ]);
+
+      await sendQuery(
+        Lib.filter(
+          tableQuery,
+          0,
+          Lib.expressionClause(">", [discountColumn, 5]),
+        ),
+      );
+      expect(getPillTexts()).toEqual(["Discount>5"]);
+    });
+
+    it("allows replacing a custom expression on the required field when another filter satisfies it", async () => {
+      const { database, tableQuery, totalColumn, discountColumn } =
+        createTotalRequiredSetup();
+      const withTwoFilters = Lib.filter(
+        Lib.filter(tableQuery, 0, Lib.expressionClause(">", [totalColumn, 10])),
+        0,
+        Lib.expressionClause(">", [totalColumn, discountColumn]),
+      );
+      const { getNewQuery } = await setup({
+        query: withTwoFilters,
+        database,
+        requiredFilter: { isEnforced: true, violation: null },
+      });
+
+      await editPill(1);
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+      await userEvent.clear(input);
+      await userEvent.type(input, "[[Discount] > 5");
+      await userEvent.tab();
+      const updateButton = screen.getByRole("button", { name: "Update" });
+      await waitFor(() => expect(updateButton).toBeEnabled());
+      await userEvent.click(updateButton);
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 10",
+        "Discount is greater than 5",
+      ]);
+    });
+
+    it("allows replacing a custom expression on an exempt pre-existing question", async () => {
+      const { database, tableQuery, totalColumn, discountColumn } =
+        createTotalRequiredSetup();
+      const query = Lib.filter(
+        tableQuery,
+        0,
+        Lib.expressionClause(">", [totalColumn, discountColumn]),
+      );
+      const { getNewQuery } = await setup({
+        query,
+        database,
+        requiredFilter: { isEnforced: false, violation: null },
+      });
+
+      await editPill(0);
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+      await userEvent.clear(input);
+      await userEvent.type(input, "[[Discount] > 5");
+      await userEvent.tab();
+      const updateButton = screen.getByRole("button", { name: "Update" });
+      await waitFor(() => expect(updateButton).toBeEnabled());
+      await userEvent.click(updateButton);
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Discount is greater than 5",
+      ]);
+    });
+
+    it("locks the required-field branch of a mixed OR and preserves it on Clear all filters", async () => {
+      const { database, tableQuery, totalColumn, categoryColumn } =
+        createTotalRequiredSetup();
+      const mixedOrQuery = Lib.filter(
+        tableQuery,
+        0,
+        Lib.expressionClause("or", [
+          Lib.expressionClause(">", [totalColumn, 50]),
+          Lib.stringFilterClause({
+            operator: "=",
+            column: categoryColumn,
+            values: ["Widget"],
+            options: {},
+          }),
+        ]),
+      );
+      const { getNewQuery } = await setup({
+        query: mixedOrQuery,
+        database,
+        requiredFilter: { isEnforced: true, violation: null },
+      });
+
+      expect(getPillTexts()).toEqual([
+        "Total>50",
+        "Product → CategoryisWidget",
+      ]);
+      expect(screen.getAllByLabelText("Remove filter")).toHaveLength(1);
+
+      await userEvent.click(screen.getByLabelText("Clear all filters"));
+
+      expect(getPillTexts()).toEqual(["Total>50"]);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 50",
+      ]);
+      expect(
+        screen.queryByLabelText("Clear all filters"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("blocks deleting two filters on the required field at once while allowing individual removal and locking the survivor", async () => {
+      const { database, tableQuery, totalColumn } = createTotalRequiredSetup();
+      const twoTotalFiltersQuery = Lib.filter(
+        Lib.filter(tableQuery, 0, Lib.expressionClause(">", [totalColumn, 10])),
+        0,
+        Lib.expressionClause("<", [totalColumn, 100]),
+      );
+      const { getNewQuery, onChange } = await setup({
+        query: twoTotalFiltersQuery,
+        database,
+        requiredFilter: { isEnforced: true, violation: null },
+      });
+
+      expect(getPillTexts()).toEqual(["Total>10", "Total<100"]);
+      expect(screen.getAllByLabelText("Remove filter")).toHaveLength(2);
+
+      await focusBar();
+      await userEvent.keyboard("{Control>}a{/Control}{Backspace}");
+
+      expect(getPillTexts()).toEqual(["Total>10", "Total<100"]);
+      expect(onChange).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getAllByLabelText("Remove filter")[1]);
+
+      expect(getPillTexts()).toEqual(["Total>10"]);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Total is greater than 10",
+      ]);
+      expect(screen.queryByLabelText("Remove filter")).not.toBeInTheDocument();
     });
   });
 });

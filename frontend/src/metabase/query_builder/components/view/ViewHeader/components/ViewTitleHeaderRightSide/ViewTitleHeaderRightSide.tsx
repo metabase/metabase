@@ -70,6 +70,7 @@ interface ViewTitleHeaderRightSideProps {
     },
   ) => void;
   areFiltersExpanded: boolean;
+  isFiltersBarForcedOpen?: boolean;
   onExpandFilters: () => void;
   onCollapseFilters: () => void;
   onToggleFilters: () => void;
@@ -102,6 +103,7 @@ export function ViewTitleHeaderRightSide({
   onCloseSummary,
   setQueryBuilderMode,
   areFiltersExpanded,
+  isFiltersBarForcedOpen,
   onExpandFilters,
   onCollapseFilters,
   onToggleFilters,
@@ -199,6 +201,7 @@ export function ViewTitleHeaderRightSide({
           <FilterBarButton
             question={question}
             isExpanded={areFiltersExpanded}
+            isForcedOpen={isFiltersBarForcedOpen}
             onExpand={onExpandFilters}
             onCollapse={onCollapseFilters}
             onToggle={onToggleFilters}

@@ -87,17 +87,25 @@ export const isTextDraft = (draft: DraftNode) =>
   getDraftPart(draft.child(0)) === null &&
   getEditedPill(draft) === null;
 
+type ReadDraftOpts = {
+  isColumnLocked?: boolean;
+};
+
 const getAllowedSteps = ({
   column,
   operator,
-}: Pick<DraftParts, "column" | "operator">): readonly DraftStep[] => {
+  isColumnLocked = false,
+}: Pick<DraftParts, "column" | "operator"> &
+  ReadDraftOpts): readonly DraftStep[] => {
   if (!column) {
     return ["column"];
   }
   if (!operator || operator.operator.valueKind === "none") {
-    return ["column", "operator"];
+    return isColumnLocked ? ["operator"] : ["column", "operator"];
   }
-  return ["column", "operator", "value"];
+  return isColumnLocked
+    ? ["operator", "value"]
+    : ["column", "operator", "value"];
 };
 
 export const getDefaultStep = (
@@ -122,7 +130,10 @@ const readPart = (
   return isEdited ? edited : null;
 };
 
-export const readDraft = (draft: DraftPos): DraftState => {
+export const readDraft = (
+  draft: DraftPos,
+  { isColumnLocked = false }: ReadDraftOpts = {},
+): DraftState => {
   const { children } = draft.node;
   const inputIndex = children.findIndex(isDraftInputNode);
   const input = children[inputIndex];
@@ -142,7 +153,7 @@ export const readDraft = (draft: DraftPos): DraftState => {
   };
   return {
     ...fields,
-    allowedSteps: getAllowedSteps(fields),
+    allowedSteps: getAllowedSteps({ ...fields, isColumnLocked }),
     values: fields.valuesPart
       ? fields.valuesPart.parts.values
       : getFieldValues(fields),

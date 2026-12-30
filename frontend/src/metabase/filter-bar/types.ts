@@ -81,6 +81,7 @@ export type ColumnGroup<F> = {
 export type ExternalEditorProps<F> = {
   editor: string;
   filter?: F;
+  isLocked: boolean;
   column?: FilterColumn;
   onChange: (filter: F) => void;
   onClose: () => void;
@@ -104,12 +105,22 @@ export type ValuePickerProps<F> = {
   onBack: () => void;
 };
 
+export type IsFilterLocked<F> = (
+  filter: F,
+  treeFilters: readonly F[],
+) => boolean;
+
 export type FilterBarTreeAdapter<F> = {
   columnGroups: () => readonly ColumnGroup<F>[];
   operators: (column: FilterColumn) => readonly FilterOperatorGroup[];
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
+  /**
+   * When true, the pill can be edited (while keeping its constraint) but not
+   * removed or switched to another column. `treeFilters` holds the live filters in this tree.
+   */
+  isLocked?: IsFilterLocked<F>;
   renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
   renderValuePicker?: (props: ValuePickerProps<F>) => ReactNode;
 };

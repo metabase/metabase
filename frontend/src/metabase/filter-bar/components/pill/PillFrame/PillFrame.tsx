@@ -13,7 +13,7 @@ type PillFrameProps = {
   hasError?: boolean;
   isOpaqueContent?: boolean;
   children: ReactNode;
-  onRemove: () => void;
+  onRemove?: () => void;
 };
 
 export const PillFrame = ({
@@ -37,7 +37,7 @@ export const PillFrame = ({
     data-error={hasError || undefined}
   >
     {children}
-    {!isText && (
+    {!isText && onRemove !== undefined && (
       <ActionIcon
         className={S.remove}
         size="xs"

@@ -3,11 +3,14 @@ import { NodeSelection } from "@tiptap/pm/state";
 
 import { boolOpToken } from "../../model";
 import { moveCaretPast } from "../commands";
+import { isLockedPill } from "../document";
+import { getPillToken } from "../nodes/nodes";
 import {
   isAndNode,
   isBoolOpNode,
   isCloseNode,
   isOpenNode,
+  isPillNode,
   isThenNode,
 } from "../nodes/types";
 
@@ -24,11 +27,14 @@ const deleteNextToCaret = (editor: Editor, isBackward: boolean) => {
   if (!node) {
     return false;
   }
-  if (isThenNode(node)) {
-    return moveCaretPast(editor, editor.state.selection.from, isBackward);
-  }
   const { doc, selection } = editor.state;
   const from = isBackward ? selection.from - node.nodeSize : selection.from;
+  if (
+    isThenNode(node) ||
+    (isPillNode(node) && isLockedPill(editor, getPillToken(node), from))
+  ) {
+    return moveCaretPast(editor, selection.from, isBackward);
+  }
   const to = from + node.nodeSize;
   const before = doc.resolve(from).nodeBefore;
   const after = doc.resolve(to).nodeAfter;

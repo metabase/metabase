@@ -22,6 +22,9 @@ export const isLeafTree = <F>(tree: FilterTree<F>): tree is LeafTree<F> =>
 export const isEmptyTree = <F>(tree: FilterTree<F>): boolean =>
   !isLeafTree(tree) && tree.children.every(isEmptyTree);
 
+export const getTreeFilters = <F>(tree: FilterTree<F>): F[] =>
+  isLeafTree(tree) ? [tree.filter] : tree.children.flatMap(getTreeFilters);
+
 export const removeFilter = <F>(
   tree: FilterTree<F>,
   filter: F,

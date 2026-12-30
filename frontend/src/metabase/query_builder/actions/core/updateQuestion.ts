@@ -3,6 +3,7 @@ import _ from "underscore";
 
 import { cardApi } from "metabase/api";
 import { getVariableTemplateTags } from "metabase/querying/native";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
@@ -17,11 +18,13 @@ import type Question from "metabase-lib/v1/Question";
 
 import {
   UPDATE_QUESTION,
+  clearQueryResult,
   onCloseQuestionInfo,
   resetQuestionHistory,
 } from "../../store/actions";
 import {
   getIsShowingTemplateTagsEditor,
+  getOriginalQuestion,
   getQueryBuilderMode,
   getQuestion,
   getQuestionHistorySnapshot,
@@ -34,7 +37,7 @@ import {
   type QuestionHistoryRecordOptions,
   recordQuestionChange,
 } from "../history/record";
-import { runQuestionQuery } from "../querying";
+import { cancelQuery, runQuestionQuery } from "../querying";
 import { setQueryBuilderMode } from "../ui";
 import { updateUrl } from "../url";
 
@@ -167,6 +170,14 @@ export const updateQuestion = (
       type: UPDATE_QUESTION,
       payload: { card: newQuestion.card() },
     });
+
+    const originalQuestion = getOriginalQuestion(getState());
+    if (
+      getRequiredFilterState(newQuestion, originalQuestion).violation !== null
+    ) {
+      dispatch(cancelQuery());
+      dispatch(clearQueryResult());
+    }
 
     if (shouldUpdateUrl) {
       dispatch(updateUrl(null, { dirty: true, replaceState }));

@@ -175,6 +175,8 @@ export function ViewTitleHeader({
   const isModelOrMetric =
     question.type() === "model" || question.type() === "metric";
   const isSummarized = Lib.aggregations(query, -1).length > 0;
+  const isFiltersBarForcedOpen = Boolean(requiredFilter?.violation);
+  const isFiltersBarExpanded = areFiltersExpanded || isFiltersBarForcedOpen;
 
   return (
     <>
@@ -231,7 +233,8 @@ export function ViewTitleHeader({
           isObjectDetail={isObjectDetail}
           isSaved={isSaved}
           isModelOrMetric={isModelOrMetric}
-          areFiltersExpanded={areFiltersExpanded}
+          areFiltersExpanded={isFiltersBarExpanded}
+          isFiltersBarForcedOpen={isFiltersBarForcedOpen}
           onExpandFilters={handleExpandFilters}
           onCollapseFilters={collapseFilters}
           onToggleFilters={toggleFilters}
@@ -246,9 +249,7 @@ export function ViewTitleHeader({
           }) &&
           (isFilterBarEnabled ? (
             <QuestionFilterBarHeader
-              expanded={
-                areFiltersExpanded || Boolean(requiredFilter?.violation)
-              }
+              expanded={isFiltersBarExpanded}
               filterBarRef={filterBarRef}
               question={question}
               requiredFilter={requiredFilter}
@@ -260,9 +261,7 @@ export function ViewTitleHeader({
             />
           ) : (
             <QuestionFiltersHeader
-              expanded={
-                areFiltersExpanded || Boolean(requiredFilter?.violation)
-              }
+              expanded={isFiltersBarExpanded}
               question={question}
               requiredFilter={requiredFilter}
               isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
