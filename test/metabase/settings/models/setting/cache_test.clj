@@ -61,6 +61,13 @@
     (t2/delete! (t2/table-name :model/Setting) {:key (name setting-name)}))
   (update-settings-last-updated-value-in-db!))
 
+(defmacro with-own-cache-state
+  "Run `body` with an empty settings cache of its own, over the same app DB. Threads that don't inherit this thread's
+  bindings use the usual cache, so none of them can take a check that `body` makes due."
+  [& body]
+  `(mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
+     ~@body))
+
 (defn reset-last-update-check!
   "Reset the value of `last-update-check` so the next cache access will check for updates."
   []
@@ -186,18 +193,19 @@
           (.unlock restore-lock))))))
 
 (deftest retry-after-failed-marker-read-test
-  (setting.cache/restore-cache!)
-  (reset-last-update-check!)
-  (let [attempts (atom 0)]
-    (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
-                                (fn []
-                                  (when (= 1 (swap! attempts inc))
-                                    (throw (ex-info "marker unavailable" {})))
-                                  (setting.cache/cached-marker))]
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"marker unavailable"
-                            (setting.cache/restore-cache-if-needed!)))
-      (setting.cache/restore-cache-if-needed!)
-      (is (= 2 @attempts)))))
+  (with-own-cache-state
+    (setting.cache/restore-cache!)
+    (reset-last-update-check!)
+    (let [attempts (atom 0)]
+      (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
+                                  (fn []
+                                    (when (= 1 (swap! attempts inc))
+                                      (throw (ex-info "marker unavailable" {})))
+                                    (setting.cache/cached-marker))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"marker unavailable"
+                              (setting.cache/restore-cache-if-needed!)))
+        (setting.cache/restore-cache-if-needed!)
+        (is (= 2 @attempts))))))
 
 (deftest forced-check-does-not-reenter-a-restore-test
   (setting.cache/restore-cache!)

@@ -6,6 +6,7 @@
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
+   [metabase.settings.models.setting.cache-test :as cache-test]
    [metabase.sso.settings]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -286,15 +287,17 @@
 (deftest reload-handler-error-in-a-transaction-test
   (testing "a change handler that a read's reload sets off runs outside the reader's transaction, and can't fail it"
     (with-ab
-      (let [handled (promise)]
-        (t2/update! :model/Setting :key "after-commit-a" {:value "remote"})
-        (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
-        (.set ^AtomicLong (:last-update-check (setting.cache/current-state)) 0)
-        (mt/with-dynamic-fn-redefs [record-change! (fn [_ new]
-                                                     (deliver handled [new (mdb/in-transaction?)])
-                                                     (throw (ex-info "handler failed" {})))]
-          (is (= "remote" (t2/with-transaction [_conn] (after-commit-a))))
-          (is (= ["remote" false] (deref handled 5000 ::timeout))))))))
+      (cache-test/with-own-cache-state
+        (setting.cache/restore-cache!)
+        (let [handled (promise)]
+          (t2/update! :model/Setting :key "after-commit-a" {:value "remote"})
+          (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
+          (.set ^AtomicLong (:last-update-check (setting.cache/current-state)) 0)
+          (mt/with-dynamic-fn-redefs [record-change! (fn [_ new]
+                                                       (deliver handled [new (mdb/in-transaction?)])
+                                                       (throw (ex-info "handler failed" {})))]
+            (is (= "remote" (t2/with-transaction [_conn] (after-commit-a))))
+            (is (= ["remote" false] (deref handled 5000 ::timeout)))))))))
 
 (deftest write-after-concurrent-delete-test
   (with-ab
