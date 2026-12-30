@@ -15,8 +15,6 @@
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
 (defn- bundle-code [identifier]

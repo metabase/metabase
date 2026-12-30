@@ -16,8 +16,6 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]))
 
-(set! *warn-on-reflection* true)
-
 (def ^:private GuestPluginResponse
   [:map {:closed true}
    [:id           ms/PositiveInt]
