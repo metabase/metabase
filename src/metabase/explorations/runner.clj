@@ -302,10 +302,7 @@
   (let [db-id        (:database_id row)
         qp-result           (qp.variants/pin-other-last
                              (:query_type row)
-                             (qp/process-query
-                              (qp/userland-query-with-default-constraints
-                               (:dataset_query row)
-                               {:context :exploration})))
+                             (qp.variants/process-query (:dataset_query row)))
         resolved-source-ids (query-perms/query->resolved-source-ids (:dataset_query row) (:resolved_source_ids row))
         token               (compute-data-access-token db-id resolved-source-ids)
         chart-config        (safe-chart-config row qp-result)
