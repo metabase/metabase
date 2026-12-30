@@ -240,6 +240,7 @@
   (re-pattern (str "advanced-options|auto_run_queries|let-user-control-scheduling|refingerprint|json-unfolding"
                    "|multi-level-schema|schedules\\..*|cloud-ip-address-info|.*-filters-(type|patterns)"
                    "|use-jvm-timezone|include-user-id-and-hash" ; BigQuery, and the second one also Athena
+                   "|project-id-from-credentials" ; saved by BigQuery itself
                    "|destination-database|write-data-connection|admin-connection")))
 
 (def ^:private form-defaults
@@ -263,14 +264,15 @@
           secret-names))
 
 (defn- as-saved
-  "The imported `details` as the `stored` ones hold them: a Secret with the saved path or value as its id."
+  "The imported `details` as the `stored` ones hold them: a Secret with the saved path or value as its id,
+  and with the login method that Snowflake adds when a Database is read."
   [secret-props stored details]
   (reduce-kv (fn [details prop conn-prop]
                (let [[id path options value] (map #(keyword (str prop %)) ["-id" "-path" "-options" "-value"])]
                  (if (and (get stored id) (models.secret/saved-secret? details conn-prop (get stored id)))
                    (assoc (dissoc details path options value) id (get stored id))
                    details)))
-             details
+             (merge (select-keys stored [:auth-mode :use-password]) details)
              secret-props))
 
 (mu/defn- check-secret-references :- :nil
@@ -296,7 +298,7 @@
                    (models.secret/missing-password? engine
                                                     (merge (:details stored) (get proposed k))
                                                     (merge (:details submitted) raw))))
-      (let [message (tru "Re-enter the saved passwords for this connection to change its settings.")]
+      (let [message (tru "Re-enter the saved passwords and keys for this connection to change its settings.")]
         (throw (ex-info message {:status-code 400 :message message :errors {:password message}}))))))
 
 (mu/defn check-connection-edit :- :nil
