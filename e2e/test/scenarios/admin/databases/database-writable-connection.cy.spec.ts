@@ -89,10 +89,14 @@ describe("scenarios > admin > databases > writable connection", () => {
       getDatabaseConnectionHealthInfo().should("have.text", "Connected");
     });
     getWritableConnectionInfoSection().within(() => {
-      // MySQL picks a login method for a user that doesn't exist, and rejects the login if it doesn't have that method
+      // MySQL picks a login method for a user that doesn't exist, so the error is that method's: the login is denied, the
+      // server doesn't have the method, or the client doesn't have the server's public key
       getDatabaseConnectionHealthInfo()
         .invoke("text")
-        .should("match", /Access denied for user|Plugin .* is not loaded/);
+        .should(
+          "match",
+          /Access denied for user|Plugin .* is not loaded|RSA public key is not available/,
+        );
     });
   });
 
