@@ -34,8 +34,12 @@ import { isRootTrashCollection } from "metabase/common/collections/utils";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ItemsTable } from "metabase/common/components/ItemsTable";
 import { getVisibleColumnsMap } from "metabase/common/components/ItemsTable/utils";
-import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
+import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import { usePagination } from "metabase/common/hooks/use-pagination";
 import CS from "metabase/css/core/index.css";
@@ -54,7 +58,8 @@ import type {
 } from "metabase-types/api";
 
 import { CollectionItemsToolbar } from "./CollectionItemsToolbar";
-import { getCollectionItemsScope } from "./utils";
+import { useCollectionItemSketches } from "./hooks";
+import { getCollectionItemsScope, getCollectionSampleItems } from "./utils";
 
 const shouldDebounceSearchText = (
   _lastSearchText: string,
@@ -343,6 +348,7 @@ const CollectionItemsTableContent = ({
   bookmarks,
   clear,
   collection,
+  collectionId,
   createBookmark,
   databases,
   deleteBookmark,
@@ -369,7 +375,7 @@ const CollectionItemsTableContent = ({
   onSelectedFiltersChange,
   onItemsSortingChange,
 }: CollectionItemsTableContentProps) => {
-  const { data, isFetching, isLoading, error } =
+  const { data, currentData, isFetching, isLoading, error } =
     useListCollectionItemsQuery(itemsQuery);
 
   const items = data?.data ?? [];
@@ -400,12 +406,8 @@ const CollectionItemsTableContent = ({
   const hasNoItems = !isFetching && !error && items.length === 0;
   const isEmpty = hasNoItems && !hasActiveFilters;
 
-  if (isEmpty) {
-    return <EmptyContentComponent collection={collection} />;
-  }
-
   const showNoResults = hasNoItems && hasActiveFilters;
-  const showTable = !showNoResults;
+  const showTable = !isEmpty && !showNoResults;
   // Shared by the skeleton and the loaded table, so both render the same header and columns.
   const sharedTableProps = {
     collection,
@@ -414,9 +416,26 @@ const CollectionItemsTableContent = ({
     visibleColumnsMap,
   };
 
+  const { itemSketches, rememberItems } =
+    useCollectionItemSketches(collectionId);
+  const sampleItems = useMemo(
+    () => getCollectionSampleItems(itemSketches, collectionId),
+    [itemSketches, collectionId],
+  );
+
+  // `data` is still the previous page or search while another one loads, so
+  // only `currentData` is known to be the first page, unfiltered
+  const currentItems = currentData?.data;
+  const isFirstUnfilteredPage = page === 0 && !hasActiveFilters;
+  useEffect(() => {
+    if (currentItems && isFirstUnfilteredPage) {
+      rememberItems(currentItems);
+    }
+  }, [currentItems, isFirstUnfilteredPage, rememberItems]);
+
   return (
     <>
-      {showToolbar && (
+      {showToolbar && !isEmpty && (
         <CollectionItemsToolbar
           searchText={searchText}
           availableModels={availableModels}
@@ -426,57 +445,63 @@ const CollectionItemsTableContent = ({
           isSearching={isSearching}
         />
       )}
-      {showNoResults && <CollectionNoResults hasSearchText={hasSearchText} />}
-      {showTable && (
-        <Box data-testid="collection-table">
-          <DelayedLoadingAndErrorWrapper
-            error={error}
-            loading={isLoading}
-            loader={
-              <ItemsTable withSkeleton items={[]} {...sharedTableProps} />
-            }
-          >
-            <ItemsTable
-              {...sharedTableProps}
-              databases={databases}
-              bookmarks={bookmarks}
-              createBookmark={createBookmark}
-              deleteBookmark={deleteBookmark}
-              items={items}
-              onSortingOptionsChange={onItemsSortingChange}
-              selectedItems={selected}
-              hasUnselected={hasUnselected}
-              getIsSelected={getIsSelected}
-              onDrop={clear}
-              onMove={handleMove}
-              onCopy={handleCopy}
-              onSelectAll={handleSelectAll}
-              onSelectNone={clear}
-              onClick={onClick}
-            />
-          </DelayedLoadingAndErrorWrapper>
-          <div
-            className={cx(
-              CS.flex,
-              CS.justifyEnd,
-              CS.my3,
-              CS.syncStatusAwarePagination,
-            )}
-          >
-            {hasPagination && (
-              <PaginationControls
-                showTotal
-                page={page}
-                pageSize={pageSize}
-                total={totalMatchingItems}
-                itemsLength={items.length}
-                onNextPage={onNextPage}
-                onPreviousPage={onPreviousPage}
+      <SkeletonSwap
+        loading={isLoading}
+        skeleton={
+          <MeasuredSkeleton>
+            <ItemsTable {...sharedTableProps} items={sampleItems} />
+          </MeasuredSkeleton>
+        }
+      >
+        {isEmpty && <EmptyContentComponent collection={collection} />}
+        {showNoResults && <CollectionNoResults hasSearchText={hasSearchText} />}
+        {showTable && (
+          <Box data-testid="collection-table">
+            {error ? (
+              <LoadingAndErrorWrapper error={error} />
+            ) : (
+              <ItemsTable
+                {...sharedTableProps}
+                databases={databases}
+                bookmarks={bookmarks}
+                createBookmark={createBookmark}
+                deleteBookmark={deleteBookmark}
+                items={items}
+                onSortingOptionsChange={onItemsSortingChange}
+                selectedItems={selected}
+                hasUnselected={hasUnselected}
+                getIsSelected={getIsSelected}
+                onDrop={clear}
+                onMove={handleMove}
+                onCopy={handleCopy}
+                onSelectAll={handleSelectAll}
+                onSelectNone={clear}
+                onClick={onClick}
               />
             )}
-          </div>
-        </Box>
-      )}
+            <div
+              className={cx(
+                CS.flex,
+                CS.justifyEnd,
+                CS.my3,
+                CS.syncStatusAwarePagination,
+              )}
+            >
+              {hasPagination && (
+                <PaginationControls
+                  showTotal
+                  page={page}
+                  pageSize={pageSize}
+                  total={totalMatchingItems}
+                  itemsLength={items.length}
+                  onNextPage={onNextPage}
+                  onPreviousPage={onPreviousPage}
+                />
+              )}
+            </div>
+          </Box>
+        )}
+      </SkeletonSwap>
     </>
   );
 };

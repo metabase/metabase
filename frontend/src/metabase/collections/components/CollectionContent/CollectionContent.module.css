@@ -5,3 +5,9 @@
 .main {
   overflow-y: auto;
 }
+
+/* The page scrolls within its own height, so whatever wraps it while it loads
+   passes that height through */
+.fullHeight {
+  height: 100%;
+}
