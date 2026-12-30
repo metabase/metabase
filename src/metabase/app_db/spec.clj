@@ -60,6 +60,9 @@
    ;; sync would list the tables of every database the user can read. Sync can't pass the current database's name
    ;; instead, because on a PlanetScale replica that name has a routing suffix that matches no schema (#75929).
    ["nullCatalogMeansCurrent" "true" #"(?i)null(?:Catalog|Database)MeansCurrent"]
+   ;; The collation of string literals and casts, and of the app DB's tables. For MySQL 8 and later, 2.x used this one
+   ;; and 3.x uses the server's default, which can't be combined with those tables in a UNION.
+   ["connectionCollation" "utf8mb4_unicode_ci" #"(?i)connectionCollation"]
    ;; Keep `.setReadOnly` a local hint. Otherwise each call is an extra statement, and the server rejects writes from
    ;; native queries that work today.
    ["readOnlyPropagatesToServer" "false" #"(?i)readOnlyPropagatesToServer"]])

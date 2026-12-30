@@ -339,8 +339,7 @@
                            :values                  [(mapv #(->value % (get entry %)) columns)]
                            :on-duplicate-key-update on-duplicate}))]
       (t2/with-connection [^Connection conn conn]
-        ;; The driver sends 100 statements at a time by default. With `autoReconnect` on, a connection lost during a
-        ;; larger batch can leave it waiting for a reply that never comes.
+        ;; The client sends a whole batch before it reads the replies, so bound how many statements are in flight.
         (next.jdbc/execute-batch! conn (ffirst statements) (map rest statements) {:batch-size 100})))))
 
 (mu/defn index-keys :- [:set [:tuple :string :string]]

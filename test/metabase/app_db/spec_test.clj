@@ -53,7 +53,7 @@
    :subprotocol                   "mysql"
    :subname                       (str "//localhost:3306/" db
                                        "?permitMysqlScheme=true&nullCatalogMeansCurrent=true"
-                                       "&readOnlyPropagatesToServer=false")})
+                                       "&connectionCollation=utf8mb4_unicode_ci&readOnlyPropagatesToServer=false")})
 
 (deftest mysql-default-port-test
   (testing "Check that we default to port 3306 for MySQL databases, if `:port` is `nil`"
@@ -67,15 +67,17 @@
 
 (deftest ^:parallel add-mysql-url-options-test
   (testing "an option that is already in the URL wins"
-    (is (= "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true&nullCatalogMeansCurrent=true"
+    (is (= (str "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true&nullCatalogMeansCurrent=true"
+                "&connectionCollation=utf8mb4_unicode_ci")
            (mdb.spec/add-mysql-url-options
             "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true"))))
   (testing "a database named like an option does not count as the option"
     (is (= (str "//localhost/permitMysqlScheme?permitMysqlScheme=true&nullCatalogMeansCurrent=true"
-                "&readOnlyPropagatesToServer=false")
+                "&connectionCollation=utf8mb4_unicode_ci&readOnlyPropagatesToServer=false")
            (mdb.spec/add-mysql-url-options "//localhost/permitMysqlScheme"))))
   (testing "the client's other name for an option counts as the option"
-    (is (= "//localhost/db?nullDatabaseMeansCurrent=false&permitMysqlScheme=true&readOnlyPropagatesToServer=false"
+    (is (= (str "//localhost/db?nullDatabaseMeansCurrent=false&permitMysqlScheme=true"
+                "&connectionCollation=utf8mb4_unicode_ci&readOnlyPropagatesToServer=false")
            (mdb.spec/add-mysql-url-options "//localhost/db?nullDatabaseMeansCurrent=false"))))
   (testing "the client only accepts permitMysqlScheme in this case"
     (is (str/includes? (mdb.spec/add-mysql-url-options "//localhost/db?PERMITMYSQLSCHEME=true")

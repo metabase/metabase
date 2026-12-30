@@ -54,7 +54,8 @@
     (do (send-bytes! out context (byte-array 0))
         (.readReusablePacket in))
 
-    ;; The client has already refused a server whose certificate it can't trust, as this plugin is not `isMitMProof`.
+    ;; In the SSL modes that verify certificates, the client has already refused a server that it can't trust, as this
+    ;; plugin is not `isMitMProof`. In trust mode it accepts any server, for its own plugins too.
     (secure-transport? conf context)
     (let [password-bytes (.getBytes password StandardCharsets/UTF_8)]
       (send-bytes! out context (Arrays/copyOf password-bytes (inc (alength password-bytes))))

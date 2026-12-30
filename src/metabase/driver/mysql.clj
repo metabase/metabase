@@ -869,7 +869,8 @@
        (-> (driver-api/spec :mysql details)
            (maybe-add-program-name-option addl-opts-map)
            (sql-jdbc.common/handle-additional-options details)
-           ;; after `:additional-options`, so that ours wins
+           ;; after `:additional-options`, so that ours wins over the same spelling. Other spellings are refused by
+           ;; `driver/disallowed-connection-parameters`.
            (sql-jdbc.common/handle-additional-options {:additional-options "permitRedirect=false"})
            (set-local-infile false))))))
 
