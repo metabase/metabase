@@ -81,30 +81,30 @@
            (filter :bundle_hash)
            (remove #(manifest/identifier-error (:identifier %)))))))
 
-(defn- plugin-list
-  "What a guest gets to know of `plugins`, with their bundles served under `base-path`."
-  [plugins base-path]
-  (mapv (fn [{:keys [id] :as plugin}]
-          (assoc (select-keys plugin [:id :identifier :display_name :bundle_hash])
-                 :bundle_url (format "%s/%d/bundle" base-path id)
-                 :icon       nil
-                 :warnings   []))
-        plugins))
+(defn- plugin->guest-response
+  "What a guest gets to know of `plugin`, with its bundle served under `base-path`."
+  [{:keys [id] :as plugin} base-path]
+  (assoc (select-keys plugin [:id :identifier :display_name :bundle_hash])
+         :bundle_url (format "%s/%d/bundle" base-path id)
+         :icon       nil
+         :warnings   []))
 
 (defn- bundle-response
   "The response with the bundle of the plugin with `id`, as plain text. A 404 response when `plugins` has no such plugin,
   or when its bundle can't be read."
   [plugins id]
-  (if-let [bundle (some-> (u/seek #(= id (:id %)) plugins) cache/get-bundle)]
-    {:status  200
-     :headers {"Content-Type"                 "text/plain; charset=utf-8"
-               "X-Content-Type-Options"       "nosniff"
-               "Cross-Origin-Resource-Policy" "same-origin"
-               "Referrer-Policy"              "no-referrer"}
-     :body    (:content bundle)}
-    ;; returned, not thrown, because the guest routes answer a thrown error with a 400
-    {:status 404
-     :body   (tru "Not found.")}))
+  (let [plugin (u/seek #(= id (:id %)) plugins)
+        entry  (some-> plugin cache/get-bundle)]
+    (if entry
+      {:status  200
+       :headers {"Content-Type"                 "text/plain; charset=utf-8"
+                 "X-Content-Type-Options"       "nosniff"
+                 "Cross-Origin-Resource-Policy" "same-origin"
+                 "Referrer-Policy"              "no-referrer"}
+       :body    (:content entry)}
+      ;; returned, not thrown, because the guest routes answer a thrown error with a 400
+      {:status 404
+       :body   (tru "Not found.")})))
 
 (defn- check-and-unsign [token]
   (embedding.validation/check-embedding-enabled)
@@ -113,8 +113,9 @@
 (api.macros/defendpoint :get "/:token/list" :- [:sequential GuestPluginResponse]
   "List the custom visualization plugins used by the question or dashboard signed in `token`."
   [{:keys [token]} :- [:map {:closed true} [:token embedding.jwt/EncodedToken]]]
-  (plugin-list (token-plugins (check-and-unsign token))
-               (str "/api/ee/custom-viz-plugin/guest/" token)))
+  (let [base-path (str "/api/ee/custom-viz-plugin/guest/" token)]
+    (mapv #(plugin->guest-response % base-path)
+          (token-plugins (check-and-unsign token)))))
 
 (api.macros/defendpoint :get "/:token/:id/bundle" :- :any
   "The JS bundle of a plugin used by the question or dashboard signed in `token`, as plain text, so that no page can
