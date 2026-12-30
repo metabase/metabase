@@ -24,6 +24,11 @@ const READ_ONLY_USER: DatabaseCredentials = {
   password: "readonly_user",
 };
 
+const SHA256_USER: DatabaseCredentials = {
+  username: "sha256_user",
+  password: "sha256_user",
+};
+
 const DATABASE_NAME = WRITABLE_DB_CONFIG.mysql.connection.database;
 const TRANSFORM_TABLE_NAME = "transform_table";
 
@@ -41,6 +46,7 @@ describe("scenarios > admin > databases > writable connection", () => {
 
   afterEach(() => {
     dropUser(READ_ONLY_USER);
+    dropUser(SHA256_USER);
     dropTable(ORDERS_TABLE_NAME);
     dropTable(TRANSFORM_TABLE_NAME);
   });
@@ -87,6 +93,17 @@ describe("scenarios > admin > databases > writable connection", () => {
         "contain.text",
         "Access denied for user",
       );
+    });
+  });
+
+  // Only the uberjar has the client plugin for this login method, so no backend test can cover the login itself
+  it("should connect as a user that logs in with sha256_password", () => {
+    createUser(SHA256_USER, "WITH sha256_password");
+
+    visitDatabase(WRITABLE_DB_ID);
+    updateMainConnection(SHA256_USER);
+    getMainConnectionInfoSection().within(() => {
+      getDatabaseConnectionHealthInfo().should("have.text", "Connected");
     });
   });
 
@@ -203,9 +220,9 @@ function queryDB(query: string) {
   return H.queryWritableDB(query, "mysql");
 }
 
-function createUser(credentials: DatabaseCredentials) {
+function createUser(credentials: DatabaseCredentials, authMethod = "") {
   queryDB(
-    `CREATE USER IF NOT EXISTS ${credentials.username} IDENTIFIED BY '${credentials.password}';
+    `CREATE USER IF NOT EXISTS ${credentials.username} IDENTIFIED ${authMethod} BY '${credentials.password}';
      GRANT SELECT ON ${DATABASE_NAME}.* TO '${credentials.username}';  `,
   );
 }

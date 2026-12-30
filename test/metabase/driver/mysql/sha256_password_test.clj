@@ -3,7 +3,8 @@
   The e2e tests of a MySQL connection run in an uberjar."
   (:require
    [clojure.test :refer :all]
-   [metabase.driver.mysql.sha256-password :as sha256-password])
+   [metabase.driver.mysql.sha256-password :as sha256-password]
+   [metabase.test :as mt])
   (:import
    (java.io ByteArrayInputStream ByteArrayOutputStream)
    (java.security KeyPair KeyPairGenerator)
@@ -93,6 +94,20 @@
   (testing "the password is not sent when the key may not be retrieved"
     (is (thrown-with-msg? SQLException #"allowPublicKeyRetrieval"
                           (log-in {:password "secret", :packets []})))))
+
+(deftest ^:parallel configured-public-key-test
+  (testing "a configured key is used even when the server's key may be retrieved"
+    (mt/with-temp-file [path "sha256-public-key.pem"]
+      (spit path (public-key-pem))
+      (doseq [[description path-or-key] {"a file" path, "the key itself" (public-key-pem)}
+              retrieval?                [true false]]
+        (testing (str description ", allowPublicKeyRetrieval=" retrieval?)
+          (let [options (str "allowPublicKeyRetrieval=" retrieval?
+                             "&serverRsaPublicKeyFile=" path-or-key)
+                {:keys [sent result]} (log-in {:password "secret", :options options, :packets [ok-packet]})]
+            (is (= 1 (count sent)))
+            (is (= "secret\u0000" (decrypt-password (byte-array (first sent)))))
+            (is (= 0 result))))))))
 
 (deftest ^:parallel wrong-password-test
   (testing "the server's error is returned for the client to throw"
