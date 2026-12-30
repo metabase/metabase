@@ -1,6 +1,6 @@
 ---
 title: Uploading data
-description: Upload CSV files to Metabase to create models. Requires uploads enabled by an admin, data permissions on the upload schema, and Curate access to the target collection.
+description: Upload CSV files to Metabase to create questions. Requires uploads enabled by an admin, data permissions on the upload schema, and Curate access to the target collection.
 ---
 
 # Uploading data
@@ -37,43 +37,55 @@ The upload icon only appears in collections where you have Curate access. Everyo
 
 You can also add data from [Google Sheets](https://www.metabase.com/docs/latest/cloud/google-sheets) (Metabase Cloud only).
 
-## Create, append, or replace models with uploads
+## Create, append, or replace data with uploads
 
 When you upload a CSV file, Metabase may ask to select a destination for that upload (depending on whether there are other uploads).
 
-If your CSV has the same columns as a model from a previously uploaded file, you can append data to that model. Otherwise, you can create a new [model](../data-modeling/models/models.md). You can:
+If your CSV has the same columns as a previously uploaded file, you can append data to that upload. Otherwise, you can create a new question. You can:
 
-- Create a new model
-- [Append to an existing model created by an upload](#appending-to-a-model-created-by-an-upload)
-- [Replace the data for an existing model created by an upload](#replacing-the-data-of-an-uploaded-model)
+- **Create a new question**
+- [**Append to a previous upload**](#append-data-to-an-upload)
+- [**Replace data in a previous upload**](#replace-the-data-of-an-upload)
 
-Metabase will create a [model](../data-modeling/models/models.md) that contains that CSV data, as well as the model's underlying table.
+When you create a new question, Metabase creates a table that contains the CSV data, and saves a [question](../questions/start.md) based on that table to the collection.
 
-## Appending to a model created by an upload
+Uploads from earlier versions of Metabase created [models](../data-modeling/models/models.md) instead of questions. You can still append data to those models, or replace their data.
 
-You can upload additional CSV data to an existing model created by a previous CSV upload.
+## Append data to an upload
+
+You can upload additional CSV data to a question or model that's based on a previous CSV upload.
 
 ![Append data to existing upload model](https://cdn.metabase.com/docs/1631809dd18e5f0f47746243e83810b583cecdd532a5f934900b9aeab47cbc4c/append-data.png)
 
-The uploaded CSV must have the same column name, order, and type as the columns in the model. Metabase will look for a header row to check that the column names are the same. So if you split a large CSV into multiple CSVs, make sure to include header rows for all of the files.
+The uploaded CSV must have the same column name, order, and type as the columns in the uploaded table. Metabase will look for a header row to check that the column names are the same. So if you split a large CSV into multiple CSVs, make sure to include header rows for all of the files.
 
-When appending, Metabase will simply insert the rows into the underlying table, which will update the model that sits on top of that table. If you have duplicate rows from one upload to the next, Metabase will preserve those duplicate rows.
+When appending, Metabase inserts the rows into the underlying table, which updates every question and model based on that table. If you have duplicate rows from one upload to the next, Metabase will preserve those duplicate rows.
 
-The upload icon will only be visible on models created by uploads.
+To append data:
 
-## Replacing the data of an uploaded model
+1. Open the question or model.
+2. Click the **Upload data** icon in the upper right.
+3. Select **Append data**, and pick your CSV file.
 
-Instead of deleting a model and recreating it, you can replace the underlying data with an updated spreadsheet.
+The **Upload data** icon is only visible on questions and models that use an uploaded table with no joins, summaries, or groupings. For example, a question that filters the uploaded table has the icon, but a question that counts its rows doesn't.
 
-Like appending to uploaded models, replacing the uploaded CSV data with a new CSV file requires the columns and headings to match.
+## Replace the data of an upload
 
-If you [delete the uploaded table](../exploration-and-organization/uploads.md#deleting-models-and-tables-created-by-uploads), you won't be able to replace the model's data.
+Instead of deleting a question and recreating it, you can replace the underlying data with an updated spreadsheet:
+
+1. Open the question or model.
+2. Click the **Upload data** icon in the upper right.
+3. Select **Replace all data**, and pick your CSV file.
+
+Like appending to uploads, replacing the uploaded CSV data with a new CSV file requires the columns and headings to match.
+
+If you [delete the uploaded table](#deleting-tables-created-by-uploads), you won't be able to replace the data.
 
 ## Primary key auto-generation
 
 When you upload a CSV, Metabase will create a unique primary key column, called `_mb_row_id`, as the first (left-most) column of the uploaded CSV table. This `_mb_row_id` column will contain automatically generated integers. Metabase will also ignore any columns in the upload that have a name that will be in the database with the same name as the auto-generated primary key column (e.g., `_MB row-ID` in the CSV will be `_mb_row_id` or `_MB_ROW_ID` in the database).
 
-If you don't want this autogenerated ID column, you can always remove the column from the model Metabase created. Visit the model, click on the info **i** icon, then **Model details**. From the model details page, click the **Edit definition** button. In the Data section of the query builder, click on the down arrow next to the table, deselect the added ID column, and save your changes.
+If you don't want this autogenerated ID column, you can always remove the column from the question Metabase created. Open the question, and click **Editor** to open the [query builder](../questions/query-builder/editor.md). In the Data section of the query builder, click on the down arrow next to the table, deselect the added ID column, and save your changes.
 
 ## Data type errors
 
@@ -85,7 +97,7 @@ CSV files cannot exceed 50 MB in size.
 
 > While Metabase limits uploads to 50 MB, the server you use to run your Metabase may impose a lower limit. For example, the default client upload limit for [NGINX is 1 MB](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size). So you may need to change your server settings to allow uploads up to 50 MB. People on Metabase Cloud don't have to worry about this.
 
-If you have a file larger than 50 MB, the workaround here is to split the data into multiple files and [append those files to an existing model](../exploration-and-organization/uploads.md#appending-to-a-model-created-by-an-upload). Each file that you upload to Metabase must have a header row (the names of the columns), so if you're splitting one file into multiple files, you'll need to add header rows to each file.
+If you have a file larger than 50 MB, the workaround here is to split the data into multiple files and [append those files to an existing upload](#append-data-to-an-upload). Each file that you upload to Metabase must have a header row (the names of the columns), so if you're splitting one file into multiple files, you'll need to add header rows to each file.
 
 ## Date formats
 
@@ -138,15 +150,15 @@ Offsets:
 - `2023-01-01 00:00:00+00:00:00`
 - `2023-01-01T00:00:00+00:00:00`
 
-## Deleting models and tables created by uploads
+## Delete questions and tables created by uploads
 
-### Deleting models created by uploads
+### Delete questions created by uploads
 
 {% include plans-blockquote.html feature="Deleting uploaded tables" %}
 
-You can move a model to Trash by clicking on the three dots in the upper right and selecting **Move to Trash**.
+You can move a question to Trash by clicking on the three dots in the upper right and selecting **Move to trash**.
 
-For deleting models completely, see [Deleting items permanently](../exploration-and-organization/delete-and-restore.md).
+For deleting questions completely, see [Deleting items permanently](../exploration-and-organization/delete-and-restore.md).
 
 ### Deleting tables created by uploads
 
@@ -154,7 +166,7 @@ For deleting models completely, see [Deleting items permanently](../exploration-
 
 To delete tables created by uploads, go to **Admin** > **Settings** > **Uploads**.
 
-Under **Manage uploads**, Metabase will list the tables underlying the models.
+Under **Manage uploads**, Metabase lists the uploaded tables.
 
 When you delete the table, Metabase will give you the option to **Also send all models and questions based on this table to the trash**.
 

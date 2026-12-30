@@ -7,6 +7,8 @@ redirect_from:
 
 # Introduction to model actions
 
+> Metabase is gradually phasing out model actions in favor of [data actions](../../data-actions.md), which don't need a model. Admins can [convert model actions to data actions](../../data-actions.md#convert-model-actions-to-data-actions).
+
 > Like [data actions](../../data-actions.md), model actions only work on [PostgreSQL and MySQL](../../data-actions.md#databases-that-support-data-actions).
 
 ![Example action](https://cdn.metabase.com/docs/6eb4e7a529cd06df879545e7c6e8f26ced2465652de4c338911837baafb5b0c2/example-action.png)

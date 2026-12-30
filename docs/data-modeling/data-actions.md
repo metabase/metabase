@@ -1,6 +1,6 @@
 ---
 title: Data actions
-summary: Data actions insert, update, or delete rows in your database. You can run them in Data Studio or share them as public forms.
+summary: Data actions insert, update, or delete rows in your database. You can run them in Data Studio, on dashboard buttons, or as public forms.
 redirect_from:
   - /docs/latest/actions
   - /docs/latest/actions/start
@@ -16,12 +16,13 @@ Data actions let people change the data in your database. For example, a data ac
 
 Each data action does one job: it inserts, updates, or deletes rows. An admin sets up the action once, and people can only make the changes that the action allows.
 
-You can run data actions in two ways:
+You can run data actions in three ways:
 
 - **In Data Studio**, to test an action or make a one-off change. See [Run a data action](#run-a-data-action).
 - **As a public form**, to collect data from people outside Metabase, like event sign-ups or feedback. See [Share a data action as a public form](#share-a-data-action-as-a-public-form).
+- **As a button on a dashboard**. See [Actions on dashboards](../dashboards/actions.md).
 
-Unlike [model actions](./models/actions/introduction.md), data actions don't belong to a [model](./models/models.md), and you can't add data actions as buttons to dashboards. For a [dashboard button](../dashboards/actions.md), use a model action.
+Unlike [model actions](./models/actions/introduction.md), data actions don't belong to a [model](./models/models.md). Metabase is gradually phasing out model actions in favor of data actions. To move your model actions, see [Convert model actions to data actions](#convert-model-actions-to-data-actions).
 
 If you [sync the Library](./semantic-layer/library.md#versioning-the-library) with [Git integration](semantic-layer/git-integration.md), your data actions sync with it.
 
@@ -128,9 +129,27 @@ Anyone who can view a folder can run the actions in it. So use folders to give e
 - **Archive a folder**: Click the **three-dot** menu next to the folder, and select **Archive**. Metabase archives the folder's actions with it.
 - **Unarchive an action or folder**: Click the **three-dot** menu next to the **New** button, select **View archived actions**, and click the **Unarchive action** or **Unarchive folder** icon. Unarchiving a folder brings back the actions that Metabase archived with it, but not actions that someone archived on their own.
 
+## Convert model actions to data actions
+
+Admins can convert a [model action](./models/actions/introduction.md) to a data action. Metabase moves the action out of its model and into the data actions folder you pick.
+
+1. Go to **Data Studio** > **Data actions**.
+2. Click the **three-dot** menu next to the **New** button, and select **Migrate model actions**.
+3. In the list of model actions, click the action you want to convert.
+4. In the sidebar, click **Convert to a data action**.
+5. In the modal, pick a **Folder to save this action in**, and click **Convert to a data action**.
+
+After the conversion:
+
+- Dashboard buttons that use the action keep working. Like any data action, only people who can view the action's folder and have access to the action's database can run it.
+- Metabase removes each button's filter connections to fields that aren't in the converted action.
+- If the action is public, its public link keeps working.
+
+You can't convert a [basic action](./models/actions/basic.md) whose model isn't based on a table.
+
 ## Data action permissions
 
-Anyone who can view a data action's folder can run the action. To run an action in Data Studio, people also need [access to Data Studio](./data-studio.md#permissions-for-data-studio). People without access to Data Studio can run an action through a [public form](#share-a-data-action-as-a-public-form).
+Anyone who can view a data action's folder and has access to the action's database can run the action. To run an action in Data Studio, people also need [access to Data Studio](./data-studio.md#permissions-for-data-studio). People without access to Data Studio can run an action through a [public form](#share-a-data-action-as-a-public-form).
 
 Only admins can create, edit, move, archive, or unarchive data actions and their folders. You can't give other groups [Curate access](../permissions/collections.md#collection-permission-levels) to data actions folders.
 

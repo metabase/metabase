@@ -9,11 +9,11 @@ summary: Add buttons to a dashboard that create, update, or delete records, and 
 
 ## Create an action
 
-To add an action button to a dashboard, an admin first needs to create an action on a model. See [Model actions](../data-modeling/models/actions/introduction.md).
+To add an action button to a dashboard, an admin first needs to create a [data action](../data-modeling/data-actions.md#create-a-data-action) or a [model action](../data-modeling/models/actions/introduction.md). We recommend data actions, since Metabase is gradually phasing out model actions.
 
 ## Add an action button to a dashboard
 
-Once you've [created an action](../data-modeling/models/actions/introduction.md), you can add a button to a dashboard to perform that action:
+Once you've [created an action](#create-an-action), you can add a button to a dashboard to perform that action:
 
 1. Visit a dashboard page and click the **pencil** icon to start editing the dashboard.
 2. Click on the **box with a mouse pointer** to add an action.
@@ -25,7 +25,7 @@ Once you've [created an action](../data-modeling/models/actions/introduction.md)
 
      ![Button types](https://cdn.metabase.com/docs/70dcd4a31bf2af5e32b76534584c0c54cf42768c7cbaf9f2f6bf49ed02e2a548/buttons.png)
 
-3. Pick an action to connect to the button.
+3. Pick an action to connect to the button. The list shows the actions of each model, and the data actions under **Data actions**.
 4. For every field in the action, select whether people should supply the value themselves, or whether the action should use the value from the dashboard filter. See [Connecting an action to a dashboard filter](#connect-an-action-to-a-dashboard-filter).
 5. Click **Done**, and **Save** the dashboard.
 
