@@ -285,6 +285,16 @@
       (is (= (not (str/starts-with? description "discovery only"))
              (str/includes? (render! class) library-metric-rule))))))
 
+(deftest internal-prompt-does-not-ask-to-report-a-missing-curated-source-test
+  (doseq [[description class] (assoc restricted-classes "full" {})
+          :let [prompt (render! class)]]
+    (testing description
+      (testing "an instance can have no curated content, so the prompt does not ask the model to report that"
+        (is (not (str/includes? prompt "no curated source"))))
+      (testing "the model still uses uncurated data, and still reports a more curated source that it did not use"
+        (is (str/includes? prompt "If it finds nothing curated, fall back to the best uncurated candidate.\n"))
+        (is (str/includes? prompt "a more curated source you didn't use"))))))
+
 (def ^:private x-ray-limit
   "Use that tool only when the user explicitly asks for an X-ray or an automatic dashboard.")
 
