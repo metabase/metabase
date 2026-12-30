@@ -38,7 +38,6 @@ If your changes to a model's metadata or underlying question aren't showing up:
    - [Aggregate data ahead of time with summary tables][summary-tables-learn].
    - [Index frequently queried columns][indexes-learn].
    - [Denormalize your data][denormalize-data-learn].
-   - [Materialize views][materialize-views-learn].
    - [Pull data out of JSON and slot its keys into columns][flatten-json-learn].
 
 4. Optimize your data warehouse(s) or database(s).
@@ -59,18 +58,17 @@ If you can’t solve your problem using the troubleshooting guides:
 - Search or ask the [Metabase community][discourse].
 - Search for [known model issues][known-issues-models] using the label `Querying/Models`. For more information, go to [How to find a known bug or limitation][known-issues].
 
-[analytics-database-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#consider-a-database-optimized-for-analytics
-[denormalize-data-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#denormalize-data
+[analytics-database-learn]: ../administration/guides/making-dashboards-faster.md#consider-a-database-optimized-for-analytics
+[denormalize-data-learn]: ../administration/guides/making-dashboards-faster.md#denormalize-data
 [discourse]: https://discourse.metabase.com/
-[flatten-json-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#pull-data-out-of-json-and-slot-its-keys-into-columns
-[indexes-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#index-frequently-queried-columns
+[flatten-json-learn]: ../administration/guides/making-dashboards-faster.md#pull-data-out-of-json-and-slot-its-keys-into-columns
+[indexes-learn]: ../administration/guides/making-dashboards-faster.md#index-frequently-queried-columns
 [known-issues]: ./known-issues.md
 [known-issues-models]: https://github.com/metabase/metabase/labels/Querying%2FModels
-[limit-data-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#ask-for-less-data
-[materialize-views-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#materialize-views-create-new-tables-to-store-query-results
+[limit-data-learn]: ../administration/guides/making-dashboards-faster.md#ask-for-less-data
 [model-button-image]: ./images/model-icon.png
 [model-docs]: ../data-modeling/models/models.md
-[replicate-database-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#replicate-your-database
+[replicate-database-learn]: ../administration/guides/making-dashboards-faster.md#replicate-your-database
 [sql-explain-learn]: https://www.metabase.com/learn/sql/working-with-sql/sql-best-practices#explain
-[summary-tables-learn]: https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#aggregate-data-ahead-of-time-with-summary-tables
+[summary-tables-learn]: ../administration/guides/making-dashboards-faster.md#aggregate-data-ahead-of-time-with-summary-tables
 [model-persistence]: ../data-modeling/models/model-persistence.md

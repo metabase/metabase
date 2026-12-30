@@ -454,4 +454,4 @@ For every key you can use, including tabs, text cards, and click behavior, see t
 - [Interactive dashboards](./interactive.md)
 - [Dashboard charts with multiple series](./multiple-series.md)
 - [Dashboard subscriptions](./subscriptions.md)
-- [Making dashboards faster](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster)
+- [Making dashboards faster](../administration/guides/making-dashboards-faster.md)
