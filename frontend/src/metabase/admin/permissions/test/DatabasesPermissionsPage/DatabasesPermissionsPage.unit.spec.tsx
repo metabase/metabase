@@ -64,6 +64,8 @@ interface SetupOpts {
   shouldWaitForLoader?: boolean;
   showUpdatedPermissionModal?: boolean;
   deferDatabaseMetadata?: boolean;
+  /** Holds the database's permissions graph until the test resolves it. */
+  deferDatabasePermissions?: boolean;
   databases?: Database[];
   initialRoute?: string;
   groups?: Omit<Group, "members">[];
@@ -75,12 +77,22 @@ const setup = async ({
   shouldWaitForLoader = true,
   showUpdatedPermissionModal = false,
   deferDatabaseMetadata = false,
+  deferDatabasePermissions = false,
   databases = [TEST_DATABASE],
   initialRoute = `/admin/permissions/data/database/${databases[0].id}`,
   groups = TEST_GROUPS,
   permissionsByGroupId,
   settings,
 }: SetupOpts = {}) => {
+  const databasePermissions = defer<PermissionsGraph>();
+  if (deferDatabasePermissions) {
+    // Registered first, so it answers before the default route below
+    fetchMock.get(
+      `path:/api/permissions/graph/db/${databases[0].id}`,
+      () => databasePermissions.promise,
+    );
+  }
+
   setupDatabasesEndpoints(databases);
   setupPermissionsGraphEndpoints(groups, databases, permissionsByGroupId);
   setupGroupsEndpoint(groups);
@@ -138,7 +150,7 @@ const setup = async ({
     await waitFor(() => {});
   }
 
-  return { mockEventListener, databaseMetadata };
+  return { mockEventListener, databaseMetadata, databasePermissions };
 };
 
 const editDatabasePermission = async () => {
@@ -159,12 +171,56 @@ describe("DatabasesPermissionsPage", () => {
 
   describe("rendering", () => {
     it("should keep the permissions tabs visible while data is loading", async () => {
-      await setup({ shouldWaitForLoader: false });
+      const { databasePermissions } = await setup({
+        shouldWaitForLoader: false,
+        deferDatabasePermissions: true,
+      });
 
       expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
       expect(screen.getByRole("tab", { name: "Data" })).toBeInTheDocument();
       expect(
         screen.getByRole("tab", { name: "Collections" }),
+      ).toBeInTheDocument();
+
+      databasePermissions.resolve(
+        createMockPermissionsGraph({
+          groups: TEST_GROUPS,
+          databases: [TEST_DATABASE],
+        }),
+      );
+      await waitForLoaderToBeRemoved();
+    });
+
+    it("draws the editor as a skeleton with a row per group while the database's permissions load", async () => {
+      const { databasePermissions } = await setup({
+        shouldWaitForLoader: false,
+        deferDatabasePermissions: true,
+      });
+
+      // Once the page has loaded, the editor's skeleton has a header row, then
+      // one row per group, where the page's had typical ones
+      const getSkeletonRows = () =>
+        within(screen.getByTestId("loading-indicator")).getAllByRole("row", {
+          hidden: true,
+        });
+      await waitFor(() =>
+        expect(getSkeletonRows()).toHaveLength(TEST_GROUPS.length + 1),
+      );
+      expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+      expect(
+        screen.queryByRole("row", { name: /All internal users/i }),
+      ).not.toBeInTheDocument();
+
+      databasePermissions.resolve(
+        createMockPermissionsGraph({
+          groups: TEST_GROUPS,
+          databases: [TEST_DATABASE],
+        }),
+      );
+
+      await waitForLoaderToBeRemoved();
+      expect(
+        await screen.findByRole("row", { name: /All internal users/i }),
       ).toBeInTheDocument();
     });
 

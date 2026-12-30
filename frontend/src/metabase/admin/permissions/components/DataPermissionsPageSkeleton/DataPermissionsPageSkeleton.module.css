@@ -1,0 +1,7 @@
+/* Lays out the sidebar and the editor side by side, as the page does */
+.root {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}

@@ -248,8 +248,7 @@ const getDefaultFeatureLevelPermissions = () => ({
     groupType?: SpecialGroupType;
     isExternal?: boolean;
     showTransformPermissions?: boolean;
-    // Unjustified type cast. FIXME
-  }) => [] as any,
+  }): { name: string; hint?: ReactNode }[] => [],
   getDownloadWidgetMessageOverride: (_result: Dataset): string | null => null,
   canDownloadResults: (_result: Dataset): boolean => true,
   dataModelQueryProps: DEFAULT_DATA_MODEL_QUERY_PROPS,
