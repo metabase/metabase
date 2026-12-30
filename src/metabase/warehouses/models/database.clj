@@ -23,7 +23,7 @@
    [metabase.sync.schedules :as sync.schedules]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
-   [metabase.util.i18n :refer [trs]]
+   [metabase.util.i18n :refer [trs tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.quick-task :as quick-task]
@@ -387,6 +387,70 @@
   (and (:is_audit database)
        (every? #(empty? (get database %)) details-keys)))
 
+(def preference-pattern
+  "Matches the details that configure Metabase itself, and not where they connect."
+  (re-pattern (str "advanced-options|auto_run_queries|let-user-control-scheduling|refingerprint|json-unfolding"
+                   "|multi-level-schema|schedules\\..*|cloud-ip-address-info|.*-filters-(type|patterns)"
+                   "|destination-database")))
+
+(def ^:private form-defaults
+  ;; The form sends these flags even for databases saved before the fields existed.
+  {:tunnel-enabled false, :use-auth-provider false})
+
+(defn- connection-settings
+  [secret-names details]
+  ;; The edit form expands an unchanged Secret into a masked value and an upload selector.
+  (reduce (fn [settings prop]
+            (let [value   (keyword (str prop "-value"))
+                  options (keyword (str prop "-options"))]
+              (if (and (get settings (keyword (str prop "-id")))
+                       (= secret/protected-password (get settings value))
+                       (= "uploaded" (get settings options "uploaded")))
+                (dissoc settings value options)
+                settings)))
+          (cond-> (merge form-defaults (m/remove-keys #(re-matches preference-pattern (name %)) details))
+            (keyword? (:auth-provider details)) (update :auth-provider u/qualified-name))
+          secret-names))
+
+(defn- as-saved
+  "The imported `details` as the `stored` ones hold them: a Secret with the saved path or value as its id."
+  [secret-props stored details]
+  (reduce-kv (fn [details prop conn-prop]
+               (let [[id path options value] (map #(keyword (str prop %)) ["-id" "-path" "-options" "-value"])]
+                 (if (and (get stored id) (secret/saved-secret? details conn-prop (get stored id)))
+                   (assoc (dissoc details path options value) id (get stored id))
+                   details)))
+             details
+             secret-props))
+
+(defn- check-secret-references
+  [secret-names stored proposed]
+  (doseq [prop secret-names
+          :let [id-key (keyword (str prop "-id"))]
+          :when (and (get proposed id-key) (not= (get stored id-key) (get proposed id-key)))]
+    (throw (ex-info (tru "Invalid stored credential reference.") {:status-code 400}))))
+
+(defn check-connection-edit
+  "Check the Secret ids and, for a changed connection, the passwords of the raw `submitted`
+  request. For edits, pass the stored database and the resolved `:details` in `changes`."
+  ([submitted]
+   (check-connection-edit nil submitted submitted))
+  ([stored submitted changes]
+   (let [engine          (keyword (or (:engine submitted) (:engine stored)))
+         engine-changed? (not= engine (:engine stored))
+         secret-props    (secret/secret-conn-props-by-name engine)
+         secret-names    (keys secret-props)
+         proposed        (:details (merge stored changes))
+         settings        #(connection-settings secret-names %)]
+     (when (and proposed (or engine-changed? (contains? changes :details)))
+       (check-secret-references secret-names (when-not engine-changed? (:details stored)) proposed)
+       (when (and stored
+                  (or engine-changed?
+                      (not= (settings (:details stored)) (settings (as-saved secret-props (:details stored) proposed))))
+                  (secret/missing-password? (:engine stored) (:details stored) (:details submitted)))
+         (let [message (tru "Re-enter the saved passwords for this connection to change its settings.")]
+           (throw (ex-info message {:status-code 400 :message message :errors {:password message}}))))))))
+
 (defn- validate-connection-details!
   "Refuse to store details pointing at a private/internal network address, or setting a connection parameter the driver
   disallows (see [[driver/disallowed-connection-parameters]]). Enforcing this on the model, and not just on the
@@ -657,13 +721,16 @@
 (defmethod serdes/load-one! "Database"
   [ingested maybe-local]
   (let [resulting (cond-> ingested
-                    (nil? (:engine ingested)) (assoc :engine (:engine maybe-local)))]
+                    (nil? (:engine ingested)) (assoc :engine (:engine maybe-local)))
+        sanitized (cond-> ingested
+                    (:details ingested)            (update :details driver/sanitize-db-details)
+                    (:write_data_details ingested) (update :write_data_details driver/sanitize-db-details))]
     (assert-not-h2! resulting)
-    (assert-sqlite-not-hosted! resulting))
-  (serdes/default-load-one! (cond-> ingested
-                              (:details ingested)            (update :details driver/sanitize-db-details)
-                              (:write_data_details ingested) (update :write_data_details driver/sanitize-db-details))
-                            maybe-local))
+    (assert-sqlite-not-hosted! resulting)
+    (if maybe-local
+      (check-connection-edit maybe-local ingested sanitized)
+      (check-connection-edit ingested))
+    (serdes/default-load-one! sanitized maybe-local)))
 
 (def ^{:arglists '([table-id])} table-id->database-id
   "Retrieve the `Database` ID for the given table-id."

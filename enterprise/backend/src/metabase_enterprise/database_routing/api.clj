@@ -7,6 +7,7 @@
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
+   [metabase.secrets.core :as secret]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.malli.schema :as ms]
@@ -40,7 +41,8 @@
   (api/check-400 (t2/exists? :model/DatabaseRouter :database_id router_database_id))
   (api/check-400 (not (t2/exists? :model/Database :router_database_id router_database_id :name [:in (map :name destinations)]))
                  "A destination database with that name already exists.")
-  (let [{:keys [engine auto_run_queries is_on_demand] :as router-db} (t2/select-one :model/Database :id router_database_id)]
+  (let [{:keys [engine auto_run_queries is_on_demand] :as router-db} (t2/select-one :model/Database :id router_database_id)
+        destinations (map (fn [destination] (update destination :details secret/without-secret-ids engine)) destinations)]
     (if-let [invalid-destinations (->> destinations
                                        (keep (fn [{details :details n :name}]
                                                (try

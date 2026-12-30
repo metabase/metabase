@@ -2500,6 +2500,7 @@
            permissions
            premium-features
            query-processor
+           secrets
            settings
            util
            warehouse-schema

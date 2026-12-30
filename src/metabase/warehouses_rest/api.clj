@@ -909,7 +909,7 @@
     (api/check (premium-features/enable-cache-granular-controls?)
                [402 (tru (str "The cache TTL database setting is only enabled if you have a premium token with the "
                               "cache granular controls feature."))]))
-  (let [details-or-error (test-connection-details engine details)
+  (let [details-or-error (test-connection-details engine (secret/without-secret-ids details engine))
         valid?           (not= (:valid details-or-error) false)]
     (if valid?
       ;; no error, proceed with creation. If record is inserted successfully, publish a `:database-create` event.
@@ -959,7 +959,7 @@
                                                       [:engine  DBEngineString]
                                                       [:details ms/Map]]]]]
   (api/check-superuser)
-  (let [details-or-error (test-connection-details engine details)]
+  (let [details-or-error (test-connection-details engine (secret/without-secret-ids details engine))]
     ;; details that come back without a `:valid` key at all are... valid!
     (update details-or-error :valid (comp not false?))))
 
@@ -982,24 +982,148 @@
 ;;; --------------------------------------------- PUT /api/database/:id ----------------------------------------------
 
 (defn- upsert-sensitive-fields
-  "Replace any sensitive values not overridden in the PUT with the original values"
-  [database details]
-  (when details
-    (merge (:details database)
-           (reduce
-            (fn [details k]
-              (if (= secret/protected-password (get details k))
-                (m/update-existing details k (constantly (get-in database [:details k])))
-                details))
-            details
-            (database/sensitive-fields-for-db database)))))
+  "Replace any sensitive values not overridden in the PUT with the original values.
+  When `engine-changed?` is truthy, the existing details belong to a different driver, so they are not merged into the
+  new details (#77480)."
+  ([database details]
+   (upsert-sensitive-fields database details false))
+  ([database details engine-changed?]
+   (when details
+     (merge (when-not engine-changed? (:details database))
+            (reduce
+             (fn [details k]
+               (if (= secret/protected-password (get details k))
+                 (m/update-existing details k (constantly (get-in database [:details k])))
+                 details))
+             details
+             (database/sensitive-fields-for-db database))))))
+
+(defn- form-fields
+  [engine]
+  (when-let [properties (get-method driver/connection-properties engine)]
+    (vals (u/index-by :name (driver.u/connection-props-server->client engine (properties engine))))))
+
+(defn- secret-keys [secret-name]
+  (mapv #(keyword (str secret-name %)) ["-value" "-path" "-id" "-options"]))
+
+(defn- password-keys
+  "Maps the form field of each password of `engine` to the details keys that can hold it, several for a Secret."
+  [engine]
+  (let [fields (into (disj driver.u/default-sensitive-fields
+                           :tunnel-private-key :access-token :refresh-token :service-account-json)
+                     (comp (filter #(= :password (keyword (:type %)))) (map (comp keyword :name)))
+                     (form-fields engine))]
+    (into (u/index-by identity vector fields)
+          (comp (map secret-keys) (filter (comp fields first)) (map (juxt first identity)))
+          (keys (secret/secret-conn-props-by-name engine)))))
+
+(defn- comparable-details
+  "The `details` as the API returns them and as an untouched form sends them back, so with the default of each empty
+  field. Without preferences, and without the settings of a tunnel or of SSL that is off."
+  [engine details]
+  (let [details  (:details (secret/to-json-hydrate-redacted-secrets {:engine engine, :details details}))
+        ;; the form has no authentication provider without its feature
+        defaults (into {:use-auth-provider false}
+                       (for [{field :name, field-type :type, :keys [default]} (form-fields engine)]
+                         [(keyword field) (cond-> default (#{:boolean :section :hidden} (keyword field-type)) boolean)]))
+        ;; the form of Metabase Cloud sends a file without the `-options` that say that it is an uploaded one
+        defaults (into defaults (for [[value path _ options] (map secret-keys (keys (secret/secret-conn-props-by-name engine)))
+                                      :when (or (get details value) (and (contains? details value) (get details path)))] [options "uploaded"]))
+        ignored? #(or (re-matches database/preference-pattern (name %))
+                      (and (not (:tunnel-enabled details)) (str/starts-with? (name %) "tunnel-"))
+                      (and (= engine :postgres) (not (:ssl details)) (str/starts-with? (name %) "ssl-")))] ; Postgres drops them then, but Presto does not
+    (into {}
+          (for [[k v] (merge defaults details)
+                :let  [field? (contains? defaults k)
+                       ;; a driver can read "" as true, so it counts in a yes/no field, and in one that is not of the form
+                       empty? (or (nil? v) (and (= v "") (not (boolean? (get defaults k)))))
+                       v      (if (and field? empty?) (get defaults k) v)]
+                :when (not (or (ignored? k) (and field? (nil? v))))]
+            [k (cond (keyword? v) (u/qualified-name v) (number? v) (str v) :else v)]))))
+
+(defn- refuse-saved-password
+  "Throws a 400 for the form field `field`."
+  [field]
+  (let [message (tru "Re-enter the saved password to change these connection settings.")]
+    (throw (ex-info message {:status-code 400, :message message, :errors {field (tru "Re-enter this value.")}}))))
+
+(defn- saved-password?
+  "Whether `details` have a password with the details keys `ks`. An id or a path stands for a stored Secret."
+  [engine details [_ _ id-key :as ks]]
+  (some #(not (contains? #{nil "" secret/protected-password} %))
+        (vals (select-keys (comparable-details engine details) (if id-key (pop ks) ks)))))
+
+(defn- with-submitted-password
+  "`details` with only the password that the request `submitted` holds for `field`, and not the saved one. A path is
+  refused while one is `saved?`."
+  [engine submitted saved? details [field [_ path-key id-key options-key :as ks]]]
+  (let [sent   (get submitted field)
+        path   (when (and path-key (str/blank? (str sent))) (not-empty (get submitted path-key)))
+        secret (if path {path-key path, options-key "local"} {field sent, options-key "uploaded"})]
+    (when (or (= sent secret/protected-password) (and path (saved? ks)))
+      (refuse-saved-password (if path path-key field)))
+    (if id-key
+      (let [value (or path (when (string? sent)
+                             (secret/value-as-string engine secret (str/replace (name field) #"-value$" ""))))]
+        ;; a null id makes a save delete the stored Secret, also when `secret` turns out to be a
+        ;; placeholder in another form, such as a list of bytes
+        (merge (apply dissoc details ks) {id-key nil} (when value secret)))
+      (cond-> details (not (contains? submitted field)) (dissoc field)))))
+
+(defn- resolve-details
+  "The `:details` that an edit of the Database `stored` to `engine` and the `submitted` details leaves. A saved password
+  stays only while the settings that it is used with stay the same. Otherwise only the passwords in `submitted` are
+  used, and a placeholder, or a change of the engine without details, is a 400 if a password is saved."
+  [stored engine submitted]
+  (let [submitted       (some-> submitted (secret/without-secret-ids engine))
+        engine-changed? (not= engine (:engine stored))
+        proposed        (if submitted
+                          (upsert-sensitive-fields stored submitted engine-changed?)
+                          (:details stored))
+        passwords       (merge (u/index-by identity vector (keys (password-keys (:engine stored)))) (password-keys engine))
+        settings        #(apply dissoc (comparable-details engine %) (mapcat val passwords))
+        changed?        (or engine-changed? (not= (settings proposed) (settings (:details stored))))
+        saved?          #(saved-password? engine (:details stored) %)]
+    (cond
+      (not changed?) proposed
+      submitted      (reduce (partial with-submitted-password engine submitted saved?) proposed passwords)
+      :else          (do (doseq [[field ks] passwords]
+                           (when (saved? ks)
+                             (refuse-saved-password field)))
+                         proposed))))
+
+(defn- lock-database!
+  "Lock the row of the Database with `id` for update until the transaction ends."
+  [id]
+  (t2/query {:select [:id]
+             :from   [(t2/table-name :model/Database)]
+             :where  [:= :id id]
+             :for    [:update]}))
+
+(defn- write-database-update!
+  "Write `updates` to the Database that was read as `existing-database`. When they set the engine or connection details
+  and another request has changed any of those since that read, throw a 409 instead of overwriting that change."
+  [{:keys [id] :as existing-database} updates]
+  (t2/with-transaction [_conn]
+    (lock-database! id)
+    (let [current    (api/check-404 (t2/select-one :model/Database :id id))
+          connection #(select-keys % [:engine :details])]
+      (when (and (seq (connection updates))
+                 (not= (connection current) (connection existing-database)))
+        (throw (ex-info (tru (str "The connection settings of this database changed while this change was being saved. "
+                                  "Reload the page and try again."))
+                        {:status-code 409, :error-code "connection-changed"})))
+      (t2/update! :model/Database :id id updates))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
-  "Update a `Database`."
+  "Update a `Database`.
+
+  A 409 with the `error-code` `connection-changed` means that another request changed the connection settings or the
+  engine after this request read them. Nothing in this request was saved."
   [{:keys [id]} :- [:map
                     [:id ms/PositiveInt]]
    _query-params
@@ -1022,14 +1146,14 @@
   ;; TODO - ensure that custom schedules and let-user-control-scheduling go in lockstep
   (let [existing-database (api/write-check (t2/select-one :model/Database :id id))
         incoming-details  details
-        details           (some->> details
-                                   (upsert-sensitive-fields existing-database))
+        engine-changed?   (some-> engine keyword (not= (:engine existing-database)))
+        new-engine        (or (some-> engine keyword) (:engine existing-database))
+        would-be-details  (resolve-details existing-database new-engine incoming-details)
+        details           (when incoming-details would-be-details)
         ;; verify that we can connect to the database if `:details` OR `:engine` have changed.
         details-changed?  (some-> details (not= (:details existing-database)))
-        engine-changed?   (some-> engine keyword (not= (:engine existing-database)))
         conn-error        (when (or details-changed? engine-changed?)
-                            (test-database-connection (or engine (:engine existing-database))
-                                                      (or details (:details existing-database))))
+                            (test-database-connection new-engine would-be-details))
         full-sync?        (some-> is_full_sync boolean)
         on-demand?        (boolean is_on_demand)]
     (if conn-error
@@ -1071,12 +1195,11 @@
           ;; Note: it's also possible for existing settings to become invalid when changing things like the engine.
           (doseq [setting-kw (keys pending-settings)]
             (setting/validate-settable-for-db! setting-kw pending-db driver-supports?)))
-        (t2/update! :model/Database :id id updates)
-       ;; unlike the other fields, folks might want to nil out cache_ttl. it should also only be settable on EE
-       ;; with the advanced-config feature enabled.
-        (when (premium-features/enable-cache-granular-controls?)
-          (t2/update! :model/Database :id id {:cache_ttl cache_ttl}))
-
+        (write-database-update! existing-database
+                                (cond-> updates
+                                  ;; unlike the other fields, folks might want to nil out cache_ttl. it should also only
+                                  ;; be settable on EE with the advanced-config feature enabled.
+                                  (premium-features/enable-cache-granular-controls?) (assoc :cache_ttl cache_ttl)))
         (let [db (t2/select-one :model/Database :id id)]
           ;; the details in db and existing-database have been normalized so they are the same here
           ;; we need to pass through details-changed? which is calculated before detail normalization
