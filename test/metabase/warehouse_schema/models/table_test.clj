@@ -2,6 +2,7 @@
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
@@ -153,6 +154,9 @@
           (let [[{new-table-id :id}] (table/create-tables! [{:db_id db-id :schema "PUBLIC" :name "new_table" :active true}])
                 runtime-value        (get (data-perms/table-permissions-for-groups #{group-id} :perms/view-data {new-table-id db-id})
                                           new-table-id)]
+            (testing "sanity check: a group with a blocked table is blocked on new tables in EE only"
+              (is (= (if config/ee-available? :blocked :unrestricted)
+                     runtime-value)))
             (testing "the permissions graph shows the value that applies at runtime"
               (is (= runtime-value
                      (get-in (data-perms.graph/data-permissions-graph :group-id group-id :db-id db-id)
