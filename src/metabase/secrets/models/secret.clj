@@ -239,6 +239,16 @@
         (bytes? secret-value)
         (u/bytes-to-string secret-value)))
 
+(defn saved-secret?
+  "Whether `details` hold the same path or uploaded value for `conn-prop` as the saved Secret `id`."
+  [details conn-prop id]
+  (let [sent  (secret-map-from-details details conn-prop)
+        saved (latest-for-id id)]
+    (boolean (and (:value sent)
+                  (:value saved)
+                  (= (:source sent) (keyword (or (:source saved) :uploaded)))
+                  (= (seq (:value sent)) (seq (codecs/to-bytes (bytes-without-uri-encoding (:value saved) conn-prop))))))))
+
 (defn- secret-value->string
   "The `secret-value` as a string, or for the source `:file-path` the content of the file that it names."
   [source secret-value]

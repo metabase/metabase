@@ -815,12 +815,6 @@
           details
           (database/sensitive-fields-for-db database)))
 
-(def ^:private preference-pattern
-  "Matches the details that configure Metabase itself, or mark which connection they are, and not where they connect."
-  (re-pattern (str "advanced-options|auto_run_queries|let-user-control-scheduling|refingerprint|json-unfolding"
-                   "|multi-level-schema|schedules\\..*|cloud-ip-address-info|.*-filters-(type|patterns)"
-                   "|destination-database|write-data-connection|admin-connection")))
-
 (defn- form-fields
   [engine]
   (when-let [properties (get-method driver/connection-properties engine)]
@@ -866,7 +860,7 @@
         ;; the form of Metabase Cloud sends a file without the `-options` that say that it is an uploaded one
         defaults (into defaults (for [[value path _ options] (map secret-keys (keys (secret/secret-conn-props-by-name engine)))
                                       :when (or (get details value) (and (contains? details value) (get details path)))] [options "uploaded"]))
-        ignored? #(or (re-matches preference-pattern (name %))
+        ignored? #(or (re-matches database/preference-pattern (name %))
                       (and (not (:tunnel-enabled details)) (str/starts-with? (name %) "tunnel-"))
                       (and (= engine :postgres) (not (:ssl details)) (str/starts-with? (name %) "ssl-")))] ; Postgres drops them then, but Presto does not
     (into {}

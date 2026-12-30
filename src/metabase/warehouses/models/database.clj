@@ -235,16 +235,15 @@
   "Every place a Database stores a set of connection details."
   [:details :write_data_details :admin_details])
 
-(def ^:private preference-keys
-  ;; Treat unfamiliar driver settings as connection settings.
-  #{:advanced-options :auto_run_queries :let-user-control-scheduling :refingerprint :json-unfolding
-    :schedules.metadata_sync :schedules.cache_field_values :schema-filters-type :schema-filters-patterns
-    :cloud-ip-address-info})
+(def preference-pattern
+  "Matches the details that configure Metabase itself, or mark which connection they are, and not where they connect."
+  (re-pattern (str "advanced-options|auto_run_queries|let-user-control-scheduling|refingerprint|json-unfolding"
+                   "|multi-level-schema|schedules\\..*|cloud-ip-address-info|.*-filters-(type|patterns)"
+                   "|destination-database|write-data-connection|admin-connection")))
 
 (def ^:private form-defaults
   ;; The form sends these flags even for databases saved before the fields existed.
-  {:destination-database false, :write-data-connection false, :admin-connection false,
-   :tunnel-enabled false, :use-auth-provider false})
+  {:tunnel-enabled false, :use-auth-provider false})
 
 (mu/defn- connection-settings :- :map
   [secret-names :- [:maybe [:sequential :string]]
@@ -258,9 +257,20 @@
                        (= "uploaded" (get settings options "uploaded")))
                 (dissoc settings value options)
                 settings)))
-          (cond-> (merge form-defaults (apply dissoc details preference-keys))
+          (cond-> (merge form-defaults (m/remove-keys #(re-matches preference-pattern (name %)) details))
             (keyword? (:auth-provider details)) (update :auth-provider u/qualified-name))
           secret-names))
+
+(defn- as-saved
+  "The imported `details` as the `stored` ones hold them: a Secret with the saved path or value as its id."
+  [secret-props stored details]
+  (reduce-kv (fn [details prop conn-prop]
+               (let [[id path options value] (map #(keyword (str prop %)) ["-id" "-path" "-options" "-value"])]
+                 (if (and (get stored id) (models.secret/saved-secret? details conn-prop (get stored id)))
+                   (assoc (dissoc details path options value) id (get stored id))
+                   details)))
+             details
+             secret-props))
 
 (mu/defn- check-secret-references :- :nil
   [secret-names :- [:maybe [:sequential :string]]
@@ -298,8 +308,10 @@
     changes   :- :map]
    (let [engine          (keyword (or (:engine submitted) (:engine stored)))
          engine-changed? (not= engine (:engine stored))
-         secret-names    (keys (secret/secret-conn-props-by-name engine))
+         secret-props    (secret/secret-conn-props-by-name engine)
+         secret-names    (keys secret-props)
          proposed        (merge stored changes)
+         with-saved      (fn [db k] (cond-> db (get db k) (update k #(as-saved secret-props (get stored k) %))))
          settings        (fn [db k]
                            (let [main (driver.conn/default-details db)]
                              (connection-settings secret-names (if (= k :details) main (merge main (get db k))))))]
@@ -307,7 +319,7 @@
              :when (and (get proposed k)
                         (or engine-changed? (contains? changes k) (contains? changes :details)))]
        (check-secret-references secret-names (when-not engine-changed? (get stored k)) (get proposed k))
-       (when (and stored (or engine-changed? (not= (settings stored k) (settings proposed k))))
+       (when (and stored (or engine-changed? (not= (settings stored k) (settings (reduce with-saved proposed details-keys) k))))
          (check-connection-passwords stored submitted proposed k))))))
 
 (defn- validate-connection-details!

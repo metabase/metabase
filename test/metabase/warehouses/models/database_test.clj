@@ -1014,6 +1014,54 @@
                                   (serialization/load :model/Database [(assoc entity k {:host "new.example.com" :password-id false})])))
             (is (nil? (t2/select-one-fn k :model/Database :id id)))))))))
 
+(deftest import-password-by-path-again-test
+  (mt/with-driver :secret-test-driver
+    (doseq [k [:details :write_data_details :admin_details]]
+      (testing k
+        (mt/with-model-cleanup [:model/Database :model/Secret]
+          (let [file    {:host "db.example.com" :password-options "local" :password-path "/tmp/password"}
+                [db]    (database/create-databases! [(assoc {:engine :secret-test-driver :name "Imported warehouse" :details {}} k file)])
+                entity  (first (serialization/export-batch :model/Database [db]))
+                import! #(serialization/load :model/Database [(assoc entity k %)])
+                stored  #(t2/select-one-fn k :model/Database :id (:id db))
+                before  (stored)]
+            (testing "the same file, with a password by path, can be imported again"
+              (dotimes [_ 2] (import! file))
+              (is (= before (stored))))
+            (testing "another host or path needs the password"
+              (doseq [edit [{:host "new.example.com"} {:password-path "/tmp/other"}]]
+                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter" (import! (merge file edit))))))))))))
+
+(deftest import-of-every-kind-of-password-again-test
+  (mt/with-model-cleanup [:model/Database :model/Secret]
+    (let [file    {:host "db.example.com" :user "u" :password "plain" :ssl true
+                   :ssl-key-options "uploaded" :ssl-key-value "data:application/octet-stream;base64,a2V5"
+                   :ssl-key-password-options "local" :ssl-key-password-path "/tmp/password"}
+          [db]    (database/create-databases! [{:engine :postgres :name "Imported warehouse" :details file}])
+          entity  (first (serialization/export-batch :model/Database [db]))
+          import! #(serialization/load :model/Database [(assoc entity :details %)])
+          stored  #(t2/select-one-fn :details :model/Database :id (:id db))
+          before  (stored)]
+      (is (every? before [:ssl-key-id :ssl-key-password-id]))
+      (testing "the same file can be imported again, also with another preference"
+        (doseq [edit [{} {} {:schema-filters-type "all"}]]
+          (import! (merge file edit))
+          (is (= (merge before edit) (stored)))))
+      (testing "another host, key or path needs the password"
+        (doseq [edit [{:host "new.example.com"}
+                      {:ssl-key-value "data:application/octet-stream;base64,b3RoZXI="}
+                      {:ssl-key-password-path "/tmp/other"}]]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter" (import! (merge file edit)))))))))
+
+(deftest ^:parallel preference-edit-needs-no-password-test
+  (testing "a preference can change without the password"
+    (let [stored {:id 1 :engine :test-sensitive-driver :details {:host "db.example.com" :custom-field-2-secret "saved"}}]
+      (doseq [edit [{:schema-filters-type "inclusion"} {:db-filters-patterns "a"} {:dataset-filters-type "all"}
+                    {:multi-level-schema true} {:schedules.metadata_sync {}} {:write-data-connection true}]
+              :let [submitted {:write_data_details edit}]]
+        (testing edit
+          (is (nil? (database/check-connection-edit stored submitted submitted))))))))
+
 (deftest import-refuses-h2-test
   (testing "serialization import never writes an H2 Database, whether or not the H2 testing flag is set"
     (doseq [allow-h2? [false true]]
