@@ -13,6 +13,7 @@ import {
   rawPathChangesSegment,
   unsafePathFragment,
 } from "./client-request";
+import { resolveRtkBatchRequest } from "./rtk-batch-request";
 import {
   type RtkRequest,
   mayOverride,
@@ -88,7 +89,8 @@ interface ResolvedEndpoint {
   endpointId: string;
   node: ts.CallExpression;
   config: ts.ObjectLiteralExpression;
-  responseType: ts.TypeNode;
+  /** What the frontend expects each request to answer: the endpoint result, or one batch item. */
+  frontendResponse: ts.Type;
   request: RtkRequest;
   operation: Operation;
   /** The HTTP method and backend path, e.g. `GET /api/card/{id}`. */
@@ -392,7 +394,7 @@ function checkEndpoint(context: CheckContext, endpoint: Endpoint): Check[] {
 }
 
 function resolveEndpoint(
-  { operations }: CheckContext,
+  { checker, operations }: CheckContext,
   { id, node, name }: Endpoint,
 ): ResolvedEndpoint | { unverified: string } {
   const config = node.arguments[0] && unwrap(node.arguments[0]);
@@ -419,7 +421,9 @@ function resolveEndpoint(
         "Endpoint configuration contains a spread or computed property.",
     };
   }
-  const rtk = resolveRtkRequest(config);
+  const query = resolveRtkRequest(config);
+  const batch = query ? undefined : resolveRtkBatchRequest(checker, config);
+  const rtk = query ?? batch?.request;
   if (!rtk) {
     return {
       unverified:
@@ -454,7 +458,9 @@ function resolveEndpoint(
     endpointId: id,
     node,
     config,
-    responseType,
+    frontendResponse: batch
+      ? checker.getTypeAtLocation(batch.itemResponse)
+      : checker.getTypeFromTypeNode(responseType),
     request: rtk,
     operation,
     route: `${rtk.method} ${operation.path}`,
@@ -468,13 +474,12 @@ function checkResponse(
     node,
     config,
     request,
-    responseType,
+    frontendResponse,
     operation,
     route,
   }: ResolvedEndpoint,
 ): Check[] {
   const { checker, generated } = context;
-  const frontendResponse = checker.getTypeFromTypeNode(responseType);
   if (member(config, "transformResponse")) {
     return [
       {

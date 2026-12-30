@@ -4,6 +4,7 @@ import type { FilterBarHandle, FilterTrees } from "metabase/filter-bar";
 import { useSetting } from "metabase/settings";
 import * as Lib from "metabase-lib";
 
+import type { CustomExpressionHost } from "./CustomExpression";
 import { createQueryAdapter } from "./adapter";
 import {
   type FilterBarLocation,
@@ -18,6 +19,7 @@ type UseQueryFilterBarProps = {
   query: Lib.Query;
   stageIndex?: number;
   location: FilterBarLocation;
+  customExpressionHost?: CustomExpressionHost;
   onChange: (query: Lib.Query) => void;
 };
 
@@ -25,6 +27,7 @@ export const useQueryFilterBar = ({
   query,
   stageIndex,
   location,
+  customExpressionHost,
   onChange,
 }: UseQueryFilterBarProps) => {
   const stageIndexes = useMemo(
@@ -41,13 +44,21 @@ export const useQueryFilterBar = ({
       createQueryAdapter(query, stageIndexes, dateFormatting, {
         onCustomExpressionCreate: () =>
           trackFilterBarCustomExpressionCreated(location),
+        customExpressionHost,
       }),
-    [query, stageIndexes, dateFormatting, location],
+    [query, stageIndexes, dateFormatting, location, customExpressionHost],
   );
 
   useEffect(() => {
-    if (!isSameQuery(query, syncedQueryRef.current)) {
-      syncedQueryRef.current = query;
+    if (isSameQuery(query, syncedQueryRef.current)) {
+      return;
+    }
+    syncedQueryRef.current = query;
+    // new trees would take the place of the filter from an open formula
+    const keepsTrees =
+      ref.current?.hasInlineEditor() &&
+      isSameQuery(treesToQuery(query, stageIndexes, treesRef.current), query);
+    if (!keepsTrees) {
       treesRef.current = queryToTrees(query, stageIndexes);
       ref.current?.setValue(treesRef.current);
     }

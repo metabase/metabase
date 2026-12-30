@@ -248,11 +248,10 @@ describe(
         cy.log("custom column from same table");
         startNewMetricWithTable("Sample Database", "Orders");
         startNewCustomColumn();
-        H.enterCustomColumnDetails({
+        H.applyNotebookExpression({
           formula: "[Total] / 2",
           name: "Total2",
         });
-        H.popover().button("Done").click();
         H.getNotebookStep("summarize").findByText("Count").click();
         H.popover().within(() => {
           cy.findByText("Sum of ...").click();
@@ -267,11 +266,10 @@ describe(
         cy.log("custom column from implicitly joined table");
         startNewMetricWithTable("Sample Database", "Orders");
         startNewCustomColumn();
-        H.enterCustomColumnDetails({
+        H.applyNotebookExpression({
           formula: "[Product → Price] * 2",
           name: "Price2",
         });
-        H.popover().button("Done").click();
         H.getNotebookStep("summarize").findByText("Count").click();
         H.popover().within(() => {
           cy.findByText("Average of ...").click();

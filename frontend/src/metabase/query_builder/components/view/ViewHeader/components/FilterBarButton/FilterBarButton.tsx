@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { t } from "ttag";
 
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
@@ -33,6 +33,7 @@ export const FilterBarButton = ({
   const query = question.query();
   const filterCount = useMemo(() => getFilterConditionCount(query), [query]);
   const hasFilters = filterCount > 0;
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   const getLabel = () => {
     if (isExpanded) {
@@ -47,9 +48,12 @@ export const FilterBarButton = ({
   };
 
   const handleToggle = (triggeredFrom: FilterBarOpenedTriggeredFrom) => {
-    if (!isExpanded) {
-      trackFilterBarOpened(question, triggeredFrom);
+    if (isExpanded) {
+      // a click, so that an open formula can ask before it is discarded
+      buttonRef.current?.click();
+      return;
     }
+    trackFilterBarOpened(question, triggeredFrom);
     onToggle();
   };
 
@@ -66,6 +70,7 @@ export const FilterBarButton = ({
 
   return (
     <Button
+      ref={buttonRef}
       classNames={{
         root: ViewTitleHeaderS.ActionButtonRoot,
         label: ViewTitleHeaderS.ActionButtonLabel,

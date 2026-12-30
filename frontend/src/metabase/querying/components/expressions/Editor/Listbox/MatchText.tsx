@@ -1,11 +1,15 @@
+import cx from "classnames";
+
 import S from "./Listbox.module.css";
 
 export function MatchText({
   text,
   ranges = [],
+  className,
 }: {
   text: string;
   ranges?: [number, number][];
+  className?: string;
 }) {
   const res = [];
   let prevIndex = 0;
@@ -23,5 +27,5 @@ export function MatchText({
   }
   res.push(text.slice(prevIndex, text.length));
 
-  return <span className={S.label}>{res}</span>;
+  return <span className={cx(S.label, className)}>{res}</span>;
 }

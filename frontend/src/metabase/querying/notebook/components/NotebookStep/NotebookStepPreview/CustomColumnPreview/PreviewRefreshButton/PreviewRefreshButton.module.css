@@ -1,0 +1,9 @@
+.root {
+  --mb-ai-icon-size: 1.375rem;
+}
+
+.icon {
+  /* the shared play triangle sits left of its box centre, and looks further left
+     because its flat side is heavier, so it moves right to look centred */
+  translate: 1.375px 0;
+}

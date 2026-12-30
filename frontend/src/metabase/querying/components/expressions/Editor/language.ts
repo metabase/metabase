@@ -76,6 +76,16 @@ function getErrorPosition(error: ExpressionError | Error) {
   };
 }
 
-export function customExpression(options: LintOptions) {
-  return new LanguageSupport(expressionLanguage, [lint(options)]);
+/**
+ * The expression language. With `hasLinter: false`, typing never marks errors, and the
+ * host shows them only when the user submits.
+ */
+export function customExpression({
+  hasLinter = true,
+  ...options
+}: LintOptions & { hasLinter?: boolean }) {
+  return new LanguageSupport(
+    expressionLanguage,
+    hasLinter ? [lint(options)] : [],
+  );
 }

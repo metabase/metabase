@@ -82,6 +82,8 @@ export type ExternalEditorProps<F> = {
   editor: string;
   filter?: F;
   column?: FilterColumn;
+  /** The tree with `filter` in place, or null when the Bar can't take it now */
+  previewChange: (filter: F) => FilterTree<F> | null;
   onChange: (filter: F) => void;
   onClose: () => void;
 };
@@ -118,11 +120,18 @@ export type FilterBarAdapter<F> = {
   tree: (index: number) => FilterBarTreeAdapter<F>;
   /** Wraps the content of the popover and lives as long as the popover is open */
   PopoverContext?: ComponentType<PropsWithChildren>;
+  /** The external editor that opens outside the popover, while the Bar stays usable */
+  inlineEditor?: {
+    editor: string;
+    /** Calls `open` now, or after the user discards the draft of another editor */
+    beforeOpen: (open: () => void) => void;
+  };
 };
 
 export type FilterBarHandle<F> = {
   setValue: (trees: FilterTrees<F>) => void;
   focus: () => void;
+  hasInlineEditor: () => boolean;
 };
 
 export type FilterBarProps<F> = {

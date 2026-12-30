@@ -211,9 +211,16 @@ export function resolveRtkRequest(
     returnExpression(
       ts.isPropertyAssignment(query) ? unwrap(query.initializer) : query,
     );
-  const object =
-    returned && ts.isObjectLiteralExpression(returned) ? returned : undefined;
-  const urlExpression = object ? expressionMember(object, "url") : returned;
+  return returned && requestFromArgs(config, returned);
+}
+
+/** The request that `baseQuery` arguments describe, when they are one static object or URL. */
+export function requestFromArgs(
+  config: ts.ObjectLiteralExpression,
+  args: ts.Expression,
+): RtkRequest | undefined {
+  const object = ts.isObjectLiteralExpression(args) ? args : undefined;
+  const urlExpression = object ? expressionMember(object, "url") : args;
   const url = urlExpression && urlTemplate(urlExpression);
   const method = object && expressionMember(object, "method");
   if (

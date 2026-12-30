@@ -8,7 +8,7 @@ import {
   ORDERS_DASHBOARD_ID,
 } from "e2e/support/cypress_sample_instance_data";
 import { checkNotNull } from "metabase/utils/types";
-import type { CardId } from "metabase-types/api";
+import type { CardId, Dataset } from "metabase-types/api";
 import { DataPermissionValue } from "metabase-types/api";
 
 const { H } = cy;
@@ -83,6 +83,66 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
 
       cy.signOut();
       cy.signInAsNormalUser();
+    });
+
+    function getOrderIds({ cols, rows }: Dataset["data"]) {
+      const index = cols.findIndex((column) => column.id === ORDERS.ID);
+      expect(index).to.be.at.least(0);
+      return rows.map((row) => Number(row[index])).sort((a, b) => a - b);
+    }
+
+    it("restricts matching and excluded rows in a custom filter preview to the sandbox", () => {
+      H.mockFullAppEmbedding();
+      cy.viewport(1280, 1100);
+      H.openOrdersTable();
+      H.assertDatasetReqIsSandboxed({
+        columnId: ORDERS.USER_ID,
+        columnAssertion: Number(ATTRIBUTE_VALUE),
+      });
+      cy.get<Interception<unknown, Dataset>>("@dataset").then(
+        ({ response }) => {
+          const allowed = getOrderIds(checkNotNull(response).body.data);
+          expect(allowed).to.have.length(10);
+          const threshold = allowed[4];
+          const excluded = allowed.filter((id) => id <= threshold);
+          const matching = allowed.filter((id) => id > threshold);
+
+          H.openNotebook();
+          H.filter({ mode: "notebook" });
+          H.clauseStepPopover().findByText("Custom Expression").click();
+          H.setFormula(`[ID] > ${threshold}`);
+          cy.intercept("POST", "/api/dataset").as("preview");
+          H.runNotebookExpression();
+          cy.wait(["@preview", "@preview"]).then(
+            (requests: Interception<unknown, Dataset>[]) => {
+              const batches = requests.map(({ response }) =>
+                getOrderIds(checkNotNull(response).body.data),
+              );
+              expect(batches).to.have.deep.members([matching, excluded]);
+            },
+          );
+          cy.findByTestId("custom-column-preview-table").within(() => {
+            for (const id of allowed) {
+              cy.findByRole("row", {
+                name: new RegExp(
+                  `^${id.toLocaleString("en-US")}\\s+${id > threshold ? "Matches" : "Excluded"}$`,
+                ),
+              }).should("be.visible");
+            }
+          });
+          H.doneNotebookExpression();
+          H.visualize((response) => {
+            expect(getOrderIds(checkNotNull(response).body.data)).to.deep.equal(
+              matching,
+            );
+          });
+          H.assertQueryBuilderRowCount(matching.length);
+          H.assertDatasetReqIsSandboxed({
+            columnId: ORDERS.USER_ID,
+            columnAssertion: Number(ATTRIBUTE_VALUE),
+          });
+        },
+      );
     });
 
     it("should sandbox a table on a user attribute, a question with joins, and a table sandboxed on a saved parameterized SQL question", () => {

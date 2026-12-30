@@ -1,4 +1,5 @@
 import { createMockMetadata } from "__support__/metadata";
+import { MAX_FORMULA_PROMPT_LENGTH } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import * as Lib from "metabase-lib";
 import {
   DEFAULT_TEST_QUERY,
@@ -13,11 +14,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import {
-  MAX_FORMULA_PROMPT_LENGTH,
-  compileFormula,
-  getFormulaRequest,
-} from "./utils";
+import { compileFormula, getFormulaRequest } from "./utils";
 
 const STAGE_INDEX = -1;
 

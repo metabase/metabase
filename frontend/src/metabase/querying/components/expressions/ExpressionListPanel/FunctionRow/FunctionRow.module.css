@@ -1,0 +1,48 @@
+.root {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.section {
+  /* keeps the icons on the line of the name in a two-line row */
+  height: calc(var(--mantine-font-size-md) * 1.22);
+}
+
+.section[data-position="right"] {
+  margin-left: var(--mantine-spacing-md);
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  line-height: var(--mantine-line-height-md);
+  color: var(--mb-color-text-primary);
+}
+
+.description {
+  display: flex;
+  align-items: center;
+  min-height: 1rem;
+  margin-top: var(--mantine-spacing-xxs);
+  font-size: var(--mantine-font-size-sm);
+  line-height: var(--mantine-line-height-sm);
+  color: var(--mb-color-text-secondary);
+}
+
+.alias {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.unsupported {
+  &:hover {
+    /* the hover fill of NavLink has a more specific selector */
+    background-color: transparent !important;
+  }
+
+  .section,
+  .label,
+  .description {
+    color: var(--mb-color-text-disabled);
+  }
+}

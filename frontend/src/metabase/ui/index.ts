@@ -20,6 +20,7 @@ export type {
 export { useHover, useElementSize } from "@mantine/hooks";
 
 export * from "./components";
+export type { ColorName } from "./colors/types";
 export type {
   MetabaseComponentTheme,
   ChartColor,

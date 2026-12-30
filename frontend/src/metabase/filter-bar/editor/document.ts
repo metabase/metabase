@@ -5,7 +5,11 @@ import {
   findChildren,
 } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
-import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import {
+  type EditorState,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import type { NodeViewProps } from "@tiptap/react";
 import { P, match } from "ts-pattern";
 
@@ -22,8 +26,8 @@ import {
   normalizeTokens,
   tokensToTrees,
 } from "../model";
+import type { FilterTree } from "../types";
 
-import type { ExternalEditorRequest } from "./draft/types";
 import {
   connectorContent,
   getConnectorToken,
@@ -38,6 +42,10 @@ import {
   isPillNode,
   isThenNode,
 } from "./nodes/types";
+import {
+  DOCUMENT_REPLACED_META,
+  getExternalEditorTarget,
+} from "./plugins/external-editor-target";
 type DocumentToken<F> = { token: Token<F>; pos: number };
 
 const tokenToNode = <F>(token: Token<F>): JSONContent =>
@@ -198,9 +206,11 @@ export const replaceDocument = <F>(
   tokens: TokensByTree<F>,
   { emitUpdate = true }: { emitUpdate?: boolean } = {},
 ) => {
-  editor.commands.setContent(tokensToContent(tokens), {
-    emitUpdate,
-  });
+  editor
+    .chain()
+    .setMeta(DOCUMENT_REPLACED_META, true)
+    .setContent(tokensToContent(tokens), { emitUpdate })
+    .run();
 };
 
 const hasLooseContent = (doc: PmNode) =>
@@ -217,12 +227,49 @@ export const normalizeDocument = <F>(editor: Editor) => {
   }
 };
 
-/** Where the filter of an external editor goes: over the pill it edits, or at its position when it's new */
-export const getExternalEditorRange = <F>(
-  editor: Editor,
-  { pos, filter }: ExternalEditorRequest<F>,
-): Range => {
-  const node = editor.state.doc.nodeAt(pos);
-  const isEditedPill = filter !== undefined && isPillNode(node);
-  return { from: pos, to: isEditedPill ? pos + node.nodeSize : pos };
+/**
+ * Where the filter of the open external editor goes: over the pill that it edits, or at
+ * its position when the filter is new. Null when that pill or position is gone.
+ */
+export const getExternalEditorRange = (state: EditorState): Range | null => {
+  const target = getExternalEditorTarget(state);
+  const isInTargetTree =
+    target !== null &&
+    !target.isLost &&
+    getTreeIndexAt(state.doc, target.pos) === target.treeIndex;
+  if (!target || !isInTargetTree) {
+    return null;
+  }
+  if (target.filter === undefined) {
+    return { from: target.pos, to: target.pos };
+  }
+  const node = state.doc.nodeAt(target.pos);
+  const token = isPillNode(node) ? getPillToken(node) : null;
+  return node && token?.filter === target.filter
+    ? { from: target.pos, to: target.pos + node.nodeSize }
+    : null;
+};
+
+/** The trees of a completed document, or undefined when it has an error that the Bar can't fix */
+export const readNormalizedTrees = <F>(doc: PmNode) => {
+  const result = tokensToTrees(normalizeTokens(documentToTokens<F>(doc)));
+  return result.type === "ok" ? result.trees : undefined;
+};
+
+/**
+ * The tree that placing `token` from the open external editor gives. Null when the place
+ * of the filter is gone, or when the Bar has an error that it can't fix.
+ */
+export const previewExternalEditorChange = <F>(
+  state: EditorState,
+  token: PillToken<F>,
+  targetTree: number,
+): FilterTree<F> | null => {
+  const range = getExternalEditorRange(state);
+  if (!range) {
+    return null;
+  }
+  const { tr } = state;
+  insertPill(tr, range, token, targetTree);
+  return readNormalizedTrees<F>(tr.doc)?.at(targetTree) ?? null;
 };

@@ -47,11 +47,15 @@ export function useCloseModal({
     };
   }, [allowPopoverExit]);
 
+  const openModal = useCallback(() => {
+    setShowModal(true);
+  }, []);
+
   const closeModal = useCallback(() => {
     setShowModal(false);
   }, []);
 
-  return { showModal, closeModal };
+  return { showModal, openModal, closeModal };
 }
 
 function isInActiveElement(target: EventTarget | null): boolean {
@@ -70,6 +74,7 @@ function isInActiveElement(target: EventTarget | null): boolean {
     "[aria-haspopup]",
     "[aria-role=button]",
     "[role=button]",
+    '[contenteditable="true"]',
   ];
 
   let parent = null;

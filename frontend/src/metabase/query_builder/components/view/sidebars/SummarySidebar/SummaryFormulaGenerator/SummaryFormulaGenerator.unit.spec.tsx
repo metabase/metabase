@@ -19,7 +19,7 @@ import {
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { databaseApi } from "metabase/api";
-import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
+import { MAX_FORMULA_PROMPT_LENGTH } from "metabase/querying/components/expressions/AiFormulaGenerator";
 import { defer } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -42,11 +42,9 @@ import { SummarySidebar } from "../SummarySidebar";
 import type { SummaryWellId } from "../types";
 import { getDimensionItems, getValueItems } from "../utils";
 
-import { MAX_FORMULA_PROMPT_LENGTH } from "./utils";
-
 jest.unmock("@uiw/react-codemirror");
 
-const GENERATE_ROUTE = "path:/api/metabot/custom-expression/generate";
+const GENERATE_ROUTE = "path:/api/custom-expression/generate";
 const PERMISSIONS_ROUTE = "path:/api/metabot/permissions/user-permissions";
 const PERMISSIONS_ROUTE_NAME = "metabot-user-permissions";
 
@@ -222,7 +220,6 @@ describe("summary formula generator", () => {
       mode: "expression",
       metrics: [],
       measures: [],
-      metabot_id: FIXED_METABOT_ENTITY_IDS.DEFAULT,
     });
   });
 

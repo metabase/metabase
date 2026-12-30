@@ -31,10 +31,18 @@ import {
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { selectMetadataProvider } from "metabase/metadata-store";
+import {
+  ExpressionListSlotProvider,
+  ExpressionListSlotTarget,
+} from "metabase/querying/components/expressions/ExpressionListSlot";
 import type { State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { DEFAULT_TEST_QUERY, columnFinder } from "metabase-lib/test-helpers";
+import {
+  DEFAULT_TEST_QUERY,
+  SAMPLE_PROVIDER,
+  columnFinder,
+} from "metabase-lib/test-helpers";
 import type {
   Database,
   Dataset,
@@ -121,7 +129,13 @@ const setup = async ({
     );
   };
 
-  renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState: state });
+  renderWithProviders(
+    <ExpressionListSlotProvider>
+      <Wrapper ref={hostRef} />
+      <ExpressionListSlotTarget />
+    </ExpressionListSlotProvider>,
+    { storeInitialState: state },
+  );
   await act(() => Promise.resolve());
 
   const getNewQuery = () => checkNotNull(onChange.mock.lastCall)[0];
@@ -428,6 +442,36 @@ describe("QueryFilterBar", () => {
     ]);
   });
 
+  it("adds a filter on a column of the next stage from its filter picker", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+          breakouts: [
+            { type: "column", name: "LATITUDE", sourceFieldId: ORDERS.USER_ID },
+          ],
+        },
+      ],
+    });
+    const { getNewQuery } = await setup({ query });
+    await focusBar();
+
+    await typeText("latitude");
+    const [, nextStageOption] = screen.getAllByRole("option", {
+      name: /Latitude$/,
+    });
+    await userEvent.click(nextStageOption);
+    const picker = screen.getByTestId("coordinate-filter-picker");
+    await userEvent.type(within(picker).getByPlaceholderText("Min"), "10");
+    await userEvent.click(
+      within(picker).getByRole("button", { name: "Add filter" }),
+    );
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual([]);
+    expect(getFilterNames(getNewQuery(), 1)).toHaveLength(1);
+  });
+
   it("opens the filter picker with the edited filter", async () => {
     await setup({ query: createQueryWithOpaqueFilters(["Gi", "Ba"]) });
 
@@ -535,6 +579,24 @@ describe("QueryFilterBar", () => {
     await sendQuery(createQuery());
 
     expect(getPillTexts()).toEqual([]);
+  });
+
+  it("keeps the later stage when it removes the only filter of the first stage", async () => {
+    const { query } = createQueryWithNumberFilter({
+      operator: ">",
+      values: [5],
+    });
+    const { getNewQuery } = await setup({
+      query: Lib.limit(Lib.appendStage(query), 1, 10),
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove filter" }),
+    );
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual([]);
+    expect(Lib.currentLimit(getNewQuery(), 0)).toBeNull();
+    expect(Lib.currentLimit(getNewQuery(), 1)).toBe(10);
   });
 
   it("keeps the typed parentheses after its own change", async () => {
@@ -693,7 +755,7 @@ describe("QueryFilterBar", () => {
       await userEvent.clear(input);
       await userEvent.type(input, "[[Total] > 5");
       await userEvent.tab();
-      const button = screen.getByRole("button", { name: "Update" });
+      const button = screen.getByRole("button", { name: "Done" });
       await waitFor(() => expect(button).toBeEnabled());
       await userEvent.click(button);
 
@@ -2153,6 +2215,175 @@ describe("QueryFilterBar", () => {
           ).toBeChecked();
         },
       );
+    });
+  });
+
+  it("replaces a filter of an OR group with a custom expression from its column list", async () => {
+    const trackSimpleEvent = jest
+      .spyOn(Analytics, "trackSimpleEvent")
+      .mockClear();
+    const query = createQuery();
+    const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+    const greaterThan = (table: string, column: string, value: number) =>
+      Lib.numberFilterClause({
+        operator: ">",
+        column: findColumn(table, column),
+        values: [value],
+      });
+    const queryWithFilters = [
+      greaterThan("ORDERS", "TOTAL", 5),
+      Lib.expressionClause("or", [
+        greaterThan("ORDERS", "TAX", 1),
+        greaterThan("ORDERS", "DISCOUNT", 2),
+      ]),
+    ].reduce((query, filter) => Lib.filter(query, 0, filter), query);
+    const { getNewQuery } = await setup({ query: queryWithFilters });
+
+    await userEvent.click(
+      within(screen.getAllByTestId("filter-pill")[2]).getByText("Discount"),
+    );
+    await userEvent.click(await screen.findByText("Custom expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).toHaveTextContent("[Discount] > 2"));
+    await userEvent.clear(input);
+    await userEvent.type(input, "[[Discount] > 3");
+    await userEvent.tab();
+    const button = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+
+    expect(getFilterNames(getNewQuery(), 0)).toEqual([
+      "Total is greater than 5",
+      "Tax is greater than 1 or Discount is greater than 3",
+    ]);
+    expect(trackSimpleEvent.mock.calls.map(([{ event }]) => event)).toEqual([
+      "filter_bar_filter_edited",
+    ]);
+  });
+
+  describe("custom expression popup", () => {
+    const setupFormula = async () => {
+      const query = createQuery();
+      const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+      const greaterThan = (column: string, value: number) =>
+        Lib.numberFilterClause({
+          operator: ">",
+          column: findColumn("ORDERS", column),
+          values: [value],
+        });
+      const result = await setup({
+        query: [greaterThan("TOTAL", 5), greaterThan("TAX", 1)].reduce(
+          (query, filter) => Lib.filter(query, 0, filter),
+          query,
+        ),
+      });
+      const [totalPill, taxPill] = screen.getAllByTestId("filter-pill");
+      await userEvent.click(within(totalPill).getByText("Total"));
+      await userEvent.click(await screen.findByText("Custom expression"));
+      const input = await screen.findByTestId("custom-expression-query-editor");
+      await waitFor(() => expect(input).toHaveTextContent("[Total] > 5"));
+      return { ...result, input, taxPill };
+    };
+
+    const changeFormula = async (input: HTMLElement, formula: string) => {
+      await userEvent.clear(input);
+      await userEvent.type(input, formula);
+    };
+
+    it.each([
+      {
+        name: "another filter",
+        press: (pill: HTMLElement) =>
+          userEvent.click(within(pill).getByText("Tax")),
+      },
+      {
+        name: "the remove button of another filter",
+        press: (pill: HTMLElement) =>
+          userEvent.click(
+            within(pill).getByRole("button", { name: "Remove filter" }),
+          ),
+      },
+    ])(
+      "asks before a click on $name discards a changed formula",
+      async ({ press }) => {
+        const { getNewQuery, input, taxPill } = await setupFormula();
+        await changeFormula(input, "[[Total] > 7");
+
+        await press(taxPill);
+        await userEvent.click(
+          await screen.findByRole("button", { name: "Keep editing" }),
+        );
+        await waitFor(() => expect(input).toHaveFocus());
+        await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+        await waitFor(() =>
+          expect(getFilterNames(getNewQuery(), 0)).toEqual([
+            "Total is greater than 7",
+            "Tax is greater than 1",
+          ]),
+        );
+      },
+    );
+
+    it("keeps the filters when a changed formula is discarded", async () => {
+      const { onChange, input, taxPill } = await setupFormula();
+      await changeFormula(input, "[[Total] > 7");
+
+      await userEvent.click(within(taxPill).getByText("Tax"));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Discard changes" }),
+      );
+
+      expect(input).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["Total>5", "Tax>1"]);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the formula when its filter is gone", async () => {
+      const { onChange, sendQuery, input } = await setupFormula();
+      await changeFormula(input, "[[Total] > 7");
+
+      await sendQuery(createQuery());
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      expect(
+        await screen.findByText(/The filters in the bar have changed/),
+      ).toBeInTheDocument();
+      expect(input).toHaveTextContent("[Total] > 7");
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("formats the formula without applying it", async () => {
+      const { onChange, input } = await setupFormula();
+      await changeFormula(input, "[[Total]>7");
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Auto-format" }),
+      );
+
+      await waitFor(() => expect(input).toHaveTextContent("[Total] > 7"));
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the formula open while the list of expressions is used", async () => {
+      const { input } = await setupFormula();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Open list of expressions" }),
+      );
+      const list = await screen.findByRole("complementary", {
+        name: "List of expressions",
+      });
+      const search = within(list).getByPlaceholderText("Search");
+
+      await userEvent.click(search);
+      expect(input).toBeInTheDocument();
+
+      await changeFormula(input, "[[Total] > 7");
+      await userEvent.click(search);
+      expect(
+        screen.queryByRole("button", { name: "Keep editing" }),
+      ).not.toBeInTheDocument();
+      expect(input).toHaveTextContent("[Total] > 7");
     });
   });
 });

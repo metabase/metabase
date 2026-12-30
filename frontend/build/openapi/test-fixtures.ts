@@ -24,7 +24,7 @@ export const ENDPOINT_BUILDER = `${BASE_QUERY_ARGS}
     type EndpointBuilder = {
       query<Response, Request>(config: {
         query?: (request: Request) => BaseQueryArgs;
-        queryFn?: () => unknown;
+        queryFn?: (request: Request, api: unknown, extraOptions: unknown, baseQuery: (args: BaseQueryArgs) => Promise<{ data?: unknown; error?: unknown }>) => unknown;
         transformResponse?: (response: unknown) => Response;
       } & { extraOptions?: unknown }): unknown;
     };

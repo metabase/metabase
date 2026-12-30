@@ -3,6 +3,7 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { ActionIcon, Flex, Icon, Text, Tooltip } from "metabase/ui";
+import { PreventPopoverExitProvider } from "metabase/ui/components/utils/PreventPopoverExit";
 
 import type { FilterBarProps } from "../../types";
 import { FilterPopover } from "../FilterPopover/FilterPopover";
@@ -20,7 +21,8 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
     suggestion,
     popoverKeyHandlerRef,
     dismissPopover,
-    externalEditor,
+    popoverEditor,
+    inlineEditor,
     valuePicker,
     context,
   } = useFilterBarEditor(props);
@@ -47,15 +49,18 @@ export const FilterBar = <F,>(props: FilterBarProps<F>) => {
             .exhaustive()}
         </Text>
       )}
-      <FilterPopover
-        editor={editor}
-        adapter={adapter}
-        suggestion={suggestion}
-        externalEditor={externalEditor}
-        valuePicker={valuePicker}
-        keyHandlerRef={popoverKeyHandlerRef}
-        onDismiss={dismissPopover}
-      />
+      <PreventPopoverExitProvider>
+        <FilterPopover
+          editor={editor}
+          adapter={adapter}
+          suggestion={suggestion}
+          externalEditor={popoverEditor}
+          valuePicker={valuePicker}
+          keyHandlerRef={popoverKeyHandlerRef}
+          onDismiss={dismissPopover}
+        />
+      </PreventPopoverExitProvider>
+      {inlineEditor}
       {hasFilters && (
         <Tooltip label={t`Clear all filters`}>
           <ActionIcon

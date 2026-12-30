@@ -304,20 +304,21 @@ function verifyNotebookExpressions(
   expressions: string[] | undefined,
 ) {
   if (Array.isArray(expressions)) {
-    getExpressionItems(stageIndex).should(
-      "have.length",
-      expressions.length + 1, // +1 because of add button
-    );
+    getExpressionItems(stageIndex).should("have.length", expressions.length);
 
     for (let index = 0; index < expressions.length; ++index) {
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       getExpressionItems(stageIndex)
         .eq(index)
-        .should("have.text", expressions[index]);
+        .should("have.attr", "aria-label", expressions[index]);
     }
   } else {
     getNotebookStep("expression", { stage: stageIndex }).should("not.exist");
   }
+}
+
+export function getNotebookClauseName(item: HTMLElement) {
+  return item.getAttribute("aria-label") ?? item.textContent ?? "";
 }
 
 const getFilterTexts = ($step: JQuery<HTMLElement>) => {
@@ -332,7 +333,7 @@ const getFilterTexts = ($step: JQuery<HTMLElement>) => {
     .find("[data-testid=notebook-cell-item]")
     .toArray()
     .slice(0, -1) // the last one is the add button
-    .map((item) => item.textContent ?? "");
+    .map(getNotebookClauseName);
 };
 
 function verifyNotebookFilters(
@@ -370,7 +371,9 @@ function verifyNotebookAggregations(
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
       getSummarizeItems(stageIndex, "aggregate")
         .eq(index)
-        .should("have.text", aggregations[index]);
+        .should(($item) => {
+          expect(getNotebookClauseName($item[0])).to.equal(aggregations[index]);
+        });
     }
   } else {
     if (Array.isArray(breakouts)) {
@@ -461,7 +464,7 @@ function getJoinItems(stageIndex: number, index: number) {
 
 function getExpressionItems(stageIndex: number) {
   return getNotebookStep("expression", { stage: stageIndex }).findAllByTestId(
-    "notebook-cell-item",
+    "expression-pill",
   );
 }
 

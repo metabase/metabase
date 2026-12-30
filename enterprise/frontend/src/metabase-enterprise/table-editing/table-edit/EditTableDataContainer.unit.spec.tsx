@@ -8,6 +8,7 @@ import {
   setupDescribeTableActionFormEndpoint,
   setupExecuteBulkTableActionEndpoint,
   setupExecuteBulkTableActionErrorEndpoint,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -241,6 +242,7 @@ function setup({
 
   setupDatabaseEndpoints(database);
   setupDatabaseListEndpoint([database]);
+  setupUserMetabotPermissionsEndpoint();
   setupAdhocQueryEndpoint(
     createMockDataset({ data: { cols: COLS, rows: ROWS }, row_count: 3 }),
     { name: "dataset" },
