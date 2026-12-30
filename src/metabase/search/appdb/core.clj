@@ -134,13 +134,13 @@
        (seq own) (conj [:not-in (mi/->integer :search_index.model_id) (vec (sort own))]))]))
 
 (defn- result-order
-  "A key that sorts results as [[search.scoring/order-by-score]] sorts index rows: by descending score, then ascending
+  "A key that sorts results as [[scoring/order-by-score]] sorts index rows: by descending score, then ascending
   model and textual model ID."
   [{:keys [score model id]}]
   [(- score) model (str id)])
 
 (defn- merge-by-score
-  "The results of `xs` and `ys`, each in [[search.scoring/order-by-score]] order, merged in that order."
+  "The results of `xs` and `ys`, each in [[scoring/order-by-score]] order, merged in that order."
   [xs ys]
   (lazy-seq
    (cond

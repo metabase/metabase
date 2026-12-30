@@ -149,7 +149,8 @@
 
 (defmulti build-worktree-index!
   "Build the index of the remote sync worktree, other than the default one, that this thread works in, and
-  make it active once it holds every document.
+  make it active once it holds every document the app DB accepts. A build may skip a few documents the app DB
+  rejects, and logs each one.
   Returns a map of the number of documents indexed in each model, or nil when `engine` keeps no index of worktrees or
   indexed no documents."
   {:arglists '([engine])}
