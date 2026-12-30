@@ -13,6 +13,7 @@
    [metabase.explorations.query-plan.mbql :as qp.mbql]
    [metabase.lib.core :as lib]
    [metabase.query-processor.core :as qp]
+   [metabase.query-processor.schema :as qp.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru trun]]
    [metabase.util.malli :as mu]))
@@ -96,9 +97,12 @@
 ;; Discovery query + in-process cache
 ;; ---------------------------------------------------------------------------
 
-(mu/defn process-query :- :map
+(mu/defn process-query :- [:map
+                           [:status    [:= :completed]]
+                           [:row_count :int]
+                           [:data      :map]]
   "Run `query` as the current user and return its result. Throws when the query does not complete."
-  [query :- :map]
+  [query :- ::qp.schema/any-query]
   (let [result (qp/process-query (qp/userland-query-with-default-constraints query {:context :exploration}))]
     ;; the QP returns a failed userland query as a `:status :failed` map, and a canceled one without a status
     (when-not (= (:status result) :completed)
