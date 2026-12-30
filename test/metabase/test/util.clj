@@ -32,6 +32,7 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.premium-features.test-util :as premium-features.test-util]
    [metabase.query-processor.util :as qp.util]
+   [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
@@ -1153,21 +1154,25 @@
 (deftest with-model-cleanup-reindexes-search-models-test
   (testing "a search-relevant cleanup reindexes when an index exists, even if the body removed every new row"
     (let [reindexes (atom 0)]
-      (dynamic-redefs/with-dynamic-fn-redefs
-        [search.engine/any-indexed? (constantly true)
-         reindex-search-index!      #(swap! reindexes inc)]
-        (with-model-cleanup [:model/Card]))
+      (mc/with-bindings {(search.index/indexes-handle) {mdb/default-worktree-id {:active ::mock-index}}}
+        (with-bindings {#'search.index/*mocking-tables* true}
+          (dynamic-redefs/with-dynamic-fn-redefs
+            [search.engine/active-engines (constantly [:search.engine/appdb])
+             reindex-search-index!        #(swap! reindexes inc)]
+            (with-model-cleanup [:model/Card]))))
       (is (= 1 @reindexes))))
   (testing "a search-relevant cleanup skips reindexing when no search engine has an index"
     (let [reindexes (atom 0)]
-      (dynamic-redefs/with-dynamic-fn-redefs
-        [search.engine/any-indexed? (constantly false)
-         reindex-search-index!      #(swap! reindexes inc)]
-        (with-model-cleanup [:model/Card]))
+      (mc/with-bindings {(search.index/indexes-handle) {}}
+        (with-bindings {#'search.index/*mocking-tables* true}
+          (dynamic-redefs/with-dynamic-fn-redefs
+            [search.engine/active-engines (constantly [:search.engine/appdb])
+             reindex-search-index!        #(swap! reindexes inc)]
+            (with-model-cleanup [:model/Card]))))
       (is (= 0 @reindexes)))))
 
 (deftest with-model-cleanup-resets-cached-database-id-test
-  (testing "raw SQL Database cleanup invalidates the cached default dataset ID for later transactional lookups"
+  (testing "transactional lookups reuse a committed default dataset ID until raw SQL Database cleanup invalidates it"
     (let [counter    (atom 0)
           create-db! (fn [_driver]
                        {:id (t2/insert-returning-pk! :model/Database
@@ -1180,11 +1185,15 @@
           (let [deleted-id (atom nil)]
             (with-model-cleanup [:model/Database]
               (reset! deleted-id (data.impl/db-id))
-              (is (t2/exists? :model/Database :id @deleted-id)))
+              (is (t2/exists? :model/Database :id @deleted-id))
+              (t2/with-transaction [_conn nil {:rollback-only true}]
+                (is (= @deleted-id (data.impl/db-id)))
+                (is (= 1 @counter))))
             (is (not (t2/exists? :model/Database :id @deleted-id)))
             (t2/with-transaction [_conn nil {:rollback-only true}]
               (let [tx-id (data.impl/db-id)]
                 (is (not= @deleted-id tx-id))
+                (is (= 2 @counter))
                 (is (t2/exists? :model/Database :id tx-id))))))
         (finally
           (data.impl/reset-memoized-test-data-database-id!))))))

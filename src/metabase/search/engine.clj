@@ -356,7 +356,8 @@
     (mdb/non-default-worktree?) (filter indexes-worktree?)))
 
 (defn any-indexed?
-  "Whether any writing search engine for this thread's worktree currently has an initialized index."
+  "Whether any writing search engine for this thread's worktree may currently have an initialized index.
+  See [[has-index?]] for the conservative default."
   []
   (boolean (some has-index? (writing-engines))))
 
