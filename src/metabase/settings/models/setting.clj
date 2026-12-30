@@ -1682,11 +1682,11 @@
   On the instance that made the change, after a change made in a transaction, as [[set-many!]] makes, it runs on
   another thread once the transaction commits, in the order that the changes reached the cache, and an exception is
   only logged. After a change made outside one, it runs before the write returns, and the caller gets its exception,
-  unless handlers of earlier changes are still running: then it waits for them on the other thread.
+  unless handlers of earlier changes have yet to finish: then it waits for them on the other thread.
 
   On any other instance, it runs when that instance reloads its cache, however the change was made. It runs on another
-  thread if the reload happens in a transaction, or if handlers of earlier changes are still running. Otherwise it runs
-  on the thread that reloads, which gets its exception.
+  thread if the reload happens in a transaction, or if handlers of earlier changes have yet to finish. Otherwise it
+  runs on the thread that reloads, which gets its exception.
 
   ###### `:feature`
 

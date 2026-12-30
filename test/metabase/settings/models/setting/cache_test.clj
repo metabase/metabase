@@ -204,8 +204,14 @@
                                     (setting.cache/cached-marker))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"marker unavailable"
                               (setting.cache/restore-cache-if-needed!)))
-        (setting.cache/restore-cache-if-needed!)
-        (is (= 2 @attempts))))))
+        (testing "the next reads use the cache, so an app DB outage doesn't fail each of them"
+          (setting.cache/restore-cache-if-needed!)
+          (is (= 1 @attempts)))
+        (testing "a check is due again seconds later, not at the next ordinary interval"
+          (.addAndGet ^java.util.concurrent.atomic.AtomicLong (:last-update-check (setting.cache/current-state))
+                      (* -1000000 (inc @#'setting.cache/failed-check-retry-ms)))
+          (setting.cache/restore-cache-if-needed!)
+          (is (= 2 @attempts)))))))
 
 (deftest forced-check-does-not-reenter-a-restore-test
   (setting.cache/restore-cache!)

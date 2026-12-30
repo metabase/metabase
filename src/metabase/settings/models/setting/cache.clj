@@ -297,6 +297,11 @@
   "How often we should check whether the Settings cache is out of date (which requires a DB call)?"
   (u/minutes->ms 1))
 
+(def ^:private failed-check-retry-ms
+  "How long to wait after a check that failed. The next read would fail the same way while the app DB is down, and a
+  cache that is a little old is better than none."
+  (u/seconds->ms 5))
+
 (defn- time-for-another-update-check?
   "Has it been more than a minute since `last-update-check` was last set?"
   [^AtomicLong last-update-check]
@@ -342,7 +347,9 @@
                              (binding [t2.pipeline/*call-count-thunk* nil]
                                (restore-if-out-of-date! state attempts txn)))
                            (catch Throwable e
-                             (.compareAndSet last-update-check started-at previous)
+                             (.compareAndSet last-update-check started-at
+                                             (- started-at (* 1000000 (- cache-update-check-interval-ms
+                                                                         failed-check-retry-ms))))
                              (throw e)))]
           (if (or (= status :not-checked)
                   ;; It checked the transaction's own view, so the shared cache's check is still due.
