@@ -71,7 +71,7 @@ When you build a query in the query builder, Metabase can look up the informatio
 
 Maybe there’s a dashboard that everyone on your team looks at regularly, like a dashboard with company metrics. Each time someone opens the dashboard, Metabase will send the queries to database, make the database execute them, and retrieve the results. But if the results don’t change frequently - for example, maybe you’re displaying quarterly metrics that only change once every three months - there's no need to make the database recompute these numbers every day.
 
-You can tell Metabase to [cache results](../configuring-metabase/caching.md) in its application database (not your connected database). This way, when someone goes to the cached dashboard, the dashboard will load faster because your database will just return the pre-computed results to Metabase.
+You can tell Metabase to [cache results](../configuring-metabase/caching.md) in its application database (not your connected database). This way, when someone goes to the cached dashboard, the dashboard loads faster because Metabase returns the saved results instead of querying your database again.
 
 Metabase will cache _results only_. So for example, if your query computes the number of items sold last month, Metabase will cache only _that number_, and not data about the items. Your data is still in your database.
 
