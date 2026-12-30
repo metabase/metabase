@@ -73,37 +73,7 @@
            :table_id   (mt/id k)})
         [:orders :people :products :reviews]))
 
-;;; -------------------------------------------------- Native CTE / subquery tests --------------------------------------------------
-
-(deftest ^:parallel ^:mb/driver-tests analyze-native-query-cte-join-source-table-is-nil-test
-  (mt/test-drivers (join-steps-drivers)
-    (testing "join against a CTE alias produces nil :source-table, and no step queries"
-      (let [query     (lib/native-query
-                       (mt/metadata-provider)
-                       (str "WITH cte AS (SELECT * FROM " (qt :orders) ") "
-                            "SELECT p.*, cte." (qf :orders :user_id) " "
-                            "FROM " (qt :people) " p "
-                            "LEFT JOIN cte ON p." (qf :people :id) " = cte." (qf :orders :user_id)))
-            transform (make-native-transform query)]
-        (is (=? {:from-count-sql nil
-                 :join-structure [{:strategy :left-join, :source-table nil, :step-sql nil}]}
-                (query-analysis/analyze-native-query transform (test-sources))))))))
-
-(deftest ^:parallel ^:mb/driver-tests analyze-native-query-mixed-simple-and-cte-joins-test
-  (mt/test-drivers (join-steps-drivers)
-    (testing "a table join and a CTE join: only the table join has a source-table, and neither has a step query"
-      (let [query     (lib/native-query
-                       (mt/metadata-provider)
-                       (str "WITH cte AS (SELECT * FROM " (qt :reviews) ") "
-                            "SELECT o.*, pr." (qf :products :title) ", cte." (qf :reviews :rating) " "
-                            "FROM " (qt :orders) " o "
-                            "JOIN " (qt :products) " pr ON o." (qf :orders :product_id) " = pr." (qf :products :id) " "
-                            "LEFT JOIN cte ON o." (qf :orders :id) " = cte." (qf :reviews :id)))
-            transform (make-native-transform query)]
-        (is (=? {:from-count-sql nil
-                 :join-structure [{:strategy :inner-join, :source-table (mt/id :products), :step-sql nil}
-                                  {:strategy :left-join, :source-table nil, :step-sql nil}]}
-                (query-analysis/analyze-native-query transform (test-sources))))))))
+;;; -------------------------------------------------- Native table resolution --------------------------------------------------
 
 (deftest ^:parallel analyze-native-query-resolves-tables-by-name-among-sources-test
   (mt/test-driver :h2
@@ -203,6 +173,47 @@
       (testing "casts"
         (check-expression-left-join-steps
          (str "pr." (qf :products :id) "::text = o." (qf :orders :product_id) "::text"))))))
+
+(deftest ^:mb/driver-tests analyze-native-query-counts-cte-and-subquery-sources-test
+  (mt/test-drivers (join-steps-drivers)
+    (let [orders        (count-of (str "SELECT COUNT(*) FROM " (qt :orders)))
+          ;; Counted from plain table joins, so not from the SQL under test.
+          widget-orders (count-of (str "SELECT COUNT(*) FROM " (qt :orders) " o "
+                                       "JOIN " (qt :products) " pr "
+                                       "ON pr." (qf :products :id) " = o." (qf :orders :product_id) " "
+                                       "WHERE pr." (qf :products :category) " = 'Widget'"))
+          widgets-sql   (str "SELECT * FROM " (qt :products) " WHERE " (qf :products :category) " = 'Widget'")
+          on-widget     (str "ON w." (qf :products :id) " = o." (qf :orders :product_id))
+          analyze       #(query-analysis/analyze-native-query
+                          (make-native-transform (lib/native-query (mt/metadata-provider) %))
+                          (test-sources))]
+      (is (< 0 widget-orders orders))
+      (testing "a join to a CTE, then one to a table"
+        (let [result (analyze (str "WITH widgets AS (" widgets-sql ") "
+                                   "SELECT o." (qf :orders :id) " "
+                                   "FROM " (qt :orders) " o "
+                                   "LEFT JOIN widgets w " on-widget " "
+                                   "JOIN " (qt :people) " p "
+                                   "ON p." (qf :people :id) " = o." (qf :orders :user_id)))]
+          (is (=? {:join-refusal   nil
+                   :from-table-id  (mt/id :orders)
+                   :join-structure [{:strategy :left-join, :source-table nil}
+                                    {:strategy :inner-join, :source-table (mt/id :people)}]}
+                  result))
+          (is (= orders (count-of (:from-count-sql result))))
+          (is (= [[orders widget-orders] [orders]] (step-counts result)))))
+      (testing "a FROM clause that reads a CTE"
+        (let [result (analyze (str "WITH widgets AS (" widgets-sql ") "
+                                   "SELECT o." (qf :orders :id) " "
+                                   "FROM widgets w "
+                                   "JOIN " (qt :orders) " o " on-widget))]
+          (is (=? {:from-table-id nil, :join-structure [{:source-table (mt/id :orders)}]} result))
+          (is (= [[widget-orders]] (step-counts result)))))
+      (testing "a join to a subquery"
+        (let [result (analyze (str "SELECT o." (qf :orders :id) " "
+                                   "FROM " (qt :orders) " o "
+                                   "LEFT JOIN (" widgets-sql ") w " on-widget))]
+          (is (= [[orders widget-orders]] (step-counts result))))))))
 
 (deftest ^:mb/driver-tests analyze-native-query-comma-join-test
   (mt/test-drivers (join-steps-drivers)

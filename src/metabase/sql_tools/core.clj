@@ -372,7 +372,8 @@
   The `:from` map describes the FROM source, and its `:sql` counts that source's rows.
   Each of `:steps` describes one join, in query order.
   A step's `:sql` counts the rows of the FROM source joined with every join up to and including it.
-  The WHERE clause, the WITH clause and everything else outside FROM and JOIN are left out.
+  The WHERE clause and everything else outside FROM and JOIN are left out.
+  The WITH clause is kept whole when a source or a join condition reads one of its CTEs, and left out otherwise.
   For an outer join the `:sql` returns a second count in the same row: the rows where that join found a match.
 
   A source's `:source` is `:table`, `:cte` or `:derived`.
@@ -383,8 +384,8 @@
   When its sources could be read, it also has its `:from` and `:steps`, without `:sql`.
   A result with no `:steps` has `:unlisted-joins? true` if the query has a join anywhere, such as inside a CTE or a
   branch of a UNION.
-  A query whose FROM or JOIN clauses read a CTE or a derived table is refused as `:non-table-source`: a step leaves out
-  the WITH clause, and a derived table has no table id to report counts against.
+  A query that reads a CTE is refused as `:unsupported-with` when it has several WITH clauses of its own, or a recursive
+  one under a LIMIT, which the steps leave out.
   A comma or CROSS join is a `:cross-join` step, and is refused as `:comma-join` when the query has a WHERE clause.
   A query whose generated SQL would write or lock is refused as `:not-read-only`.
   The other reasons are `:set-operation`, `:not-a-select`, `:no-from`, `:nested-join`, `:unsupported-join`,

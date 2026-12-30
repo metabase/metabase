@@ -742,8 +742,8 @@ describe("TransformInspectPage", () => {
             sections: [],
             cards: [],
             unavailable: {
-              reason: "non-table-source",
-              message: "One of these joins reads a CTE or a subquery.",
+              reason: "comma-join",
+              message: "This query has a CROSS JOIN and a WHERE clause.",
               joins: [
                 { alias: "recent_orders", strategy: "left-join" },
                 { alias: "people", strategy: "inner-join" },
@@ -759,7 +759,7 @@ describe("TransformInspectPage", () => {
 
       expect(
         await screen.findByText(
-          "One of these joins reads a CTE or a subquery.",
+          "This query has a CROSS JOIN and a WHERE clause.",
         ),
       ).toBeInTheDocument();
       const joins = screen.getByRole("list", { name: "Joins in this query" });

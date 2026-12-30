@@ -85,19 +85,14 @@
   (testing "join-analysis not applicable without joins"
     (is (not (lens.core/lens-applicable? :join-analysis {:has-joins? false})))
     (is (not (lens.core/lens-applicable? :join-analysis {}))))
-  (testing "join-analysis not applicable when FROM table is a CTE/subquery (nil from-table-id)"
-    (is (not (lens.core/lens-applicable? :join-analysis
-                                         {:has-joins? true
-                                          :from-table-id nil
-                                          :native-context {:join-structure [{:strategy :left-join
-                                                                             :source-table 1}]}}))))
-  ;; see analyze-native-query-cte-join-source-table-is-nil-test for real SQL CTE parsing
-  (testing "join-analysis not applicable when a join target is a CTE (nil source-table)"
-    (is (not (lens.core/lens-applicable? :join-analysis
-                                         {:has-joins? true
-                                          :from-table-id 10
-                                          :native-context {:join-structure [{:strategy :left-join
-                                                                             :source-table nil}]}})))
+  (testing "join-analysis applicable to a native query whose sources have no table id, such as CTEs"
+    (is (lens.core/lens-applicable? :join-analysis
+                                    {:has-joins? true
+                                     :from-table-id nil
+                                     :native-context {:from-count-sql "SELECT COUNT(*) FROM c"
+                                                      :join-structure [{:strategy :left-join
+                                                                        :source-table nil}]}})))
+  (testing "join-analysis not applicable to an MBQL query with a join that has no table id"
     (is (not (lens.core/lens-applicable? :join-analysis
                                          {:has-joins? true
                                           :from-table-id 10

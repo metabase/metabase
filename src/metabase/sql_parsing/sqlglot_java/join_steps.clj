@@ -168,24 +168,21 @@
     inner))
 
 (defn- whole-query
-  "The statement `stmt` without brackets around the whole of it, and the effective names of its CTEs, as a pair.
-  The CTEs are those of every WITH clause on the brackets and the statement.
+  "The statement `stmt` without brackets around the whole of it as `:query`, its `:withs`, and whether it is
+  `:limited`, having a LIMIT.
+  The WITH clauses and the LIMIT are those on the brackets and on the statement.
   Throws a `not-a-select` refusal for brackets with a clause other than WITH, ORDER BY, LIMIT or OFFSET.
   Port of `_whole_query`."
-  [stmt dialect]
-  (loop [stmt stmt, withs []]
+  [stmt]
+  (loop [stmt stmt, scopes [stmt]]
     (if (and (instance? Expressions$Subquery stmt) (empty? (ast/node-alias stmt)))
       (do
         (when-not (every? #{"this" "with_" "order" "limit" "offset"} (set-args stmt))
           (throw (unsupported "not-a-select")))
-        (recur (ast/this stmt) (cond-> withs (ast/arg stmt "with_") (conj (ast/arg stmt "with_")))))
-      (let [withs (cond-> withs
-                    (and (instance? Expressions$Select stmt) (ast/arg stmt "with_"))
-                    (conj (ast/arg stmt "with_")))]
-        [stmt (into #{}
-                    (comp (mapcat ast/expressions)
-                          (map #(effective-name (ast/this (ast/arg % "alias")) dialect)))
-                    withs)]))))
+        (recur (ast/this stmt) (conj scopes (ast/this stmt))))
+      {:query    stmt
+       :withs    (into [] (keep #(ast/arg % "with_")) scopes)
+       :limited? (boolean (some #(ast/arg % "limit") scopes))})))
 
 (defn- parse-statement
   "The first statement in `sql`, or nil if there is none or it does not parse."
@@ -204,12 +201,23 @@
     (not (instance? Expressions$Select stmt))      "not-a-select"
     (not (some-> (ast/arg stmt "from_") ast/this)) "no-from"))
 
+(defn- with-refusal
+  "Why step queries cannot carry the WITH clauses `withs` of a query, or nil.
+  Port of `_with_refusal`."
+  [withs limited?]
+  ;; Merging the clauses of two scopes could make a name mean another CTE.
+  ;; The steps leave out LIMIT, which may be all that stops a recursive CTE.
+  (when (or (next withs)
+            (and limited? (some #(contains? (set-args %) "recursive") withs)))
+    "unsupported-with"))
+
 (defn- join-refusal
   "Why the SELECT `stmt`, whose sources can be described, cannot have the rows of its joins counted, or nil.
+  The step queries carry the WITH clauses `withs`.
   Port of `_join_refusal`."
-  [stmt]
+  [stmt withs]
   (let [joins (ast/arg stmt "joins")
-        kept  (cons (ast/arg stmt "from_") joins)]
+        kept  (concat withs [(ast/arg stmt "from_")] joins)]
     (cond
       ;; Hive's `LATERAL VIEW` hangs off the SELECT, not a join.
       (contains? (set-args stmt) "laterals")
@@ -255,30 +263,37 @@
   "The result of [[join-steps]] for the parsed statement `stmt`, if its sources can be described.
   Throws a refusal, an `ex-info` with its reason under `::reason`, for one whose sources cannot."
   [dialect stmt]
-  (let [[stmt ctes] (whole-query stmt dialect)]
+  (let [{stmt :query, :keys [withs limited?]} (whole-query stmt)
+        ctes (into #{}
+                   (comp (mapcat ast/expressions)
+                         (map #(effective-name (ast/this (ast/arg % "alias")) dialect)))
+                   withs)]
     (when-let [reason (statement-refusal stmt)]
       (throw (unsupported reason)))
     (let [from-node (ast/arg stmt "from_")
           joins     (vec (ast/arg stmt "joins"))
           from      (step-source (ast/this from-node) ctes dialect)
           sources   (mapv #(assoc (step-source (ast/this %) ctes dialect) :strategy (step-strategy %)) joins)
-          ;; A step that reads a CTE, even from a subquery in a join condition, would fail, since the WITH clause is
-          ;; left out. One that reads a derived table has no table to count against.
           cte?      (fn [table]
                       (and (instance? Expressions$Identifier (ast/this table))
                            (reads-cte? table ctes dialect)))
-          reason    (or (join-refusal stmt)
-                        (when (or (some #(some cte? (ast/find-all % Expressions$Table)) (cons from-node joins))
-                                  (some #(not= "table" (:source %)) (cons from sources)))
-                          "non-table-source"))]
+          ;; A CTE nothing here reads is left out, so that what it holds is no reason to refuse the query.
+          withs     (when (some #(some cte? (ast/find-all % Expressions$Table)) (cons from-node joins))
+                      withs)
+          reason    (or (with-refusal withs limited?)
+                        (join-refusal stmt withs))
+          ;; The outermost query carries the WITH clause, so both counts of an outer join read the same CTEs.
+          step-sql  (fn [select]
+                      (when-let [with-node (first withs)]
+                        (ast/set-arg! select "with_" (ast/copy with-node)))
+                      (ast/sql select dialect))]
       (if reason
         {:status "unsupported", :reason reason, :from from, :steps sources}
         {:status   "ok"
          :from     from
-         :base_sql (ast/sql (count-select from-node []) dialect)
+         :base_sql (step-sql (count-select from-node []))
          :steps    (mapv (fn [i source]
-                           (assoc source :sql (-> (step-query from-node joins i (:strategy source))
-                                                  (ast/sql dialect))))
+                           (assoc source :sql (step-sql (step-query from-node joins i (:strategy source)))))
                          (range)
                          sources)}))))
 

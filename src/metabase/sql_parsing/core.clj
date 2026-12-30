@@ -712,13 +712,14 @@
    A step is a source with its `:sql` and a `:strategy`, the string `inner`, `left`, `right`, `full` or `cross`.
    The `:base_sql` counts the rows of the FROM source alone.
    A step's `:sql` counts the rows of the FROM source joined with every join up to and including that step.
-   Both leave out the WITH clause, the WHERE clause and everything else outside FROM and JOIN.
+   Both leave out the WHERE clause and everything else outside FROM and JOIN.
+   They keep the WITH clause whole when a source or a join condition reads one of its CTEs, and leave it out otherwise.
    For an outer join the step query returns a second count in the same row, of the rows where that join found a match.
 
    Anything else is `{:status \"unsupported\", :reason <reason>}`, with a reason from `join_steps` in `sql_tools.py`.
    A query refused after its sources are read still has its `:from` and `:steps`, without SQL.
-   One such reason is `\"non-table-source\"`, for a source that is a CTE or a derived table, or a join
-   condition that reads a CTE.
+   One such reason is `\"unsupported-with\"`, for a query that reads a CTE and has several WITH clauses of its own,
+   or a recursive one under a LIMIT.
    A result with no `:steps` has `:unlisted_joins true` if the statement has a join anywhere, such as inside a CTE.
    A generated query that is not read-only is refused as `\"not-read-only\"`.
    SQL with a literal list too large to parse safely is read without it, and refused as `\"large-literal-list\"` if

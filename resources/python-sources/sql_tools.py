@@ -588,23 +588,21 @@ def _inner_variant(join):
     return inner
 
 
-def _whole_query(stmt, dialect):
-    """The statement `stmt` without brackets around the whole of it, and the effective names of its CTEs.
+def _whole_query(stmt):
+    """The statement `stmt` without brackets around the whole of it, its WITH clauses, and whether it has a LIMIT.
 
-    The CTEs are those of every WITH clause on the brackets and the statement.
+    The WITH clauses and the LIMIT are those on the brackets and on the statement.
     A trailing ORDER BY or LIMIT on the brackets is dropped with the rest of what is outside FROM and JOIN.
     Raises `_JoinStepsUnsupported` for brackets with any other clause of their own.
     """
-    withs = []
+    scopes = [stmt]
     while isinstance(stmt, exp.Subquery) and not stmt.alias:
         if _set_args(stmt) - {"this", "with_", "order", "limit", "offset"}:
             raise _JoinStepsUnsupported("not-a-select")
-        if stmt.args.get("with_"):
-            withs.append(stmt.args["with_"])
         stmt = stmt.this
-    if isinstance(stmt, exp.Select) and stmt.args.get("with_"):
-        withs.append(stmt.args["with_"])
-    return stmt, {_effective_name(cte.args["alias"].this, dialect) for with_ in withs for cte in with_.expressions}
+        scopes.append(stmt)
+    withs = [scope.args["with_"] for scope in scopes if scope.args.get("with_")]
+    return stmt, withs, any(scope.args.get("limit") for scope in scopes)
 
 
 def _count_star():
@@ -645,8 +643,20 @@ def _statement_refusal(stmt):
     return None
 
 
-def _join_refusal(stmt):
-    """Why the SELECT `stmt`, whose sources can be described, cannot have the rows of its joins counted, or None."""
+def _with_refusal(withs, limited):
+    """Why step queries cannot carry the WITH clauses `withs` of a query, or None."""
+    # Merging the clauses of two scopes could make a name mean another CTE.
+    # The steps leave out LIMIT, which may be all that stops a recursive CTE.
+    if len(withs) > 1 or (limited and any(with_.args.get("recursive") for with_ in withs)):
+        return "unsupported-with"
+    return None
+
+
+def _join_refusal(stmt, withs):
+    """Why the SELECT `stmt`, whose sources can be described, cannot have the rows of its joins counted, or None.
+
+    The step queries carry the WITH clauses `withs`.
+    """
     # Hive's `LATERAL VIEW` hangs off the SELECT, not a join.
     if stmt.args.get("laterals"):
         return "unsupported-join"
@@ -655,7 +665,7 @@ def _join_refusal(stmt):
     if stmt.args.get("settings") or stmt.args.get("options"):
         return "unsupported-join"
     joins = stmt.args.get("joins") or []
-    kept = [stmt.args["from_"], *joins]
+    kept = [*withs, stmt.args["from_"], *joins]
     # A placeholder is a value the step queries would have to be handed again, and nothing passes them on. One in a
     # clause the steps leave out does not matter.
     if any(node.find(exp.Placeholder, exp.Parameter) for node in kept):
@@ -686,7 +696,8 @@ def join_steps(sql: str, dialect: str = None) -> str:
     The FROM source and every join are described, each with the SQL of a query that counts its rows.
     For the FROM source that is the source alone; for a join, the FROM source joined with every join up to and
     including it.
-    The WHERE clause, the WITH clause and everything else outside FROM and JOIN are left out.
+    The WHERE clause and everything else outside FROM and JOIN are left out.
+    The WITH clause is kept whole when a source or a join condition reads one of its CTEs, and left out otherwise.
 
     For a LEFT, RIGHT or FULL join, the step query returns two counts in one row: the rows of the chain as written,
     and those where that last join found a match.
@@ -699,10 +710,10 @@ def join_steps(sql: str, dialect: str = None) -> str:
     A step is a source with a `strategy` (`inner`, `left`, `right`, `full` or `cross`) and its `sql`.
     Otherwise it is `{"status": "unsupported", "reason": ...}`, with one of these reasons: `unparseable`,
     `set-operation`, `not-a-select`, `no-from`, `comma-join`, `unsupported-join`, `unsupported-source`, `nested-join`,
-    `parameters` and `non-table-source`.
+    `parameters` and `unsupported-with`.
     A query refused after its sources are read still has its `from` and `steps`, without SQL.
-    One such reason is `non-table-source`, for a source that is a CTE or a derived table, or a join condition that reads
-    a CTE.
+    One such reason is `unsupported-with`, for a query that reads a CTE and has several WITH clauses of its own, or a
+    recursive one under a LIMIT.
     A result that lists no steps has `"unlisted_joins": true` if there is a join anywhere in the statement, such as
     inside a CTE or a branch of a UNION.
     Of several statements, only the first is read.
@@ -727,7 +738,8 @@ def join_steps(sql: str, dialect: str = None) -> str:
         if not stmts:
             raise _JoinStepsUnsupported("unparseable")
         stmt = stmts[0]
-        query, cte_names = _whole_query(stmt, dialect)
+        query, withs, limited = _whole_query(stmt)
+        cte_names = {_effective_name(cte.args["alias"].this, dialect) for with_ in withs for cte in with_.expressions}
         reason = _statement_refusal(query)
         if reason:
             raise _JoinStepsUnsupported(reason)
@@ -737,22 +749,26 @@ def join_steps(sql: str, dialect: str = None) -> str:
         sources = [
             dict(_join_step_source(join.this, cte_names, dialect), strategy=_join_step_strategy(join)) for join in joins
         ]
-        # A step that reads a CTE, even from a subquery in a join condition, would fail, since the WITH clause is left
-        # out. One that reads a derived table has no table to count against.
+        # A CTE nothing here reads is left out, so that what it holds is no reason to refuse the query.
         reads_cte = any(
             isinstance(table.this, exp.Identifier) and _reads_cte(table, cte_names, dialect)
             for node in [from_, *joins]
             for table in node.find_all(exp.Table)
         )
-        reason = _join_refusal(query) or (
-            "non-table-source"
-            if reads_cte or any(src["source"] != "table" for src in [from_source, *sources])
-            else None
-        )
+        if not reads_cte:
+            withs = []
+        reason = _with_refusal(withs, limited) or _join_refusal(query, withs)
         if reason:
             return _join_steps_result(
                 stmt, {"status": "unsupported", "reason": reason, "from": from_source, "steps": sources}
             )
+
+        def step_sql(select):
+            # The outermost query carries the WITH clause, so both counts of an outer join read the same CTEs.
+            if withs:
+                select.set("with_", withs[0].copy())
+            return select.sql(dialect=dialect)
+
         steps = []
         for n, (join, source) in enumerate(zip(joins, sources), start=1):
             strategy = source["strategy"]
@@ -763,13 +779,13 @@ def join_steps(sql: str, dialect: str = None) -> str:
                 step = _two_counts(
                     _count_select(from_, chain), _count_select(from_, chain[:-1] + [_inner_variant(join)])
                 )
-            steps.append(dict(source, sql=step.sql(dialect=dialect)))
+            steps.append(dict(source, sql=step_sql(step)))
         return _join_steps_result(
             stmt,
             {
                 "status": "ok",
                 "from": from_source,
-                "base_sql": _count_select(from_, []).sql(dialect=dialect),
+                "base_sql": step_sql(_count_select(from_, [])),
                 "steps": steps,
             },
         )

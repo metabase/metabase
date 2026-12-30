@@ -77,11 +77,11 @@
 (defn- native-join-structure
   "The join structure of `native-query`, each join with its step query as `:step-sql`, from [[sql-tools/join-steps]].
   Tables resolve by name among `sources`.
-  When the query has joins that cannot be counted, `:join-refusal` says why: a reason of [[sql-tools/join-steps]],
-  `:joins-in-subqueries` or `:unresolved-table`.
+  When the query has joins that cannot be counted, `:join-refusal` says why: a reason of [[sql-tools/join-steps]] or
+  `:joins-in-subqueries`.
   When its sources cannot be read, there is nothing else.
   When sql-tools refused it, `:from-count-sql` and every `:step-sql` are nil.
-  A join against a CTE or a derived table has a nil `:source-table`."
+  A join against a CTE, a derived table or a table not among `sources` has a nil `:source-table`."
   [driver native-query sources]
   (let [{:keys [unsupported from steps unlisted-joins?]} (sql-tools/join-steps driver native-query)
         table->id      (sources->table-id-lookup driver sources)
@@ -97,14 +97,11 @@
                          nil
 
                          ;; Nothing is wrong with the main query itself: the joins are just not in it.
-                         (and (empty? steps) (contains? #{nil :non-table-source :no-from} unsupported))
+                         (and (empty? steps) (contains? #{nil :no-from} unsupported))
                          :joins-in-subqueries
 
-                         unsupported
-                         unsupported
-
-                         (not-every? some? (cons from-table-id (map :source-table join-structure)))
-                         :unresolved-table)]
+                         :else
+                         unsupported)]
     (when refusal
       (log/debugf "No join analysis for native query: %s" (name refusal)))
     (cond-> {:join-refusal refusal}
