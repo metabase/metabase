@@ -64,8 +64,8 @@ const failedPluginHashes = new Map<
   CustomVizPluginRuntime["bundle_hash"]
 >();
 
-// Overlapping loads of one plugin can finish out of order, and the latest one
-// must win.
+// Monotonic per-plugin load counters for latest-wins ordering of overlapping
+// dev reloads.
 const loadStartedSeqByPluginId = new Map<CustomVizPluginId, number>();
 const loadAppliedSeqByPluginId = new Map<CustomVizPluginId, number>();
 
@@ -180,11 +180,11 @@ export type UseAutoLoadCustomVizPluginOptions = {
 
 /**
  * Hook that auto-loads a custom viz plugin bundle when the current display
- * type starts with "custom:". `loading` is true while the caller must show a
- * spinner instead of rendering the (not-yet-registered) viz.
+ * type starts with "custom:". Returns `true` while loading so the caller
+ * can show a spinner instead of rendering the (not-yet-registered) viz.
  *
- * For plugins with `dev_bundle_url` set, reloads the bundle each time the dev
- * server reports a rebuild.
+ * For plugins with `dev_bundle_url` set, polls the bundle endpoint via HEAD
+ * every 2s and reloads when the ETag changes.
  */
 export function useAutoLoadCustomVizPlugin(
   display: string | undefined,
@@ -273,8 +273,10 @@ export function useAutoLoadCustomVizPlugin(
     return { loading: false };
   }
 
-  // A custom visualization stays registered after an admin disables or removes
-  // it, so it would keep drawing until the page is reloaded.
+  // Plugin list loaded but no matching plugin found — the custom viz was
+  // disabled or removed. Drop the cached registration so questions using this
+  // display fall back to the default visualization on subsequent
+  // renders, even within the same SPA session.
   if (
     needsCustomViz &&
     plugins &&
@@ -292,8 +294,10 @@ export function useAutoLoadCustomVizPlugin(
     ? plugins?.find((p) => getCustomPluginIdentifier(p) === display)
     : undefined;
 
-  // A failed plugin counts as ready too, so that the default visualization
-  // shows instead of an endless spinner.
+  // A plugin is "ready" when we've either loaded its bundle or recorded a
+  // failure for the current bundle hash. Failed plugins resolve to
+  // loading: false so the visualization registry falls back to the default
+  // instead of spinning forever.
   const isReady = (() => {
     if (!matchedPlugin) {
       return false;
@@ -332,8 +336,7 @@ class BundleFetchError extends Error {
 /**
  * Dynamically load a custom viz plugin bundle, call its factory,
  * decompose the returned definition, and register it as a Metabase
- * visualization. Returns the plugin's identifier (CardDisplayType), or null
- * when the load failed.
+ * visualization. Returns the registered identifier (CardDisplayType).
  */
 export async function loadCustomVizPlugin(
   plugin: CustomVizPluginRuntime,
