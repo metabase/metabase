@@ -204,7 +204,16 @@
                          (hooks/string-node "Docstring.")
                          (hooks/vector-node [(hooks/token-node '_value-or-nil)]))
                         hooks/list-node
-                        (with-meta (meta node)))]
+                        (with-meta (meta node)))
+        ;; (def my-setting-setting "Docstring." nil). Public even for a private setting, so that a definition nothing
+        ;; uses yet doesn't warn as an unused private var.
+        definition-node (-> (list
+                             (hooks/token-node 'def)
+                             (hooks/token-node (symbol (str (hooks/sexpr setting-name) "-setting")))
+                             (hooks/string-node "Docstring.")
+                             (hooks/token-node nil))
+                            hooks/list-node
+                            (with-meta (meta node)))]
     (-> (hooks/list-node
          (list
           (hooks/token-node 'let)
@@ -215,6 +224,7 @@
           (hooks/reg-keyword! (-> (hooks/keyword-node (keyword (hooks/sexpr setting-name)))
                                   (with-meta (meta setting-name)))
                               'metabase.settings.models.setting/defsetting)
+          definition-node
           getter-node
           setter-node))
         (with-meta (meta node)))))

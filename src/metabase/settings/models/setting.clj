@@ -24,6 +24,7 @@
    [metabase.settings.app-db-copy :as settings.app-db-copy]
    [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
+   [metabase.settings.models.setting.definition :as setting.definition]
    [metabase.settings.models.setting.snapshot :as setting.snapshot]
    [metabase.settings.schema :as settings.schema]
    [metabase.util :as u]
@@ -1398,44 +1399,57 @@
 ;;; |                                               register-setting!                                                |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn- with-default-accessors
+  "`definition` as a [[setting.definition/Definition]], with the default getter and setter unless `options` has its own.
+  They take the finished definition, accessors included, so calling them looks nothing up by name."
+  [options {setting-type :type, :as definition}]
+  (let [self   (volatile! nil)
+        getter (default-getter-for-type setting-type)
+        setter (default-setter-for-type setting-type)]
+    (vreset! self (merge (setting.definition/map->Definition definition)
+                         {:getter (fn [] (getter @self))
+                          :setter (fn [new-value] (setter @self new-value))}
+                         (select-keys options [:getter :setter])))))
+
 (defn register-setting!
-  "Register a new Setting with a map of [[SettingDefinition]] attributes. Returns the map it was passed. This is used
-  internally by [[defsetting]]; you shouldn't need to use it yourself."
+  "Register a new Setting with a map of [[SettingDefinition]] attributes. Returns its definition, a
+  [[setting.definition/Definition]] with defaults for the rest. This is used internally by [[defsetting]]; you
+  shouldn't need to use it yourself."
   [{setting-name :name, setting-ns :namespace, setting-type :type, default :default, :as setting}]
   (let [munged-name (munge-setting-name (name setting-name))]
     (u/prog1 (let [setting-type (mc/assert Type (or setting-type :string))]
-               (merge
-                {:name               setting-name
-                 :munged-name        munged-name
-                 :namespace          setting-ns
-                 :description        nil
-                 :doc                nil
-                 :type               setting-type
-                 :default            default
-                 :on-change          nil
-                 :getter             (partial (default-getter-for-type setting-type) setting-name)
-                 :custom-getter?     (contains? setting :getter)
-                 :setter             (partial (default-setter-for-type setting-type) setting-name)
-                 :init               nil
-                 :tag                (default-tag-for-type setting-type)
-                 :visibility         :admin
-                 :encryption         (extract-encryption-or-default setting)
-                 :export?            false
-                 :sensitive?         false
-                 :cache?             true
-                 :feature            nil
-                 :database-local     :never
-                 :user-local         :never
-                 :driver-feature     nil
-                 :enabled-for-db?    nil
-                 :deprecated-name    nil
-                 :deprecated         nil
-                 :enabled?           nil
-                 :can-read-from-env? true
-                 :include-in-list?   true
-                 ;; Disable auditing by default for user- or database-local settings
-                 :audit              (if (site-wide-only? setting) :no-value :never)}
-                (dissoc setting :name :type :default)))
+               (with-default-accessors
+                 setting
+                 (merge
+                  {:name               setting-name
+                   :munged-name        munged-name
+                   :namespace          setting-ns
+                   :description        nil
+                   :doc                nil
+                   :type               setting-type
+                   :default            default
+                   :on-change          nil
+                   :custom-getter?     (contains? setting :getter)
+                   :init               nil
+                   :tag                (default-tag-for-type setting-type)
+                   :visibility         :admin
+                   :encryption         (extract-encryption-or-default setting)
+                   :export?            false
+                   :sensitive?         false
+                   :cache?             true
+                   :feature            nil
+                   :database-local     :never
+                   :user-local         :never
+                   :driver-feature     nil
+                   :enabled-for-db?    nil
+                   :deprecated-name    nil
+                   :deprecated         nil
+                   :enabled?           nil
+                   :can-read-from-env? true
+                   :include-in-list?   true
+                   ;; Disable auditing by default for user- or database-local settings
+                   :audit              (if (site-wide-only? setting) :no-value :never)}
+                  (dissoc setting :name :type :default))))
       (mc/assert SettingDefinition <>)
       (validate-default-value-for-type <>)
       ;; eastwood complains about (setting-name @registered-settings) for shadowing the function `setting-name`
@@ -1595,6 +1609,9 @@
   (mandrill-api-key)            ; get the value
   (mandrill-api-key! new-value) ; update the value
   (mandrill-api-key! nil)       ; delete the value
+
+  It also defines `mandrill-api-key-setting`, which holds the Setting's definition. Pass that to the functions in
+  [[metabase.settings.definitions]] to get and set the Setting as a value.
 
   A setting can be set from the Admin Panel or via the corresponding env var, eg. `MB_MANDRILL_API_KEY` for the
   example above.
@@ -1777,12 +1794,17 @@
         setting-getter-fn-symbol setting-symbol
         setting-setter-fn-symbol (-> (symbol (str (name setting-symbol) \!))
                                      (with-meta (meta setting-symbol)))
-        setting-definition-symbol (gensym "setting-")]
+        setting-definition-symbol (gensym "setting-")
+        definition-var-symbol     (-> (symbol (str (name setting-symbol) "-setting"))
+                                      (with-meta (select-keys (meta setting-symbol) [:private])))]
     `(let [setting-options#          (merge (merge-base ~options) ~setting-metadata)
            ~setting-definition-symbol (register-setting! setting-options#)]
        ~@(when maybe-i18n-exception
            [`(when (#'requires-i18n? ~setting-definition-symbol)
                (throw ~maybe-i18n-exception))])
+       (def ~definition-var-symbol
+         ~(format "The definition of the `%s` Setting, for [[metabase.settings.definitions]]." (name setting-symbol))
+         ~setting-definition-symbol)
        (-> (def ~setting-getter-fn-symbol (setting-fn :getter ~setting-definition-symbol))
            (alter-meta! merge (setting-fn-metadata :getter ~setting-definition-symbol)))
        ;; unfortunately we can't evaluate this condition at compile time, as the options might contain runtime forms.

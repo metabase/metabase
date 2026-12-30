@@ -75,6 +75,7 @@
   (:require
    [metabase.settings.models.setting]
    [metabase.settings.models.setting.cache]
+   [metabase.settings.models.setting.definition]
    [metabase.settings.models.setting.multi-setting]
    [metabase.settings.settings]
    [potemkin :as p]))
@@ -82,6 +83,7 @@
 (comment
   metabase.settings.models.setting/keep-me
   metabase.settings.models.setting.cache/keep-me
+  metabase.settings.models.setting.definition/keep-me
   metabase.settings.models.setting.multi-setting/keep-me
   metabase.settings.settings/keep-me)
 
@@ -140,6 +142,8 @@
   restore-cache!
   restore-cache-if-needed!
   stored-marker]
+ [metabase.settings.models.setting.definition
+  definition?]
  [metabase.settings.models.setting.multi-setting
   define-multi-setting
   define-multi-setting-impl]

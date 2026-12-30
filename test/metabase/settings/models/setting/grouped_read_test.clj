@@ -9,6 +9,7 @@
    [metabase.premium-features.token-check :as token-check]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.settings.db :as settings.db]
+   [metabase.settings.models.setting :as models.setting]
    [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -282,11 +283,13 @@
   (mt/with-temp-env-var-value! [mb-email-smtp-host nil mb-email-smtp-username nil]
     (mt/discard-setting-changes [email-smtp-host email-smtp-username]
       (setting/set-many! {:email-smtp-host "old" :email-smtp-username "old"})
-      (let [username (dynamic-redefs/original-fn #'channel.settings/email-smtp-username)
-            save!    #(setting/set-many! {:email-smtp-host "new" :email-smtp-username "new"})]
-        (u/prog1 (mt/with-dynamic-fn-redefs [channel.settings/email-smtp-username (fn []
-                                                                                    (tu/on-other-thread save!)
-                                                                                    (username))]
+      (let [original-get (dynamic-redefs/original-fn #'models.setting/get)
+            save!        #(setting/set-many! {:email-smtp-host "new" :email-smtp-username "new"})]
+        (u/prog1 (mt/with-dynamic-fn-redefs [models.setting/get (fn [definition-or-name]
+                                                                  (when (= :email-smtp-username
+                                                                           (:name (setting/resolve-setting definition-or-name)))
+                                                                    (tu/on-other-thread save!))
+                                                                  (original-get definition-or-name))]
                    (thunk))
           (is (= "new" (channel.settings/email-smtp-host)) "the save landed"))))))
 
@@ -299,7 +302,9 @@
                      (do-with-racing-smtp-save! thunk))
                    (select-keys @used [:host :user])))]
       (is (= {:host "old" :user "new"}
-             (select-keys (do-with-racing-smtp-save! #'email/smtp-settings) [:host :user]))
+             (do-with-racing-smtp-save! (fn []
+                                          {:host (channel.settings/email-smtp-host)
+                                           :user (channel.settings/email-smtp-username)})))
           "control: separate reads mix two configurations")
       (testing "to send an email"
         (is (= {:host "old" :user "old"}
