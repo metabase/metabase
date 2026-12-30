@@ -5,6 +5,7 @@ import {
 } from "metabase/api/client";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import { isEmbedPreview } from "metabase/embedding/config";
+import { GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH } from "metabase/embedding/constants";
 import { sessionPropertiesPath } from "metabase/settings";
 
 type EmbedType = "guest" | "static" | "public";
@@ -22,6 +23,8 @@ const getIgnoreOverridePatterns = () => [
   // `/api/frontend-errors` only exists at the canonical path (see
   // metabase.frontend-errors.api) — rewriting it would 404.
   "/api/frontend-errors",
+  // authorized by the token in its path, with no `/api/embed` twin
+  GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH,
 ];
 
 /**
