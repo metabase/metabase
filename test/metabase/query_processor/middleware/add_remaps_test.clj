@@ -1,6 +1,7 @@
 (ns metabase.query-processor.middleware.add-remaps-test
   (:require
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
@@ -832,3 +833,71 @@
         (is (= ["ID"
                 "Orders → ID"]
                (map :display_name (qp.preprocess/query->expected-cols query))))))))
+
+(defn- remap-keys-in
+  [x]
+  (let [found (atom [])]
+    (walk/postwalk (fn [form]
+                     (when (map? form)
+                       (swap! found into (filter #{:lib/internal-remap :lib/external-remap}) (keys form)))
+                     form)
+                   x)
+    @found))
+
+(deftest ^:parallel remap-results-strips-remap-dictionaries-test
+  (testing "result columns don't carry the remap info remap-results read from them"
+    (doseq [disable-remaps? [false true]]
+      (testing (str "disable-remaps? = " disable-remaps?)
+        (qp.store/with-metadata-provider (lib.tu/remap-metadata-provider
+                                          (lib.tu/remap-metadata-provider
+                                           meta/metadata-provider
+                                           (meta/field-metadata :venues :category-id)
+                                           {4 "Foo", 11 "Bar"})
+                                          (meta/field-metadata :venues :price)
+                                          (meta/field-metadata :categories :name))
+          (let [mp     (qp.store/metadata-provider)
+                cols   (venues-column-metadata)
+                query  (cond-> (lib/query mp (lib.metadata/table mp (meta/id :venues)))
+                         disable-remaps? (assoc-in [:middleware :disable-remaps?] true))
+                rff    (->> qp.reducible/default-rff
+                            (qp.add-remaps/strip-remap-dictionaries query)
+                            (qp.add-remaps/remap-results query))
+                result (transduce identity (rff {:cols cols}) [[1 "Red Medicine" 4 3]])]
+            (testing "the input columns carry both keys"
+              (is (= #{:lib/internal-remap :lib/external-remap}
+                     (set (remap-keys-in cols)))))
+            (is (empty? (remap-keys-in result)))
+            (when-not disable-remaps?
+              (testing "the internal remap still adds its display values"
+                (is (= [[1 "Red Medicine" 4 3 "Foo"]]
+                       (get-in result [:data :rows])))))))))))
+
+(deftest ^:parallel expected-cols-strip-remap-dictionaries-test
+  (testing "expected columns don't carry the remap info either, so they match the result columns"
+    (let [mp (-> meta/metadata-provider
+                 (lib.tu/remap-metadata-provider (meta/field-metadata :venues :category-id) {4 "Foo", 11 "Bar"})
+                 (lib.tu/remap-metadata-provider (meta/field-metadata :venues :price)
+                                                 (meta/field-metadata :categories :name)))
+          cols (qp.preprocess/query->expected-cols (lib/query mp (lib.metadata/table mp (meta/id :venues))))]
+      (is (seq cols))
+      (is (empty? (remap-keys-in cols))))))
+
+(deftest ^:parallel remap-e2e-strips-remap-dictionaries-test
+  (let [mp     (mt/metadata-provider)
+        field  #(lib.metadata/field mp (mt/id :venues %))
+        venues (lib.metadata/table mp (mt/id :venues))]
+    (doseq [[remap-type remap exp-rows] [[:internal
+                                          {4 "Foo", 11 "Bar"}
+                                          [[1 4 "Foo"] [2 11 "Bar"]]]
+                                         [:external
+                                          (lib.metadata/field mp (mt/id :categories :name))
+                                          [[1 4 "Asian"] [2 11 "Burger"]]]]]
+      (testing remap-type
+        (let [mp     (lib.tu/remap-metadata-provider mp (field :category_id) remap)
+              result (qp/process-query (-> (lib/query mp venues)
+                                           (lib/with-fields [(field :id) (field :category_id)])
+                                           (lib/order-by (field :id))
+                                           (lib/limit 2)))]
+          (is (= exp-rows
+                 (mt/rows result)))
+          (is (empty? (remap-keys-in result))))))))

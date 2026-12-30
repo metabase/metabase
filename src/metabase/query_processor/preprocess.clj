@@ -156,4 +156,5 @@
     (let [preprocessed (-> query preprocess)]
       ;; TODO - we should throw an Exception if the query has a native source query with no attached metadata or at
       ;; least warn about it. Need to check where this is used.
-      (not-empty (annotate/expected-cols preprocessed)))))
+      ;; without the remap info [[qp.add-remaps/strip-remap-dictionaries]] removes from the results of running it
+      (not-empty (qp.add-remaps/cols-without-remap-dictionaries (annotate/expected-cols preprocessed))))))

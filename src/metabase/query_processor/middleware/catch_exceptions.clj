@@ -13,6 +13,7 @@
   (:refer-clojure :exclude [some get-in not-empty select-keys])
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.analytics.core :as analytics]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -23,7 +24,7 @@
    [metabase.query-processor.schema :as qp.schema]
    [metabase.util :as u]
    [metabase.util.api-error :as api-error]
-   [metabase.util.i18n :refer [trs]]
+   [metabase.util.i18n :refer [trs tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [some get-in not-empty select-keys]])
@@ -146,6 +147,28 @@
     (catch Throwable e
       (assoc (Throwable->map e) :status :failed))))
 
+(defn- curated-message [e]
+  (some (fn [ex]
+          (when (:is-curated (ex-data ex))
+            (ex-message ex)))
+        (u/full-exception-chain e)))
+
+(defn- scrubbed-response
+  "A sandboxed user's error `response`, without diagnostics that can quote the sandbox's policy SQL."
+  [response e]
+  (let [curated    (curated-message e)
+        error-type (:error_type response)
+        ;; permission and embed-safe errors carry fixed server messages, not driver output
+        kept       (when (or (= error-type qp.error-type/missing-required-permissions)
+                             (qp.error-type/show-in-embeds? error-type))
+                     (:error response))]
+    (-> response
+        (dissoc :preprocessed :native :via :stacktrace :class :state :trace :cause :error_is_curated)
+        (assoc :data {:rows [], :cols []}
+               :error (or curated kept (tru "There was a problem running this query.")))
+        (cond-> curated (assoc :error_is_curated true))
+        (m/update-existing :ex-data select-keys [:status-code]))))
+
 (defn- log-context
   "The ex-data entries each exception in `e`'s chain lists under `:log/keys`, for the error log line. An inner
   exception's entries win over an outer one's. Empty when a `:log/keys` is malformed, so that it can't mask `e`."
@@ -177,7 +200,8 @@
           (catch Throwable e
             (analytics/inc! :metabase-query-processor/query {:driver driver/*driver* :status "failure"})
             ;; format the Exception and return it
-            (let [formatted-exception (format-exception* query e @extra-info)
+            (let [sandboxed?          (qp.perms/current-user-sandboxed-for-query? query)
+                  formatted-exception (format-exception* query e (when-not sandboxed? @extra-info))
                   query-canceled?     (some (comp :query/query-canceled? ex-data)
                                             (u/full-exception-chain e))]
               (when-not query-canceled?
@@ -186,7 +210,8 @@
                               (or (:error formatted-exception) "Error running query")
                               (u/pprint-to-str formatted-exception))))
               ;; ensure always a message on the error otherwise FE thinks query was successful. (#23258, #23281)
-              (let [result (update formatted-exception
-                                   :error (fnil identity (trs "Error running query")))]
+              (let [result (cond-> (update formatted-exception
+                                           :error (fnil identity (trs "Error running query")))
+                             sandboxed? (scrubbed-response e))]
                 (assert (:status result))
                 (qp.pipeline/*result* result)))))))))
