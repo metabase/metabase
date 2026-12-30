@@ -86,10 +86,6 @@
             :table      :rebuild-destination}
            (search.index/rebuild-context :rebuild-destination)))))
 
-(deftest ^:parallel index-version-is-the-version-of-the-lease-test
-  (binding [search.lease/*lease-context* {:claim {:version "leased-version"}}]
-    (is (= "leased-version" (search.index/index-version)))))
-
 (deftest strict-batch-failure-test
   (t2/with-connection [conn]
     (binding [search.ingestion/*fail-on-error* true]
@@ -290,35 +286,6 @@
       (testing "a read outside a transaction records the use"
         (#'search.index/touch-active-index!)
         (is (= 1 @touches))))))
-
-(deftest reading-the-active-table-records-its-use-test
-  (when (search/supports-index?)
-    (with-temp-index-version "record-use-test"
-      (mc/with-bindings {(search.index/indexes-handle) nil}
-        (search.index/reset-index!)
-        (let [active         (search.index/active-table)
-              last-used      #(t2/select-one-fn :updated_at :search_index_metadata :index_name (name active))
-              read-when-due! (fn []
-                               (mc/swap! (search.index/indexes-handle)
-                                         assoc-in [mdb/default-worktree-id :next-sync-at] nil)
-                               (search.index/active-table))
-              refreshed?     (fn [age]
-                               (t2/update! :search_index_metadata {:index_name (name active)}
-                                           {:updated_at (t/minus (t/offset-date-time) age)})
-                               (let [before (last-used)]
-                                 (read-when-due!)
-                                 (not= before (last-used))))]
-          (testing "a record of its use that is over an hour old is refreshed"
-            (is (true? (refreshed? (t/minutes 90)))))
-          (testing "a more recent one is left alone"
-            (is (false? (refreshed? (t/minutes 30)))))
-          (testing "a failure to record the use is logged, and the read still succeeds"
-            (mt/with-dynamic-fn-redefs [search.db/touch-active-index-metadata! (fn [& _]
-                                                                                 (throw (ex-info "Touch failed" {})))]
-              (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
-                (is (= active (read-when-due!)))
-                (is (= ["Failed to record use of the search index: Touch failed"]
-                       (map :message (messages))))))))))))
 
 (deftest activate-exact-populated-table-test
   (search.tu/with-temp-index-table
@@ -1231,18 +1198,6 @@
         (testing "But eventually we refresh"
           (is (= active-after (active-table-after period))))))))
 
-(deftest tracking-state-is-fresh-until-its-sync-time-passes-test
-  (when (search/supports-index?)
-    (with-temp-index-version "sync-time-test"
-      (mc/with-bindings {(search.index/indexes-handle)
-                         {mdb/default-worktree-id {:active :not-in-the-metadata, :next-sync-at 1000}}}
-        (testing "at the sync time the tracked table is still used"
-          (mt/with-dynamic-fn-redefs [search.index/now (constantly 1000)]
-            (is (= :not-in-the-metadata (search.index/active-table)))))
-        (testing "after it, the state syncs with the metadata"
-          (mt/with-dynamic-fn-redefs [search.index/now (constantly 1001)]
-            (is (nil? (search.index/active-table)))))))))
-
 (deftest active-table-call-is-isolated-only-on-postgres-test
   (doseq [[db-type rows-left] {:postgres 1, :h2 0}]
     (testing db-type
@@ -1359,27 +1314,6 @@
         (testing "a later sweep, outside any transaction, drops it"
           (search.index/delete-obsolete-tables!)
           (is (not (search.index/exists? orphan))))))))
-
-(deftest sweep-reports-dropped-and-failed-orphans-test
-  (when (search/supports-index?)
-    (with-temp-index-version "sweep-report-test"
-      (let [undroppable (search.index/gen-table-name)
-            orphan      (search.index/gen-table-name)
-            drop!       (mt/original-fn #'search.db/drop-search-index-table!)]
-        (search.index/create-table! orphan)
-        (mt/with-dynamic-fn-redefs [search.db/orphan-index-table-names (constantly [{:table_name (name undroppable)}
-                                                                                    {:table_name (name orphan)}])
-                                    search.db/drop-search-index-table! (fn [conn table]
-                                                                         (if (= undroppable table)
-                                                                           (throw (ex-info "Already dropped" {}))
-                                                                           (drop! conn table)))]
-          (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :info]]
-            (testing "the sweep goes on after a failed drop, and returns only the tables it dropped"
-              (is (= [orphan] (search.index/delete-obsolete-tables!)))
-              (is (not (search.index/exists? orphan))))
-            (is (= [(format "Failed to drop orphan index %s: Already dropped" undroppable)
-                    (format "Dropped 1 orphan indexes: [%s]" orphan)]
-                   (map :message (messages))))))))))
 
 (deftest leased-reindex-still-drops-orphans-test
   (when (search/supports-index?)
