@@ -588,8 +588,8 @@
                          :pk_ns.nspname       "pk-table-schema"
                          :pk_table.relname    "pk-table-name"
                          :pk_column.attname   "pk-column-name"})
-               ;; Pair the columns of a composite FK by position: conkey[pos] references confkey[pos]. This avoids
-               ;; `unnest` and `LATERAL` because Redshift, based on PostgreSQL 8, inherits this method.
+               ;; Redshift inherits this method. Amazon's Redshift JDBC driver pairs `conkey` and `confkey` the
+               ;; same way.
                :from   [[{:select [:connamespace :conrelid :confrelid :conkey :confkey
                                    [[:generate_series [:inline 1] [:array_upper :conkey [:inline 1]]] :pos]]
                           :from   [:pg_constraint]
