@@ -23,9 +23,10 @@
   50000)
 
 (defn- schema-size
-  "How much compiling `schema` builds up front, as `{:visits n, :expanded {registry-key n}}`.
+  "How much compiling `schema` builds up front, as `{:visits n, :expanded {registry-key [n schema]}}`.
   The `:visits` count is each schema a walk visits, expanding bare registry keywords but not `[:ref ...]`, whose
-  targets compile lazily and once, and `:expanded` counts the bare keywords it expanded.
+  targets compile lazily and once.
+  The `:expanded` map gives each bare keyword expanded, how many times, and the schema it resolved to there.
   The walk stops past `max-visits`, so a schema over it reports `(inc max-visits)` visits."
   [schema]
   (let [visits   (volatile! 0)
@@ -36,7 +37,7 @@
                  (when (> (vswap! visits inc) max-visits)
                    (throw (ex-info "over" {::over true})))
                  (when (and (= ::mc/schema (mc/type s)) (keyword? (mc/form s)))
-                   (vswap! expanded update (mc/form s) (fnil inc 0)))
+                   (vswap! expanded update (mc/form s) (fn [[n _]] [(inc (or n 0)) s])))
                  s)
                {::mc/walk-schema-refs true})
       (catch clojure.lang.ExceptionInfo e
@@ -93,10 +94,10 @@
     (require 'metabase-enterprise.core.init 'metabase-enterprise.api-routes.routes)))
 
 (defn- largest-bare-keywords
-  "The three registry keys in `expanded`, a map of key to times expanded, whose expansions visit the most schemas."
+  "The three registry keys in `expanded`, as [[schema-size]] returns it, whose expansions visit the most schemas."
   [expanded]
   (->> expanded
-       (sort-by (fn [[k n]] (* n (:visits (schema-size k)))) >)
+       (sort-by (fn [[_k [n schema]]] (* n (:visits (schema-size schema)))) >)
        (take 3)
        (map key)))
 
@@ -135,6 +136,12 @@
       (is (= [{:checked :row, :visits (inc max-visits), :largest-bare-keywords [::leaf ::cheap]}]
              (oversized [{:checked :row, :schema row}
                          {:checked :small, :schema [:map [:a ::leaf]]}])))))
+  (testing "a bare keyword from a local registry is ranked in that registry"
+    (is (=? [{:checked :local, :largest-bare-keywords [::leaf ::local]}]
+            (oversized [{:checked :local
+                         :schema  [:schema {:registry {::local :int}}
+                                   (into [:map [:l ::local]]
+                                         (for [k (range 300)] [(keyword (str "c" k)) ::leaf]))]}]))))
   (testing "a schema that fails to build is reported"
     (is (=? [{:checked :broken, :error string?}]
             (oversized [{:checked :broken, :schema [:map [:a ::no-such-schema]]}])))))
