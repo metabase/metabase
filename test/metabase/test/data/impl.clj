@@ -432,10 +432,12 @@
         original-db (-> old-db copy-secrets (select-keys [:details :engine :name :settings :dbms_version]))
         {new-db-id :id, :as new-db} (first (database/create-databases! [original-db]))]
     (try
+      ;; creating a Database drops the ids of Secrets that exist already, so put those of the copies back
+      (t2/update! :model/Database :id new-db-id (select-keys original-db [:details]))
       (copy-db-tables-and-fields! old-db-id new-db-id)
       (test.data.impl.get-or-create/set-test-db-permissions! new-db-id)
       (binding [*db-is-temp-copy?* true]
-        (do-with-db new-db f))
+        (do-with-db (merge new-db (select-keys original-db [:details])) f))
       (finally
         (database/delete-databases! [new-db-id])))))
 
