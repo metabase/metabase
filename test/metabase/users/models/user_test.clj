@@ -889,6 +889,14 @@
           (is (api/update-check google {:email (:email google)}))
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You don't have permissions to do that."
                                 (api/update-check google {:email "changed@example.com"})))))
+      (testing "a user of any other SSO source, known or not, does not change their own email"
+        (mt/with-current-user google-id
+          (doseq [sso-source [:ldap :jwt :saml :oidc :slack :scim :some-future-source]
+                  :let       [user (assoc google :sso_source sso-source)]]
+            (testing sso-source
+              (is (api/update-check user {:email (:email user)}))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You don't have permissions to do that."
+                                    (api/update-check user {:email "changed@example.com"})))))))
       (testing "a user selected without its SSO source does not change their email"
         (mt/with-current-user google-id
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You don't have permissions to do that."

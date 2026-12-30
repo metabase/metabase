@@ -236,21 +236,31 @@
     (= (u/the-id user) api/*current-user-id*) self-updatable-columns
     :else                                     #{}))
 
-(defn- email-change-allowed?
-  "Whether the current user may give `user` the `:email` in `changes`, which only a superuser may for a Google or LDAP
-  user, or for a `user` selected without its `:sso_source`."
-  [{:keys [sso_source email] :as user} changes]
+(defn- can-change-email?
+  "Whether the current user may change the email of `user`. Only a superuser may for a user with an `:sso_source`, or
+  for a `user` selected without its `:sso_source`."
+  [{:keys [sso_source] :as user}]
   (or api/*is-superuser?*
-      (not (contains? changes :email))
-      (= email (:email changes))
-      (and (contains? user :sso_source)
-           (not (#{:google :ldap} sso_source)))))
+      ;; An SSO login finds its account by email, so an SSO user who took the email of a person who has not logged in
+      ;; yet would share that person's account from their first login on.
+      (and (self-or-superuser? user)
+           (contains? user :sso_source)
+           (nil? sso_source))))
+
+(methodical/defmethod t2/batched-hydrate [:model/User :can_change_email]
+  "Whether the current user can change the email of each of `users`, which must be selected with their `:sso_source`."
+  [_model k users]
+  (for [user users]
+    (when user
+      (assoc user k (can-change-email? user)))))
 
 (defmethod mi/can-update? :model/User
   [user changes]
   (boolean (and (mi/can-write? user)
                 (every? (updatable-columns user) (keys changes))
-                (email-change-allowed? user changes))))
+                (or (not (contains? changes :email))
+                    (= (:email user) (:email changes))
+                    (can-change-email? user)))))
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
