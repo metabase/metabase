@@ -56,19 +56,11 @@
 (defn- status [url]
   (:status (client/client-full-response :get url)))
 
-(defn- bodies-leak?
-  "Does the response of `url` give out the code of one of the `identifiers`, or a list that names one?"
-  [url identifiers]
-  (let [body (pr-str (:body (client/client-full-response :get url)))]
-    (boolean (some #(str/includes? body %) identifiers))))
-
-(defn- refused?
-  "Do both endpoints answer `token` with a 4xx, for the plugin with `plugin-id`, and give out none of the `identifiers`?"
-  [token plugin-id identifiers]
-  (every? (fn [url]
-            (and (<= 400 (status url) 499)
-                 (not (bodies-leak? url identifiers))))
-          [(list-url token) (bundle-url token plugin-id)]))
+(defn- refusals
+  "The distinct error messages of both endpoints for `token`, which they must refuse with a 400."
+  [token plugin-id]
+  (distinct (map #(client/client :get 400 %)
+                 [(list-url token) (bundle-url token plugin-id)])))
 
 (deftest guest-list-and-bundle-of-a-question-test
   (with-guest-embedding!
@@ -78,7 +70,7 @@
                                                             :enable_embedding true}]
       (testing "a question found by entity ID lists only the custom visualization that it draws"
         (is (= #{"heatmap"} (listed-identifiers (embed-test/card-token (:entity_id card))))))
-      (testing "an entry names the guest URL of its bundle, and gives nothing beyond what the browser needs"
+      (testing "an entry has the guest URL of its bundle, and nothing beyond what the browser needs"
         (let [token (embed-test/card-token (:id card))]
           (is (= [{:id           heatmap-id
                    :identifier   "heatmap"
@@ -88,7 +80,7 @@
                    :icon         nil
                    :warnings     []}]
                  (client/client :get 200 (list-url token))))))
-      (testing "the code of the custom visualization that the question draws"
+      (testing "returns the code of the custom visualization that the question draws, with safe headers"
         (let [response (client/client-full-response :get (bundle-url (embed-test/card-token (:id card)) heatmap-id))]
           (is (= 200 (:status response)))
           (is (= (bundle-code "heatmap") (:body response)))
@@ -98,7 +90,7 @@
                   "Referrer-Policy"              "no-referrer"}
                  (select-keys (:headers response)
                               ["Content-Type" "X-Content-Type-Options" "Cross-Origin-Resource-Policy" "Referrer-Policy"])))))
-      (testing "the code of an enabled custom visualization that the question doesn't draw is a 404 without the code"
+      (testing "refuses the code of a custom visualization that the question doesn't use"
         (let [response (client/client-full-response :get (bundle-url (embed-test/card-token (:id card)) gauge-id))]
           (is (= 404 (:status response)))
           (is (not (str/includes? (pr-str (:body response)) (bundle-code "gauge")))))))))
@@ -120,7 +112,7 @@
                                                           :visualization_settings {:virtual_card {:display "text"}
                                                                                    :text         "hello"}}
                    :model/DashboardCard   _              {:dashboard_id (:id dashboard) :card_id (:id archived-card)}]
-      (testing "the list has the custom visualizations of the cards that are drawn, not those of the table, text card or archived question; the questions themselves are not published"
+      (testing "lists only the custom visualizations of the cards that are drawn, even though the questions are not published"
         (is (= #{"first-viz" "second-viz"} (listed-identifiers (embed-test/dash-token (:id dashboard)))))
         (is (= #{"first-viz" "second-viz"} (listed-identifiers (embed-test/dash-token (:entity_id dashboard)))))))))
 
@@ -130,11 +122,11 @@
                    :model/CustomVizPlugin {on-id :id}       (plugin-row "on-viz")
                    :model/Card            disabled-card     {:display "custom:disabled-viz" :enable_embedding true}
                    :model/Card            on-card           {:display "custom:on-viz" :enable_embedding true}]
-      (testing "a disabled custom visualization"
+      (testing "a disabled custom visualization is not listed, and its code is a 404"
         (let [token (embed-test/card-token (:id disabled-card))]
           (is (= [] (client/client :get 200 (list-url token))))
           (is (= 404 (status (bundle-url token disabled-id))))))
-      (testing "custom visualizations turned off for the whole Metabase"
+      (testing "turning custom visualizations off empties the list, and the code is a 404"
         (let [token (embed-test/card-token (:id on-card))]
           (is (= #{"on-viz"} (listed-identifiers token)) "guard: on, the same question lists its plugin")
           (mt/with-temporary-setting-values [custom-viz-enabled false]
@@ -153,41 +145,47 @@
                    :model/DashboardCard   _                     {:dashboard_id (:id published-dashboard) :card_id (:id card)}
                    :model/DashboardCard   _                     {:dashboard_id (:id unpublished-dashboard) :card_id (:id card)}
                    :model/DashboardCard   _                     {:dashboard_id (:id archived-dashboard) :card_id (:id card)}]
-      (let [leaks   ["heatmap" "console.log"]
-            good    (embed-test/card-token (:id card))
-            refuse? #(refused? % plugin-id leaks)]
-        (testing "guard: a valid token gets a 200 from both endpoints"
+      (let [good (embed-test/card-token (:id card))]
+        (testing "a valid question token opens both endpoints"
           (is (= #{"heatmap"} (listed-identifiers good)))
           (is (= 200 (status (bundle-url good plugin-id)))))
-        (testing "guard: a valid dashboard token gets a 200 from both endpoints"
+        (testing "a valid dashboard token opens both endpoints"
           (let [token (embed-test/dash-token (:id published-dashboard))]
             (is (= #{"heatmap"} (listed-identifiers token)))
             (is (= 200 (status (bundle-url token plugin-id))))))
-        (testing "an expired token"
-          (is (refuse? (embed-test/card-token (:id card) {:exp (buddy-util/to-timestamp (t/minus (t/instant) (t/days 1)))}))))
-        (testing "a token signed with the wrong key"
-          (is (refuse? (binding [embed-test/*secret-key* (embed-test/random-embedding-secret-key)]
-                         (embed-test/card-token (:id card))))))
-        (testing "a question that is not published"
-          (is (refuse? (embed-test/card-token (:id unpublished)))))
-        (testing "a dashboard that is not published"
-          (is (refuse? (embed-test/dash-token (:id unpublished-dashboard)))))
-        (testing "an archived question"
-          (is (refuse? (embed-test/card-token (:id archived)))))
-        (testing "an archived dashboard"
-          (is (refuse? (embed-test/dash-token (:id archived-dashboard)))))
-        (testing "embedding turned off"
+        (testing "refuses an expired token"
+          (is (=? [#"Token is expired.*"]
+                  (refusals (embed-test/card-token (:id card) {:exp (buddy-util/to-timestamp (t/minus (t/instant) (t/days 1)))})
+                            plugin-id))))
+        (testing "refuses a token signed with the wrong key"
+          (is (= ["Message seems corrupt or manipulated"]
+                 (refusals (embed-test/with-new-secret-key! (embed-test/card-token (:id card))) plugin-id))))
+        (testing "refuses a question that is not published"
+          (is (= ["Embedding is not enabled for this object."]
+                 (refusals (embed-test/card-token (:id unpublished)) plugin-id))))
+        (testing "refuses a dashboard that is not published"
+          (is (= ["Embedding is not enabled for this object."]
+                 (refusals (embed-test/dash-token (:id unpublished-dashboard)) plugin-id))))
+        (testing "refuses an archived question"
+          (is (= ["The object has been archived."]
+                 (refusals (embed-test/card-token (:id archived)) plugin-id))))
+        (testing "refuses an archived dashboard"
+          (is (= ["The object has been archived."]
+                 (refusals (embed-test/dash-token (:id archived-dashboard)) plugin-id))))
+        (testing "refuses a valid token when embedding is off"
           (mt/with-temporary-setting-values [enable-embedding-modular false]
-            (is (refuse? good))))
-        (testing "a Metabase without the custom visualizations feature"
+            (is (= ["Embedding is not enabled."]
+                   (refusals good plugin-id)))))
+        (testing "returns 402 without the custom visualizations feature"
           (mt/with-premium-features #{}
-            (is (= [402 402] (map status [(list-url good) (bundle-url good plugin-id)])))))))))
+            (doseq [url [(list-url good) (bundle-url good plugin-id)]]
+              (mt/assert-has-premium-feature-error "Custom Visualizations" (client/client :get 402 url)))))))))
 
 (deftest guest-preview-token-is-refused-test
   (with-guest-embedding!
     (mt/with-temp [:model/CustomVizPlugin {plugin-id :id} (plugin-row "heatmap")
                    :model/Card            card            {:display "custom:heatmap" :enable_embedding true}]
       (let [preview-token (jwt-test/unsecured-token {:resource {:question (:id card)} :params {}})]
-        (testing "an admin who asks with the embed wizard's unsigned preview token"
-          (is (= 400 (:status (mt/user-http-request-full-response :crowberto :get (list-url preview-token)))))
-          (is (= 400 (:status (mt/user-http-request-full-response :crowberto :get (bundle-url preview-token plugin-id))))))))))
+        (testing "refuses the embed wizard's unsigned preview token, even from an admin"
+          (doseq [url [(list-url preview-token) (bundle-url preview-token plugin-id)]]
+            (is (= "JWT `alg` cannot be `none`." (mt/user-http-request :crowberto :get 400 url)))))))))
