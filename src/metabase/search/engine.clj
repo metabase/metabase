@@ -31,7 +31,9 @@
                   {:engine engine})))
 
 (defmulti has-index?
-  "Whether `engine` currently has an initialized index (active or pending) that can accept updates or needs cleanup."
+  "Whether `engine` may currently have an initialized index that needs updates or cleanup.
+  Defaults conservatively to true (including for engines such as `:search.engine/semantic` where checking would add an
+  extra probe). `:search.engine/appdb` overrides this via [[metabase.search.appdb.index/tracks-a-table?]]."
   {:arglists '([engine])}
   identity
   :hierarchy #'search.hierarchy/hierarchy)

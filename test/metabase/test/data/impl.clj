@@ -1,6 +1,7 @@
 (ns metabase.test.data.impl
   "Internal implementation of various helper functions in `metabase.test.data`."
   (:require
+   [clojure.core.memoize :as memoize]
    [malli.util :as mut]
    [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
@@ -72,25 +73,17 @@
 
   That is memoized for the current application database."
   []
-  (let [cached           (mdb/memoize-for-application-db
-                          (fn [driver]
-                            (u/the-id (get-or-create-default-dataset! driver))))
-        created-globally (atom #{})]
+  (let [cached (mdb/memoize-for-application-db
+                (fn [driver]
+                  (u/the-id (get-or-create-default-dataset! driver))))]
     (fn [driver]
-      ;; Once the default dataset has been committed outside a transaction for this `(app-db, driver)`, reuse its
-      ;; cached ID inside transactions too (following [[metabase.test.data.users/user->id]]). Before that, bypass the
-      ;; cache inside a transaction so rollback cannot leave a stale ID. Any `:model/Database` delete resets this fn.
-      (let [k [(mdb/unique-identifier) driver]]
-        (cond
-          (contains? @created-globally k)
-          (cached driver)
-
-          (mdb/in-transaction?)
-          (u/the-id (get-or-create-default-dataset! driver))
-
-          :else
-          (u/prog1 (cached driver)
-            (swap! created-globally conj k)))))))
+      ;; Reuse a default dataset ID once it has been committed outside a transaction for this `(app-db, driver)`.
+      ;; Before that, bypass the cache inside a transaction so rollback cannot leave a stale ID.
+      ;; Both Toucan `:model/Database` deletes and `with-model-cleanup [:model/Database]` reset this fn.
+      (if (mdb/in-transaction?)
+        (or (get (memoize/snapshot cached) (list (mdb/unique-identifier) driver))
+            (u/the-id (get-or-create-default-dataset! driver)))
+        (cached driver)))))
 
 (def ^:private memoized-test-data-database-id-fn
   "Atom with a function with the signature
@@ -98,7 +91,10 @@
     (f driver) => test-database-database-id"
   (atom nil))
 
-(defn- reset-memoized-test-data-database-id! []
+(defn reset-memoized-test-data-database-id!
+  "Reset the cached default dataset Database ID function. Called after `:model/Database` deletes, including raw SQL
+  cleanup in [[metabase.test.util/do-with-model-cleanup]]."
+  []
   (reset! memoized-test-data-database-id-fn (make-memoized-test-database-id-fn)))
 
 (reset-memoized-test-data-database-id!)
