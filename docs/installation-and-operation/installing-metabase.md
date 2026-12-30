@@ -15,7 +15,7 @@ Metabase is built and packaged as a Java JAR file and can be run anywhere that J
 
 ## Self-hosting Metabase
 
-For an overview on how to self-host Metabase, check out [how to run Metabase in production](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/metabase-in-production).
+For an overview on how to self-host Metabase, check out [how to run Metabase in production](../administration/guides/metabase-in-production.md).
 
 ### Running on Docker (Recommended for self-hosting)
 
