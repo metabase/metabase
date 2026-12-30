@@ -64,6 +64,9 @@ clojure = "1.12.7"
 # Babashka
 babashka = "1.12.212"
 
+# cljs_ts - native ClojureScript-to-JavaScript and TypeScript (.d.ts) compiler
+"github:stasgavrylov/cljs-ts" = "latest"
+
 # Python - for sqlglot installation via uv
 python = "3.12"
 

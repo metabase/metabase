@@ -226,7 +226,11 @@ const config = {
       },
       {
         test: /\.(tsx?|jsx?)$/,
-        exclude: [/node_modules/, /cljs/, SDK_DOCS_SNIPPETS_PATH],
+        exclude: [
+          /node_modules/,
+          /[\\/]target[\\/]cljs_(?:dev|release)[\\/]/,
+          SDK_DOCS_SNIPPETS_PATH,
+        ],
         use: [SWC_LOADER],
         type: "javascript/auto",
       },

@@ -65,7 +65,7 @@ module.exports = (env) => {
         },
         {
           test: /\.(tsx?|jsx?)$/,
-          exclude: /node_modules|cljs/,
+          exclude: [/node_modules/, CLJS_SRC_PATH, CLJS_SRC_PATH_DEV],
           use: [
             {
               loader: "builtin:swc-loader",

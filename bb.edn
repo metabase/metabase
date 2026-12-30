@@ -151,6 +151,28 @@
    :requires [[mage.start-maildev :as start-maildev]]
    :task (task! (start-maildev/start-maildev!))}
 
+  cljs
+  {:group "Local dev"
+   :doc "Compile or watch ClojureScript using cljs_ts"
+   :examples [["./bin/mage cljs compile" "Compile dev CLJS + TypeScript declarations into target/cljs_dev"]
+              ["./bin/mage cljs compile --no-dts" "Compile dev CLJS without .d.ts declarations"]
+              ["./bin/mage cljs release" "Compile release CLJS + TypeScript declarations into target/cljs_release"]
+              ["./bin/mage cljs watch" "Watch CLJS sources and incrementally rebuild into target/cljs_dev"]]
+   :arg-schema [:tuple [:enum {:name "action" :description "One of: compile, release, watch"}
+                        "compile" "release" "watch"]]
+   :options [[nil "--no-dts" "Skip emitting .d.ts TypeScript declaration files"]
+             [nil "--dts-out DIR" "Emit .d.ts files into DIR instead of the JS output directory"]
+             [nil "--no-source-map" "Disable Source Map v3 (.js.map) emission"]
+             ["-o" "--out DIR" "Override output directory (defaults to target/cljs_dev or target/cljs_release)"]
+             ["-b" "--build ID" "shadow-cljs.edn build ID (default: app)" :default "app"]
+             [nil "--clean" "Delete existing files in the output directory before compiling"]
+             [nil "--timings" "Print compilation phase timings"]
+             [nil "--poll-ms MS" "Watch polling interval in milliseconds (watch only)" :parse-fn Long/parseLong]
+             [nil "--debounce-ms MS" "Watch debounce window in milliseconds (watch only)" :parse-fn Long/parseLong]
+             [nil "--max-cycles N" "Stop watch after N rebuild cycles (watch only)" :parse-fn Long/parseLong]]
+   :requires [[mage.cljs :as cljs]]
+   :task (task! (cljs/run! parsed))}
+
   docs-preview
   {:group "Local dev"
    :doc "Preview the docs of a Metabase repo in your metabase-dot-com checkout, at http://localhost:4000/docs/latest/"
