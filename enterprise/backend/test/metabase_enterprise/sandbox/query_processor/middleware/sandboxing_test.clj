@@ -1034,6 +1034,110 @@
       (data-perms/set-table-permission! &group (mt/id :people) :perms/view-data :unrestricted)
       (is (= 0 (count (mt/rows (qp/process-query (mt/mbql-query orders)))))))))
 
+(defn- table-query
+  "A query that returns the rows of the table `table-key`."
+  [table-key]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id table-key)))))
+
+(defn- inner-join
+  "`query` with an inner join to the table `table-key`, where `fk` (a table key and a field key) equals the column
+  `pk-key` of that table. The join's alias is the name of `table-key`, and it adds no columns to the query."
+  [query table-key fk pk-key]
+  (let [join-alias (name table-key)
+        pk         (-> (lib.metadata/field query (mt/id table-key pk-key))
+                       (lib/with-join-alias join-alias))]
+    (lib/join query (-> (lib/join-clause (lib.metadata/table query (mt/id table-key))
+                                         [(lib/= (lib.metadata/field query (apply mt/id fk)) pk)])
+                        (lib/with-join-alias join-alias)
+                        (lib/with-join-strategy :inner-join)
+                        (lib/with-join-fields :none)))))
+
+(defn- row-count [query]
+  (ffirst (mt/formatted-rows [int] (qp/process-query (lib/aggregate query (lib/count))))))
+
+(defn- category-sandbox
+  "A sandbox of categories that shows only the category whose ID is the user attribute `cat`."
+  []
+  {:remappings {"cat" [:dimension [:field (mt/id :categories :id) nil]]}})
+
+(defn- venues-with-category-sandbox
+  "A sandbox of venues that shows only the venues whose category the user can see."
+  []
+  {:query (inner-join (table-query :venues) :categories [:venues :category_id] :id)})
+
+(deftest chained-sandboxes-test
+  (testing "when a sandbox reads a table that has a sandbox too, both apply (QUE-1528)"
+    ;; 10 of the 100 venues are in category 50, and 89 of the 1000 checkins are at one of them.
+    (met/with-gtaps! {:gtaps      {:categories (category-sandbox)
+                                   :venues     (venues-with-category-sandbox)
+                                   :checkins   {}}
+                      :attributes {"cat" 50}}
+      (testing "to a query on the table with the outer sandbox"
+        (is (= 10 (row-count (table-query :venues)))))
+      (testing "to a query with an explicit join to it"
+        (is (= 89 (row-count (inner-join (table-query :checkins) :venues [:checkins :venue_id] :id)))))
+      (testing "to a query with an implicit join to it"
+        (let [checkins   (table-query :checkins)
+              venue-name (lib.tu.notebook/find-col-with-spec checkins (lib/filterable-columns checkins)
+                                                             {:display-name "Venue"} {:display-name "Name"})]
+          (is (= 89 (row-count (lib/filter checkins (lib/not-null venue-name))))))))))
+
+(deftest chain-of-three-sandboxes-test
+  (testing "when a sandbox reads a table whose sandbox reads a third sandboxed table (QUE-1528)"
+    (met/with-gtaps! {:gtaps      {:categories (category-sandbox)
+                                   :venues     (venues-with-category-sandbox)
+                                   :checkins   {:query (inner-join (table-query :checkins)
+                                                                   :venues [:checkins :venue_id] :id)}}
+                      :attributes {"cat" 50}}
+      (testing "all three sandboxes apply"
+        (is (= 89 (row-count (table-query :checkins)))))
+      (testing "all three are recorded in query_execution.sandbox_details"
+        (let [query (table-query :checkins)]
+          (process-userland-query-test/with-query-execution! [qe query]
+            (qp/process-query (qp/userland-query query))
+            (is (= #{(mt/id :categories) (mt/id :venues) (mt/id :checkins)}
+                   (into #{} (map :table_id) (:sandbox_details (qe)))))))))))
+
+(deftest cyclic-sandboxes-test
+  (testing "two sandboxes that read each other's table: each applies once"
+    (met/with-gtaps! {:gtaps {:categories {:query (-> (table-query :categories)
+                                                      (inner-join :venues [:categories :id] :category_id)
+                                                      (lib/filter (lib/< (lib.metadata/field (mt/metadata-provider)
+                                                                                             (mt/id :categories :id))
+                                                                         40)))}
+                              :venues     {:query (-> (table-query :venues)
+                                                      (inner-join :categories [:venues :category_id] :id)
+                                                      (lib/filter (lib/> (lib.metadata/field (mt/metadata-provider)
+                                                                                             (mt/id :venues :price))
+                                                                         1)))}}}
+      (let [venues     (mt/rows (mt/run-mbql-query venues {:fields [$category_id $price]}))
+            categories (mt/rows (mt/run-mbql-query categories {:fields [$id]}))]
+        (testing "venues shows only its own rows that are in a category the other sandbox shows"
+          (is (seq venues))
+          (is (every? (fn [[category-id price]] (and (< category-id 40) (> price 1))) venues)))
+        (testing "categories shows only its own rows that have a venue the other sandbox shows"
+          (is (seq categories))
+          (is (every? (fn [[id]] (< id 40)) categories)))))))
+
+(defn- venues-joined-to-an-expensive-venue
+  "A query on venues that joins each venue to the one whose ID is its price, and keeps those joined to a venue of
+  price 3. Only venue 1 is one, so this returns the 22 venues of price 1, and not venue 1 itself."
+  []
+  (let [price (lib.metadata/field (mt/metadata-provider) (mt/id :venues :price))]
+    (-> (table-query :venues)
+        (inner-join :venues [:venues :price] :id)
+        (lib/filter (lib/= (lib/with-join-alias price "venues") 3)))))
+
+(deftest self-joining-sandbox-test
+  (testing "when a sandbox's query joins the sandboxed table to itself"
+    (met/with-gtaps! {:gtaps {:venues {:query (venues-joined-to-an-expensive-venue)}}}
+      (testing "the query returns rows for an admin, who has no sandbox"
+        (is (= 22 (mt/with-test-user :crowberto
+                    (row-count (venues-joined-to-an-expensive-venue))))))
+      (testing "the sandbox applies to the joined table too, which leaves the user no rows"
+        (is (= 0 (row-count (table-query :venues))))))))
+
 (deftest native-sandbox-table-level-block-perms-test
   (testing "A sandbox powered by a native query source card can be used even when other tables have block perms (#49969)"
     (met/with-gtaps! {:gtaps {:venues (venues-category-native-sandbox-def)}
