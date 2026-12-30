@@ -50,6 +50,10 @@
                                    :poll-ms     100
                                    :debounce-ms 25
                                    :max-cycles  2}))))
+  (testing "test defaults to test build, dev mode, target/cljs_test, --no-source-map, and --no-dts"
+    (is (= ["compile" "--project" "/repo" "--build" "test" "--mode" "dev"
+            "--out" "/repo/target/cljs_test" "--no-source-map" "--no-dts"]
+           (cljs/cli-args "test" {:project-dir "/repo"}))))
   (testing "supports --no-dts, --dts-out, --no-source-map, --out, --build, and --timings"
     (is (= ["compile" "--project" "/repo" "--build" "custom" "--mode" "dev"
             "--out" "/tmp/out" "--no-source-map" "--dts-out" "/tmp/types" "--timings"]

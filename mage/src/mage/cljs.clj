@@ -196,16 +196,19 @@
 
 (defn- out-dir [project-dir action out-opt]
   (let [raw (or (some-> out-opt str/trim not-empty)
-                (if (= action "release") "target/cljs_release" "target/cljs_dev"))]
+                (case action
+                  "release" "target/cljs_release"
+                  "test"    "target/cljs_test"
+                  "target/cljs_dev"))]
     (if (fs/absolute? raw)
       raw
       (str (fs/path project-dir raw)))))
 
 (defn- validate-args! [action {:keys [no-dts dts-out poll-ms debounce-ms max-cycles]}]
-  (when-not (#{"compile" "release" "watch"} action)
+  (when-not (#{"compile" "release" "watch" "test"} action)
     (throw (ex-info (str "Unknown action: " action)
                     {:action        action
-                     :mage/error    (str "Unknown action '" action "'. Expected one of: compile, release, watch.")
+                     :mage/error    (str "Unknown action '" action "'. Expected one of: compile, release, watch, test.")
                      :babashka/exit 1})))
   (when (and no-dts dts-out)
     (throw (ex-info "--no-dts and --dts-out cannot be used together"
@@ -227,23 +230,27 @@
                      :babashka/exit 1}))))
 
 (defn cli-args
-  "Returns the CLI argument vector for `cljs_ts` from a `mage cljs` `action` (`compile`, `release`, or `watch`)
+  "Returns the CLI argument vector for `cljs_ts` from a `mage cljs` `action` (`compile`, `release`, `watch`, or `test`)
   and parsed `options`. Throws `ExceptionInfo` on invalid actions or incompatible flags."
   [action {:keys [project-dir build out no-dts dts-out no-source-map timings poll-ms debounce-ms max-cycles]
-           :or   {project-dir u/project-root-directory
-                  build       "app"}
+           :or   {project-dir u/project-root-directory}
            :as   opts}]
   (validate-args! action opts)
-  (let [subcmd (if (= action "watch") "watch" "compile")
-        mode   (if (= action "release") "release" "dev")
-        dest   (out-dir project-dir action out)]
+  (let [test?      (= action "test")
+        subcmd     (if (= action "watch") "watch" "compile")
+        build-id   (or (some-> build str/trim not-empty)
+                       (if test? "test" "app"))
+        mode       (if (= action "release") "release" "dev")
+        dest       (out-dir project-dir action out)
+        skip-dts?  (or no-dts (and test? (nil? dts-out)))
+        skip-maps? (or no-source-map test?)]
     (cond-> [subcmd
              "--project" (str project-dir)
-             "--build"   (str build)
+             "--build"   (str build-id)
              "--mode"    mode
              "--out"     dest
-             (if no-source-map "--no-source-map" "--source-map")]
-      no-dts              (conj "--no-dts")
+             (if skip-maps? "--no-source-map" "--source-map")]
+      skip-dts?           (conj "--no-dts")
       dts-out             (conj "--dts-out" (str dts-out))
       timings             (conj "--timings")
       (some? poll-ms)     (conj "--poll-ms" (str poll-ms))
@@ -284,8 +291,22 @@
       (fs/delete-tree resolved-out))
     (fs/create-dirs resolved-out)))
 
+(defn- run-node-tests! [project-dir dest]
+  (let [runner            (str (fs/path dest "node-test-runner.js"))
+        node-modules      (str (fs/path project-dir "node_modules"))
+        current-node-path (get (u/env) "NODE_PATH")
+        node-path         (if (seq current-node-path)
+                            (str node-modules java.io.File/pathSeparator current-node-path)
+                            node-modules)
+        {:keys [exit]}    (p/shell {:dir       project-dir
+                                    :extra-env {"NODE_PATH" node-path}
+                                    :continue  true}
+                                   "node" runner)]
+    (when-not (zero? exit)
+      (u/exit exit))))
+
 (defn run!
-  "Runs `./bin/mage cljs <compile|release|watch> [options]`."
+  "Runs `./bin/mage cljs <compile|release|watch|test> [options]`."
   [{:keys [arguments options]}]
   (let [action      (first arguments)
         project-dir u/project-root-directory
@@ -299,4 +320,6 @@
     ;; inherit stdio without buffering output or hitting `mage.shell`'s 15-minute timeout.
     (let [{:keys [exit]} (apply p/shell {:dir project-dir :continue true} bin args)]
       (when-not (zero? exit)
-        (u/exit exit)))))
+        (u/exit exit)))
+    (when (= action "test")
+      (run-node-tests! project-dir dest))))
