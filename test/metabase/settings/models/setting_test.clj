@@ -26,7 +26,8 @@
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
-   (java.sql SQLException)))
+   (java.sql SQLException)
+   (java.util.concurrent CyclicBarrier TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -441,21 +442,30 @@
   (testing "Threads that read an uninitialized setting at the same time all get the one value that is stored"
     (mt/with-temporary-raw-setting-values [test-setting-init-counted nil]
       (reset! init-counted-calls 0)
-      (let [start   (promise)
-            readers (doall (repeatedly 8 (fn []
-                                           (let [result (promise)]
-                                             ;; a plain thread, which inherits no transaction
-                                             (.start (Thread. ^Runnable (fn []
-                                                                          (deref start 10000 nil)
-                                                                          (deliver result
-                                                                                   (try
-                                                                                     (test-setting-init-counted)
-                                                                                     (catch Throwable e e))))))
-                                             result))))]
-        (deliver start true)
-        (let [values (mapv #(deref % 30000 ::timeout) readers)]
-          (is (= #{(t2/select-one-fn :value :model/Setting :key "test-setting-init-counted")} (set values)))
-          (is (= 1 @init-counted-calls)))))))
+      (let [threads 8
+            lock    (mt/original-fn #'cluster-lock/do-with-cluster-lock)
+            missing (CyclicBarrier. threads)
+            read    (fn []
+                      (if (= :h2 (mdb/db-type))
+                        ;; H2's local lock lets one thread at a time get as far as the cluster lock
+                        (test-setting-init-counted)
+                        ;; every thread finds the value missing before any of them takes the lock
+                        (mt/with-dynamic-fn-redefs [cluster-lock/do-with-cluster-lock (fn [opts thunk]
+                                                                                        (.await missing 10 TimeUnit/SECONDS)
+                                                                                        (lock opts thunk))]
+                          (test-setting-init-counted))))
+            readers (doall (repeatedly threads (fn []
+                                                 (let [result (promise)]
+                                                   ;; a plain thread, which inherits no transaction
+                                                   (.start (Thread. ^Runnable (fn []
+                                                                                (deliver result
+                                                                                         (try
+                                                                                           (read)
+                                                                                           (catch Throwable e e))))))
+                                                   result))))
+            values  (mapv #(deref % 30000 ::timeout) readers)]
+        (is (= #{(t2/select-one-fn :value :model/Setting :key "test-setting-init-counted")} (set values)))
+        (is (= 1 @init-counted-calls))))))
 
 (deftest init-in-a-transaction-that-holds-the-lock-test
   (testing "A transaction that initialized a setting can initialize another while a thread waits to initialize a third"
