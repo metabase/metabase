@@ -308,8 +308,8 @@ export function useAutoLoadCustomVizPlugin(
       return false;
     }
     // Another guest embed may have loaded a newer bundle than the one in this
-    // token's list. This embed won't request the older bundle again, so waiting
-    // for that bundle would never end.
+    // token's list. Nothing requests this embed's own bundle again until it runs
+    // a query or mounts another chart, so waiting for it could never end.
     if (isGuestEmbed) {
       return true;
     }
