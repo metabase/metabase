@@ -2,6 +2,7 @@
   "The SerDes of Databases."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features]
@@ -31,18 +32,20 @@
 (defn- exported-settings
   "The `settings` of a Database that serialization carries."
   [settings]
-  (into {} (filter (comp setting/database-value-exportable? key)) settings))
+  (m/filter-keys setting/database-value-exportable? settings))
 
 (defn- local-settings
-  "The `settings` of a Database that stay on its instance: those not marked `:export?`, such as the schema of a
-  workspace, and those no setting is registered for, like the ones of another version."
+  "The `settings` of a Database that stay on its instance: those not marked `:export?`, and those that no setting is
+  registered for, like the ones of another version."
   [settings]
-  (into {} (remove (comp setting/database-value-exportable? key)) settings))
+  (m/remove-keys setting/database-value-exportable? settings))
 
 (defn- warn-of-unknown-settings!
   "Logs the names in the maps among `values` that no setting has, whose values an export leaves out."
   [values]
-  (when-let [unknown (not-empty (into (sorted-set) (comp (filter map?) (mapcat keys) (remove setting/registered?)) values))]
+  (when-let [unknown (not-empty (into (sorted-set)
+                                      (comp (filter map?) (mapcat keys) (remove setting/registered?))
+                                      values))]
     (log/warnf "Not exporting the values of unknown Database settings: %s" (str/join ", " (map name unknown)))))
 
 (defn- export-settings
@@ -52,8 +55,9 @@
   (mapv #(if (map? %) (not-empty (exported-settings %)) %) values))
 
 (defn- import-settings
-  "Imports the `:settings` of Databases normalized by their schema, without those an export leaves out, and the raw
-  ciphertext of settings the model could not decrypt as it is. [[before-load]] adds the [[local-settings]]."
+  "Imports the `:settings` of Databases, normalized by their schema and without those an export leaves out.
+  Raw ciphertext, of settings the model could not decrypt, is imported as it is.
+  The [[local-settings]] of the Databases they update are added by [[before-load]]."
   [_store _entities values _opts]
   (mapv (fn [value]
           (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] value)]
@@ -119,13 +123,16 @@
   [{:keys [row local] :as item}]
   (let [settings (:settings row)
         kept     (when (map? (:settings local))
-                   (not-empty (local-settings (:settings local))))]
-    (if (and kept (or (nil? settings) (map? settings)))
-      (assoc-in item [:row :settings] (merge settings kept))
-      item)))
+                   (local-settings (:settings local)))]
+    (cond-> item
+      (and (seq kept) (or (nil? settings) (map? settings)))
+      (assoc-in [:row :settings] (merge settings kept)))))
 
 (defn before-load
-  "The Database load `items`, keeping the local values of the internal analytics Database's instance columns, and the
-  settings of each Database that an export leaves out."
+  "The Database load `items`, keeping what belongs to this instance.
+  Each Database keeps the settings that an export leaves out.
+  The internal analytics Database also keeps the columns its entity lacks."
   [items]
+  ;; Settings go first: the other step drops `:settings` from the row when the entity has none, which keeps them all.
+  ;; Adding the local settings after that would replace all of them with only those.
   (mapv (comp keep-local-audit-columns keep-local-settings) items))

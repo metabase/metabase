@@ -1703,8 +1703,8 @@
       (not (allows-site-wide-values? setting)) "it has no site-wide value")))
 
 (defn database-value-exportable?
-  "Whether serialization carries the value a Database has for the setting with `setting-name`: whether it is a
-  registered Database-local setting marked `:export?`, whatever its visibility. A name no setting has is not."
+  "Whether serialization carries the value a Database has for the setting with `setting-name`.
+  That takes a registered setting that is marked `:export?` and allows Database-local values, whatever its visibility."
   [setting-name]
   (boolean
    (when (registered? setting-name)

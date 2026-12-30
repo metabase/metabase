@@ -16,6 +16,7 @@
   :feature        :workspaces
   :driver-feature :workspace
   :visibility     :public
+  ;; each instance chooses which of its databases workspaces can use
   :export?        false
   :database-local :only)
 

@@ -1077,46 +1077,70 @@
              (for [{:keys [id]} [older newer]]
                (:database-workspace-schema (t2/select-one-fn :settings :model/Database :id id))))))))
 
-(defsetting exported-database-setting
+(defsetting traveling-database-setting
   "A Database-local setting that serialization carries"
   :type           :boolean
   :database-local :only
   :export?        true
   :encryption     :no)
 
-(defsetting local-database-setting
+(defsetting instance-only-database-setting
   "A Database-local setting that stays on its instance"
   :type           :boolean
   :database-local :only
   :export?        false
   :encryption     :no)
 
-(deftest export-flag-decides-which-database-settings-travel-test
-  (testing "serialization carries the :export? settings of a Database, and leaves the others and unknown ones alone"
-    (let [settings (fn [value]
-                     {:exported-database-setting value
-                      :local-database-setting    value
-                      :unknown-database-setting  value})]
-      (mt/with-model-cleanup [:model/Database]
-        (mt/with-temp [:model/Database {db-id :id :as database} {:engine   :postgres
-                                                                 :name     "import-export-flag"
-                                                                 :settings (settings false)}]
-          (let [entity (exported-database database)]
-            (testing "an export"
-              (is (= {:exported-database-setting false}
-                     (:settings entity))))
-            (testing "an import that updates a Database"
-              (serialization/load :model/Database [(assoc entity :settings (settings true))])
-              (is (= (assoc (settings false) :exported-database-setting true)
-                     (t2/select-one-fn :settings :model/Database :id db-id))))
-            (testing "an import of a file without settings"
-              (serialization/load :model/Database [(dissoc entity :settings)])
-              (is (= (dissoc (settings false) :exported-database-setting)
-                     (t2/select-one-fn :settings :model/Database :id db-id))))
-            (testing "an import that creates a Database"
-              (serialization/load :model/Database [(assoc entity :name "import-export-flag-new" :settings (settings true))])
-              (is (= {:exported-database-setting true}
-                     (t2/select-one-fn :settings :model/Database :name "import-export-flag-new"))))))))))
+(def ^:private local-database-settings
+  {:traveling-database-setting     false
+   :instance-only-database-setting false
+   :unknown-database-setting       false})
+
+(def ^:private imported-database-settings
+  {:traveling-database-setting     true
+   :instance-only-database-setting true
+   :unknown-database-setting       true})
+
+(deftest export-holds-only-exportable-database-settings-test
+  (mt/with-temp [:model/Database database {:engine :postgres, :settings local-database-settings}]
+    (is (= {:traveling-database-setting false}
+           (:settings (exported-database database))))))
+
+(deftest import-replaces-only-exportable-database-settings-test
+  (doseq [[message imported expected]
+          [["a file with settings"
+            imported-database-settings
+            {:traveling-database-setting     true
+             :instance-only-database-setting false
+             :unknown-database-setting       false}]
+           ["a file without settings"
+            nil
+            {:instance-only-database-setting false
+             :unknown-database-setting       false}]]]
+    (testing message
+      (mt/with-temp [:model/Database {db-id :id :as database} {:engine :postgres, :settings local-database-settings}]
+        (serialization/load :model/Database [(cond-> (dissoc (exported-database database) :settings)
+                                               imported (assoc :settings imported))])
+        (is (= expected
+               (t2/select-one-fn :settings :model/Database :id db-id)))))))
+
+(deftest import-creates-database-with-only-exportable-settings-test
+  (mt/with-model-cleanup [:model/Database]
+    (mt/with-temp [:model/Database template {:engine :postgres}]
+      (serialization/load :model/Database [(assoc (exported-database template)
+                                                  :name     "import-new-database-settings"
+                                                  :settings imported-database-settings)])
+      (is (= {:traveling-database-setting true}
+             (t2/select-one-fn :settings :model/Database :name "import-new-database-settings"))))))
+
+(deftest import-without-settings-keeps-those-of-analytics-database-test
+  (testing "the internal analytics Database keeps the columns that a file lacks, so all of its settings"
+    (mt/with-temp [:model/Database {db-id :id :as database} {:engine   :postgres
+                                                             :is_audit true
+                                                             :settings local-database-settings}]
+      (serialization/load :model/Database [(dissoc (exported-database database) :settings)])
+      (is (= local-database-settings
+             (t2/select-one-fn :settings :model/Database :id db-id))))))
 
 (deftest create-database-with-null-details-test
   (testing "Details should get a default value of {} if unspecified"
