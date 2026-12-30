@@ -1,10 +1,12 @@
 import userEvent from "@testing-library/user-event";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { createMockMetadataFromState } from "__support__/metadata";
 import {
   setupCardQueryDownloadEndpoint,
   setupLastDownloadFormatEndpoints,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import {
   createMockDashboardState,
   createMockState,
@@ -13,16 +15,22 @@ import {
 import { createMockEntitiesState } from "__support__/store";
 import { getIcon, renderWithProviders, screen } from "__support__/ui";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
+import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type { Card, Dataset } from "metabase-types/api";
+import {
+  type Card,
+  DataPermissionValue,
+  type Dataset,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboard,
   createMockDashboardCard,
   createMockDataset,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
@@ -30,6 +38,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { DashCardMenu } from "./DashCardMenu";
+import type { DashboardCardMenu } from "./dashcard-menu";
 
 const ORDERS_QUERY = Lib.toJsQuery(
   Lib.createTestQuery(SAMPLE_PROVIDER, {
@@ -317,6 +326,90 @@ describe("DashCardMenu.shouldRender", () => {
         canEdit: true,
       }),
     ).toBe(true);
+  });
+
+  it("should not render when the edit link is hidden and results cannot be downloaded", () => {
+    expect(
+      DashCardMenu.shouldRender({
+        question,
+        dashboard,
+        dashcardMenu: { withEditLink: false },
+        result: TEST_RESULT_ERROR,
+        canEdit: true,
+      }),
+    ).toBe(false);
+  });
+
+  describe("custom content", () => {
+    const customItemsMenu: DashboardCardMenu = {
+      customItems: [
+        { iconName: "pencil", label: "Custom", onClick: jest.fn() },
+      ],
+    };
+    const resultWithoutDownloadPermission = createMockDataset({
+      data: { download_perms: DataPermissionValue.NONE },
+    });
+
+    beforeEach(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      });
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+    });
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("should render custom items for a user who can edit, with a failed query and a hidden edit link", () => {
+      expect(
+        DashCardMenu.shouldRender({
+          question,
+          dashboard,
+          dashcardMenu: { ...customItemsMenu, withEditLink: false },
+          result: TEST_RESULT_ERROR,
+          canEdit: true,
+        }),
+      ).toBe(true);
+    });
+
+    it("should render custom items for a user who can neither edit nor download", () => {
+      expect(
+        DashCardMenu.shouldRender({
+          question,
+          dashboard,
+          dashcardMenu: customItemsMenu,
+          result: resultWithoutDownloadPermission,
+          canEdit: false,
+        }),
+      ).toBe(true);
+    });
+
+    it("should not render custom items for a user who cannot edit when the query failed", () => {
+      expect(
+        DashCardMenu.shouldRender({
+          question,
+          dashboard,
+          dashcardMenu: customItemsMenu,
+          result: TEST_RESULT_ERROR,
+          canEdit: false,
+        }),
+      ).toBe(false);
+    });
+
+    it("should render a menu function for a user who can neither edit nor download", () => {
+      expect(
+        DashCardMenu.shouldRender({
+          question,
+          dashboard,
+          dashcardMenu: () => null,
+          result: resultWithoutDownloadPermission,
+          canEdit: false,
+        }),
+      ).toBe(true);
+    });
   });
 
   it("should not render when editing is disabled and results cannot be downloaded (#64333)", () => {
