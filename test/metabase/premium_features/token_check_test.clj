@@ -16,6 +16,7 @@
    [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as test.util]
    [metabase.util :as u]
    [metabase.util.api-error :as api-error]
    [metabase.util.json :as json]
@@ -1061,3 +1062,28 @@
        (mt/with-premium-features features
          (is (= expected (premium-features/enable-writable-connection?)))
          (is (= expected (:writable_connection (premium-features/token-features)))))))))
+
+(deftest token-saved-in-a-transaction-keeps-other-threads-features-test
+  (doseq [rollback? [false true]]
+    (testing (if rollback? "a save that rolls back" "a save that commits")
+      (swap! @(token-check/state-handle) assoc :entry nil :previous-entry nil)
+      (let [old-token (tu/random-token)
+            new-token (tu/random-token)
+            features  (fn [] (token-check/*token-features*))]
+        (mt/with-temporary-raw-setting-values [premium-embedding-token old-token]
+          (with-store [_ (constantly {:valid true :status "ok" :features ["sandboxes"]})]
+            (token-check/refresh-now!))
+          (with-store [_ (constantly {:valid true :status "ok" :features ["audit-app"]})]
+            (let [during (atom nil)]
+              (try
+                (t2/with-transaction [_conn]
+                  (premium-features.settings/premium-embedding-token! new-token)
+                  (reset! during {:writer (features), :others (test.util/on-other-thread features)})
+                  (when rollback?
+                    (throw (ex-info "roll back" {::rollback true}))))
+                (catch clojure.lang.ExceptionInfo e
+                  (when-not (::rollback (ex-data e))
+                    (throw e))))
+              (is (= {:during {:writer #{"audit-app"}, :others #{"sandboxes"}}
+                      :after  (if rollback? #{"sandboxes"} #{"audit-app"})}
+                     {:during @during, :after (features)})))))))))

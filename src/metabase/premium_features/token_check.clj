@@ -394,6 +394,7 @@
   "A fresh token check state, which is an atom holding this map before any refresh:
 
     {:entry                 {:token-hash, :status, :status-hash, :fetched-at} or nil
+     :previous-entry        the entry last held for another token, or nil
      :last-failure          {:token-hash, :message} of the latest failed refresh, or nil
      :in-flight             {token-hash promise-of-{:status ...}-or-{:error ...}}
      :refresh-requested?    whether the next [[tick!]] should refresh
@@ -405,6 +406,7 @@
   state even if the component is rebound or its root replaced midway."
   []
   (atom {:entry                 nil
+         :previous-entry        nil
          :last-failure          nil
          :in-flight             {}
          :refresh-requested?    false
@@ -467,12 +469,16 @@
   (when (= token (premium-features.settings/premium-embedding-token))
     (let [token-hash  (hash-token token)
           status-hash (hash-token-status status)]
-      (swap-state! box assoc
-                   :entry        {:token-hash  token-hash
-                                  :status      status
-                                  :status-hash status-hash
-                                  :fetched-at  (t/instant)}
-                   :last-failure nil)
+      (swap-state! box (fn [{:keys [entry] :as state}]
+                         (cond-> (assoc state
+                                        :entry        {:token-hash  token-hash
+                                                       :status      status
+                                                       :status-hash status-hash
+                                                       :fetched-at  (t/instant)}
+                                        :last-failure nil)
+                           ;; A transaction that changes the token installs its status before it commits. Until then
+                           ;; other threads read the old token, and they still do if it rolls back.
+                           (not= token-hash (:token-hash entry)) (assoc :previous-entry entry))))
       (try
         (premium-features-cache/save-token-status-cache! token-hash status-hash)
         (catch Throwable e
@@ -662,9 +668,10 @@
 (defn- current-status
   []
   (when-let [token (premium-features.settings/premium-embedding-token)]
-    (let [{:keys [token-hash status fetched-at]} (:entry (state))
-          configured-hash (hash-token token)]
-      (if (not= token-hash configured-hash)
+    (let [{:keys [entry previous-entry]} (state)
+          configured-hash                (hash-token token)
+          {:keys [status fetched-at]}    (u/seek #(= configured-hash (:token-hash %)) [entry previous-entry])]
+      (if (nil? fetched-at)
         (do (tick-for-new-token! configured-hash)
             nil)
         (when (t/before? (t/instant) (t/plus fetched-at grace-period))
