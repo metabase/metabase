@@ -239,6 +239,7 @@
   "Matches the details that configure Metabase itself, or mark which connection they are, and not where they connect."
   (re-pattern (str "advanced-options|auto_run_queries|let-user-control-scheduling|refingerprint|json-unfolding"
                    "|multi-level-schema|schedules\\..*|cloud-ip-address-info|.*-filters-(type|patterns)"
+                   "|use-jvm-timezone|include-user-id-and-hash" ; BigQuery, and the second one also Athena
                    "|destination-database|write-data-connection|admin-connection")))
 
 (def ^:private form-defaults
