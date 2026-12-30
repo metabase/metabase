@@ -6,6 +6,7 @@ import type {
   ListTransformJobRunsResponse,
   ListTransformRunsResponse,
   PythonTransformTableAliases,
+  RunTransformResponse,
   Transform,
   TransformGraphRun,
   TransformJob,
@@ -281,6 +282,15 @@ export function createMockInspectorCard(
       card_type: "table_count",
       dedup_key: ["table-1"],
     },
+    ...opts,
+  };
+}
+
+export function createMockRunTransformResponse(
+  opts?: Partial<RunTransformResponse>,
+): RunTransformResponse {
+  return {
+    run_id: 1,
     ...opts,
   };
 }

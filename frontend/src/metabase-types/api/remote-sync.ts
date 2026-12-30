@@ -11,6 +11,7 @@ import type {
   SegmentTest,
   TransformTest,
 } from "./data-test";
+import type { Database, DatabaseId } from "./database";
 import type { Document } from "./document";
 import type { FieldDimension, FieldUserSettings } from "./field";
 import type { GlossaryItem } from "./glossary";
@@ -18,7 +19,7 @@ import type { Measure } from "./measure";
 import type { Segment } from "./segment";
 import type { RemoteSyncType } from "./settings";
 import type { NativeQuerySnippet } from "./snippets";
-import type { TableUserSettings } from "./table";
+import type { SchemaName, TableUserSettings } from "./table";
 import type { Timeline } from "./timeline";
 import type { PythonLibrary, Transform, TransformTag } from "./transform";
 import type { UserId } from "./user";
@@ -389,6 +390,20 @@ export type RemoteSyncWorktree = {
   users?: RemoteSyncWorktreeUser[];
   created_at: string;
   updated_at: string;
+};
+
+export type RemoteSyncTableRemappingId = number;
+
+export type RemoteSyncTableRemapping = {
+  id: RemoteSyncTableRemappingId;
+  database_id: DatabaseId;
+  database?: Pick<Database, "id" | "name">;
+  from_schema: SchemaName;
+  from_table_name: string;
+  to_schema: SchemaName;
+  to_table_name: string;
+  creator?: RemoteSyncWorktreeUser | null;
+  created_at: string;
 };
 
 export type CreateWorktreeRequest = {
