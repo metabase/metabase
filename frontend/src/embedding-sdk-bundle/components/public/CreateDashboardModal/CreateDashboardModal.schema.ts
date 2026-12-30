@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import * as Yup from "yup";
 
 import type { FunctionSchema } from "embedding-sdk-bundle/types/schema";
@@ -6,10 +5,10 @@ import type { FunctionSchema } from "embedding-sdk-bundle/types/schema";
 import type { CreateDashboardModalProps } from "./CreateDashboardModal";
 
 const propsSchema: Yup.SchemaOf<CreateDashboardModalProps> = Yup.object({
-  initialCollectionId: Yup.mixed().optional(),
-  targetCollection: Yup.mixed().optional(),
-  isOpen: Yup.mixed().optional(),
-  onClose: Yup.mixed().optional(),
+  initialCollectionId: Yup.mixed(),
+  targetCollection: Yup.mixed(),
+  isOpen: Yup.mixed(),
+  onClose: Yup.mixed(),
   onCreate: Yup.object().required(),
 }).noUnknown();
 

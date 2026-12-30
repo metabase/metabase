@@ -9,9 +9,9 @@ describe("validateFunctionSchema", () => {
     const schema: FunctionSchema = {
       input: [
         Yup.object({
-          questionId: Yup.mixed().optional(),
-          token: Yup.mixed().optional(),
-          query: Yup.mixed().optional(),
+          questionId: Yup.mixed(),
+          token: Yup.mixed(),
+          query: Yup.mixed(),
         }).test(
           "has-entity-prop",
           "questionId, token, or query is required",

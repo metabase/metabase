@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import * as Yup from "yup";
 
 import type { FunctionSchema } from "embedding-sdk-bundle/types/schema";
@@ -15,25 +14,25 @@ const hasEntityProp = (props: StaticQuestionInternalProps | null | undefined) =>
 // Typed against the internal shape so runtime validation accepts both the
 // public object `query` prop and the internal string `query` prop used by the
 // `useMetabot` hook.
-const propsSchema: Yup.SchemaOf<StaticQuestionInternalProps> = Yup.object({
-  children: Yup.mixed().optional(),
-  className: Yup.mixed().optional(),
-  height: Yup.mixed().optional(),
-  initialSqlParameters: Yup.mixed().optional(),
-  sqlParameters: Yup.mixed().optional(),
-  onSqlParametersChange: Yup.mixed().optional(),
-  hiddenParameters: Yup.mixed().optional(),
-  questionId: Yup.mixed().optional(),
-  token: Yup.mixed().optional(),
-  card: Yup.mixed().optional(),
-  query: Yup.mixed().optional(),
-  style: Yup.mixed().optional(),
-  title: Yup.mixed().optional(),
-  width: Yup.mixed().optional(),
-  withChartTypeSelector: Yup.mixed().optional(),
-  withDownloads: Yup.mixed().optional(),
-  withAlerts: Yup.mixed().optional(),
-})
+const propsSchema = Yup.object({
+  children: Yup.mixed(),
+  className: Yup.mixed(),
+  height: Yup.mixed(),
+  initialSqlParameters: Yup.mixed(),
+  sqlParameters: Yup.mixed(),
+  onSqlParametersChange: Yup.mixed(),
+  hiddenParameters: Yup.mixed(),
+  questionId: Yup.mixed(),
+  token: Yup.mixed(),
+  card: Yup.mixed(),
+  query: Yup.mixed(),
+  style: Yup.mixed(),
+  title: Yup.mixed(),
+  width: Yup.mixed(),
+  withChartTypeSelector: Yup.mixed(),
+  withDownloads: Yup.mixed(),
+  withAlerts: Yup.mixed(),
+} satisfies Record<keyof StaticQuestionInternalProps, Yup.AnySchema>)
   .test(
     "has-entity-prop",
     "questionId, token, card, or query is required",
