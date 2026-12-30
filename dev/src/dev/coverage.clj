@@ -249,14 +249,18 @@
    - :killed - mutations that caused test failures
    - :survived - mutations that passed all tests
    - :total - total number of mutations
-   - :kill-rate - percentage of mutations killed"
+   - :kill-rate - percentage of mutations killed
+   - :baseline-failures - tests that already fail against the original function, which are left out, so that their
+     failures are not counted as kills"
   [fq-name test-names]
   (when-let [mutation-data (generate-mutations fq-name)]
     (let [ns-sym (symbol (namespace fq-name))
           var-obj (find-var fq-name)
           original-fn @var-obj
           original-meta (meta var-obj)
-          results (atom {:killed [] :survived []})]
+          baseline-failures (vec (filter #(= :killed (test-results %)) test-names))
+          test-names (remove (set baseline-failures) test-names)
+          results (atom {:killed [] :survived [] :baseline-failures baseline-failures})]
       ;; Test each mutation
       (doseq [[idx mutation] (map-indexed vector (:mutations mutation-data))]
         (try

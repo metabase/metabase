@@ -519,7 +519,7 @@
 
 (defn build-test-prompt
   "Build a prompt for Claude to write tests that kill surviving mutations."
-  [{:keys [target-ns test-ns source-path test-path fn-names mutations]}]
+  [{:keys [target-ns source-path test-path fn-names mutations]}]
   (let [fn-sources (str/join "\n\n"
                              (for [fn-name fn-names
                                    :let [fn-info (coverage/find-function-source fn-name)
@@ -561,14 +561,16 @@
          "- Never call private functions directly — test through public API\n"
          "- Insert tests near related existing tests, not at the end of the file\n"
          "- Use the Edit tool to modify the test file at: " test-path "\n"
-         "- After writing tests, verify they compile by running: clj-nrepl-eval -p $(clj-nrepl-eval --discover-ports | head -1) \"(require '" test-ns " :reload)\"\n"
+         "- After writing tests, check them with: clj-kondo --lint " test-path "\n"
+         "- Do not evaluate code in a REPL: the tests are verified in the REPL that measures the mutations\n"
          "- Each test should verify one meaningful behavior — don't over-engineer\n")))
 
 (defn invoke-claude!
   "Shell out to claude CLI to write tests. Returns the output string."
   [prompt]
   (let [result (shell/sh "claude" "-p"
-                         "--allowedTools" "Edit,Read,Bash(clj-nrepl-eval*)"
+                         ;; No REPL access: an eval there could redefine the vars the mutations are measured against.
+                         "--allowedTools" "Edit,Read,Bash(clj-kondo --lint*)"
                          :in prompt)]
     (when-not (zero? (:exit result))
       (throw (ex-info "Claude invocation failed" {:exit (:exit result)
@@ -593,7 +595,9 @@
 
 (defn verify-and-retry!
   "Verify mutations are killed. Retry with Claude if needed.
-   Returns {:status :success|:partial, :killed [...], :survived [...]}."
+   Returns {:status :success|:partial|:unverified, :killed [...], :survived [...]}, with `:unverified`, the functions
+   whose mutations could not be generated, and `:baseline-failures`, the tests that failed against the original code.
+   A run with any unverified function is never a success."
   [{:keys [fn-names test-ns test-path max-retries]
     :or {max-retries 2}}]
   (loop [retries-left max-retries]
@@ -603,10 +607,19 @@
                                  :let [result (coverage/test-mutations fn-name test-names)]
                                  :when result]
                              [fn-name result]))
+          unverified (vec (remove fn-results fn-names))
+          baseline-failures (vec (distinct (mapcat :baseline-failures (vals fn-results))))
           all-killed (vec (mapcat :killed (vals fn-results)))
-          all-survived (vec (mapcat :survived (vals fn-results)))]
+          all-survived (vec (mapcat :survived (vals fn-results)))
+          outcome (fn [status]
+                    (cond-> {:status status :killed all-killed :survived all-survived}
+                      (seq unverified)        (assoc :unverified unverified)
+                      (seq baseline-failures) (assoc :baseline-failures baseline-failures)))]
+      (when (seq baseline-failures)
+        (println "  " (count baseline-failures) "tests fail against the original code and were left out:"
+                 (str/join ", " baseline-failures)))
       (if (empty? all-survived)
-        {:status :success :killed all-killed :survived []}
+        (outcome (if (seq unverified) :unverified :success))
         (if (pos? retries-left)
           (do
             (println "  " (count all-survived) "mutations still survive, retrying..."
@@ -624,7 +637,7 @@
                                     "- Do NOT duplicate existing tests\n")]
               (invoke-claude! retry-prompt))
             (recur (dec retries-left)))
-          {:status :partial :killed all-killed :survived all-survived})))))
+          (outcome (if (seq unverified) :unverified :partial)))))))
 
 (defn process-group!
   "Process one group of functions: branch → tests → verify → commit → PR.
@@ -636,11 +649,9 @@
     ;; 1. Create branch
     (println "  Creating branch...")
     (create-branch! (str target-ns) primary-fn-name)
-
     ;; 2. Count tests before
     (require test-ns :reload)
     (let [tests-before (count-tests test-ns)]
-
       ;; 3. Build prompt and invoke Claude
       (println "  Invoking Claude to write tests...")
       (let [prompt (build-test-prompt {:target-ns target-ns
@@ -650,7 +661,6 @@
                                        :fn-names fn-names
                                        :mutations mutations})]
         (invoke-claude! prompt))
-
       ;; 4. Verify and retry
       (println "  Verifying mutations killed...")
       (let [verify-result (verify-and-retry! {:fn-names fn-names
@@ -661,11 +671,9 @@
             survived (:survived verify-result)
             tests-after (count-tests test-ns)
             tests-added (- tests-after tests-before)]
-
         ;; 5. Commit and push
         (println "  Committing and pushing...")
         (commit-and-push! (str target-ns) primary-fn-name [test-path])
-
         ;; 6. Create Linear issue
         (println "  Creating Linear issue...")
         (let [issue (create-issue-for-function! (str target-ns) primary-fn-name)
@@ -684,10 +692,8 @@
                                                   :rationale "Could not be killed automatically"})
                                          survived)
                        :suggested-changes []})]
-
           ;; 8. Return to base branch
           (return-to-base!)
-
           (println "  Done! PR:" pr-url)
           {:pr-url pr-url
            :issue issue
@@ -743,12 +749,10 @@
          parsed       (parse-namespace target-ns)
          {:keys [source-path test-path report-path]} parsed
          max-retries  (get opts :max-retries 2)]
-
      ;; 1. Generate report
      (println "Generating mutation testing report for" (str target-ns) "...")
      (coverage/generate-report target-ns [test-ns] report-path)
      (println "Report written to" report-path)
-
      ;; 2. Run coverage for the single function
      (println "Running coverage for" (str fq-fn-name) "...")
      (let [coverage-results (coverage/test-namespace target-ns [test-ns])
@@ -760,10 +764,8 @@
          (if (empty? mutations)
            (do (println "No surviving mutations for" (str fq-fn-name) "— nothing to do.")
                {:status :success :killed [] :survived []})
-
            (do
              (println (count mutations) "surviving mutations")
-
              ;; 3. Invoke Claude
              (println "Invoking Claude to write tests...")
              (let [prompt (build-test-prompt {:target-ns   target-ns
@@ -773,7 +775,6 @@
                                               :fn-names    [fq-fn-name]
                                               :mutations   mutations})]
                (invoke-claude! prompt))
-
              ;; 4. Verify and retry
              (println "Verifying mutations killed...")
              (let [result (verify-and-retry! {:fn-names    [fq-fn-name]
@@ -818,7 +819,6 @@
      (println "Generating mutation testing report for" (str target-ns) "...")
      (coverage/generate-report target-ns [test-ns] report-path)
      (println "Report written to" report-path)
-
      ;; 2. Create or reuse Linear project
      (let [project (if (:project-id @config)
                      (do (println "Using existing Linear project:" (:project-id @config))
@@ -828,13 +828,11 @@
                          (let [p (create-project-for-namespace! (str target-ns) report-path)]
                            (println "Created project:" (:name p))
                            p)))]
-
        ;; 3. Run coverage and group functions
        (println "Running coverage analysis and grouping...")
        (let [coverage-results (coverage/test-namespace target-ns [test-ns])
              groups (group-functions coverage-results)]
          (println "Found" (count groups) "function groups to process")
-
          ;; 4. Process each group
          (let [results (vec
                         (for [group groups]
@@ -856,7 +854,6 @@
                                 (try (return-to-base!) (catch Exception _))
                                 {:error (.getMessage e)
                                  :primary-fn (:primary-fn group)})))))]
-
            ;; 5. Print summary
            (print-summary! {:project project
                             :groups groups
