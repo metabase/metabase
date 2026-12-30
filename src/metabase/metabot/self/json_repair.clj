@@ -117,16 +117,22 @@
   A missing bracket is found only when a closing bracket of the other type follows it. So
   `{\"query\": {\"stages\": []}` gives nil, since a reply that was cut off looks the same."
   [s]
-  (let [places         (missing-bracket-places s)
-        text-by-value  (into {}
-                             (keep (fn [[index bracket]]
-                                     (let [text (str (subs s 0 index) bracket (subs s index))]
-                                       (when-let [arguments (decoded text)]
-                                         [arguments text]))))
-                             places)
-        possible       (filter possible-query? (keys text-by-value))
+  (let [places           (missing-bracket-places s)
         ;; Only one bracket is missing, so it is the same one at every place.
-        missing-brace? (= \} (peek (first places)))]
-    (when (and (= 1 (count possible))
-               (or (not missing-brace?) (= 1 (count text-by-value))))
-      (text-by-value (first possible)))))
+        ;; For a `}`, every place that gives valid JSON counts, since `possible-query?` can't rule one out.
+        candidate?       (if (= \} (peek (first places))) some? possible-query?)
+        ;; This stops at the second candidate, which already makes the place uncertain. A text with a long list can have
+        ;; thousands of candidates, each with its own copy of the text.
+        text-by-value    (reduce (fn [found [index bracket]]
+                                   (let [text      (str (subs s 0 index) bracket (subs s index))
+                                         arguments (decoded text)
+                                         found     (cond-> found
+                                                     (candidate? arguments) (assoc arguments text))]
+                                     (if (< 1 (count found))
+                                       (reduced found)
+                                       found)))
+                                 {}
+                                 places)
+        [arguments text] (first text-by-value)]
+    (when (and (= 1 (count text-by-value)) (possible-query? arguments))
+      text)))

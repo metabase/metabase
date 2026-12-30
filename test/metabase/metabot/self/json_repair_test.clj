@@ -2,7 +2,9 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [are deftest is testing]]
-   [metabase.metabot.self.json-repair :as json-repair]))
+   [metabase.metabot.self.json-repair :as json-repair]
+   [metabase.test :as mt]
+   [metabase.util.json :as json]))
 
 (defn- call-text
   "The JSON text of tool arguments with a query whose one stage holds the text `clauses`."
@@ -110,6 +112,22 @@
   (testing "the query builder accepts a comparison with one argument in `order-by`, so the value can be in the field"
     (is (nil? (json-repair/add-missing-bracket
                (call-text "\"order-by\": [[\"asc\", {}, [\"<\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], 1]]]"))))))
+
+(deftest ^:parallel add-missing-bracket-stops-at-second-possible-query-test
+  (testing "the number of texts that are decoded does not grow with the length of an ambiguous list"
+    (let [decode       (mt/original-fn #'json/decode-document+kw)
+          decode-count (fn [clauses]
+                         (let [calls (atom 0)]
+                           (mt/with-dynamic-fn-redefs [json/decode-document+kw (fn [s] (swap! calls inc) (decode s))]
+                             (is (nil? (json-repair/add-missing-bracket (call-text clauses)))))
+                           @calls))]
+      (are [clauses-of] (= (decode-count (clauses-of 5)) (decode-count (clauses-of 50)))
+        ;; the `]` of the field can go after its path or after each value
+        #(str "\"filters\": [[\"=\", {}, [\"field\", {}, [\"DB\", \"S\", \"T\", \"A\"], " (str/join ", " (range %)) "]]")
+        ;; the `]` of the `or` can go after each filter
+        #(str "\"filters\": [[\"or\", {}, " (str/join ", " (repeat % filter-a)) "]")
+        ;; the `}` of `expressions` can go after each expression
+        #(str "\"expressions\": {" (str/join ", " (for [i (range %)] (str "\"x" i "\": " field-a))))))))
 
 (deftest ^:parallel add-missing-bracket-leaves-other-text-test
   (are [text] (nil? (json-repair/add-missing-bracket text))
