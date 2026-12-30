@@ -108,6 +108,7 @@
   log-deprecated-env-var-usage!
   get-value-of-type
   has-advanced-setting-access?
+  initialize-missing-settings!
   obfuscate-value
   obfuscated-value?
   read-setting

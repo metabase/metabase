@@ -2096,6 +2096,20 @@
                  (name (:name invalid-setting))
                  (ex-message (:parse-error invalid-setting))))))
 
+(defn initialize-missing-settings!
+  "Generate and store the value of every setting with an `:init` that has none, so that no request has to.
+  A first read inside a transaction holds the initialization lock until that transaction ends, and first reads of other
+  settings wait for it.
+  A setting whose feature is off can't be stored, so it stays missing until it is read with the feature on.
+  A failure is logged and skipped, since the setting's first read tries again.
+  Call this at startup, outside a transaction, once the namespaces that define settings are loaded."
+  []
+  (doseq [{setting-name :name, :as setting} (sort-by :name (filter :init (vals @registered-settings)))]
+    (try
+      (get setting)
+      (catch Throwable e
+        (log/warnf e "Failed to initialize setting %s at startup. Its first read will try again." (name setting-name))))))
+
 (defn- check-not-settings-last-updated
   "Throws for the `settings-last-updated` row, which only [[metabase.settings.models.setting.cache]] writes."
   [setting-key]
