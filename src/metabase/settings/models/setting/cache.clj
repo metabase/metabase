@@ -269,13 +269,14 @@
   (settings.db/setting-value settings-last-updated-key))
 
 (defn- cache-out-of-date?
-  "Whether the cache in `state` (by default, the state for the application DB this thread sees) needs a reload: it is
-  not loaded, or the stored `settings-last-updated` marker differs from the cached one. An absent marker differs
-  from a present one."
+  "Whether the values this thread reads need a reload: they are not loaded, or the stored `settings-last-updated` marker
+  differs from theirs. An absent marker differs from a present one.
+  They are the current transaction's own view if it has written a Setting, and otherwise the cache in `state`, by
+  default the state for the application DB this thread sees."
   ([] (cache-out-of-date? (current-state)))
   ([state]
    (log/debug "Checking whether settings cache is out of date (requires DB call)...")
-   (let [current-cache (cache state)]
+   (let [current-cache (or (transaction-view) (cache state))]
      (boolean
       (or
        (not current-cache)

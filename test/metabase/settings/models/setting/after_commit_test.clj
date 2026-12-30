@@ -299,18 +299,25 @@
     (is (= ["new" "new"] (ab) (tu/on-other-thread ab)))
     (is (= [["old" "new"]] (await-changes 1)) "the change handler ran once")))
 
-(deftest private-refresh-leaves-the-shared-check-due-test
-  (testing "a forced check in a transaction that wrote a Setting refreshes only its view, so other threads still check"
+(deftest forced-check-refreshes-a-stale-private-view-test
+  (testing "in a transaction that wrote a Setting, a forced check compares the marker of the transaction's own view"
     (with-ab
-      (let [clock   ^AtomicLong (:last-update-check (setting.cache/current-state))
-            ;; recent, so that no other thread's check is due
-            checked (System/nanoTime)]
+      (let [clock ^AtomicLong (:last-update-check (setting.cache/current-state))]
         (t2/with-transaction [_conn nil {:rollback-only true}]
           (after-commit-a! "mine")
-          (setting.cache/update-cache! setting.cache/settings-last-updated-key "stale")
-          (.set clock checked)
-          (is (= :reloaded (setting.cache/force-restore-cache!)))
-          (is (= checked (.get clock))))))))
+          (tu/on-other-thread (fn []
+                                (after-commit-b! "remote")
+                                (setting.cache/force-restore-cache!)))
+          (is (= (settings.db/setting-value setting.cache/settings-last-updated-key) (setting.cache/cached-marker))
+              "the shared cache is already current")
+          (is (= ["mine" "old"] (ab)))
+          ;; recent, so that no other thread's check is due
+          (let [checked (System/nanoTime)]
+            (.set clock checked)
+            (is (= :reloaded (setting.cache/force-restore-cache!)))
+            (is (= checked (.get clock)) "the shared cache's own check is still due"))
+          (is (= ["mine" "remote"] (ab)))
+          (is (= :unchanged (setting.cache/force-restore-cache!))))))))
 
 (defn- failing-handler
   "A change handler that delivers the thread it runs on, then throws."
