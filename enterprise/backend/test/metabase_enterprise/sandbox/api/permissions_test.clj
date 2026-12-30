@@ -181,19 +181,17 @@
 
 (deftest oss-preserves-sandboxed-view-data-test
   (testing "PUT /api/permissions/graph in OSS preserves stored EE sandbox config on rows it never surfaces"
-    (mt/with-temp [:model/PermissionsGroup {gid :id} {}
-                   :model/Card {cid1 :id} {}
-                   :model/Card {cid2 :id} {}]
+    (mt/with-temp [:model/PermissionsGroup {gid :id} {}]
       ;; the Sandboxes go first, as a Sandbox's card cannot be deleted while the Sandbox is there
-      (mt/with-model-cleanup [:model/Sandbox]
+      (mt/with-model-cleanup [:model/Sandbox :model/Card]
         (mt/with-premium-features #{:advanced-permissions :sandboxes}
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
            (-> (data-perms.graph/api-graph)
                (assoc-in [:groups gid (mt/id) :view-data]
                          {"PUBLIC" {(mt/id :orders) :sandboxed (mt/id :people) :sandboxed}})
-               (assoc :sandboxes [{:table_id (mt/id :orders) :group_id gid :card_id cid1 :attribute_remappings {"foo" 1}}
-                                  {:table_id (mt/id :people) :group_id gid :card_id cid2 :attribute_remappings {"foo" 1}}]))))
+               (assoc :sandboxes [{:table_id (mt/id :orders) :group_id gid :query (mt/mbql-query orders) :attribute_remappings {"foo" 1}}
+                                  {:table_id (mt/id :people) :group_id gid :query (mt/mbql-query people) :attribute_remappings {"foo" 1}}]))))
         (mt/with-premium-features #{}
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
@@ -223,9 +221,8 @@
 (deftest graph-rejects-native-access-with-sandboxes-test
   (testing "PUT /api/permissions/graph rejects granting native query access to a group with a sandbox on the database"
     (mt/with-premium-features #{:advanced-permissions :sandboxes}
-      (mt/with-model-cleanup [:model/Sandbox]
-        (mt/with-temp [:model/PermissionsGroup {gid :id} {}
-                       :model/Card             {cid :id} {:dataset_query (mt/mbql-query venues {:filter [:= $category_id 50]})}]
+      (mt/with-model-cleanup [:model/Sandbox :model/Card]
+        (mt/with-temp [:model/PermissionsGroup {gid :id} {}]
           (let [create-queries (fn []
                                  (get-in (data-perms.graph/api-graph) [:groups gid (mt/id) :create-queries]))
                 sandbox-ids    (fn []
@@ -233,7 +230,9 @@
                 sandbox-venues (fn [graph]
                                  (-> graph
                                      (assoc-in [:groups gid (mt/id) :view-data] (venues-sandboxed-view-data))
-                                     (assoc :sandboxes [{:table_id (mt/id :venues) :group_id gid :card_id cid}])))]
+                                     (assoc :sandboxes [{:table_id (mt/id :venues)
+                                                         :group_id gid
+                                                         :query    (mt/mbql-query venues {:filter [:= $category_id 50]})}])))]
             (perms/set-database-permission! gid (mt/id) :perms/create-queries :query-builder)
             (testing "when the sandbox and native access are granted in the same request"
               (is (= native-with-sandbox-error

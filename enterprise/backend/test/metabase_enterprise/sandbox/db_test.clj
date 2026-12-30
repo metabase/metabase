@@ -40,6 +40,10 @@
       (let [sandbox-ids [sandbox-a sandbox-b sandbox-c]
             card-ids    [owned-a-1 owned-a-2 owned-a-3 owned-b owned-c]
             reads       {:sandbox-question-ids               #(set (sandbox.db/sandbox-question-ids sandbox-ids))
+                         :sandbox-questions-of-sandboxes     #(mapv :id (sandbox.db/sandbox-questions-of-sandboxes
+                                                                         sandbox-ids))
+                         :card-rows-by-ids                   #(update-vals (sandbox.db/card-rows-by-ids card-ids)
+                                                                           :sandbox_id)
                          :sandbox-ids-of-groups              #(set (sandbox.db/sandbox-ids-of-groups
                                                                     [group-1 group-2 group-3]))
                          :sandbox-ids-of-databases           #(set (sandbox.db/sandbox-ids-of-databases
