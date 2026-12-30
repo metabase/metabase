@@ -168,10 +168,11 @@ describe("scenarios > search", () => {
           });
           cy.url().should("contain", `type=${type}`);
 
-          cy.findAllByTestId("search-result-item").each((result) => {
-            cy.wrap(result)
-              .should("have.attr", "aria-label")
-              .and("match", regex);
+          H.getSearchResults().should(($results) => {
+            expect($results).to.have.length.above(0);
+            $results.each((_index, result) => {
+              expect(result.getAttribute("aria-label")).to.match(regex);
+            });
           });
         });
       });
@@ -647,7 +648,7 @@ describe("scenarios > search", () => {
         cy.url().should("include", "curated=true");
         cy.wait("@curatedSearch");
 
-        cy.findAllByTestId("search-result-item").each((result) => {
+        H.getSearchResults().each((result) => {
           cy.wrap(result).within(() => {
             cy.findByLabelText("verified_filled icon").should("exist");
           });
@@ -855,14 +856,16 @@ function expectSearchResultItemNameContent(
   { itemNames },
   { strict } = { strict: true },
 ) {
-  cy.findAllByTestId("search-result-item-name").then(($searchResultLabel) => {
-    const searchResultLabelList = $searchResultLabel
-      .toArray()
-      .map((el) => el.textContent);
+  H.getSearchResults()
+    .find('[data-testid="search-result-item-name"]')
+    .should(($searchResultLabel) => {
+      const searchResultLabelList = $searchResultLabel
+        .toArray()
+        .map((el) => el.textContent);
 
-    if (strict) {
-      expect(searchResultLabelList).to.have.length(itemNames.length);
-    }
-    expect(searchResultLabelList).to.include.members(itemNames);
-  });
+      if (strict) {
+        expect(searchResultLabelList).to.have.length(itemNames.length);
+      }
+      expect(searchResultLabelList).to.include.members(itemNames);
+    });
 }

@@ -6,6 +6,10 @@ import {
   useListDatabaseSchemaTablesQuery,
 } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { useSelector } from "metabase/redux";
 import { getSetting } from "metabase/settings";
 import * as Urls from "metabase/urls";
@@ -14,7 +18,7 @@ import type { DatabaseId, Table } from "metabase-types/api";
 
 import { RELOAD_INTERVAL } from "../../constants";
 
-import { TableBrowserInner } from "./TableBrowserInner";
+import { TableBrowserInner, type TableBrowserTable } from "./TableBrowserInner";
 
 type RouteParams = {
   dbId?: string;
@@ -30,6 +34,31 @@ type TableBrowserContainerProps = {
 };
 
 const EMPTY_TABLES: Table[] = [];
+
+export const TABLE_CARDS_SKELETON_COUNT = 12;
+
+// Typical table names, so the skeleton has realistic line lengths
+const SAMPLE_TABLES: TableBrowserTable[] = [
+  "Orders",
+  "Products",
+  "Customers",
+  "Order line items",
+  "Invoices",
+  "Subscriptions",
+  "Accounts",
+  "Page view events",
+  "Reviews",
+  "Payments",
+  "Shipments",
+  "Support tickets",
+].map((name, index) => ({
+  id: -(index + 1),
+  db_id: -1,
+  name,
+  display_name: name,
+  initial_sync_status: "complete",
+  is_writable: false,
+}));
 
 const getDatabaseId = (
   props: TableBrowserContainerProps,
@@ -91,8 +120,25 @@ export const TableBrowser = (props: TableBrowserContainerProps) => {
     return null;
   }
 
+  if (error) {
+    return <LoadingAndErrorWrapper error={error} noWrapper />;
+  }
+
   return (
-    <LoadingAndErrorWrapper loading={isLoading} error={error} noWrapper>
+    <SkeletonSwap
+      loading={isLoading}
+      skeleton={
+        <MeasuredSkeleton>
+          <TableBrowserInner
+            tables={SAMPLE_TABLES}
+            dbId={dbId}
+            schemaName={schemaName}
+            xraysEnabled={xraysEnabled}
+            showSchemaInHeader={showSchemaInHeader}
+          />
+        </MeasuredSkeleton>
+      }
+    >
       <TableBrowserInner
         tables={tables}
         dbId={dbId}
@@ -100,6 +146,6 @@ export const TableBrowser = (props: TableBrowserContainerProps) => {
         xraysEnabled={xraysEnabled}
         showSchemaInHeader={showSchemaInHeader}
       />
-    </LoadingAndErrorWrapper>
+    </SkeletonSwap>
   );
 };

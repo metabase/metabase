@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { type ReactNode, forwardRef } from "react";
 import { t } from "ttag";
 
 import { useListRecentsQuery } from "metabase/api";
@@ -10,6 +10,10 @@ import {
   SearchResultContainer,
 } from "metabase/common/components/SearchResult";
 import { SearchResultLink } from "metabase/common/components/SearchResultLink";
+import {
+  MeasuredSkeleton,
+  SkeletonSwap,
+} from "metabase/common/components/Skeletons";
 import { useListKeyboardNavigation } from "metabase/common/hooks/use-list-keyboard-navigation";
 import { getTranslatedEntityName } from "metabase/common/utils/model-names";
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
@@ -23,8 +27,8 @@ import type {
 } from "metabase-types/api";
 
 import { SearchEmptyState } from "../SearchEmptyState";
-import { SearchLoadingSpinner } from "../SearchLoadingSpinner";
 
+import { SAMPLE_RECENT_ITEMS } from "./constants";
 import {
   getDisplayedRecents,
   getItemUrl,
@@ -64,14 +68,15 @@ export function RecentsList({ className, onClick }: RecentsListProps) {
 
   return (
     <Paper withBorder className={className}>
-      {isLoading ? (
-        <SearchLoadingSpinner />
-      ) : (
+      <SkeletonSwap
+        loading={isLoading === true}
+        skeleton={<RecentsListSkeleton />}
+      >
         <RecentsListContent
           items={getDisplayedRecents(data)}
           onItemSelect={handleItemSelect}
         />
-      )}
+      </SkeletonSwap>
     </Paper>
   );
 }
@@ -97,25 +102,49 @@ function RecentsListContent({ items, onItemSelect }: RecentsListContentProps) {
   }
 
   return (
-    <Stack
-      gap="sm"
-      px="sm"
-      pt="lg"
-      pb="sm"
-      data-testid="recents-list-container"
-    >
-      <Title order={4} px="sm">{t`Recently viewed`}</Title>
-      <Stack gap={0}>
-        {items.map((item, index) => (
+    <RecentsListSection data-testid="recents-list-container">
+      {items.map((item, index) => (
+        <RecentsListItem
+          key={`${item.model}:${item.id}`}
+          ref={getRef(item)}
+          item={item}
+          isSelected={cursorIndex === index}
+          onClick={() => onItemSelect(item)}
+        />
+      ))}
+    </RecentsListSection>
+  );
+}
+
+function RecentsListSkeleton() {
+  return (
+    <RecentsListSection>
+      <MeasuredSkeleton>
+        {SAMPLE_RECENT_ITEMS.map((item) => (
           <RecentsListItem
             key={`${item.model}:${item.id}`}
-            ref={getRef(item)}
             item={item}
-            isSelected={cursorIndex === index}
-            onClick={() => onItemSelect(item)}
+            isSelected={false}
           />
         ))}
-      </Stack>
+      </MeasuredSkeleton>
+    </RecentsListSection>
+  );
+}
+
+type RecentsListSectionProps = {
+  children: ReactNode;
+  "data-testid"?: string;
+};
+
+function RecentsListSection({
+  children,
+  "data-testid": testId,
+}: RecentsListSectionProps) {
+  return (
+    <Stack gap="sm" px="sm" pt="lg" pb="sm" data-testid={testId}>
+      <Title order={4} px="sm">{t`Recently viewed`}</Title>
+      <Stack gap={0}>{children}</Stack>
     </Stack>
   );
 }
@@ -123,7 +152,7 @@ function RecentsListContent({ items, onItemSelect }: RecentsListContentProps) {
 type RecentsListItemProps = {
   item: RecentItem;
   isSelected: boolean;
-  onClick: () => void;
+  onClick?: () => void;
 };
 
 const RecentsListItem = forwardRef<HTMLDivElement, RecentsListItemProps>(

@@ -10,6 +10,8 @@ import {
   waitFor,
   waitForLoaderToBeRemoved,
 } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
+import type { Table } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockTable,
@@ -115,6 +117,37 @@ describe("TableBrowser", () => {
       { timeout: 3000 },
     );
     await waitForLoaderToBeRemoved();
+  });
+
+  it("shows a skeleton in place of the table cards until the tables load", async () => {
+    const tables: Table[] = [
+      createMockTable({
+        id: 123,
+        name: "foo",
+        display_name: "foo",
+        initial_sync_status: "complete",
+      }),
+    ];
+    const tablesGate = defer<void>();
+    fetchMock.get(
+      "path:/api/database/1",
+      createMockDatabase({ id: 1, tables }),
+    );
+    fetchMock.get("path:/api/database/1/schema/public", async () => {
+      await tablesGate.promise;
+      return tables;
+    });
+    renderWithProviders(<TableBrowser dbId={1} schemaName="public" />);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading...");
+    expect(screen.queryByRole("link", { name: "foo" })).not.toBeInTheDocument();
+
+    tablesGate.resolve();
+
+    expect(
+      await screen.findByRole("link", { name: "foo" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("loads database metadata for schema-less databases (#73928)", async () => {
