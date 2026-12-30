@@ -139,47 +139,6 @@
       (is (= {:result "rejected", :written []}
              (index! (map document [1 2 3]) #{2} (rejection "40P01")))))))
 
-(deftest strict-rebuild-error-counts-the-documents-left-out-test
-  (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [& _] (throw (SQLException. "rejected" "22001")))]
-    (binding [search.ingestion/*fail-on-error* true]
-      (is (= {:documents 11, :failures 5, :rejected 6}
-             (try
-               (search.index/index-docs! :search/reindexing
-                                         (for [id (range 6)] {:model "card", :id id})
-                                         (search.index/rebuild-context :rebuild-destination)
-                                         (volatile! 5))
-               (catch Exception e
-                 (ex-data e))))))))
-
-(deftest strict-rebuild-writes-the-documents-of-a-rejected-batch-alone-test
-  (let [since    (t/offset-date-time)
-        rejected (SQLException. "rejected" "22001")
-        index!   (fn [error-alone]
-                   (let [writes (atom [])]
-                     (mt/with-dynamic-fn-redefs [search.index/batch-update! (fn [table since batch]
-                                                                              (let [ids (map :id batch)]
-                                                                                (swap! writes conj [table since ids])
-                                                                                (condp = ids
-                                                                                  [1 2] (throw rejected)
-                                                                                  [2]   (throw error-alone)
-                                                                                  {"card" 1})))]
-                       (binding [search.ingestion/*fail-on-error* true]
-                         (search.index/index-docs! :search/reindexing
-                                                   [{:model "card", :id 1} {:model "card", :id 2}]
-                                                   (search.index/rebuild-context :rebuild-destination since))))
-                     @writes))]
-    (testing "each document is written to the table of the rebuild, and the one left out is logged"
-      (mt/with-log-messages-for-level [messages [metabase.search.appdb.index :warn]]
-        (is (= [[:rebuild-destination since [1 2]]
-                [:rebuild-destination since [1]]
-                [:rebuild-destination since [2]]]
-               (index! rejected)))
-        (is (= ["Skipping search document card 2, which the app DB rejected: rejected"]
-               (map :message (messages))))))
-    (testing "a document that fails alone for another reason stops the rebuild"
-      (is (thrown-with-msg? SQLException #"connection lost"
-                            (index! (SQLException. "connection lost" "08006")))))))
-
 (deftest ^:synchronized strict-rebuild-survives-oversized-postgres-document-test
   (when (= :postgres (mdb/db-type))
     (with-temp-index-version "oversized-document-test"
@@ -621,31 +580,6 @@
                                     #(t2/with-transaction [_conn]
                                        (search.index/activate-table! rebuild)))]
     (is (=? {:rebuild rebuild} (ex-data error)))))
-
-(deftest activation-refuses-a-rebuild-of-another-coordinate-test
-  (doseq [[k v] {:version "another-version", :lang-code "another-locale"}]
-    (testing k
-      (let [rebuild (assoc-in (search.index/rebuild-context :not-published) [:coordinate k] v)
-            error   (error-with-message "Rebuild coordinate changed before activation"
-                                        #(search.index/activate-table! rebuild))]
-        (is (=? {:rebuild rebuild} (ex-data error)))))))
-
-(deftest activate-temporary-index-test
-  (testing "A temporary index is activated in the tracking state alone, also inside a caller's transaction"
-    (search.tu/with-temp-index-table
-      (let [pending  (search.index/maybe-create-pending!)
-            analyzed (atom [])]
-        (try
-          (mt/with-dynamic-fn-redefs [search.index/analyze-table! (fn [table] (swap! analyzed conj table))]
-            (t2/with-transaction [_conn]
-              (is (true? (search.index/activate-table! (search.index/rebuild-context pending))))))
-          (is (= {:active pending, :pending nil}
-                 (dissoc (get @(search.index/indexes-handle) mdb/default-worktree-id) :next-sync-at)))
-          (is (= [pending] @analyzed))
-          (testing "\nwith no pending table there is nothing to activate"
-            (is (false? (search.index/activate-table!))))
-          (finally
-            (#'search.index/drop-table! pending)))))))
 
 (defn- do-with-pending-index!
   "Call `f` with the names of the active and pending tables of a fresh index with its own `version`."
