@@ -960,10 +960,17 @@
      proposed (when (get proposed details-key) passwords))))
 
 (defn- test-existing-database-details
-  "Like [[warehouses/test-connection-details]], but for `details` that are an edit of the existing `database`."
+  "Like [[warehouses/test-connection-details]], but for `details` that are an edit of the existing `database`.
+  Their marker, if any, says that they are those of the writable or admin connection."
   [database engine details]
   (let [engine-changed? (not= (keyword engine) (:engine database))
-        details         (:details (resolve-connection database (keyword engine) {:details details} database :details))]
+        details-key     (cond (:write-data-connection details) :write_data_details
+                              (:admin-connection details)      :admin_details
+                              :else                            :details)
+        ;; the main connection first, since a writable or admin connection can inherit its password
+        would-be        (reduce (partial resolve-connection database (keyword engine) {details-key details})
+                                database (distinct [:details details-key]))
+        details         (effective-details (keyword engine) would-be details-key)]
     ;; testing an existing Database's own engine is fine; we only want to prevent creating new H2/SQLite Databases
     (binding [driver.settings/*allow-testing-h2-connections*     (or (not engine-changed?)
                                                                      driver.settings/*allow-testing-h2-connections*)

@@ -2535,6 +2535,82 @@
            (is (= ["mine" nil nil] (connection-passwords (last @tested)) (connection-passwords (:details (stored)))))
            (is (not (t2/exists? :model/Secret :id (:ssl-key-password-id (:details before)))))))))))
 
+(defn- test-and-save!
+  "Sends `details` for the connection `details-key` of the Database `id` to the connection test and then to a save.
+  Returns for each the status, the refusal, and the details that it tried to connect with."
+  [id tested details-key details]
+  (doall (for [[method url body] [[:post "database/validate" {:details {:engine :postgres :id id :details details}}]
+                                  [:put (str "database/" id) {details-key details}]]]
+           (do (reset! tested [])
+               (let [{:keys [status body]} (mt/user-http-request-full-response :crowberto method url body)]
+                 [status (when (= status 400) (select-keys body [:message :errors])) @tested])))))
+
+(deftest overlay-is-tested-like-it-is-saved-test
+  (doseq [[k marker] overlays
+          :let       [dots  {:password secret/protected-password}
+                      own   {:user "w" :password "own" :ssl-key-password-value "own key"}
+                      typed {:host "new" :password "mine" :ssl-key-password-value "my key"}]
+          [stored edit expected] [[own         {}                                ["own" nil "own key"]]
+                                  [own         {:host "new"}                     nil]
+                                  [own         typed                             ["mine" nil "my key"]]
+                                  ;; the details of the main connection
+                                  [own         (merge client-key-details dots)   nil]
+                                  [own         (update-vals marker (constantly "false")) ["own" nil "own key"]]
+                                  ;; inherits the main password, and has other settings
+                                  [{:user "w"} {}                                ["hunter2" nil "saved key"]]
+                                  [nil         {}                                ["hunter2" nil "saved key"]]
+                                  [nil         {:host "new"}                     nil]]]
+    (testing [k stored edit]
+      (do-with-connection!
+       {:details (assoc client-key-details :user "main") k (some-> stored (merge marker))}
+       (fn [id tested]
+         (let [shown (mt/user-http-request :crowberto :get 200 (str "database/" id))
+               ;; as the form does: the own values over those of the main connection, without its password
+               form  (merge (dissoc (:details shown) :password) (get shown k) marker edit)
+               [as-test as-save] (test-and-save! id tested k form)]
+           (is (= as-test as-save))
+           (is (= [(if expected 200 400) (if expected [expected] [])]
+                  [(first as-test) (map connection-passwords (last as-test))]))))))))
+
+(deftest overlay-marker-does-not-move-a-saved-password-test
+  (doseq [[k marker] overlays
+          :let       [both (apply merge (vals overlays))
+                      dots {:password secret/protected-password}
+                      own  (merge redacted-secret-db-details {:ssl true :user "w" :password "own"})]]
+    (do-with-connection!
+     {:details (assoc redacted-secret-db-details :ssl true :user "main") k (merge own marker)}
+     (fn [id tested]
+       (doseq [features [#{} connection-features]
+               edit     [{} (update-vals marker (constantly false)) (assoc marker :host "new") (assoc both :host "new")]]
+         (testing [k features edit]
+           (mt/with-premium-features features
+             (validate-edit! 400 id (merge own dots edit)))))
+       (is (empty? @tested))))
+    (testing "an engine change"
+      (do-with-connection!
+       {:details redacted-secret-db-details}
+       (fn [id tested]
+         (let [change! (fn [status details]
+                         (api-validate-database! {:expected-status-code status}
+                                                 {:details {:engine :mysql :id id :details details}}))]
+           (change! 400 marker)
+           (change! 400 (merge marker dots))
+           (is (empty? @tested))
+           (testing "of the main connection, with its password typed"
+             (change! 200 (assoc redacted-secret-db-details :password "typed"))
+             (is (= ["typed"] (map :password @tested))))))))))
+
+(deftest validate-overlay-does-not-echo-secrets-test
+  (doseq [[k marker] overlays
+          own        [{} {:password "own" :ssl-key-password-value "own key"}]]
+    (do-with-connection!
+     {:details client-key-details k (merge marker {:user "w"} own)}
+     (fn [id tested]
+       (let [response (validate-edit! 200 id (merge marker {:user "w"} (update-vals own (constantly secret/protected-password))))]
+         (is (= (:password own "hunter2") (:password (last @tested))))
+         (is (= secret/protected-password (:password response)))
+         (is (not (re-find #"hunter2|saved key|own key|\"own\"" (pr-str response)))))))))
+
 (deftest saved-password-does-not-follow-engine-change-test
   (do-with-connection!
    {:details client-key-details}
