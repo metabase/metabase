@@ -8,6 +8,7 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc :as sql-jdbc]
@@ -31,6 +32,7 @@
    [metabase.transforms.schema :as transforms.schema]
    [metabase.transforms.settings :as transforms.settings]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -254,11 +256,25 @@
                           e))
           (throw e))))))
 
+(mu/defn- check-worktree-schemas :- :nil
+  "Throws unless the run of `transform` that creates `output-schema` may write in the current remote sync worktree: in
+  one other than the default one, a run writes only to schemas that sync leaves out."
+  [transform     :- ::transforms-base.schema/transform
+   output-schema :- [:maybe :string]]
+  (when (and (mdb/non-default-worktree?)
+             (not (every? driver.u/isolation-schema? [output-schema (:schema (:target transform))])))
+    (throw (ex-info (tru "In a worktree, a transform can only write to a schema for replacement tables.")
+                    {:status-code 400})))
+  nil)
+
 (mu/defn run-cancelable-transform! :- ::transforms-base.schema/execute-base-result
   "Execute a transform with cancellation support and proper error handling.
 
   Computes `source-range-params` once upfront, saves them to the run record, and passes them
   to `run-transform!` which receives `cancel-chan` and `source-range-params` as arguments.
+
+  Throws a 400 in a remote sync worktree other than the default one, before any statement, unless `output-schema` and
+  the schema of the target are schemas for replacement tables ([[driver.u/isolation-schema?]]).
 
   Options:
   - `:ex-message-fn` change how caught exceptions are presented to the user in run logs, by default the same as clojure.core/ex-message"
@@ -279,6 +295,7 @@
         transform-timeout-ms (u/minutes->ms transform-timeout)]
     (canceling/with-cancelation [run-id cancel-chan transform-timeout]
       (try
+        (check-worktree-schemas transform output-schema)
         (let [source-range-params (transforms-base.u/get-source-range-params transform)
               full-incremental?   (transforms-base.u/full-incremental-run? transform)
               full-create?        (transforms-base.u/full-create-run? transform)

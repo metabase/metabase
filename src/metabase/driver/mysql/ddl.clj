@@ -69,7 +69,7 @@
 (defmethod ddl.i/refresh! :mysql
   [driver database definition dataset-query]
   (let [{:keys [query params]} (driver-api/compile dataset-query)]
-    (driver.conn/with-write-connection
+    (driver.conn/with-write-connection :model-persistence
       (let [db-spec (sql-jdbc.conn/db->pooled-connection-spec database)]
         (sql-jdbc.execute/do-with-connection-with-options
          driver
@@ -88,7 +88,7 @@
 
 (defmethod ddl.i/unpersist! :mysql
   [driver database persisted-info]
-  (driver.conn/with-write-connection
+  (driver.conn/with-write-connection :model-persistence
     (sql-jdbc.execute/do-with-connection-with-options
      driver
      database

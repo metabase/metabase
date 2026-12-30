@@ -8,6 +8,13 @@ nav: false
 
 ## Metabase 0.67.0
 
+- `metabase.driver.connection/with-write-connection` takes the kind of the write as its first argument, one of
+  `metabase.driver.connection/write-connection-kinds`, for example
+  `(driver.conn/with-write-connection :model-persistence ...)` in `metabase.driver.ddl.interface/refresh!`. In a
+  remote sync worktree other than the default one, every kind but `:transform`, `:replacement-table-deletion` and
+  `:connection-details` throws, so pass `:connection-details` in code that only reads the details for writes. Add the
+  kind to every call: a call without it can still compile, and its first form then runs on the default connection.
+
 - `metabase.driver/current-user-table-privileges`: data tests now read a database's default-login privileges only for
   action tests. A method that takes no options, which gets an arity error, now gets only the action tests on its
   databases refused.
