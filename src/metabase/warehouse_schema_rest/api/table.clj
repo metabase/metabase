@@ -366,10 +366,14 @@
                           (u/index-by :id (t2/hydrate (warehouse-schema-rest.db/fields-by-ids
                                                        (into [] (comp (map :fk_target_field_id) (distinct))
                                                              origin-fields))
-                                                      :table)))]
+                                                      :table)))
+          visible-ids   (into #{} (map :id) (schema.table/remove-sandboxed-fields
+                                             (into (vec (vals destinations)) origin-fields)))]
       (for [origin-field origin-fields
             :when (and (-> origin-field :table :active)
-                       (mi/can-read? origin-field))
+                       (mi/can-read? origin-field)
+                       (visible-ids (:id origin-field))
+                       (visible-ids (:fk_target_field_id origin-field)))
             :let [origin-field (update origin-field :table schema.table/present-table)]]
         {:relationship   :Mt1
          :origin_id      (:id origin-field)

@@ -1,3 +1,8 @@
 (ns metabase-enterprise.sandbox.init
   (:require
-   [metabase-enterprise.sandbox.models.sandbox]))
+   [metabase-enterprise.sandbox.models.sandbox]
+   [metabase-enterprise.sandbox.upgrade :as sandbox.upgrade]
+   [metabase.startup.core :as startup]))
+
+(defmethod startup/def-startup-logic! ::ConvertCardSandboxes [_]
+  (sandbox.upgrade/convert-card-sandboxes!))

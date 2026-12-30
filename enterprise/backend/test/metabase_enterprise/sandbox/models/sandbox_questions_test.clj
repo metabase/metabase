@@ -1,6 +1,7 @@
 (ns metabase-enterprise.sandbox.models.sandbox-questions-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.sandbox.api.column-filter :as col-filter]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase.collections.core :as collections]
    [metabase.dashboards.models.dashboard :as dashboard]
@@ -8,10 +9,14 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
    [metabase.queries.test-util :as queries.tu]
    [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.warehouse-schema.table :as schema.table]
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]))
 
@@ -99,7 +104,7 @@
        (is (exists? :model/Sandbox sandbox))))))
 
 (deftest no-delete-of-a-card-dashboard-or-document-removes-a-sandbox-test
-  (testing "a Sandbox whose card is an ordinary question"
+  (testing "a Sandbox whose card is an ordinary question, as before the upgrade converts it"
     (doseq [[label card-props delete!]
             [["deleting the card" {} (fn [_card-id {:keys [card]}] (card/delete-cards! [card]))]
              ["deleting its dashboard" {:dashboard true} (fn [_ {:keys [dashboard]}] (dashboard/delete-dashboards! [dashboard]))]
@@ -116,3 +121,77 @@
                                                                       :table_id (mt/id :venues)
                                                                       :card_id  card-id})]
               (sandbox-stays sandbox-id card-id #(delete! card-id {:card card-id :dashboard dashboard-id :document document-id})))))))))
+
+(deftest failed-sandbox-omits-fields-from-database-and-fk-endpoints-test
+  (mt/with-premium-features #{:sandboxes}
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-user-in-groups [group {:name (mt/random-name)}
+                               user  [group]]
+        (mt/with-temp [:model/Sandbox _ {:group_id        (:id group)
+                                         :table_id        (mt/id :venues)
+                                         :card_id         nil
+                                         :upgrade_failure {:reason :missing-snippet :message "failed"}}]
+          (data-perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+          (data-perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder)
+          (testing "control: query_metadata returns 0 fields for failed sandbox"
+            (let [qm (mt/user-http-request user :get 200 (str "table/" (mt/id :venues) "/query_metadata"))]
+              (is (empty? (:fields qm)))))
+          (testing "GET /api/database/:id/fields omits failed-sandbox table fields"
+            (let [fields (mt/user-http-request user :get 200 (str "database/" (mt/id) "/fields"))]
+              (is (seq (filter #(= "CHECKINS" (:table_name %)) fields)))
+              (is (empty? (filter #(= "VENUES" (:table_name %)) fields)))))
+          (testing "GET /api/database/:id/idfields omits failed-sandbox table PKs"
+            (let [idfields (mt/user-http-request user :get 200 (str "database/" (mt/id) "/idfields"))]
+              (is (seq (filter #(= (mt/id :checkins) (:table_id %)) idfields)))
+              (is (empty? (filter #(= (mt/id :venues) (:table_id %)) idfields)))))
+          (testing "GET /api/table/:id/fks omits incoming FKs on failed-sandbox table"
+            (let [fks (mt/user-http-request user :get 200 (str "table/" (mt/id :venues) "/fks"))]
+              (is (empty? fks)))))))))
+
+(deftest conflicting-failed-and-working-sandboxes-fail-closed-in-column-filter-test
+  (mt/with-premium-features #{:sandboxes}
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-user-in-groups [g-working {:name (mt/random-name)}
+                               g-failed  {:name (mt/random-name)}
+                               user      [g-working g-failed]]
+        (mt/with-model-cleanup [:model/Sandbox :model/Card]
+          (let [mp        (mt/metadata-provider)
+                three-col (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                              (lib/with-fields [(lib.metadata/field mp (mt/id :venues :id))
+                                                (lib.metadata/field mp (mt/id :venues :name))
+                                                (lib.metadata/field mp (mt/id :venues :category_id))]))
+                sb-work   (t2/insert-returning-pk! :model/Sandbox {:group_id (:id g-working)
+                                                                   :table_id (mt/id :venues)})
+                top       (create-card! {:collection_id   (collections/sandbox-questions-collection-id)
+                                         :sandbox_id      sb-work
+                                         :dataset_query   three-col
+                                         :result_metadata (:result_metadata
+                                                           (mt/card-with-source-metadata-for-query three-col))})
+                _         (t2/update! :model/Sandbox :id sb-work {:card_id top})
+                sb-fail   (t2/insert-returning-pk! :model/Sandbox {:group_id        (:id g-failed)
+                                                                   :table_id        (mt/id :venues)
+                                                                   :card_id         nil
+                                                                   :upgrade_failure {:reason  :missing-snippet
+                                                                                     :message "failed"}})
+                work-row  (t2/select-one :model/Sandbox :id sb-work)
+                fail-row  (t2/select-one :model/Sandbox :id sb-fail)]
+            (doseq [g [g-working g-failed]]
+              (data-perms/set-database-permission! g (mt/id) :perms/view-data :unrestricted)
+              (data-perms/set-database-permission! g (mt/id) :perms/create-queries :query-builder))
+            (testing "control: working sandbox alone exposes its 3 columns"
+              (mt/with-current-user (:id user)
+                (mt/with-dynamic-fn-redefs [perms/sandboxes-for-user (constantly [work-row])]
+                  (let [cards (col-filter/find-sandbox-source-cards #{(mt/id :venues)})
+                        qm    (schema.table/fetch-table-query-metadata (mt/id :venues) {})]
+                    (is (= 3 (count (:result_metadata (get cards (mt/id :venues))))))
+                    (is (= #{"ID" "NAME" "CATEGORY_ID"}
+                           (set (map (comp u/upper-case-en :name) (:fields qm)))))))))
+            (doseq [[label order] [["failed then working" [fail-row work-row]]
+                                   ["working then failed" [work-row fail-row]]]]
+              (testing label
+                (mt/with-current-user (:id user)
+                  (mt/with-dynamic-fn-redefs [perms/sandboxes-for-user (constantly order)]
+                    (let [cards (col-filter/find-sandbox-source-cards #{(mt/id :venues)})
+                          qm    (schema.table/fetch-table-query-metadata (mt/id :venues) {})]
+                      (is (empty? (:result_metadata (get cards (mt/id :venues)))))
+                      (is (empty? (:fields qm))))))))))))))
