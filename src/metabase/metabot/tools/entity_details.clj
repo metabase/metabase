@@ -1008,6 +1008,22 @@
                  (get details (:id card))))))
           cards)))
 
+(defn metric-calculation
+  "A short description of what the metric of `details` calculates, such as \"Average of Total\".
+  `details` is the output of [[metric-details]] with its queryable dimensions. Nil unless the metric has one stage with
+  no filter and every field of its aggregation is one of those dimensions, so the text neither hides a condition nor
+  names a column that the user may not see."
+  [{:keys [id queryable-dimensions]}]
+  (when-let [card (metabot.tools.u/get-card id :metric)]
+    (let [mp    (lib-be/application-database-metadata-provider (:database_id card))
+          query (some->> (lib.metadata/card mp id) :dataset-query (lib/query mp))]
+      (when (and query
+                 (= 1 (lib/stage-count query))
+                 (empty? (lib/filters query))
+                 (every? (into #{} (map :field_id) queryable-dimensions)
+                         (mapcat lib/all-field-ids (lib/aggregations query))))
+        (lib/describe-top-level-key query :aggregation)))))
+
 (defn get-metric-details
   "Get information about the metric with ID `metric-id`.
 

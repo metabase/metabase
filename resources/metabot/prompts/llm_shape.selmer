@@ -57,6 +57,10 @@ The following dimensions can be used for filter- or group-by operations:
 Before you filter on a categorical dimension, compare it with a fixed value, or choose between similar dimensions, check its sample values with the uri `metabase://metric/{{metric_id}}/dimensions/{field_id}`. A group-by alone does not need it.
 This will help avoid errors due to unexpected data types or formats.
 {% endif %}
+{% if metric_explain_calculation %}
+### Calculation
+{% if metric_calculation %}{{metric_calculation}}, one value for each group. {% endif %}The words "{{metric_name}}" in a request name this metric. They do not ask for a group-by. Group only by the dimensions that the rest of the request asks for.
+{% endif %}
 {% if metric_join_required_xml %}
 ### Dimensions that require an explicit join
 {{metric_join_required_xml|safe}}

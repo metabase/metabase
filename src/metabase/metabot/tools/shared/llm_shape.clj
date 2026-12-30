@@ -527,8 +527,11 @@
 
   Include its database name, portable entity ID, and the source required to use it in `construct_notebook_query`.
   The source is identified by `base_table_fully_qualified_name` or `source_card_portable_entity_id`.
-  When no source is usable, include `source_unavailable` instead."
+  When no source is usable, include `source_unavailable` instead.
+  With `:explain_calculation`, say that the name of the metric is not a group-by, after the `:calculation` if it has
+  one."
   [{:keys [id name description verified queryable-dimensions join-required-dimensions collection
+           explain_calculation calculation
            default_time_dimension_field_name database_name base_table_portable_fk
            portable_entity_id source_card_name source_card_portable_entity_id source_unavailable]}]
   (render-llm-template
@@ -548,6 +551,8 @@
     :metric_portable_entity_id     portable_entity_id
     :metric_collection_xml         (when collection (collection->xml collection))
     :metric_default_time_dimension default_time_dimension_field_name
+    :metric_explain_calculation    (boolean explain_calculation)
+    :metric_calculation            calculation
     :metric_dimensions_table       (when (seq queryable-dimensions)
                                      (format-metric-dimensions-table queryable-dimensions))
     :metric_join_required_xml      (when (seq join-required-dimensions)

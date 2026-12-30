@@ -788,6 +788,47 @@
             (let [[resource] (read-1 (str "metabase://question/" nil-question "/fields"))]
               (is (nil? (:error resource))))))))))
 
+(deftest read-resource-metric-calculation-test
+  (testing "the document profile learns what a metric calculates, and that its name is not a group-by (BOT-2560)"
+    (let [mp      (mt/metadata-provider)
+          orders  (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          metric  (fn [query] {:type          :metric
+                               :name          "Revenue per user"
+                               :database_id   (mt/id)
+                               :dataset_query query})
+          average (lib/aggregate orders (lib/avg (lib.metadata/field mp (mt/id :orders :total))))
+          read-as (fn [profile-id uri]
+                    (:output (runtime/invoke (tools/entries [read-resource/read-resource-tool])
+                                             {:profile-id profile-id :metabot nil :user-scope api-scope/unrestricted
+                                              :tool-names #{"read_resource"}}
+                                             "read_resource" {:uris [uri]})))
+          note    "The words \"Revenue per user\" in a request name this metric."
+          formula "Average of Total, one value for each group."]
+      (mt/with-temp [:model/Card {id :id}          (metric average)
+                     :model/Card {filtered-id :id} (metric (lib/filter average
+                                                                       (lib/> (lib.metadata/field mp (mt/id :orders :tax))
+                                                                              1)))]
+        (mt/with-test-user :crowberto
+          (let [uri    (str "metabase://metric/" id "/dimensions")
+                output (read-as :document-generate-content uri)]
+            (is (str/includes? output "### Calculation"))
+            (is (str/includes? output formula))
+            (is (str/includes? output note))
+            (testing "a filtered metric gets the note without a formula, which would hide the filter"
+              (let [output (read-as :document-generate-content (str "metabase://metric/" filtered-id "/dimensions"))]
+                (is (str/includes? output note))
+                (is (not (str/includes? output "Average of")))))
+            (testing "a formula on a column that the user does not see is left out"
+              (mt/with-temp-vals-in-db :model/Field (mt/id :orders :total) {:visibility_type :sensitive}
+                (let [output (read-as :document-generate-content uri)]
+                  (is (str/includes? output note))
+                  (is (not (str/includes? output "Average of"))))))
+            (testing "the metric without its dimensions, and the other profiles, stay as they are"
+              (is (not (str/includes? (read-as :document-generate-content (str "metabase://metric/" id))
+                                      "### Calculation")))
+              (doseq [profile [:internal :nlq :sql]]
+                (is (not (str/includes? (read-as profile uri) "### Calculation")))))))))))
+
 (deftest read-resource-metric-dimensions-join-block-test
   (testing "the dimensions of a metric with a join that has no foreign key hold the join to add"
     (let [mp (mt/metadata-provider)]

@@ -1510,6 +1510,18 @@
   (boolean (and memory-atom
                 (< max-identical-reads (count-identical-read! memory-atom read-key output)))))
 
+(defn- explain-metric-calculation
+  "`structured`, with the calculation of the metric when it is the dimensions of a metric and `profile-id` is the
+  document profile. That profile builds a chart without a question to the user, and models read a name such as
+  \"Revenue per user\" as a group-by on the user."
+  [structured profile-id]
+  (cond-> structured
+    (and (= :document-generate-content (keyword profile-id))
+         (= :metric (:type structured))
+         (seq (:queryable-dimensions structured)))
+    (assoc :explain_calculation true
+           :calculation         (entity-details/metric-calculation structured))))
+
 (defrecord ReadResourceTool []
   tools/Tool
   (declaration [_]
@@ -1518,8 +1530,8 @@
      :scope       scope/agent-resource-read
      :args        [:map {:closed true} [:uri uri-arg]]})
 
-  (handle [_ {:keys [uri]} {:keys [memory-atom]}]
-    (let [structured (:structured-output (dispatch uri))]
+  (handle [_ {:keys [uri]} {:keys [memory-atom profile-id]}]
+    (let [structured (some-> (:structured-output (dispatch uri)) (explain-metric-calculation profile-id))]
       (when-not structured
         ;; Table, card, metric, measure and segment helpers return failures as text.
         (recoverable.common/not-found! (uri-entity (:segments (parse-uri uri)))))
