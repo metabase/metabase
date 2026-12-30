@@ -12,6 +12,9 @@ workflows: &workflows
 shared_sources: &shared_sources
   - "src/**/*.cljc"
   - "src/**/*.cljs"
+  - "cljs/macro-shims/**"
+  - "cljs-ts.edn"
+  - "mage/src/mage/cljs.clj"
   - "package.json"
 
 shared_specs: &shared_specs

@@ -4,6 +4,11 @@ const { StatsWriterPlugin } = require("webpack-stats-plugin");
 
 const { WEBPACK_BUNDLE } = require("./frontend/build/shared/constants");
 const {
+  CLJS_OUTPUT_PATHS,
+  CLJS_SRC_PATH,
+  CLJS_SRC_PATH_DEV,
+} = require("./frontend/build/shared/rspack/resolve-aliases");
+const {
   SIDE_EFFECT_FREE_RULE,
 } = require("./frontend/build/shared/rspack/side-effect-free-modules");
 const { SVGO_CONFIG } = require("./frontend/build/shared/rspack/svgo-config");
@@ -11,8 +16,6 @@ const { SVGO_CONFIG } = require("./frontend/build/shared/rspack/svgo-config");
 const ASSETS_PATH = __dirname + "/resources/frontend_client/app/assets";
 const SRC_PATH = __dirname + "/frontend/src/metabase";
 const BUILD_PATH = __dirname + "/resources/frontend_client";
-const CLJS_SRC_PATH = __dirname + "/target/cljs_release";
-const CLJS_SRC_PATH_DEV = __dirname + "/target/cljs_dev";
 const LIB_SRC_PATH = __dirname + "/frontend/src/metabase-lib";
 const TYPES_SRC_PATH = __dirname + "/frontend/src/metabase-types";
 const EMBEDDING_SRC_PATH = __dirname + "/enterprise/frontend/src/embedding";
@@ -65,7 +68,7 @@ module.exports = (env) => {
         },
         {
           test: /\.(tsx?|jsx?)$/,
-          exclude: [/node_modules/, CLJS_SRC_PATH, CLJS_SRC_PATH_DEV],
+          exclude: [/node_modules/, ...CLJS_OUTPUT_PATHS],
           use: [
             {
               loader: "builtin:swc-loader",

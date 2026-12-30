@@ -21,6 +21,9 @@ const {
 } = require("./frontend/build/shared/rspack/compression");
 const { CSS_CONFIG } = require("./frontend/build/shared/rspack/css-config");
 const {
+  CLJS_OUTPUT_PATHS,
+} = require("./frontend/build/shared/rspack/resolve-aliases");
+const {
   getBannerOptions,
 } = require("./frontend/build/shared/rspack/get-banner-options");
 const {
@@ -226,11 +229,7 @@ const config = {
       },
       {
         test: /\.(tsx?|jsx?)$/,
-        exclude: [
-          /node_modules/,
-          /[\\/]target[\\/]cljs_(?:dev|release)[\\/]/,
-          SDK_DOCS_SNIPPETS_PATH,
-        ],
+        exclude: [/node_modules/, ...CLJS_OUTPUT_PATHS, SDK_DOCS_SNIPPETS_PATH],
         use: [SWC_LOADER],
         type: "javascript/auto",
       },

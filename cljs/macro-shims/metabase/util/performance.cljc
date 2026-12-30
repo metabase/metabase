@@ -9,8 +9,8 @@
 
 (def ^{:arglists '([coll])} empty? "True when `coll` has no elements." core/empty?)
 (def ^{:arglists '([coll])} not-empty "Returns `nil` when `coll` is empty, otherwise `coll`." core/not-empty)
-(def ^{:arglists '([coll])} first "Returns the first item in `coll`." core/first)
-(def ^{:arglists '([x])} second "Returns the second item in `x`." core/second)
+(def ^{:arglists '([coll])} first "Returns the first item in `coll`, or `nil` when `coll` is empty or `nil`." core/first)
+(def ^{:arglists '([x])} second "Returns the second item in `x`, or `nil` when `x` has fewer than two items." core/second)
 (def ^{:arglists '([f coll] [f val coll])} reduce "Reduces `coll` using `f`." core/reduce)
 (def ^{:arglists '([f coll] [f c1 c2] [f c1 c2 c3] [f c1 c2 c3 & colls])} mapv
   "Eagerly maps `f` over one or more collections into a vector."
@@ -52,7 +52,9 @@
 (def ^{:arglists '([m keyseq])} select-keys "Returns a map containing only `keyseq` entries from `m`." core/select-keys)
 (def ^{:arglists '([m f])} update-keys "Applies `f` to every key of map `m`." core/update-keys)
 (def ^{:arglists '([m f])} update-vals "Applies `f` to every value of associative `m`." core/update-vals)
-(def ^{:arglists '([m ks] [m ks not-found])} get-in "Returns the value in nested associative `m` at `ks`." core/get-in)
+(def ^{:arglists '([m ks] [m ks not-found])} get-in
+  "Returns the value in nested associative `m` at `ks`, or `not-found` (`nil` when omitted) if the key path is absent."
+  core/get-in)
 (def ^{:arglists '([] [x] [x & ys])} str "Concatenates string representations of its arguments." core/str)
 (def ^{:arglists '([inner outer form])} walk "Traverses `form` applying `inner` and `outer`." walk/walk)
 (def ^{:arglists '([f form])} prewalk "Performs depth-first pre-order traversal of `form` with `f`." walk/prewalk)

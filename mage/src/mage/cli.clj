@@ -42,42 +42,45 @@
     :sequential (when-let [desc (-> arg-schema mc/children first :desc)]
                   {(name-arguments arg-schema) desc})))
 
-(defn- check-print-help [{:keys [options usage-fn arg-schema] :as current-task}]
-  (let [command-line-args *command-line-args*
-        summary (:summary (tools.cli/parse-opts *command-line-args* options))
-        usage-name (str "  " (:name current-task) (when-not (str/blank? summary) " [OPTIONS]"))]
-    (when (or (get (set command-line-args) "-h")
-              (get (set command-line-args) "--help"))
-      (println "Task Name:" (:name current-task))
-      (println (str "  "  (c/green (:doc current-task))))
-      (println "\nUsages:")
-      (if-not arg-schema
-        (println usage-name)
-        (let [arg-usages (name-arguments (mc/schema arg-schema))
-              argument-descriptions (desc-arguments arg-schema)]
-          (if (seq? arg-usages)
-            (doseq [arg-usage arg-usages]
-              (println (str usage-name " " arg-usage)))
-            (println (str usage-name " " arg-usages)))
-          (when (seq argument-descriptions)
-            (println "\nArguments:")
-            (doseq [[name desc] argument-descriptions]
-              (println (str "  " name ": " desc))))))
-      (when-not (str/blank? summary)
-        (println "\nOptions:")
-        (println summary))
-      (when-let [examples (:examples current-task)]
-        (println "\nExamples:")
-        (doseq [[cmd effect] examples]
-          (println "\n" cmd "\n -" (c/magenta effect))))
-      (when usage-fn
-        (println "\n"
-                 ;; usage-fn comes as data from bb.edn; eval makes it callable
-                 #_{:clj-kondo/ignore [:discouraged-var]}
-                 ((eval usage-fn) current-task)))
-      ;; u/exit's exit-exception would be swallowed by parse!'s catch-all; only a hard exit works here
-      #_{:clj-kondo/ignore [:discouraged-java-method]}
-      (System/exit 0))))
+(defn- check-print-help
+  ([current-task]
+   (check-print-help current-task 0))
+  ([{:keys [options usage-fn arg-schema] :as current-task} exit-code]
+   (let [command-line-args *command-line-args*
+         summary (:summary (tools.cli/parse-opts *command-line-args* options))
+         usage-name (str "  " (:name current-task) (when-not (str/blank? summary) " [OPTIONS]"))]
+     (when (or (get (set command-line-args) "-h")
+               (get (set command-line-args) "--help"))
+       (println "Task Name:" (:name current-task))
+       (println (str "  "  (c/green (:doc current-task))))
+       (println "\nUsages:")
+       (if-not arg-schema
+         (println usage-name)
+         (let [arg-usages (name-arguments (mc/schema arg-schema))
+               argument-descriptions (desc-arguments arg-schema)]
+           (if (seq? arg-usages)
+             (doseq [arg-usage arg-usages]
+               (println (str usage-name " " arg-usage)))
+             (println (str usage-name " " arg-usages)))
+           (when (seq argument-descriptions)
+             (println "\nArguments:")
+             (doseq [[name desc] argument-descriptions]
+               (println (str "  " name ": " desc))))))
+       (when-not (str/blank? summary)
+         (println "\nOptions:")
+         (println summary))
+       (when-let [examples (:examples current-task)]
+         (println "\nExamples:")
+         (doseq [[cmd effect] examples]
+           (println "\n" cmd "\n -" (c/magenta effect))))
+       (when usage-fn
+         (println "\n"
+                  ;; usage-fn comes as data from bb.edn; eval makes it callable
+                  #_{:clj-kondo/ignore [:discouraged-var]}
+                  ((eval usage-fn) current-task)))
+       ;; u/exit's exit-exception would be swallowed by parse!'s catch-all; only a hard exit works here
+       #_{:clj-kondo/ignore [:discouraged-java-method]}
+       (System/exit exit-code)))))
 
 (defn- coerce-arguments [arg-schema current-task arguments]
   (if-not arg-schema
@@ -93,8 +96,8 @@
                               ". It should match: " (mc/form schema)
                               " got: " (pr-str value))))
             (binding [*command-line-args* ["-h"]]
-              (check-print-help current-task))
-            (System/exit 0))))))
+              (check-print-help current-task 1))
+            (System/exit 1))))))
 
 (defn- check-option-errors [option-errors *error-hit? summary]
   (when option-errors
@@ -108,7 +111,7 @@
       (println summary)
       ;; u/exit's exit-exception would be swallowed by parse!'s catch-all; only a hard exit works here
       #_{:clj-kondo/ignore [:discouraged-java-method]}
-      (System/exit 0))))
+      (System/exit 1))))
 
 (defn parse!
   "Options are pulled from the current task map in bb.edn.

@@ -159,7 +159,7 @@
               ["./bin/mage cljs release" "Compile release CLJS + TypeScript declarations into target/cljs_release"]
               ["./bin/mage cljs watch" "Watch CLJS sources and incrementally rebuild into target/cljs_dev"]
               ["./bin/mage cljs test" "Compile and run the CLJS test suite under Node"]]
-   :arg-schema [:tuple [:enum {:name "action" :description "One of: compile, release, watch, test"}
+   :arg-schema [:tuple [:enum {:name "action" :desc "One of: compile, release, watch, test"}
                         "compile" "release" "watch" "test"]]
    :options [[nil "--no-dts" "Skip emitting .d.ts TypeScript declaration files"]
              [nil "--dts-out DIR" "Emit .d.ts files into DIR instead of the JS output directory"]
