@@ -7,7 +7,9 @@ import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
 import { PLUGIN_CUSTOM_VIZ, reinitialize } from "metabase/plugins";
 import { visualizations } from "metabase/viz-core";
+import { unregisterCustomVizDisplay } from "metabase-enterprise/custom_viz/custom-viz-plugins";
 import { createPluginSandbox } from "metabase-enterprise/custom_viz/sandbox";
+import type { CustomVizDisplayType } from "metabase-types/api";
 import {
   createMockCustomVizPluginRuntime,
   createMockTokenFeatures,
@@ -32,13 +34,17 @@ function Embed() {
   return null;
 }
 
-function setup() {
+type SetupOpts = {
+  allowedCustomVisualizations: CustomVizDisplayType[];
+};
+
+function setup({ allowedCustomVisualizations }: SetupOpts) {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({ "custom-viz": true }),
   });
   initializeSdkCustomVizPlugin();
   ensureMetabaseProviderPropsStore().setProps({
-    allowedCustomVisualizations: [],
+    allowedCustomVisualizations,
   });
   fetchMock.get(`path:${GUEST_PATH}/list`, [
     createMockCustomVizPluginRuntime({
@@ -74,12 +80,20 @@ describe("SDK custom visualization hooks in a guest embed", () => {
 
   afterEach(() => {
     act(() => ensureMetabaseProviderPropsStore().cleanup());
+    unregisterCustomVizDisplay(DISPLAY);
     reinitialize();
     EMBEDDING_SDK_CONFIG.isEmbeddingSdk = false;
   });
 
+  it("downloads and registers a custom visualization that the page allows", async () => {
+    setup({ allowedCustomVisualizations: [DISPLAY] });
+
+    await waitFor(() => expect(visualizations.has(DISPLAY)).toBe(true));
+    expect(getRequestedPaths()).toEqual([`${GUEST_PATH}/list`, BUNDLE_PATH]);
+  });
+
   it("never downloads or registers a custom visualization that the page doesn't allow", async () => {
-    setup();
+    setup({ allowedCustomVisualizations: [] });
 
     await waitFor(() => expect(renderedLoading).toBe(false));
     const result = await PLUGIN_CUSTOM_VIZ.loadCustomVizPluginForDisplay(
@@ -91,13 +105,5 @@ describe("SDK custom visualization hooks in a guest embed", () => {
     expect(result).toEqual({ status: "unavailable" });
     expect(visualizations.has(DISPLAY)).toBe(false);
     expect(getRequestedPaths()).toEqual([]);
-
-    // Control: without this, an embed that never loads anything would pass too
-    act(() =>
-      ensureMetabaseProviderPropsStore().setProps({
-        allowedCustomVisualizations: [DISPLAY],
-      }),
-    );
-    await waitFor(() => expect(getRequestedPaths()).toContain(BUNDLE_PATH));
   });
 });
