@@ -162,9 +162,6 @@
   [f]
   (let [worktree-id (mdb/worktree-id)]
     (mdb/with-default-worktree-scope
-      ;; Reads the database without the slot lock when no table is tracked, and syncs when it finds one, so main's index
-      ;; that another node built is found at once.
-      (search.index/has-active-table?)
       (search.index/do-with-active-table
        (fn [main-table]
          (mdb/with-worktree-scope worktree-id
@@ -209,7 +206,7 @@
   (let [unfiltered-context (assoc search-ctx :models search.config/all-models)
         applicable-models  (search.filter/search-context->applicable-models unfiltered-context)
         search-ctx         (assoc search-ctx :models (set applicable-models))]
-    (if-let [index-table (search.index/queryable-table)]
+    (if-let [index-table (search.index/existing-active-table)]
       (into #{}
             (map :model)
             (concat (search.db/distinct-model-rows index-table search-ctx nil)
@@ -244,8 +241,8 @@
 (defn- appdb-diagnose
   [search-ctx model id]
   (let [active (if (and (mdb/non-default-worktree?) (shared-document? model id))
-                 (mdb/with-default-worktree-scope (search.index/queryable-table))
-                 (search.index/queryable-table))]
+                 (mdb/with-default-worktree-scope (search.index/existing-active-table))
+                 (search.index/existing-active-table))]
     (if (nil? active)
       {:type :missing-from-index :details {:reason :no-active-index}}
       (let [index-row (search.db/index-row active model (str id))]
@@ -318,7 +315,8 @@
   (search.index/tracks-a-table?))
 
 (defmethod search.engine/serves-worktree? :search.engine/appdb [_]
-  (search.index/has-active-table?))
+  ;; the same lookup as a search makes, so a search does not start on an index of the previous locale
+  (some? (search.index/existing-active-table)))
 
 (defmethod search.engine/sync-worktree-tracking! :search.engine/appdb [_]
   (search.index/sync-tracking-atoms!)
@@ -410,7 +408,7 @@
   (mdb/with-default-worktree-scope
     (with-appdb-lease "locale-change reindex"
       (fn [] (search.engine/reindex! :search.engine/appdb {})))
-    ;; An existing index in this locale missed writes made under the previous locale.
+    ;; A build that is already running may be for the previous locale, so queue another.
     (search.worktree/request-index-builds! {:rebuild? true})))
 
 (defn- request-locale-reindex! []
@@ -433,13 +431,15 @@
 (events/derive! :event/setting-update ::settings-changed-event)
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
-  [_topic event]
+  [_topic {{setting :key, :keys [previous-value new-value]} :details}]
   ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
-  (let [{setting-key :key} (:details event)]
-    (when (and (= :site-locale setting-key)
-               (not search.ingestion/*disable-updates*)
-               (supported-db? (mdb/db-type)))
-      (if search.ingestion/*force-sync*
-        (run-locale-reindex!)
-        ;; The event fires inside the settings transaction, whose dynamic bindings a background worker must not inherit.
-        (mdb/do-after-commit request-locale-reindex!)))))
+  (when (and (= :site-locale setting)
+             (not search.ingestion/*disable-updates*)
+             (supported-db? (mdb/db-type)))
+    ;; Not left to the rebuild, which runs later: until it finished, searches would read an index that missed writes.
+    (when (not= previous-value new-value)
+      (search.index/discard-locale-indexes!))
+    (if search.ingestion/*force-sync*
+      (run-locale-reindex!)
+      ;; The event fires inside the settings transaction, whose dynamic bindings a background worker must not inherit.
+      (mdb/do-after-commit request-locale-reindex!))))

@@ -5,6 +5,8 @@ summary: Speed up a slow dashboard by splitting up cards, caching results, and t
 
 # My dashboard is slow
 
+This page lists quick checks for a slow dashboard. For a full guide to finding out what's slow and fixing it, see [Making dashboards faster](../administration/guides/making-dashboards-faster.md).
+
 First, you'll want to make sure your browser is on friendly terms with Metabase:
 
 - Clear your browser cache and disable all extensions before refreshing the page, or
@@ -35,7 +37,7 @@ Aside from running faster, a small and focused dashboard is also easier for peop
 
 If you have a dashboard that many people check around the same time (e.g., at the start of the work day), you may end up with queued queries or saturated database connections. Caching allows you to prepare for peak traffic by running those slow queries once, ahead of time, so that the results are ready to go.
 
-Caching takes less effort because it doesn't involve any changes to your schemas or databases. If you're ready to invest more resources into the root cause of dashboard performance issues, check out this list of common [schema and database optimizations](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#organize-data-to-anticipate-common-questions).
+Caching takes less effort because it doesn't involve any changes to your schemas or databases. If you're ready to invest more resources into the root cause of dashboard performance issues, check out this list of common [schema and database optimizations](../administration/guides/making-dashboards-faster.md#organize-data-to-anticipate-common-questions).
 
 ## Embedded dashboard is slow compared to original dashboard
 
