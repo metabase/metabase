@@ -331,6 +331,17 @@
   (sh "git" "checkout" (base-branch))
   nil)
 
+(defn- set-aside-unverified-tests!
+  "Save the uncommitted changes to `test-path` as a patch file, restore the file and delete the group's branch, which
+  has no commits yet. Returns the patch file's path."
+  [target-ns fn-name test-path]
+  (let [patch-file (str "mutation-testing-unverified-" fn-name ".patch")]
+    (spit patch-file (:out (sh "git" "diff" "--" test-path)))
+    (sh "git" "checkout" "--" test-path)
+    (return-to-base!)
+    (sh "git" "branch" "-D" (branch-name target-ns fn-name))
+    patch-file))
+
 (defn return-to-master!
   "Checkout the configured base branch. Deprecated: use return-to-base! instead."
   []
@@ -639,9 +650,44 @@
             (recur (dec retries-left)))
           (outcome (if (seq unverified) :unverified :partial)))))))
 
+(defn- commit-and-open-pr!
+  "Commit the group's new tests, push them, open a Linear issue and a draft PR for them, and return to the base branch."
+  [{:keys [target-ns test-path]} {:keys [primary-fn fn-names mutations]} {:keys [killed survived]} tests-added]
+  (let [primary-fn-name (name primary-fn)]
+    ;; 5. Commit and push
+    (println "  Committing and pushing...")
+    (commit-and-push! (str target-ns) primary-fn-name [test-path])
+    ;; 6. Create Linear issue
+    (println "  Creating Linear issue...")
+    (let [issue  (create-issue-for-function! (str target-ns) primary-fn-name)
+          ;; 7. Create draft PR
+          _      (println "  Creating draft PR...")
+          pr-url (create-draft-pr!
+                  {:target-ns         (str target-ns)
+                   :fn-name           primary-fn-name
+                   :fn-names          (mapv name fn-names)
+                   :linear-identifier (:identifier issue)
+                   :mutations-before  (count mutations)
+                   :tests-added       tests-added
+                   :killed            (mapv :description killed)
+                   :not-killed        (mapv (fn [m] {:description (:description m)
+                                                     :rationale   "Could not be killed automatically"})
+                                            survived)
+                   :suggested-changes []})]
+      ;; 8. Return to base branch
+      (return-to-base!)
+      (println "  Done! PR:" pr-url)
+      {:pr-url      pr-url
+       :issue       issue
+       :killed      killed
+       :not-killed  survived
+       :tests-added tests-added})))
+
 (defn process-group!
   "Process one group of functions: branch → tests → verify → commit → PR.
-   Returns {:pr-url ... :issue ... :killed ... :not-killed ...}."
+   Returns {:pr-url ... :issue ... :killed ... :not-killed ...}.
+   A group with a function whose mutations could not be checked gets no commit, issue or PR: its tests are saved as a
+   patch file, and the result is {:primary-fn ... :unverified [...] :patch ...}."
   [session group]
   (let [{:keys [target-ns test-ns test-path]} session
         {:keys [primary-fn fn-names mutations]} group
@@ -654,52 +700,27 @@
     (let [tests-before (count-tests test-ns)]
       ;; 3. Build prompt and invoke Claude
       (println "  Invoking Claude to write tests...")
-      (let [prompt (build-test-prompt {:target-ns target-ns
-                                       :test-ns test-ns
-                                       :source-path (:source-path session)
-                                       :test-path test-path
-                                       :fn-names fn-names
-                                       :mutations mutations})]
-        (invoke-claude! prompt))
+      (invoke-claude! (build-test-prompt {:target-ns   target-ns
+                                          :test-ns     test-ns
+                                          :source-path (:source-path session)
+                                          :test-path   test-path
+                                          :fn-names    fn-names
+                                          :mutations   mutations}))
       ;; 4. Verify and retry
       (println "  Verifying mutations killed...")
-      (let [verify-result (verify-and-retry! {:fn-names fn-names
-                                              :test-ns test-ns
-                                              :test-path test-path
+      (let [verify-result (verify-and-retry! {:fn-names    fn-names
+                                              :test-ns     test-ns
+                                              :test-path   test-path
                                               :max-retries 2})
-            killed (:killed verify-result)
-            survived (:survived verify-result)
-            tests-after (count-tests test-ns)
-            tests-added (- tests-after tests-before)]
-        ;; 5. Commit and push
-        (println "  Committing and pushing...")
-        (commit-and-push! (str target-ns) primary-fn-name [test-path])
-        ;; 6. Create Linear issue
-        (println "  Creating Linear issue...")
-        (let [issue (create-issue-for-function! (str target-ns) primary-fn-name)
-
-              ;; 7. Create draft PR
-              _ (println "  Creating draft PR...")
-              pr-url (create-draft-pr!
-                      {:target-ns (str target-ns)
-                       :fn-name primary-fn-name
-                       :fn-names (mapv name fn-names)
-                       :linear-identifier (:identifier issue)
-                       :mutations-before (count mutations)
-                       :tests-added tests-added
-                       :killed (mapv :description killed)
-                       :not-killed (mapv (fn [m] {:description (:description m)
-                                                  :rationale "Could not be killed automatically"})
-                                         survived)
-                       :suggested-changes []})]
-          ;; 8. Return to base branch
-          (return-to-base!)
-          (println "  Done! PR:" pr-url)
-          {:pr-url pr-url
-           :issue issue
-           :killed killed
-           :not-killed survived
-           :tests-added tests-added})))))
+            tests-added   (- (count-tests test-ns) tests-before)]
+        (if (= :unverified (:status verify-result))
+          (let [patch (set-aside-unverified-tests! (str target-ns) primary-fn-name test-path)]
+            (println "  Could not check the mutations of" (str/join ", " (:unverified verify-result))
+                     "- skipping the commit and PR. Tests saved to" patch)
+            {:primary-fn primary-fn
+             :unverified (:unverified verify-result)
+             :patch      patch})
+          (commit-and-open-pr! session group verify-result tests-added))))))
 
 (defn print-summary!
   "Print a summary of the mutation testing run."
@@ -711,6 +732,7 @@
   (println "Groups:" (count groups))
   (let [successful (filter :pr-url results)
         failed (filter :error results)
+        unverified (filter :unverified results)
         total-killed (count (mapcat :killed successful))
         total-unkilled (count (mapcat :not-killed successful))
         total-tests (reduce + 0 (keep :tests-added successful))]
@@ -725,6 +747,10 @@
       (println "PRs:")
       (doseq [r successful]
         (println "  " (:pr-url r))))
+    (when (seq unverified)
+      (println "\nSkipped, mutations not checked (tests saved as patches):")
+      (doseq [r unverified]
+        (println "  " (:primary-fn r) "-" (str/join ", " (:unverified r)) "-" (:patch r))))
     (when (seq failed)
       (println "\nFailed:")
       (doseq [r failed]
