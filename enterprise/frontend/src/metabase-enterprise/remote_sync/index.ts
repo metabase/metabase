@@ -6,6 +6,7 @@ import { SettingsModal } from "./components/SettingsModal";
 import { SettingsNavItem } from "./components/SettingsNavItem";
 import { SettingsPage } from "./components/SettingsPage";
 import { SetupMenuItem } from "./components/SetupMenuItem";
+import { TableRemappingDatabaseSection } from "./components/TableRemappingDatabaseSection";
 import { WorktreesNavItem } from "./components/WorktreesNavItem";
 import { getDataStudioRoutes } from "./routes";
 
@@ -17,6 +18,7 @@ export function initializePlugin() {
     PLUGIN_REMOTE_SYNC.SettingsModal = SettingsModal;
     PLUGIN_REMOTE_SYNC.SetupMenuItem = SetupMenuItem;
     PLUGIN_REMOTE_SYNC.WorktreesNavItem = WorktreesNavItem;
+    PLUGIN_REMOTE_SYNC.DatabaseSection = TableRemappingDatabaseSection;
     PLUGIN_REMOTE_SYNC.getDataStudioRoutes = getDataStudioRoutes;
     PLUGIN_REMOTE_SYNC.AppBarControls = AppBarControls;
   }

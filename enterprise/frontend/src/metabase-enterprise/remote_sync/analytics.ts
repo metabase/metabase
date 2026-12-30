@@ -1,4 +1,5 @@
 import { trackSimpleEvent } from "metabase/analytics";
+import type { DatabaseId } from "metabase-types/api";
 
 export function trackBranchSwitched({
   triggeredFrom,
@@ -65,5 +66,17 @@ export function trackRemoteSyncDeactivated() {
   trackSimpleEvent({
     event: "remote_sync_deactivated",
     triggered_from: "admin-settings",
+  });
+}
+
+export function trackTableRemappingToggled(
+  enabled: boolean,
+  databaseId: DatabaseId,
+) {
+  trackSimpleEvent({
+    event: "remote_sync_table_remapping_toggled",
+    event_detail: enabled ? "on" : "off",
+    target_id: databaseId,
+    triggered_from: "admin-settings-databases",
   });
 }

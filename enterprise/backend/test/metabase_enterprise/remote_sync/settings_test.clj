@@ -1,8 +1,10 @@
 (ns metabase-enterprise.remote-sync.settings-test
   (:require
    [clojure.test :refer [deftest is testing]]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.settings.core :as setting]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (deftest old-env-vars-set-git-sync-settings-test
   (testing "the git-sync-* settings take their values from the env vars of their old remote-sync-* names, and
@@ -63,3 +65,38 @@
       (mt/with-premium-features #{}
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"feature :remote-sync is not available"
                               (setting/set! :git-sync-mark-official true)))))))
+
+(deftest table-remapping-setting-requirements-test
+  (let [put!     (fn [status database-id]
+                   (mt/user-http-request :crowberto :put status (str "database/" database-id)
+                                         {:settings {:database-table-remapping-enabled true}}))
+        stored   (fn [database-id]
+                   (:database-table-remapping-enabled (t2/select-one-fn :settings :model/Database :id database-id)))
+        enabled? (fn [database-id]
+                   (-> (mt/user-http-request :crowberto :get 200 (format "database/%d/settings-available" database-id))
+                       :settings :database-table-remapping-enabled :enabled))]
+    (mt/with-temp [:model/Database {with-schemas :id}    {:engine :postgres}
+                   :model/Database {without-schemas :id} {:engine :mysql}]
+      (testing "with the remote-sync feature, a database with schemas takes the setting"
+        (mt/with-premium-features #{:remote-sync}
+          (is (true? (enabled? with-schemas)))
+          (put! 200 with-schemas)
+          (is (true? (stored with-schemas)))))
+      (testing "a database without schemas refuses it"
+        (mt/with-premium-features #{:remote-sync}
+          (is (false? (enabled? without-schemas)))
+          (put! 400 without-schemas)
+          (is (nil? (stored without-schemas)))))
+      (testing "without the remote-sync feature, a database refuses it"
+        (mt/with-premium-features #{}
+          (t2/update! :model/Database :id with-schemas {:settings {}})
+          (is (not (enabled? with-schemas)))
+          (put! 400 with-schemas)
+          (is (nil? (stored with-schemas))))))))
+
+(deftest table-remapping-enabled-default-test
+  (testing "table remapping is off for a database that never stored the setting"
+    (mt/with-premium-features #{:remote-sync}
+      (mt/with-temp [:model/Database database {:engine :postgres}]
+        (is (false? (setting/with-database database
+                      (remote-sync.settings/database-table-remapping-enabled))))))))

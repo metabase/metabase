@@ -1,6 +1,12 @@
 import type { ComponentType, ReactNode } from "react";
 
 import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
+import type {
+  Database,
+  DatabaseData,
+  DatabaseId,
+  DatabaseLocalSettingAvailability,
+} from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
@@ -19,6 +25,14 @@ export type RemoteSyncWorktreesNavItemProps = {
   isSelected: boolean;
 };
 
+export type RemoteSyncDatabaseSectionProps = {
+  database: Database;
+  settingsAvailable?: Record<string, DatabaseLocalSettingAvailability>;
+  updateDatabase: (
+    database: { id: DatabaseId } & Partial<DatabaseData>,
+  ) => Promise<void>;
+};
+
 type PluginRemoteSync = {
   isEnabled: boolean;
   SettingsNavItem: ComponentType;
@@ -26,6 +40,7 @@ type PluginRemoteSync = {
   SettingsModal: ComponentType<RemoteSyncSettingsModalProps>;
   SetupMenuItem: ComponentType<RemoteSyncSetupMenuItemProps>;
   WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
+  DatabaseSection: ComponentType<RemoteSyncDatabaseSectionProps>;
   getDataStudioRoutes: () => ReactNode;
   AppBarControls: ComponentType;
 };
@@ -37,6 +52,7 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   SettingsModal: PluginPlaceholder,
   SetupMenuItem: PluginPlaceholder,
   WorktreesNavItem: PluginPlaceholder,
+  DatabaseSection: PluginPlaceholder,
   getDataStudioRoutes: () => null,
   AppBarControls: PluginPlaceholder,
 });

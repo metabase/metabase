@@ -2,12 +2,14 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.driver.clickhouse-introspection-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.driver.clickhouse-introspection-test]}}}}}}
   (:require
+   [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.test :as qp]
@@ -560,6 +562,30 @@
           ;; tables from `information_schema`
           (is (contains? tables tables-table))
           (is (contains? tables columns-table)))))))
+
+(deftest clickhouse-describe-database-leaves-out-isolation-databases-test
+  (mt/test-driver :clickhouse
+    (let [suffix    (u/lower-case-en (mt/random-name))
+          isolation (str "mb__isolation_" suffix)
+          regular   (str "regular_" suffix)
+          details   (mt/dbdef->connection-details :clickhouse :db {:database-name "default"})
+          spec      (sql-jdbc.conn/connection-details->spec :clickhouse details)]
+      (try
+        (doseq [schema [isolation regular]]
+          (jdbc/execute! spec [(format "CREATE DATABASE `%s`" schema)])
+          (jdbc/execute! spec [(format "CREATE TABLE `%s`.t (id Int32) ENGINE = MergeTree ORDER BY id" schema)]))
+        (doseq [filters [{:db-filters-type "all"}
+                         {:db-filters-type "inclusion", :db-filters-patterns (str isolation ", " regular)}
+                         {:db-filters-type "exclusion", :db-filters-patterns "default"}]]
+          (testing (:db-filters-type filters)
+            (mt/with-temp [:model/Database db {:engine :clickhouse, :details (merge details filters)}]
+              (let [schemas (into #{} (map :schema)
+                                  (:tables (driver/describe-database :clickhouse (driver.u/ensure-lib-database db))))]
+                (is (contains? schemas regular))
+                (is (not (contains? schemas isolation)))))))
+        (finally
+          (doseq [schema [isolation regular]]
+            (jdbc/execute! spec [(format "DROP DATABASE IF EXISTS `%s`" schema)])))))))
 
 (deftest ^:synchronized clickhouse-parameterized-view-sync-resilience-test
   (testing "Sync should continue past parameterized views that cannot be introspected (#66395)"
