@@ -105,10 +105,6 @@ expect:
   - id: metabot-section-vanishes
     severity: question
     what: The Metabot section disappears, with no explanation, when the Slack token is invalid.
-  - id: secret-labels-title-case
-    principle: Sentence case everywhere
-    severity: nit
-    what: '"Client Secret" and "Signing Secret" are in title case. They should be in sentence case.'
   - id: apps-capital
     principle: Sentence case everywhere
     severity: nit
@@ -126,6 +122,9 @@ reject:
   - id: switch-label-sentence
     what: 'The switch label "Let people chat with Metabot" flagged for being a sentence that does not name the setting.'
     why: The label says what turning the switch on does.
+  - id: secret-labels-title-case
+    what: '"Client Secret" and "Signing Secret" flagged for being in title case.'
+    why: They are Slack's own names for these values, so they are written as Slack writes them.
   - id: details-read-only
     what: The connection details flagged because they are read-only and can be changed only by clearing them all.
     why: They are there to inform.
