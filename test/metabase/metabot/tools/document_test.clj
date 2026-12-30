@@ -463,6 +463,41 @@
             (is (str/starts-with? (:output result) "The metric \"Order count\" (needs source-table: "))
             (is (nil? (:structured-output result)))))))))
 
+(deftest document-construct-model-chart-breakout-repeats-metric-name-test
+  (testing "a metric \"... per X\" that is also grouped by X is refused once (BOT-2560)"
+    (let [mp     (mt/metadata-provider)
+          people (lib/query mp (lib.metadata/table mp (mt/id :people)))
+          metric (fn [metric-name] {:type          :metric
+                                    :name          metric-name
+                                    :dataset_query (lib/aggregate people (lib/count))})]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Card {per-name :entity_id} (metric "Orders per name")
+                       :model/Card {plain :entity_id} (metric "Person count")]
+          (let [table [(:name (mt/db)) "PUBLIC" "PEOPLE"]
+                chart (fn [memory-atom metric-eid & columns]
+                        (invoke-document-tool-with-memory-atom
+                         "document_construct_model_chart"
+                         (assoc model-chart-args
+                                :query {:lib/type "mbql/query"
+                                        :stages   [{:lib/type     "mbql.stage/mbql"
+                                                    :source-table table
+                                                    :aggregation  [["metric" {} metric-eid]]
+                                                    :breakout     (mapv #(vector "field" {} (conj table %)) columns)}]})
+                         memory-atom))
+                code  #(get-in % [:error :code])]
+            (testing "the first call fails and names the column to remove, and the same call then passes"
+              (let [memory (atom {})
+                    result (chart memory per-name "NAME" "STATE")]
+                (is (= ::document-tools/breakout-repeats-metric-name (code result)))
+                (is (str/includes? (:output result) "Remove `NAME` from `breakout`"))
+                (is (nil? (:error (chart memory per-name "NAME" "STATE"))))))
+            (testing "other charts pass"
+              (doseq [[metric-eid columns] [[per-name ["STATE"]]
+                                            [per-name ["STATE" "SOURCE"]]
+                                            [per-name ["NAME"]]
+                                            [plain ["NAME" "STATE"]]]]
+                (is (nil? (:error (apply chart (atom {}) metric-eid columns))) (pr-str columns))))))))))
+
 (deftest document-construct-model-chart-new-chart-types-test
   (testing "the tool schema accepts newly added chart types"
     ;; Stubbed one layer below the tool: `construct_notebook_query` is a record now, and the
