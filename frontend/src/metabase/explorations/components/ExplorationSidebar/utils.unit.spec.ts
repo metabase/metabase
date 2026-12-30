@@ -878,6 +878,47 @@ describe("getExplorationSidebarTree omits failed variant pages", () => {
     expect(getLeafIds(getMetricHeadings(tree)[0])).toEqual(["1"]);
   });
 
+  it("keeps a variant page as errored when only some of its queries failed", () => {
+    const combo = { card_id: 10, dimension_id: "created_at" };
+    const variant = {
+      ...combo,
+      name: "Created At (Hour of day)",
+      query_type: "temporal-pattern-hour" as const,
+    };
+    const tree = sidebarTree({
+      queries: [
+        createQuery({ ...combo, id: 1, name: "Created At", status: "done" }),
+        createQuery({ ...variant, id: 2, status: "done", row_count: 7 }),
+        createQuery({ ...variant, id: 3, status: "error" }),
+      ],
+      blocks: [
+        createBlock({
+          id: BLOCK_ID,
+          name: "Revenue",
+          position: 0,
+          pages: [
+            createPage({
+              id: DEFAULT_PAGE_ID,
+              name: "Created At",
+              position: 0,
+              query_ids: [1],
+            }),
+            createPage({
+              id: VARIANT_PAGE_ID,
+              name: "Created At (Hour of day)",
+              position: 1,
+              query_ids: [2, 3],
+            }),
+          ],
+        }),
+      ],
+    });
+
+    const [heading] = getMetricHeadings(tree);
+    expect(getLeafIds(heading)).toEqual(["1", "2"]);
+    expect(heading.children?.[1].data).toMatchObject({ status: "error" });
+  });
+
   it("omits a zero-row variant when a default query exists for the same combo", () => {
     const tree = treeWithDefaultAndVariant(
       createQuery({
