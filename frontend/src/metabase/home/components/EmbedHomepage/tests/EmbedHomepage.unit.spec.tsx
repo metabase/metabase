@@ -12,7 +12,7 @@ describe("EmbedHomepage (OSS)", () => {
       screen.getAllByRole("link", { name: "Read the docs" })[0],
     ).toHaveAttribute(
       "href",
-      "https://www.metabase.com/docs/latest/embedding/guest-embedding?utm_source=product&utm_medium=docs&utm_campaign=embedding&utm_content=embedding-homepage",
+      "https://www.metabase.com/docs/latest/embedding/guest-embedding?utm_source=product&utm_medium=docs&utm_campaign=embedding&utm_content=embedding-homepage&source_plan=oss",
     );
   });
 
@@ -30,7 +30,7 @@ describe("EmbedHomepage (OSS)", () => {
 
     expect(readEmbedJsDocsLink).toHaveAttribute(
       "href",
-      "https://www.metabase.com/docs/latest/embedding/modular-embedding?utm_source=product&utm_medium=docs&utm_campaign=embedding&utm_content=embedding-homepage",
+      "https://www.metabase.com/docs/latest/embedding/modular-embedding?utm_source=product&utm_medium=docs&utm_campaign=embedding&utm_content=embedding-homepage&source_plan=oss",
     );
   });
 

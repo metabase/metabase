@@ -299,6 +299,7 @@ describe("getDocsUrl", () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       utm_source: "product",
       utm_medium: "docs",
+      source_plan: "oss",
     });
     expect(url.hash).toBe("#baz");
   });
@@ -322,7 +323,22 @@ describe("getDocsUrl", () => {
       utm_medium: "docs",
       utm_campaign: "permissions",
       utm_content: "data_permissions",
+      source_plan: "oss",
     });
+  });
+
+  it("adds the instance's plan", () => {
+    const state = createMockState({
+      settings: createMockSettingsState({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      }),
+    });
+
+    const url = new URL(getDocsUrl(state, { page: "foo/bar" }));
+
+    expect(url.searchParams.get("source_plan")).toBe("pro-self-hosted");
   });
 });
 

@@ -52,6 +52,25 @@ above or the notes below, follow the skill.
 - Adding product analytics events → **analytics-events**
 - Restyling / implementing a `metabase/ui` component from a Figma spec → **metabase-ui-component-from-figma**
 
+### Links to Metabase docs and Learn
+
+Every in-product link to `metabase.com/docs` or `metabase.com/learn` needs UTM parameters, so we can tell which
+link people clicked.
+
+- Build the URL with `useDocsUrl` or `useLearnUrl` from `metabase/common/hooks`, or with the `getDocsUrl` or
+  `getLearnUrl` selectors from `metabase/selectors/settings`. Don't hardcode it.
+- Always pass `utm` with both `utm_campaign` and `utm_content`. The helpers fill in `utm_source` and `utm_medium`,
+  and the docs helpers also add `source_plan`.
+- `utm_campaign` is the feature area, like `permissions` or `models`. Reuse an existing campaign if one fits.
+- `utm_content` is the place the link appears, like `browse_models-empty`. Search for the value before you use it:
+  two links in different places must not share the same campaign and content.
+
+```ts
+const { url, showMetabaseLinks } = useDocsUrl("permissions/data", {
+  utm: { utm_campaign: "permissions", utm_content: "impersonation_modal" },
+});
+```
+
 ### Enterprise Features
 
 Enterprise functionality MUST use the plugin system. It is very important to not expose enterprise code in the OSS version.

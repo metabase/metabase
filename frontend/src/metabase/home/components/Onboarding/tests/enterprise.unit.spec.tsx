@@ -36,7 +36,7 @@ describe("Onboarding (EE without token)", () => {
         }),
       ).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/?utm_source=product&utm_medium=docs&utm_campaign=help&utm_content=getting-started",
+        "https://www.metabase.com/docs/latest/?utm_source=product&utm_medium=docs&utm_campaign=help&utm_content=getting-started&source_plan=oss",
       );
     });
 

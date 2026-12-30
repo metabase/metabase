@@ -61,7 +61,7 @@ describe("EmptyVizState", () => {
 
       const { primaryText, secondaryText } = getEmptyVizConfig(chartType);
 
-      const formattedURL = `https://www.metabase.com/docs/latest/questions/visualizations/${chartType}?utm_source=product&utm_medium=docs&utm_campaign=empty-states&utm_content=empty-states-viz`;
+      const formattedURL = `https://www.metabase.com/docs/latest/questions/visualizations/${chartType}?utm_source=product&utm_medium=docs&utm_campaign=empty-states&utm_content=empty-states-viz&source_plan=oss`;
 
       expect(
         screen.getByAltText(`${chartType} chart example illustration`),

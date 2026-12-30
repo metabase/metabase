@@ -59,7 +59,7 @@ export type UtmProps = {
 type UrlWithUtmProps = { url: string } & UtmProps;
 
 /** `url` with the given UTM parameters; `utm_source` defaults to `product`. */
-export const addUtmParams = (
+const addUtmParams = (
   url: string,
   { utm_source = "product", utm_medium, utm_campaign, utm_content }: UtmProps,
 ) =>
@@ -82,7 +82,7 @@ interface DocsUrlProps {
   utm?: UtmProps;
 }
 
-/** A link to a docs page, tagged with UTM parameters. */
+/** A link to a docs page, tagged with UTM parameters and the instance's plan. */
 export const getDocsUrl = (state: State, props: DocsUrlProps) => {
   const url = getDocsUrlForVersion(
     props.latest ? undefined : getSetting(state, "version"),
@@ -90,8 +90,9 @@ export const getDocsUrl = (state: State, props: DocsUrlProps) => {
     props.anchor,
   );
 
-  return addUtmParams(url, {
+  return getUrlWithUtm(state, {
     ...props.utm,
+    url,
     utm_medium: props.utm?.utm_medium ?? "docs",
   });
 };

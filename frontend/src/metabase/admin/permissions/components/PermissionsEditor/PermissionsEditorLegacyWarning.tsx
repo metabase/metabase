@@ -1,20 +1,19 @@
 import { t } from "ttag";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
-import { addUtmParams } from "metabase/selectors/settings";
+import { useUrlWithUtm } from "metabase/common/hooks/use-url-with-utm";
 import { Alert, Anchor, Box, Icon, Text } from "metabase/ui";
 
-const DOCS_URL = addUtmParams(
-  "https://www.metabase.com/docs/v0.50/permissions/no-self-service-deprecation",
-  {
-    utm_medium: "docs",
-    utm_campaign: "permissions",
-    utm_content: "legacy_permissions_warning",
-  },
-);
+const DOCS_URL =
+  "https://www.metabase.com/docs/v0.50/permissions/no-self-service-deprecation";
 
 export const PermissionsEditorLegacyNoSelfServiceWarning = () => {
   const [isExpanded, { toggle }] = useToggle(false);
+  const docsUrl = useUrlWithUtm(DOCS_URL, {
+    utm_medium: "docs",
+    utm_campaign: "permissions",
+    utm_content: "legacy_permissions_warning",
+  });
 
   return (
     <Box mt="lg" mb="sm" style={{ marginInlineEnd: "2.5rem" }}>
@@ -41,7 +40,7 @@ export const PermissionsEditorLegacyNoSelfServiceWarning = () => {
             <Anchor
               fw="bold"
               target="_blank"
-              href={DOCS_URL}
+              href={docsUrl}
             >{t`Need help? See our docs.`}</Anchor>
           </Text>
         )}

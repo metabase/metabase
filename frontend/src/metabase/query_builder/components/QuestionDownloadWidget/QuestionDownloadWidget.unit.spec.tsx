@@ -231,7 +231,7 @@ describe("QuestionDownloadWidget", () => {
         screen.getByRole("link", { name: "Read the docs" }),
       ).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/questions/exporting-results.html#exporting-pivot-tables",
+        "https://www.metabase.com/docs/latest/questions/exporting-results?utm_source=product&utm_medium=docs&utm_campaign=exports&utm_content=pivot_excel_banner&source_plan=oss#exporting-pivot-tables",
       );
 
       await userEvent.click(screen.getByLabelText("Close hint"));
