@@ -942,6 +942,11 @@
         proposed        (cond-> proposed
                           (and submitted changed?)
                           (update details-key #(reduce (partial with-submitted-password engine submitted saved?) % passwords)))]
+    ;; a field that only the new engine has must not have a stored id already
+    (doseq [[field _ id-key] (map secret-keys (remove (set (keys (secret/secret-conn-props-by-name (:engine stored))))
+                                                      (keys (secret/secret-conn-props-by-name engine))))
+            :when            (get-in proposed [details-key id-key])]
+      (refuse-saved-password field details-key))
     (reduce
      (fn [proposed [field ks]]
        (let [password (saved-password engine proposed details-key ks)

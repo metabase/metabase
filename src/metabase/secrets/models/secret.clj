@@ -443,7 +443,9 @@
   values into Secret records and storing only the secret ID. Returns the updated database."
   [database original details-key]
   (if-let [details (get database details-key)]
-    (let [original-details (get original details-key)
+    (let [;; only the ids of fields that the original engine has
+          original-details (select-keys (get original details-key)
+                                        (map ->id-kw (keys (some-> (:engine original) keyword secret-conn-props-by-name))))
           updated-details  (reduce-over-details-secret-values
                             (keyword (:engine database))
                             details
