@@ -6,6 +6,10 @@ import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { TransformHeader } from "../../components/TransformHeader";
+import {
+  TransformPageSkeleton,
+  TransformRunSectionSkeleton,
+} from "../../components/TransformSkeletons";
 
 import { RunSection } from "./RunSection";
 
@@ -18,10 +22,18 @@ export const TransformRunPage = () => {
   const transformId = Urls.extractEntityId(params.transformId);
   const { transform, isLoading, error } = useTransformWithPolling(transformId);
 
-  if (isLoading || error || !transform) {
+  if (isLoading) {
+    return (
+      <TransformPageSkeleton>
+        <TransformRunSectionSkeleton />
+      </TransformPageSkeleton>
+    );
+  }
+
+  if (error || !transform) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+        <LoadingAndErrorWrapper error={error} />
       </Center>
     );
   }

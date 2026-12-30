@@ -6,6 +6,7 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
@@ -28,7 +29,6 @@ import {
   TextInput,
   Tooltip,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -158,9 +158,11 @@ export const JobListPage = () => {
 
         <Flex direction="column" flex={1} mih={0}>
           <Card withBorder p={0}>
-            {isLoading ? (
-              <TreeTableSkeleton columnWidths={[0.55, 0.3, 0.1, 0.05]} />
-            ) : (
+            <TreeTableSkeletonSwap
+              loading={isLoading}
+              rowCount={treeTableInstance.rows.length}
+              columnWidths={[0.55, 0.3, 0.1, 0.05]}
+            >
               <TreeTable
                 instance={treeTableInstance}
                 emptyState={
@@ -168,7 +170,7 @@ export const JobListPage = () => {
                 }
                 onRowClick={handleRowActivate}
               />
-            )}
+            </TreeTableSkeletonSwap>
           </Card>
         </Flex>
       </Stack>

@@ -16,6 +16,7 @@ import {
   renderWithProviders,
   screen,
   waitFor,
+  waitForLoaderToBeRemoved,
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
@@ -124,7 +125,8 @@ describe("TransformGraphRunListPage", () => {
         "/data-studio/transforms/runs?statuses=failed&transform-ids=7&start-time=2024-01-01&run-methods=cron&sort-column=start_time&sort-direction=desc&page=2",
     });
 
-    await userEvent.click(await screen.findByLabelText("Detailed view"));
+    await waitForLoaderToBeRemoved();
+    await userEvent.click(screen.getByLabelText("Detailed view"));
 
     const location = router?.location;
     expect(location?.pathname).toBe("/data-studio/transforms/runs/individual");
