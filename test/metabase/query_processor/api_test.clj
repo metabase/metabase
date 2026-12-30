@@ -549,27 +549,28 @@
     (-> query
         (lib/aggregate (lib/count))
         (lib/breakout column)
+        (lib/limit 2)
         (dissoc :lib/metadata))))
 
 (deftest stats-query-remapped-column-other-shapes-test
-  (doseq [[shape original remap-to pred expected-cols]
+  (doseq [[shape original remap-to pred expected-cols expected-rows]
           [["an FK column remapped to the table it points to"
             (mt/id :checkins :venue_id) (mt/id :venues :name)
             #(= (mt/id :checkins :venue_id) (:id %))
-            ["VENUE_ID" "count"]]
+            ["VENUE_ID" "count"]
+            [[1 3] [2 9]]]
            ["an implicitly joined column remapped to another column"
             (mt/id :venues :category_id) (mt/id :categories :name)
             #(and (= (mt/id :venues :category_id) (:id %)) (:fk-field-id %))
-            ["CATEGORY_ID" "count"]]]]
+            ["CATEGORY_ID" "count"]
+            [[2 91] [3 22]]]]]
     (testing (str "POST /api/dataset/stats returns only the raw values for " shape)
       (qp.store/with-metadata-provider (lib.tu/remap-metadata-provider (mt/metadata-provider) original remap-to)
         (let [stats (mt/user-http-request :rasta :post 202 "dataset/stats" (count-by-checkins-column-query pred))]
           (is (= expected-cols
                  (map :name (get-in stats [:data :cols]))))
-          (is (seq (get-in stats [:data :rows])))
-          (is (every? (fn [[value row-count :as row]]
-                        (and (= 2 (count row)) (int? value) (pos-int? row-count)))
-                      (get-in stats [:data :rows]))))))))
+          (is (= expected-rows
+                 (get-in stats [:data :rows]))))))))
 
 (defn- column-values [{:keys [cols rows]} column-name]
   (let [index (u/index-of #(= column-name (:name %)) cols)]

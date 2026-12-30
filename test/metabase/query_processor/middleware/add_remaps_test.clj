@@ -235,9 +235,9 @@
                        count-by-category-id)
             result (qp.add-remaps/add-remapped-columns query)]
         (is (=? {:stages [{:order-by [[:asc {} [:field
-                                                 {:source-field                          (meta/id :venues :category-id)
-                                                  ::qp.add-remaps/new-field-dimension-id pos-int?}
-                                                 (meta/id :categories :name)]]]
+                                                {:source-field                          (meta/id :venues :category-id)
+                                                 ::qp.add-remaps/new-field-dimension-id pos-int?}
+                                                (meta/id :categories :name)]]]
                            :limit    5}
                           {}]}
                 result))
