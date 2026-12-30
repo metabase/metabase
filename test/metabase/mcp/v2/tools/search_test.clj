@@ -863,7 +863,7 @@
 (deftest action-library-membership-is-selectable-test
   (mt/with-test-user :crowberto
     (mt/with-premium-features #{:library}
-      (search.tu/with-appdb-search-and-legacy-search
+      (search.tu/with-appdb-search-if-available-without-fallback
         (mt/with-temp [:model/Collection {root-id :id}  {:type "library"}
                        :model/Collection {child-id :id} {:location (str "/" root-id "/"), :type "library-dashboards"}
                        :model/Collection {plain-id :id} {}]
