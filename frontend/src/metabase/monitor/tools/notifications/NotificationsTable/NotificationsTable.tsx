@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -24,7 +25,6 @@ import {
   Text,
   Tooltip,
   TreeTable,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -52,6 +52,8 @@ type Props = {
 };
 
 const getNodeId = (notification: AdminNotification) => String(notification.id);
+
+const SKELETON_COLUMN_WIDTHS = [0.06, 0.28, 0.18, 0.16, 0.16, 0.16];
 
 export const NotificationsTable = ({
   notifications,
@@ -251,27 +253,25 @@ export const NotificationsTable = ({
       aria-busy={isFetching}
       data-testid="notifications-admin-table"
     >
-      {isLoading ? (
-        <TreeTableSkeleton
+      <TreeTableSkeletonSwap
+        loading={isLoading}
+        rowCount={instance.rows.length}
+        showCheckboxes
+        columnWidths={SKELETON_COLUMN_WIDTHS}
+      >
+        <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
+        <TreeTable
+          instance={instance}
+          hierarchical={false}
           showCheckboxes
-          columnWidths={[0.06, 0.28, 0.18, 0.16, 0.16, 0.16]}
+          onHeaderCheckboxClick={() => instance.table.toggleAllRowsSelected()}
+          headerCheckboxAriaLabel={t`Select all`}
+          ariaLabel={t`Notifications`}
+          onRowClick={handleRowActivate}
+          getRowProps={getRowProps}
+          emptyState={<MonitorEmptyState label={t`No alerts`} />}
         />
-      ) : (
-        <>
-          <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
-          <TreeTable
-            instance={instance}
-            hierarchical={false}
-            showCheckboxes
-            onHeaderCheckboxClick={() => instance.table.toggleAllRowsSelected()}
-            headerCheckboxAriaLabel={t`Select all`}
-            ariaLabel={t`Notifications`}
-            onRowClick={handleRowActivate}
-            getRowProps={getRowProps}
-            emptyState={<MonitorEmptyState label={t`No alerts`} />}
-          />
-        </>
-      )}
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };

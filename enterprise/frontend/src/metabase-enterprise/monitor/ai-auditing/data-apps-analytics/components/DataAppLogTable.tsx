@@ -5,6 +5,7 @@ import { useGetAdhocQueryQuery } from "metabase/api";
 import { DateTime } from "metabase/common/components/DateTime";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop, useSortingStateChange } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -18,7 +19,6 @@ import {
   TreeTable,
   type TreeTableColumnDef,
   type TreeTableInstance,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
@@ -362,12 +362,12 @@ function DataAppLogTableContent({
     );
   }
 
-  if (!isLoaded) {
-    return <TreeTableSkeleton columnWidths={skeletonColumnWidths} />;
-  }
-
   return (
-    <>
+    <TreeTableSkeletonSwap
+      loading={!isLoaded}
+      rowCount={instance.rows.length}
+      columnWidths={skeletonColumnWidths}
+    >
       <LoadingOverlay visible={isFetching} />
       <TreeTable
         instance={instance}
@@ -377,6 +377,6 @@ function DataAppLogTableContent({
         emptyState={<MonitorEmptyState label={t`No activity found`} />}
         getRowProps={() => ({ "data-testid": "data-app-log-row" })}
       />
-    </>
+    </TreeTableSkeletonSwap>
   );
 }

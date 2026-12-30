@@ -3,6 +3,7 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
+import { TreeTableSkeletonSwap } from "metabase/common/components/TreeTableSkeletonSwap";
 import { useScrollToTop, useSortingStateChange } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -13,7 +14,6 @@ import {
   Text,
   TreeTable,
   type TreeTableColumnDef,
-  TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -85,21 +85,21 @@ export const TaskRunsTable = ({
 
   return (
     <MonitorTableCard aria-busy={isFetching} data-testid="task-runs-table">
-      {isLoading ? (
-        <TreeTableSkeleton columnWidths={COLUMN_WIDTHS} />
-      ) : (
-        <>
-          <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
-          <TreeTable
-            instance={treeTableInstance}
-            hierarchical={false}
-            ariaLabel={t`Task runs`}
-            emptyState={<MonitorEmptyState label={t`No results`} />}
-            getRowProps={() => ({ "data-testid": "task-run" })}
-            onRowClick={handleRowActivate}
-          />
-        </>
-      )}
+      <TreeTableSkeletonSwap
+        loading={isLoading}
+        rowCount={treeTableInstance.rows.length}
+        columnWidths={COLUMN_WIDTHS}
+      >
+        <LoadingOverlay visible={isFetching} data-testid="loading-overlay" />
+        <TreeTable
+          instance={treeTableInstance}
+          hierarchical={false}
+          ariaLabel={t`Task runs`}
+          emptyState={<MonitorEmptyState label={t`No results`} />}
+          getRowProps={() => ({ "data-testid": "task-run" })}
+          onRowClick={handleRowActivate}
+        />
+      </TreeTableSkeletonSwap>
     </MonitorTableCard>
   );
 };
