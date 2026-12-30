@@ -281,7 +281,6 @@ Replace the word “Metabase” wherever it appears.
 
 - Type: positive-integer
 - Default: `null`
-- [Exported as](../installation-and-operation/serialization.md): `attachment-row-limit`.
 
 Row limit in file attachments excluding the header.
 
@@ -440,7 +439,6 @@ Should custom visualizations be enabled for this instance?
 
 - Type: boolean
 - Default: `true`
-- [Exported as](../installation-and-operation/serialization.md): `dashboards-save-last-used-parameters`.
 
 Whether dashboards should default to a user's last used parameters on load.
 
@@ -528,7 +526,6 @@ Prevents the server from sending CORS headers for requests originating from loca
 
 - Type: positive-integer
 - Default: `null`
-- [Exported as](../installation-and-operation/serialization.md): `download-row-limit`.
 
 Row limit in file exports excluding the header. Enforces 1048575 excluding header as minimum. xlsx downloads are inherently limited to 1048575 rows even if this limit is higher.
 
@@ -860,7 +857,6 @@ The time limit, in seconds, of a driver call that sync's fingerprint step can do
 
 - Type: integer
 - Default: `10000`
-- [Exported as](../installation-and-operation/serialization.md): `fingerprint-max-fields-per-table`.
 
 Maximum number of fields per table to fingerprint. If a table has more eligible fields than this, the rest are
   skipped during fingerprinting analysis -- loading that many fields into memory at once can exhaust the heap (this has
@@ -1126,7 +1122,6 @@ Setting this environment variable to false will prevent installing the analytics
 
 - Type: integer
 - Default: `100000`
-- [Exported as](../installation-and-operation/serialization.md): `interestingness-max-fields-per-sync`.
 
 Maximum number of fields per database to score for dimension interestingness in one sync. The leftovers pass
   scores every field whose score is still NULL, which after a release that invalidates existing scores is every field
@@ -2210,7 +2205,6 @@ Matching style for native query editor's autocomplete. Can be "substring", "pref
 
 - Type: integer
 - Default: `50000`
-- [Exported as](../installation-and-operation/serialization.md): `nested-field-columns-value-length-limit`.
 
 Maximum length of a JSON string before skipping it during sync for JSON unfolding. If this is set too high it could lead to slow syncs or out of memory errors.
 
@@ -2695,7 +2689,6 @@ When set to `true`, users who log in via SAML will automatically get a Metabase 
 
 - Type: integer
 - Default: `10000`
-- [Exported as](../installation-and-operation/serialization.md): `scan-max-fields-per-table`.
 
 Maximum number of fields per table to scan for field values. If a table has more active fields than this, the rest
   are skipped when scanning field values -- scanning that many fields would load them all into memory and, on non-SQL
@@ -2723,6 +2716,13 @@ Used for encrypting and checking whether SDK requests are signed.
 
 When using the appdb engine against postgresql, override the language used for stemming in to_tsvector.
   Value must be a valid configured language option in your database such as 'english' or 'simple'.
+
+### `MB_SEARCH_REINDEX_TIMEOUT_MINUTES`
+
+- Type: integer
+- Default: `60`
+
+Minutes a search rebuild may run before cancellation is requested. A stuck worker may require a process restart. Set to 0 to disable the deadline.
 
 ### `MB_SEARCH_TYPEAHEAD_ENABLED`
 
@@ -3061,7 +3061,6 @@ Enable or disable surveys.
 
 - Type: integer
 - Default: `1000`
-- [Exported as](../installation-and-operation/serialization.md): `sync-leaf-fields-limit`.
 
 Maximum number of leaf fields synced per collection of document database. Currently relevant for Mongo. Not to be confused with total number of synced fields. For every chosen leaf field, all intermediate fields from root to leaf are synced as well.
 
@@ -3069,7 +3068,6 @@ Maximum number of leaf fields synced per collection of document database. Curren
 
 - Type: integer
 - Default: `10000`
-- [Exported as](../installation-and-operation/serialization.md): `sync-max-fields-per-table`.
 
 Maximum number of fields per table to sync as :model/Field rows. If a table's warehouse schema has more fields than
   this, only the first (by name) are synced and the rest are skipped -- keeps document databases with very large or
