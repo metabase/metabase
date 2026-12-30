@@ -8,7 +8,7 @@ export function tryParseColor(color: string): ColorInstance | undefined {
   }
 }
 
-export function getHexColor(color: string) {
+export function getHexColor(color: string | undefined) {
   // Convert color values to hex format since Apache Batik (SVG renderer used in static visualizations)
   // doesn't support functional color notations like hsla(), rgba(), etc.
   return Color(color).hex();

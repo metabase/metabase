@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call -- FIXME: any-typed values */
 import type {
   CellContext,
   ColumnSizingState,
@@ -151,7 +151,7 @@ const getColumnOrder = (cols: DatasetColumn[], hasIndexColumn?: boolean) => {
 
 const getColumnSizing = (
   cols: DatasetColumn[],
-  widths?: number[],
+  widths?: (number | null | undefined)[],
 ): ColumnSizingState => {
   if (!widths) {
     return {};
@@ -779,7 +779,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       return undefined;
     }
     return Math.min(
-      settings["table.freeze_columns_count"],
+      settings["table.freeze_columns_count"] ?? 1,
       columnsOptions.length,
     );
   }, [isPivoted, settings, columnsOptions]);
@@ -788,7 +788,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
     if (isPivoted || !settings["table.freeze_rows"]) {
       return undefined;
     }
-    return Math.min(settings["table.freeze_rows_count"], rows.length);
+    return Math.min(settings["table.freeze_rows_count"] ?? 1, rows.length);
   }, [isPivoted, settings, rows]);
 
   const tableProps = useDataGridInstance({

@@ -1,3 +1,4 @@
+import type { ClickBehavior } from "metabase-types/api";
 import { createMockSingleSeries } from "metabase-types/api/mocks";
 import { isFunction, isObject } from "metabase-types/guards";
 
@@ -113,7 +114,7 @@ describe("toPluginSettings", () => {
   });
 
   it("keeps a plugin's mutation of a nested value away from the host settings", () => {
-    const clickBehavior = { type: "crossfilter" };
+    const clickBehavior: ClickBehavior = { type: "crossfilter" };
     const settings = { click_behavior: clickBehavior };
 
     const pluginSettings = toPluginSettings(settings, PREFIX);

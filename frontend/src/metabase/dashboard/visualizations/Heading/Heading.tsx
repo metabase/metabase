@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import { useDisclosure } from "@mantine/hooks";
 import cx from "classnames";
 import type { JSX, MouseEvent } from "react";
@@ -71,7 +70,8 @@ export function Heading({
     useDisclosure(justAdded);
   const isPreviewing = !isFocused;
 
-  const [textValue, setTextValue] = useState(settings.text);
+  const text = settings.text ?? "";
+  const [textValue, setTextValue] = useState(text);
   const preventDragging = (e: MouseEvent) => {
     e.stopPropagation();
   };
@@ -86,12 +86,12 @@ export function Heading({
   );
   const hasVariables = mappingOptions.length > 0;
 
-  const translatedText = useMemo(() => tc(settings.text), [settings.text, tc]);
+  const translatedText = useMemo(() => tc(text), [text, tc]);
 
   // handles a case when settings are updated externally
   useEffect(() => {
-    setTextValue(settings.text);
-  }, [settings.text]);
+    setTextValue(text);
+  }, [text]);
 
   const content = useMemo(
     () =>
@@ -106,7 +106,7 @@ export function Heading({
     [dashcard, dashboard, parameterValues, translatedText, isEditing],
   );
 
-  const hasContent = !isEmpty(settings.text);
+  const hasContent = !isEmpty(text);
   const placeholder = t`You can connect widgets to {{variables}} in heading cards.`;
 
   const fontFamily = useSelector((state) =>
@@ -174,7 +174,7 @@ export function Heading({
         onBlur={() => {
           toggleFocusOff();
 
-          if (settings.text !== textValue) {
+          if (text !== textValue) {
             onUpdateVisualizationSettings({ text: textValue });
           }
         }}

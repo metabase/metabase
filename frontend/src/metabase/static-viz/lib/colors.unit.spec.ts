@@ -135,7 +135,7 @@ describe("normalizeVisualizationColors", () => {
     });
   });
 
-  it.each(["source", "target", "gray"])(
+  it.each(["source", "target", "gray"] as const)(
     "keeps the sankey edge colour mode %s",
     (mode) => {
       expect(
@@ -147,8 +147,12 @@ describe("normalizeVisualizationColors", () => {
   );
 
   it("drops a sankey edge colour that is not one of its modes", () => {
+    const edgeColor =
+      // Stored settings are not validated, so a card can hold any string
+      INJECTED_COLOR as VisualizationSettings["sankey.edge_color"];
+
     expect(
-      normalizeVisualizationColors({ "sankey.edge_color": INJECTED_COLOR }),
+      normalizeVisualizationColors({ "sankey.edge_color": edgeColor }),
     ).not.toHaveProperty("sankey.edge_color");
   });
 });

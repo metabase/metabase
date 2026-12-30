@@ -76,7 +76,7 @@ function isResponsiveAxis(
   axisModel: YAxisModel,
   settings: ComputedVisualizationSettings,
 ) {
-  const hasCustomSplitNumber = settings["graph.y_axis.split_number"] > 0;
+  const hasCustomSplitNumber = (settings["graph.y_axis.split_number"] ?? 0) > 0;
   return axisModel.hasResponsiveTicks === true && !hasCustomSplitNumber;
 }
 

@@ -1,5 +1,4 @@
 import type { ComponentType } from "react";
-import _ from "underscore";
 
 import {
   EMBEDDING_SDK_PORTAL_ROOT_ELEMENT_ID,
@@ -239,13 +238,12 @@ function transformComputedSettingsForSdk(
     return computedSettings;
   }
 
-  const shouldKeepInternalClickBehavior = extra.enableEntityNavigation;
+  const settings = convertLinkColumnToClickBehavior(computedSettings);
 
-  return _.compose(
-    // remove internal click behaviors unless internal navigation is enabled
-    shouldKeepInternalClickBehavior ? _.identity : removeInternalClickBehaviors,
-    convertLinkColumnToClickBehavior,
-  )(computedSettings);
+  // remove internal click behaviors unless internal navigation is enabled
+  return extra.enableEntityNavigation
+    ? settings
+    : removeInternalClickBehaviors(settings);
 }
 
 function registerSdkAwareBehaviors() {

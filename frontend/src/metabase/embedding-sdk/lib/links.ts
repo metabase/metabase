@@ -24,7 +24,7 @@ export function removeInternalClickBehaviors(
  */
 export function convertLinkColumnToClickBehavior(
   computedSettings: VisualizationSettings,
-) {
+): VisualizationSettings {
   const isLinkColumn =
     computedSettings.view_as === "link" ||
     (computedSettings.column?.semantic_type === "type/URL" &&

@@ -192,11 +192,11 @@ describe("settings framework", () => {
     it("should clone only click_behavior from root settings", () => {
       expect(
         getClickBehaviorSettings({
-          click_behavior: { type: "stub" },
+          click_behavior: { type: "crossfilter" },
           not_click_behavior: { type: "another stub" },
         }),
       ).toEqual({
-        click_behavior: { type: "stub" },
+        click_behavior: { type: "crossfilter" },
       });
     });
 

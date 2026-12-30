@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import {
   type Card,
   type Dashboard,
@@ -17,7 +16,8 @@ const cardsFromDashboard = (dashboard?: Dashboard) => {
     description: card.card.description,
     display: card.card.display,
     name: isVisualizerDashboardCard(card)
-      ? card.visualization_settings.visualization.settings["card.title"]
+      ? (card.visualization_settings.visualization.settings["card.title"] ??
+        null)
       : card.visualization_settings?.["card.title"] || card.card.name,
     include_csv: false,
     include_xls: false,

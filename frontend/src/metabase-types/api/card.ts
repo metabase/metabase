@@ -1,6 +1,7 @@
 import type { IconName } from "metabase-types/api";
 import type { EntityToken, EntityUuid } from "metabase-types/api/entity";
 
+import type { ActionDisplayType } from "./actions";
 import type { ClickBehavior } from "./click-behavior";
 import type { Collection, CollectionId, LastEditInfo } from "./collection";
 import type {
@@ -656,6 +657,130 @@ export type VisualizationSettings = {
 
   /** Draw timeline events on time series charts. */
   "timeline_events.enabled"?: boolean;
+
+  /** Card title override, mostly for dashboard cards. */
+  "card.title"?: string | null;
+
+  /** Card description override, mostly for dashboard cards. */
+  "card.description"?: string | null;
+
+  /** Hide the dashboard card when its query returns no rows. */
+  "card.hide_empty"?: boolean;
+
+  /** What a click on the card does. */
+  click_behavior?: ClickBehavior;
+
+  /** Body of a text or heading card. */
+  text?: string;
+
+  /** Label of an action button. */
+  "button.label"?: string;
+
+  /** Style of an action button. */
+  "button.variant"?:
+    | "primary"
+    | "default"
+    | "danger"
+    | "success"
+    | "borderless";
+
+  /** Show an action as a button or as an inline form. */
+  actionDisplayType?: ActionDisplayType;
+
+  /** @deprecated Use the `color` of each entry in `series_settings`. */
+  "graph.colors"?: string[];
+
+  /** @deprecated Use the `title` of each entry in `series_settings`. */
+  "graph.series_labels"?: string[];
+
+  /** Formatting for the values drawn on the chart. */
+  "graph.label_value_formatting"?: "auto" | "compact" | "full";
+
+  /** Draw the values that fit, or all of them. */
+  "graph.label_value_frequency"?: "fit" | "all";
+
+  /** Color of the series that groups the small categories. */
+  "graph.other_category_color"?: string;
+
+  /** Keys of the extra columns to list in the tooltip. */
+  "graph.tooltip_columns"?: string[];
+
+  /** Approximate number of y-axis ticks. Unset lets the chart choose. */
+  "graph.y_axis.split_number"?: number;
+
+  /** Computed: list the legend items in reverse order. */
+  "legend.is_reversed"?: boolean;
+
+  /** Computed: color of each series by its key. */
+  "series_settings.colors"?: Record<string, string>;
+
+  /** @deprecated Use `stackable.stack_type`. */
+  "stackable.stacked"?: StackType;
+
+  /** Legacy chart-wide line settings, read as defaults for `series_settings`. */
+  "line.interpolate"?: SeriesSettings["line.interpolate"];
+  "line.marker_enabled"?: SeriesSettings["line.marker_enabled"] | null;
+  "line.missing"?: SeriesSettings["line.missing"];
+  "line.size"?: SeriesSettings["line.size"];
+  "line.style"?: SeriesSettings["line.style"];
+
+  /** Result column name used for the funnel steps. */
+  "funnel.dimension"?: string;
+
+  /** Result numeric column name used for the size of the funnel steps. */
+  "funnel.metric"?: string;
+
+  /** Computed: the dimension that `funnel.rows` was built for. */
+  "funnel.order_dimension"?: string;
+
+  /** Computed from `gauge.segments`: the lowest and highest gauge values. */
+  "gauge.range"?: [number, number];
+
+  /** Region map id: a built-in one or a key of the `custom-geojson` setting. */
+  "map.region"?: string | null;
+
+  /** Result column name that holds the regions. */
+  "map.dimension"?: string;
+
+  /** Result numeric column name used to color the regions. */
+  "map.metric"?: string;
+
+  /** Color scale of a region map, from the lowest to the highest value. */
+  "map.colors"?: string[];
+
+  /** Widths of the resized pivot table columns. */
+  "pivot_table.column_widths"?: {
+    leftHeaderWidths: number[] | null;
+    totalLeftHeaderWidths: number | null;
+    valueHeaderWidths: Record<number, number>;
+  };
+
+  /** Color of the progress bar. */
+  "progress.color"?: string;
+
+  /** What gives a Sankey edge its color. */
+  "sankey.edge_color"?: "gray" | "source" | "target";
+
+  /** Text above and below a scalar in the metrics viewer. */
+  "scalar.label"?: string;
+  "scalar.sublabel"?: string;
+
+  /** Widths of the resized table columns, by column index. */
+  "table.column_widths"?: (number | null | undefined)[];
+
+  /** Shade every other table row. */
+  "table.striped"?: boolean;
+
+  /** Number of columns or rows to keep in view while the table scrolls. */
+  "table.freeze_columns_count"?: number;
+  "table.freeze_rows_count"?: number;
+
+  /** Computed from `table.column_formatting`: the background of a cell. */
+  "table._cell_background_getter"?: (
+    value: RowValue,
+    rowIndex: number,
+    columnName?: string,
+  ) => string | undefined;
 
   [key: string]: any;
 } & EmbedVisualizationSettings;

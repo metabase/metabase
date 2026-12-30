@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
 import * as d3 from "d3";
 import type { Feature, FeatureCollection } from "geojson";
@@ -205,7 +204,7 @@ type MapProjection =
   | { projection: d3.GeoProjection; projectionFrame: ProjectionFrame }
   | { projection: null; projectionFrame: null };
 
-function getMapProjection(region: string | undefined): MapProjection {
+function getMapProjection(region: string | null | undefined): MapProjection {
   // special case builtin maps to use legacy choropleth map
   if (region === "us_states") {
     return {

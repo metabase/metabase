@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import * as d3 from "d3";
 import _ from "underscore";
 
@@ -574,6 +573,7 @@ export function getYAxisModel(
         ? getGoalAxisValue(goalValue, isNormalized)
         : goalValue,
     );
+  const customSplitNumber = settings["graph.y_axis.split_number"];
 
   return {
     seriesKeys,
@@ -585,8 +585,8 @@ export function getYAxisModel(
     isNormalized,
     hasResponsiveTicks,
     splitNumber:
-      settings["graph.y_axis.split_number"] > 0
-        ? settings["graph.y_axis.split_number"]
+      customSplitNumber != null && customSplitNumber > 0
+        ? customSplitNumber
         : DEFAULT_Y_AXIS_SPLIT_NUMBER,
   };
 }

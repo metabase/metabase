@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import type { EChartsType } from "echarts/core";
 import { type MouseEvent, useCallback, useMemo, useRef, useState } from "react";
 
@@ -247,7 +246,7 @@ function BoxPlotInner({
     <CartesianChartRoot isQueryBuilder={isQueryBuilder}>
       {showTitle && (
         <LegendCaption
-          title={settings["card.title"] ?? card.name}
+          title={settings["card.title"] ?? card.name ?? ""}
           description={description}
           icon={headerIcon}
           actionButtons={actionButtons}

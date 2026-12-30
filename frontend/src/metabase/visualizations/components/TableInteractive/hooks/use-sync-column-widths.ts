@@ -8,7 +8,7 @@ const getColumnNames = (cols: DatasetColumn[]) => cols.map((col) => col.name);
 
 const remapWidthsByName = (
   prevCols: DatasetColumn[],
-  prevWidths: number[],
+  prevWidths: (number | null | undefined)[],
   cols: DatasetColumn[],
 ) => {
   const widthByName = new Map(
@@ -26,10 +26,10 @@ const remapWidthsByName = (
 export function useSyncColumnWidths(
   onUpdateVisualizationSettings: OnUpdateVisualizationSettings,
   data?: DatasetData,
-  columnWidths?: number[],
+  columnWidths?: (number | null | undefined)[],
 ) {
   const prevCols = useRef<DatasetColumn[]>(undefined);
-  const prevWidths = useRef<number[]>(undefined);
+  const prevWidths = useRef<(number | null | undefined)[]>(undefined);
 
   useEffect(() => {
     if (!data) {

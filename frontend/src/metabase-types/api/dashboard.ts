@@ -149,6 +149,7 @@ export type DashboardCardSize = Pick<
 
 export type DashCardVisualizationSettings = {
   [key: string]: unknown;
+  "card.title"?: string | null;
   virtual_card?: VirtualCard;
   iframe?: string;
   column_settings?: Record<string, ColumnSettings>;

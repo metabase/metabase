@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -232,7 +231,8 @@ export const MAP_VIZ_DEFINITION: VisualizationDefinition = {
       }),
       getDefault: (_series, vizSettings) =>
         getColorplethColorScale(
-          getPreferredColor(vizSettings["map.metric"]) ?? getAccentColors()[0],
+          getPreferredColor(vizSettings["map.metric"] ?? "") ??
+            getAccentColors()[0],
         ),
       getHidden: (_series, vizSettings) => vizSettings["map.type"] !== "region",
       readDependencies: ["map.metric"],
