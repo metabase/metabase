@@ -380,6 +380,24 @@
         ;; Their week numbers still match their own days, which is what the labels must agree with.
         (check-week-of-year-labels! (not (qp.test-util/tz-shifted-driver-bug? driver/*driver*)))))))
 
+(deftest week-of-year-after-clock-change-test
+  (testing "the first hour after a week whose first day is short belongs to that week"
+    (mt/test-drivers (mt/normal-drivers-with-feature :set-timezone)
+      (mt/with-temporary-setting-values [start-of-week :sunday]
+        ;; US clocks went forward on Sunday, March 12, 2017, so Monday's first hour is less than 24 hours after Sunday's.
+        (mt/with-report-timezone-id! "America/New_York"
+          (mt/dataset (mt/dataset-definition
+                       "week_after_clock_change"
+                       [["events"
+                         [{:field-name "at", :base-type :type/DateTimeWithTZ}]
+                         [[#t "2017-03-13T04:30Z[UTC]"]]]])
+            (let [mp     (mt/metadata-provider)
+                  at     (lib.metadata/field mp (mt/id :events :at))
+                  events (lib/query mp (lib.metadata/table mp (mt/id :events)))
+                  weeks  #(map (comp long first) (mt/rows (qp/process-query %)))
+                  bucket (lib/with-temporal-bucket at :week-of-year)]
+              (is (= [11] (weeks (lib/breakout events bucket)))))))))))
+
 (deftest ^:mb/report-timezone-parallel group-by-month-pacific-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "\nPacific timezone"

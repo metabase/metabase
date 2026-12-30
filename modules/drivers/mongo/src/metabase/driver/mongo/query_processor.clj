@@ -17,7 +17,7 @@
                                             $expr $facet $group $gt $gte $hour
                                             $limit $literal $lookup $lt $lte
                                             $match $max $min $minute $mod
-                                            $month $multiply $ne $not $or
+                                            $month $ne $not $or
                                             $project $regexMatch $replaceRoot
                                             $second $setWindowFields $size $skip
                                             $sort $strcasecmp $subtract $sum
@@ -556,11 +556,17 @@ function(bin) {
             :else day_of_week}}))
 
 (defn- week
+  "The start of the week that `column` is in, for MongoDB before 5.0, which has no `$dateTrunc`."
   [column]
-  {$subtract [column
-              {$multiply [{$subtract [(day-of-week column)
-                                      1]}
-                          (* 24 60 60 1000)]}]})
+  ;; Counts back in calendar days, since a day that the clocks change on isn't 24 hours long. `$dateFromParts` accepts a
+  ;; day before the first of the month.
+  (mongo-let [parts {:$dateToParts {:date     column
+                                    :timezone (driver-api/results-timezone-id)}}]
+    (let [part #(str (name parts) \. %)]
+      {:$dateFromParts {:year     (part "year")
+                        :month    (part "month")
+                        :day      {$subtract [(part "day") {$subtract [(day-of-week column) 1]}]}
+                        :timezone (driver-api/results-timezone-id)}})))
 
 (defn- truncate-to-resolution [column resolution]
   (mongo-let [parts {:$dateToParts {:timezone (driver-api/results-timezone-id)
@@ -630,7 +636,7 @@ function(bin) {
           :day-of-year      (extract $dayOfYear column)
           :week             (if supports-dateTrunc?
                               (truncate :week)
-                              (truncate-to-resolution (week column) :day))
+                              (week column))
           :week-of-year     (let [week-start (if supports-dateTrunc?
                                                (truncate :week)
                                                (week column))]
@@ -735,16 +741,16 @@ function(bin) {
    [_ _opts t unit] :- [:or :mbql.clause/absolute-datetime :mbql.clause/time]]
   (let [report-zone (t/zone-id (or (driver-api/report-timezone-id-if-supported :mongo (driver-api/database metadata-providerable))
                                    "UTC"))
-        normalize-t (fn [t]
+        normalize-t (fn [t zone]
                       (condp = (class t)
-                        String                   (recur (u.date/parse t))
+                        String                   (recur (u.date/parse t) zone)
                         java.time.LocalDate      t
                         java.time.LocalTime      t
                         java.time.LocalDateTime  t
-                        java.time.OffsetTime     (t/offset-time t report-zone)
-                        java.time.OffsetDateTime (t/offset-date-time t report-zone)
-                        java.time.ZonedDateTime  (t/offset-date-time t report-zone)))
-        t           (normalize-t t)]
+                        java.time.OffsetTime     (t/offset-time t zone)
+                        java.time.OffsetDateTime (t/offset-date-time t zone)
+                        java.time.ZonedDateTime  (t/offset-date-time t zone)))
+        t           (normalize-t t report-zone)]
     (letfn [(extract [unit]
               (driver-api/date-extract t unit))
             (bucket [unit]
@@ -760,7 +766,9 @@ function(bin) {
         :day-of-month    (extract :day-of-month)
         :day-of-year     (extract :day-of-year)
         :week            (bucket :week)
-        :week-of-year    (extract :week-of-year)
+        ;; In the zone that the grouping numbers weeks in, which is not UTC when there is no report time zone.
+        :week-of-year    (driver-api/date-extract (normalize-t t (t/zone-id (driver-api/results-timezone-id)))
+                                                  :week-of-year)
         :month           (bucket :month)
         :month-of-year   (extract :month-of-year)
         :quarter         (bucket :quarter)
