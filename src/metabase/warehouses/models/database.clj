@@ -235,6 +235,81 @@
   "Every place a Database stores a set of connection details."
   [:details :write_data_details :admin_details])
 
+(def ^:private preference-keys
+  ;; Treat unfamiliar driver settings as connection settings.
+  #{:advanced-options :auto_run_queries :let-user-control-scheduling :refingerprint :json-unfolding
+    :schedules.metadata_sync :schedules.cache_field_values :schema-filters-type :schema-filters-patterns
+    :cloud-ip-address-info})
+
+(def ^:private form-defaults
+  ;; The form sends these flags even for databases saved before the fields existed.
+  {:destination-database false, :write-data-connection false, :admin-connection false,
+   :tunnel-enabled false, :use-auth-provider false})
+
+(mu/defn- connection-settings :- :map
+  [secret-names :- [:maybe [:sequential :string]]
+   details      :- [:maybe ::warehouses.schema/database.connection-details]]
+  ;; The edit form expands an unchanged Secret into a masked value and an upload selector.
+  (reduce (fn [settings prop]
+            (let [value   (keyword (str prop "-value"))
+                  options (keyword (str prop "-options"))]
+              (if (and (get settings (keyword (str prop "-id")))
+                       (= secret/protected-password (get settings value))
+                       (= "uploaded" (get settings options "uploaded")))
+                (dissoc settings value options)
+                settings)))
+          (cond-> (merge form-defaults (apply dissoc details preference-keys))
+            (keyword? (:auth-provider details)) (update :auth-provider u/qualified-name))
+          secret-names))
+
+(mu/defn- check-secret-references :- :nil
+  [secret-names :- [:maybe [:sequential :string]]
+   stored       :- [:maybe ::warehouses.schema/database.connection-details]
+   proposed     :- ::warehouses.schema/database.connection-details]
+  (doseq [prop secret-names
+          :let [id-key (keyword (str prop "-id"))]
+          :when (and (get proposed id-key) (not= (get stored id-key) (get proposed id-key)))]
+    (throw (ex-info (tru "Invalid stored credential reference.") {:status-code 400}))))
+
+(mu/defn- check-connection-passwords :- :nil
+  [stored    :- ::warehouses.schema/database
+   submitted :- :map
+   proposed  :- :map
+   k         :- :keyword]
+  (let [engine (:engine stored)
+        raw    (get submitted k)]
+    ;; A main password cannot authorize an overlay's own password. An inherited password can be
+    ;; replaced on the overlay itself, including by uploading a new value for an inherited Secret id.
+    (when (or (models.secret/missing-password? engine (get stored k) raw)
+              (and (not= k :details)
+                   (models.secret/missing-password? engine
+                                                    (merge (:details stored) (get proposed k))
+                                                    (merge (:details submitted) raw))))
+      (let [message (tru "Re-enter the saved passwords for this connection to change its settings.")]
+        (throw (ex-info message {:status-code 400 :message message :errors {:password message}}))))))
+
+(mu/defn check-connection-edit :- :nil
+  "Check the Secret ids and, for a changed connection, the passwords of the raw `submitted`
+  request. For edits, pass the stored database and the resolved detail columns in `changes`."
+  ([submitted :- :map]
+   (check-connection-edit nil submitted submitted))
+  ([stored    :- [:maybe ::warehouses.schema/database]
+    submitted :- :map
+    changes   :- :map]
+   (let [engine          (keyword (or (:engine submitted) (:engine stored)))
+         engine-changed? (not= engine (:engine stored))
+         secret-names    (keys (secret/secret-conn-props-by-name engine))
+         proposed        (merge stored changes)
+         settings        (fn [db k]
+                           (let [main (driver.conn/default-details db)]
+                             (connection-settings secret-names (if (= k :details) main (merge main (get db k))))))]
+     (doseq [k details-keys
+             :when (and (get proposed k)
+                        (or engine-changed? (contains? changes k) (contains? changes :details)))]
+       (check-secret-references secret-names (when-not engine-changed? (get stored k)) (get proposed k))
+       (when (and stored (or engine-changed? (not= (settings stored k) (settings proposed k))))
+         (check-connection-passwords stored submitted proposed k))))))
+
 (defn- validate-connection-details!
   "Refuse to store details pointing at a private/internal network address, or setting a connection parameter the driver
   disallows (see [[driver/disallowed-connection-parameters]]). Enforcing this on the model, and not just on the
@@ -808,11 +883,13 @@
 (defn- check-new-databases
   "Throw unless every one of the new Database `rows` satisfies these rules, the routers read in one query:
 
-  - in an import, `writer` `:import`, it is not H2, nor SQLite on a hosted instance
+  - in an import, `writer` `:import`, it is not H2, nor SQLite on a hosted instance, and has no stored Secret ids
   - its router is not itself a destination"
   [rows writer]
   (when (= :import writer)
-    (run! warehouses.serialization/check-imported-row rows))
+    (doseq [row rows]
+      (warehouses.serialization/check-imported-row row)
+      (check-connection-edit row)))
   (check-routers-not-destinations rows))
 
 (defn- insert-databases!
@@ -892,10 +969,11 @@
       (seq missing) (merge (warehouses.db/databases-by-ids missing)))))
 
 (defn- check-database-updates
-  "Throw unless every one of `updates`, the id of one of the `id->stored` Databases and its changes, satisfies this
-  rule:
+  "Throw unless every one of `updates`, the id of one of the `id->stored` Databases and its changes, satisfies these
+  rules:
 
-  - in an import, `writer` `:import`, the Database it leaves is not H2, nor SQLite on a hosted instance"
+  - in an import, `writer` `:import`, the Database it leaves is not H2, nor SQLite on a hosted instance
+  - an imported connection change supplies its passwords and uses only its own Secret ids"
   [updates id->stored writer]
   (when (= :import writer)
     (doseq [row updates]
@@ -903,7 +981,9 @@
         (warehouses.serialization/check-imported-row
          (assoc row
                 :engine (or (:engine row) (:engine stored))
-                :name   (or (:name row) (:name stored))))))))
+                :name   (or (:name row) (:name stored))))
+        (when stored
+          (check-connection-edit stored row (warehouses.serialization/sanitized-row row)))))))
 
 (defn- enables-uploads?
   "Whether one of `updates`, the id of one of the `id->stored` Databases and its changes, enables uploads on it."

@@ -969,6 +969,38 @@
         (is (not (contains? exported :is_sample)))
         (is (false? (:is_sample (first (serialization/import :model/Database [(assoc exported :is_sample true)])))))))))
 
+(deftest ^:parallel connection-edit-checks-every-password-test
+  (let [stored {:id 1 :engine :test-sensitive-driver
+                :details {:host "db.example.com" :custom-field-2-secret "saved" :tunnel-pass "tunnel"}}
+        moved  {:host "other.example.com"}]
+    (doseq [edit [moved (assoc moved :tunnel-pass "tunnel") (assoc moved :custom-field-2-secret "saved")]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter"
+                            (database/check-connection-edit stored {:details edit}
+                                                            {:details (merge (:details stored) edit)}))))
+    (let [resubmitted {:details (merge (:details stored) moved)}]
+      (is (nil? (database/check-connection-edit stored resubmitted resubmitted))))))
+
+(deftest import-requires-connection-password-test
+  (mt/with-driver :secret-test-driver
+    (mt/with-model-cleanup [:model/Database :model/Secret]
+      (let [[{:keys [id details] :as db}] (database/create-databases!
+                                           [{:engine :secret-test-driver :name "Imported warehouse"
+                                             :details {:host "db.example.com" :password-value "saved"}}])
+            entity  (first (serialization/export-batch :model/Database [db]))
+            import! #(serialization/load :model/Database [(assoc entity :details %)])
+            moved   {:host "new.example.com"}]
+        (is (some? (:password-id details)))
+        (doseq [edit [moved (assoc moved :password-value secret/protected-password)]]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter" (import! edit))))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid stored credential"
+                              (serialization/load :model/Database [(assoc entity :name "Another warehouse"
+                                                                          :details details)])))
+        (is (= details (t2/select-one-fn :details :model/Database :id id)))
+        (is (= "saved" (secret/value-as-string :secret-test-driver details "password")))
+        (import! (assoc moved :password-value "fresh"))
+        (is (= (:host moved) (:host (t2/select-one-fn :details :model/Database :id id))))
+        (is (= "fresh" (secret/value-as-string :secret-test-driver details "password")))))))
+
 (deftest import-refuses-h2-test
   (testing "serialization import never writes an H2 Database, whether or not the H2 testing flag is set"
     (doseq [allow-h2? [false true]]

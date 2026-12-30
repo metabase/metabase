@@ -175,6 +175,38 @@
                      (seq (codecs/to-bytes protected-password))))
       (update secret-map :value #(some-> % codecs/to-bytes)))))
 
+(defn- supplied-password? [value]
+  (and (string? value) (not (str/blank? value)) (not= protected-password value)))
+
+(mu/defn- uploaded-password? :- :boolean
+  [incoming :- [:maybe :map]
+   prop     :- :map]
+  ;; Use the driver's upload decoder, but never resolve an id or read a file to prove re-entry.
+  (and (string? (get incoming (:value (->possible-secret-property-names (:name prop)))))
+       (let [{:keys [source value]} (secret-map-from-details incoming prop)]
+         (and (= :uploaded source) (supplied-password? (some-> value u/bytes-to-string))))))
+
+(mu/defn missing-password? :- :boolean
+  "Whether any password saved in `stored` lacks a replacement in the unmerged `incoming` details."
+  [driver   :- :keyword
+   stored   :- [:maybe :map]
+   incoming :- [:maybe :map]]
+  (let [props  (when-let [properties (get-method driver/connection-properties driver)]
+                 (driver.u/collect-all-props-by-name (properties driver)))
+        fields (into #{:password :pass :tunnel-pass :tunnel-private-key-passphrase}
+                     (keep (fn [[k prop]] (when (= :password (keyword (:type prop))) (keyword k))))
+                     props)]
+    (boolean
+     (or (some (fn [k]
+                 (let [old (get stored k)]
+                   (and (some? old) (not= "" old) (not (supplied-password? (get incoming k))))))
+               fields)
+         (some (fn [[k prop]]
+                 (and (= :password (keyword (:secret-kind prop)))
+                      (get stored (->id-kw k))
+                      (not (uploaded-password? incoming prop))))
+               props)))))
+
 (defn- resolve-secret-map
   "Returns a canonical map containing `:value` and `:source` for the given `secret-property`.
    May also include `:id` if the value is coming from a persisted Secret.
