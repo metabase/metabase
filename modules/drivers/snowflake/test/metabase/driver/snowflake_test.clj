@@ -77,7 +77,9 @@
       (let [details (assoc (:details (mt/db)) :additional-options "schema=INFORMATION_SCHEMA")]
         (mt/with-temp [:model/Database database {:engine :snowflake, :details details}]
           (is (= "INFORMATION_SCHEMA"
-                 (driver.sql/default-schema :snowflake (driver.u/ensure-lib-database database)))))))))
+                 ;; creating a Database drops the ids of Secrets that exist already, so connect with the original details
+                 (driver.sql/default-schema :snowflake (driver.u/ensure-lib-database
+                                                        (assoc database :details details))))))))))
 
 (deftest ^:parallel connection-hosts-test
   (are [details expected] (= expected (driver/connection-hosts :snowflake details))

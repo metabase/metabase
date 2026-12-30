@@ -240,6 +240,14 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
 
+(mu/defn lock-database!
+  "Lock the row of the Database with `database-id` for update until the transaction ends."
+  [database-id :- ::lib.schema.id/database]
+  (t2/query {:select [:id]
+             :from   [(t2/table-name :model/Database)]
+             :where  [:= :id database-id]
+             :for    [:update]}))
+
 (mu/defn update-database!
   "Apply `changes` to the Database with `database-id`, returning the number updated."
   [database-id :- ::lib.schema.id/database
