@@ -129,7 +129,9 @@
                         file
                         (str "test/" file)
                         (str "enterprise/backend/src/" file)
-                        (str "enterprise/backend/test/" file)]
+                        (str "enterprise/backend/test/" file)
+                        (str "dev/src/" file)
+                        (str "dev/test/" file)]
         source-file (first (filter #(and % (.exists (java.io.File. ^String %))) possible-paths))]
     (when-not source-file
       (throw (ex-info (str "Could not find source file for: " file)
