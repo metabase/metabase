@@ -3,13 +3,17 @@ import fetchMock from "fetch-mock";
 
 import {
   setupAdhocPivotQueryEndpoint,
+  setupAdhocQueryDownloadEndpoint,
   setupAdhocQueryMetadataEndpoint,
   setupCardDataset,
   setupCardEndpoints,
+  setupCardPivotQueryEndpoint,
+  setupCardQueryDownloadEndpoint,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
+  setupLastDownloadFormatEndpoints,
 } from "__support__/server-mocks";
 import { mockGetBoundingClientRect, screen, within } from "__support__/ui";
 import { StaticQuestion } from "embedding-sdk-bundle/components/public/StaticQuestion";
@@ -98,12 +102,16 @@ interface SavedCopySetupOpts {
   autoRunQueries?: boolean;
   isStatic?: boolean;
   withBreakout?: boolean;
+  withDownloads?: boolean;
+  display?: "table" | "pivot";
 }
 
 const setupSavedCopy = ({
   autoRunQueries = false,
   isStatic = false,
   withBreakout = false,
+  withDownloads = false,
+  display = "table",
 }: SavedCopySetupOpts = {}) => {
   const { database, tableQuery } = createRequiredFilterFixture({
     default_segment_id: null,
@@ -124,7 +132,7 @@ const setupSavedCopy = ({
       : tableQuery;
   const card = createMockCard({
     id: 42,
-    display: "table",
+    display,
     created_at: AFTER_RULE,
     dataset_query: Lib.toJsQuery(baseQuery),
     result_metadata: [
@@ -159,6 +167,10 @@ const setupSavedCopy = ({
     }),
   );
   setupCardQueryEndpoints(card, dataset);
+  setupCardPivotQueryEndpoint(card, dataset);
+  setupCardQueryDownloadEndpoint(card, "csv");
+  setupAdhocQueryDownloadEndpoint("csv", 400);
+  setupLastDownloadFormatEndpoints();
   setupDatabaseEndpoints(testDb);
   setupCardDataset({ dataset });
   setupAdhocPivotQueryEndpoint(dataset);
@@ -168,9 +180,17 @@ const setupSavedCopy = ({
 
   renderWithSDKProviders(
     isStatic ? (
-      <StaticQuestion questionId={card.id} withChartTypeSelector />
+      <StaticQuestion
+        questionId={card.id}
+        withChartTypeSelector
+        withDownloads={withDownloads}
+      />
     ) : (
-      <SdkQuestion questionId={card.id} withChartTypeSelector />
+      <SdkQuestion
+        questionId={card.id}
+        withChartTypeSelector
+        withDownloads={withDownloads}
+      />
     ),
     {
       componentProviderProps: { authConfig: createMockSdkConfig() },
@@ -290,5 +310,46 @@ describe("SdkQuestion required filter", () => {
     expect(await screen.findByText(BLOCKED_MESSAGE)).toBeInTheDocument();
     await fetchMock.callHistory.flush();
     expect(adhocPivotCalls()).toBe(0);
+  });
+
+  it("downloads csv via the stored card endpoint after switching chart type on an unfiltered saved copy", async () => {
+    const { cardId } = setupSavedCopy({
+      withBreakout: true,
+      withDownloads: true,
+    });
+    expect(await screen.findByText("Gizmo")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("chart-type-selector-button"));
+    await userEvent.click(await screen.findByText("Bar"));
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Download results" }),
+    );
+    await userEvent.click(await screen.findByText(".csv"));
+    await userEvent.click(screen.getByTestId("download-results-button"));
+    await fetchMock.callHistory.flush();
+
+    expect(
+      fetchMock.callHistory.calls(`path:/api/card/${cardId}/query/csv`),
+    ).toHaveLength(1);
+    expect(fetchMock.callHistory.calls("path:/api/dataset/csv")).toHaveLength(
+      0,
+    );
+  });
+
+  it("does not fall back to the stored card when switching an unfiltered saved pivot table to Bar", async () => {
+    const { cardQueryCalls, adhocQueryCalls } = setupSavedCopy({
+      withBreakout: true,
+      display: "pivot",
+    });
+    expect(await screen.findByTestId("visualization-root")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("chart-type-selector-button"));
+    await userEvent.click(await screen.findByText("Bar"));
+
+    expect(await screen.findByText(BLOCKED_MESSAGE)).toBeInTheDocument();
+    await fetchMock.callHistory.flush();
+    expect(cardQueryCalls()).toBe(0);
+    expect(adhocQueryCalls()).toBe(0);
   });
 });

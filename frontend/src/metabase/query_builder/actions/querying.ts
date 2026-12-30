@@ -7,6 +7,7 @@ import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
 import {
   getPreExistingQuestionId,
   getRequiredFilterState as getRequiredFilterStateForQuestion,
+  getRequiredFilterStoredCardId,
 } from "metabase/querying/required-filter";
 import { runQuestionQuery as apiRunQuestionQuery } from "metabase/querying/run-query";
 import { syncVizSettingsWithSeries } from "metabase/querying/viz-settings/utils/sync-viz-settings";
@@ -188,9 +189,10 @@ export const runQuestionQuery = ({
       ignoreCache: ignoreCache,
       isDirty: isQueryDirty,
       editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
-      storedCardId: originalQuestion?.isSaved()
-        ? originalQuestion.id()
-        : undefined,
+      storedCardId: getRequiredFilterStoredCardId({
+        question,
+        originalQuestion,
+      }),
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => {

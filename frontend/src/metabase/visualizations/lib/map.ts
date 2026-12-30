@@ -2,6 +2,7 @@ import { isEmbedPreview as getIsEmbedPreview } from "metabase/embedding/config";
 import { isJWT } from "metabase/utils/jwt";
 import { isUuid } from "metabase/utils/uuid";
 import type {
+  CardId,
   DashboardId,
   JsonQuery,
   NormalizedQueryParameter,
@@ -22,6 +23,7 @@ interface TileUrlParams {
   latField: string;
   lonField: string;
   datasetQuery?: JsonQuery;
+  editedQuestionId?: CardId;
   uuid?: string;
   token?: EntityToken;
   parameters?: NormalizedQueryParameter[];
@@ -44,6 +46,7 @@ export function getTileUrl(params: TileUrlParams): string {
     latField,
     lonField,
     datasetQuery,
+    editedQuestionId,
     uuid,
     token,
     parameters,
@@ -146,7 +149,14 @@ export function getTileUrl(params: TileUrlParams): string {
   }
 
   if (datasetQuery) {
-    return adhocQueryTileUrl(zoom, coord, latField, lonField, datasetQuery);
+    return adhocQueryTileUrl(
+      zoom,
+      coord,
+      latField,
+      lonField,
+      datasetQuery,
+      editedQuestionId,
+    );
   }
 
   throw new Error("Invalid tile URL parameters");
@@ -157,13 +167,17 @@ function adhocQueryTileUrl(
   coord: TileCoordinate,
   latField: string,
   lonField: string,
-  datasetQuery: any,
+  datasetQuery: JsonQuery | undefined,
+  editedQuestionId?: CardId,
 ): string {
   const params = new URLSearchParams({
     query: JSON.stringify(datasetQuery),
     latField,
     lonField,
   });
+  if (editedQuestionId !== undefined) {
+    params.set("question-id", String(editedQuestionId));
+  }
   return `/api/tiles/${zoom}/${coord.x}/${coord.y}?${params.toString()}`;
 }
 

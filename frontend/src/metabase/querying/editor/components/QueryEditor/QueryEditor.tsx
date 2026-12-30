@@ -60,6 +60,7 @@ export function QueryEditor({
     question,
     requiredFilter,
     editedQuestionId,
+    renderedEditedQuestionId,
     error,
     result,
     rawSeries,
@@ -180,6 +181,7 @@ export function QueryEditor({
               question={question}
               result={result}
               rawSeries={rawSeries}
+              editedQuestionId={renderedEditedQuestionId}
               isNative={isNative}
               isRunnable={isRunnable}
               isRunning={isRunning}

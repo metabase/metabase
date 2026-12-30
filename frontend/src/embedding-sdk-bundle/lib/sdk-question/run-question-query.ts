@@ -5,6 +5,7 @@ import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
 import {
   getPreExistingQuestionId,
   getRequiredFilterState,
+  getRequiredFilterStoredCardId,
 } from "metabase/querying/required-filter";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import type { Dispatch } from "metabase/redux/store";
@@ -112,9 +113,10 @@ export async function runQuestionQuerySdk(
         isDirty: isQueryDirty,
         token,
         editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
-        storedCardId: originalQuestion?.isSaved()
-          ? originalQuestion.id()
-          : undefined,
+        storedCardId: getRequiredFilterStoredCardId({
+          question,
+          originalQuestion,
+        }),
         ...(isGuestEmbed && {
           queryParamsOverride: {
             parameters: JSON.stringify(filteredParameters),

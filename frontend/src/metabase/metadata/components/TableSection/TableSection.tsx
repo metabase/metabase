@@ -1,4 +1,3 @@
-import { useElementSize } from "@mantine/hooks";
 import { memo, useState } from "react";
 import { t } from "ttag";
 
@@ -7,6 +6,7 @@ import { Link } from "metabase/common/components/Link";
 import { useTableUpdateHandlers } from "metabase/metadata/hooks";
 import {
   ActionIcon,
+  Button,
   Group,
   Icon,
   Loader,
@@ -216,8 +216,6 @@ const TableSectionBase = ({
 
 export const TableSection = memo(TableSectionBase);
 
-const TABLE_ACTIONS_GAP = 16;
-
 type TableActionsRowProps = {
   showSyncOptions: boolean;
   onRequiredFilterClick: () => void;
@@ -229,34 +227,24 @@ function TableActionsRow({
   onRequiredFilterClick,
   onSyncOptionsClick,
 }: TableActionsRowProps) {
-  const { ref: containerRef, width: containerWidth } = useElementSize();
-  const [requiredFilterWidth, setRequiredFilterWidth] = useState(0);
-  const [syncWidth, setSyncWidth] = useState(0);
-  const requiredWidth =
-    requiredFilterWidth + (showSyncOptions ? TABLE_ACTIONS_GAP + syncWidth : 0);
-  const isWidthInitialized = requiredFilterWidth + syncWidth > 0;
-  const showLabel = isWidthInitialized ? containerWidth >= requiredWidth : true;
-
   return (
-    <Group gap="lg" miw={0} ref={containerRef} wrap="nowrap">
-      <ResponsiveButton
-        icon="filter"
-        showLabel={showLabel}
+    <Group gap="md" wrap="wrap">
+      <Button
+        px="sm"
+        leftSection={<Icon name="filter" />}
         onClick={onRequiredFilterClick}
-        onRequestWidth={setRequiredFilterWidth}
       >
         {t`Required filter`}
-      </ResponsiveButton>
+      </Button>
 
       {showSyncOptions && (
-        <ResponsiveButton
-          icon="gear_settings_filled"
-          showLabel={showLabel}
+        <Button
+          px="sm"
+          leftSection={<Icon name="gear_settings_filled" />}
           onClick={onSyncOptionsClick}
-          onRequestWidth={setSyncWidth}
         >
           {t`Sync options`}
-        </ResponsiveButton>
+        </Button>
       )}
     </Group>
   );

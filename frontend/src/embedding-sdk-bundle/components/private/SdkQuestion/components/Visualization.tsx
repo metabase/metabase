@@ -18,8 +18,10 @@ import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins
 import CS from "metabase/css/core/index.css";
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
 import {
+  getPreExistingQuestionId,
   getRequiredColumnName,
   getRequiredFilterState,
+  getRequiredFilterStoredCardId,
 } from "metabase/querying/required-filter";
 import type Question from "metabase-lib/v1/Question";
 
@@ -118,6 +120,11 @@ export const QuestionVisualization = ({
         className={cx(CS.flexFull, CS.fullWidth, CS.fullHeight)}
         question={question}
         rawSeries={rawSeries}
+        editedQuestionId={getPreExistingQuestionId(originalQuestion, question)}
+        storedCardId={getRequiredFilterStoredCardId({
+          question,
+          originalQuestion,
+        })}
         isRunning={isQueryRunning}
         isObjectDetail={false}
         isResultDirty={false}

@@ -5,6 +5,8 @@ import { useDispatch, useSelector } from "metabase/redux";
 import { resetRowZoom, zoomInRow } from "../actions";
 import {
   getIsShowingRawTable,
+  getRenderedPreExistingQuestionId,
+  getRenderedRequiredFilterStoredCardId,
   getRowIndexToPKMap,
   getUiControls,
   getZoomedObjectId,
@@ -24,6 +26,8 @@ export const useVisualizationResultQBProps = () => {
   );
   const rowIndexToPkMap = useSelector(getRowIndexToPKMap);
   const zoomedObjectId = useSelector(getZoomedObjectId);
+  const editedQuestionId = useSelector(getRenderedPreExistingQuestionId);
+  const storedCardId = useSelector(getRenderedRequiredFilterStoredCardId);
 
   const onZoomRow = useCallback(
     (rowIndex: number) => {
@@ -39,5 +43,12 @@ export const useVisualizationResultQBProps = () => {
 
   const getExtraDataForClick = useCallback(() => ({ zoomInRow }), []);
 
-  return { isRawTable, scrollToLastColumn, onZoomRow, getExtraDataForClick };
+  return {
+    isRawTable,
+    scrollToLastColumn,
+    editedQuestionId,
+    storedCardId,
+    onZoomRow,
+    getExtraDataForClick,
+  };
 };

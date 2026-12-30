@@ -234,6 +234,30 @@ describe("getDatasetParams - ad-hoc question", () => {
     expect(new URLSearchParams(getParams(12)).get("question-id")).toBe("12");
     expect(getParams()).toBeUndefined();
   });
+
+  it("uses the stored card query export endpoint when storedCardId is provided on an unsaved visual edit", () => {
+    const question = new Question(
+      createMockCard({ id: undefined }),
+      createMockMetadata(),
+    );
+
+    expect(
+      getDatasetParams({
+        type: "csv",
+        question,
+        result: createMockDataset(),
+        storedCardId: 99,
+      }).url,
+    ).toBe("/api/card/99/query/csv");
+
+    expect(
+      getDatasetParams({
+        type: "csv",
+        question,
+        result: createMockDataset(),
+      }).url,
+    ).toBe("/api/dataset/csv");
+  });
 });
 
 describe("readDownloadBlob", () => {

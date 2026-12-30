@@ -1,11 +1,5 @@
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -131,10 +125,6 @@ export function TableRequiredFilterSettings({
     void handleFieldChange(field);
   };
 
-  const handleAutoOpenHandled = useCallback(() => {
-    setPendingAutoOpenFieldId(null);
-  }, []);
-
   const hasDefaultValueRow =
     fieldState.type === "on" || fieldState.type === "off";
   const segments = useMemo(() => table.segments ?? [], [table.segments]);
@@ -179,7 +169,7 @@ export function TableRequiredFilterSettings({
                   autoOpen={pendingAutoOpenFieldId === fieldState.field.id}
                   value={table.required_filter_default ?? null}
                   onChange={handleDefaultValueChange}
-                  onAutoOpenHandled={handleAutoOpenHandled}
+                  onAutoOpenHandled={() => setPendingAutoOpenFieldId(null)}
                 />
               </Box>
             </>
@@ -399,13 +389,14 @@ function DefaultValueInput({
   const leftIcon = isRelativeDate
     ? "calendar"
     : (getFieldIcon(field) ?? "filter");
+  const latestOnAutoOpenHandled = useLatest(onAutoOpenHandled);
 
   useEffect(() => {
     if (autoOpen && canOpen) {
       setIsOpen(true);
-      onAutoOpenHandled();
+      latestOnAutoOpenHandled.current();
     }
-  }, [autoOpen, canOpen, onAutoOpenHandled]);
+  }, [autoOpen, canOpen, latestOnAutoOpenHandled]);
 
   const handleSelectDefault = (nextDefault: TableRequiredFilterDefault) => {
     setIsOpen(false);

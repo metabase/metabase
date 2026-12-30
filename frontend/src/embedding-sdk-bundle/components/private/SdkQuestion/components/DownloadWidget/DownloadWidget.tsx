@@ -8,7 +8,10 @@ import {
   useDownloadData,
 } from "metabase/common/components/QuestionDownloadWidget";
 import { useEmbeddingEntityContext } from "metabase/embedding/context";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
+import {
+  getPreExistingQuestionId,
+  getRequiredFilterStoredCardId,
+} from "metabase/querying/required-filter";
 import type { StackProps } from "metabase/ui";
 import { getComputedSettingsForSeries } from "metabase/viz-core";
 
@@ -54,6 +57,10 @@ const DownloadWidgetInner = ({
     params,
     visualizationSettings,
     editedQuestionId: getPreExistingQuestionId(originalQuestion, question),
+    storedCardId: getRequiredFilterStoredCardId({
+      question,
+      originalQuestion,
+    }),
   });
 
   return (
