@@ -4,6 +4,7 @@
   Walks `:tool-input` / `:tool-output` pairs, dispatches on tool name:
   - `construct_notebook_query` — query in `:structured-output.query`.
   - `create_sql_query` / `replace_sql_query` / `edit_sql_query` — native SQL.
+  - `run_query` with a new notebook `query` — query in `:structured-output.query`.
 
   For both native and mbql queries, we recursively expand card references to extract underlying source tables.
 
@@ -46,10 +47,10 @@
         (:structured_output result))))
 
 (defn- successful-tracked-output?
-  "Is this a successful invocation of a tool in metabot.tools/query-generation-tool-names?"
+  "Is this a successful call that produced a query? See [[metabot.tools/query-generating-call?]]."
   [input-block output-block]
   (and output-block
-       (contains? metabot.tools/query-generation-tool-names (:function input-block))
+       (metabot.tools/query-generating-call? (:function input-block) (:arguments input-block))
        (not (:error output-block))
        (some? (tool-output->structured (:result output-block)))))
 
