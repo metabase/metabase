@@ -100,6 +100,15 @@ describe("Notebook > custom filter editor > field values", () => {
     expect(getRequestCount(`/api/field/${PRODUCTS.CATEGORY}/values`)).toBe(1);
   });
 
+  it("should offer the values when the cursor moves into the empty quotes of a comparison", async () => {
+    setup();
+    setupCategoryValues();
+    await openNewCustomFilter();
+
+    await pasteFormula('[Product → Category] = "|"');
+    expect(await waitForCompletions()).toContain("Gizmo");
+  });
+
   it("should offer values for a typed word and quote the picked one", async () => {
     setup();
     setupCategoryValues();
@@ -190,6 +199,7 @@ describe("Notebook > custom column and summary editors > field values", () => {
     expect(getEditorView().contentDOM).toHaveFocus();
 
     await pressKey("ArrowRight");
+    expect(completionStatus(getEditorView().state)).toBeNull();
     await pressKey("ArrowLeft");
     expect(await waitForCompletions()).toEqual(categories);
 
@@ -209,6 +219,19 @@ describe("Notebook > custom column and summary editors > field values", () => {
     await clickCompletion("Widget");
 
     expect(getEditorValue()).toBe('CountIf([Product → Category] = "Widget")');
+  });
+
+  it("should open the values when the keyboard moves the cursor into empty quotes on the same line, but not from another line", async () => {
+    setupOrdersWithCategoryValues();
+    await openNewCustomColumn();
+
+    // the cursor moves from the end of the last line into the quotes on the second line
+    await pasteFormula("case(\n  [Product → Category] = '|',\n  1,\n  0\n)");
+    expect(completionStatus(getEditorView().state)).toBeNull();
+
+    await pressKey("ArrowRight");
+    await pressKey("ArrowLeft");
+    expect(await waitForCompletions()).toContain("Gizmo");
   });
 
   it("should not open the values when the cursor moves into empty quotes that the formula doesn't compare to a column", async () => {

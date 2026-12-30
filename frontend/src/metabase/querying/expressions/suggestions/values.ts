@@ -5,7 +5,7 @@ import {
   startCompletion,
 } from "@codemirror/autocomplete";
 import type { EditorState, Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { c } from "ttag";
 
 import { memoize } from "metabase/utils/memoize";
@@ -174,7 +174,8 @@ function valueSource(
 
 /**
  * Opens the values when the cursor moves into empty quotes, as in `[Plan] = '|'`, where no typed
- * text would open them.
+ * text would open them. A keyboard move to another line doesn't open them, because the list would
+ * take the next ArrowUp, ArrowDown or Enter.
  */
 function openInEmptyQuotes(
   getTextColumnFinder: () => TextColumnFinder,
@@ -185,6 +186,7 @@ function openInEmptyQuotes(
     const isCaretMove = update.selectionSet && !update.docChanged && empty;
     const canOpen =
       isCaretMove &&
+      (isPointerSelection(update) || isSameLineMove(update)) &&
       view.hasFocus &&
       completionStatus(state) === null &&
       isBetweenQuotes(state, head);
@@ -194,11 +196,26 @@ function openInEmptyQuotes(
     const position = getValuePosition(state.doc.toString(), head);
     const isEmptyValue =
       position !== null &&
-      state.sliceDoc(position.from, position.to) === position.quote.repeat(2);
+      position.from === head - 1 &&
+      position.to === head + 1;
     if (isEmptyValue && getTextColumnFinder()(position.columnName) !== null) {
       startCompletion(view);
     }
   });
+}
+
+function isPointerSelection(update: ViewUpdate) {
+  return update.transactions.some((transaction) =>
+    transaction.isUserEvent("select.pointer"),
+  );
+}
+
+function isSameLineMove({ startState, state }: ViewUpdate) {
+  const { doc } = state;
+  return (
+    doc.lineAt(startState.selection.main.head).number ===
+    doc.lineAt(state.selection.main.head).number
+  );
 }
 
 function isBetweenQuotes(state: EditorState, pos: number) {

@@ -255,7 +255,7 @@ describe("suggestColumnValues", () => {
       '""',
     ],
   ])(
-    "should offer values in a comparison of a %s in %s",
+    "should offer values in a comparison in %s mode: %s",
     async (expressionMode, doc, replacedText) => {
       const { getResult, getRequests } = setup({ expressionMode });
 
@@ -276,7 +276,7 @@ describe("suggestColumnValues", () => {
     ["expression", 'replace([Product → Category], "|", "x")'],
     ["aggregation", 'CountIf(contains("|", [Product → Category]))'],
   ])(
-    "should offer nothing for a text that a %s doesn't compare in %s",
+    "should offer nothing for a text that the formula doesn't compare in %s mode: %s",
     async (expressionMode, doc) => {
       const { getResult, getRequests } = setup({ expressionMode });
 

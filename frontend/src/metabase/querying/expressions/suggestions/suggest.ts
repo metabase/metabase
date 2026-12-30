@@ -111,9 +111,7 @@ function assistedSuggestions(options: SuggestOptions): Extension {
     argumentPlaceholders(getClause),
     placeholderTyping(),
     openWhenEmpty(),
-    options.expressionMode !== "filter"
-      ? columnValues?.openInEmptyQuotes
-      : null,
+    columnValues?.openInEmptyQuotes,
   ].filter(isNotNull);
 }
 
