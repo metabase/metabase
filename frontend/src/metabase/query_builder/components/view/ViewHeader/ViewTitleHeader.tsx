@@ -246,9 +246,16 @@ export function ViewTitleHeader({
           }) &&
           (isFilterBarEnabled ? (
             <QuestionFilterBarHeader
-              expanded={areFiltersExpanded}
+              expanded={
+                areFiltersExpanded || Boolean(requiredFilter?.violation)
+              }
               filterBarRef={filterBarRef}
               question={question}
+              requiredFilter={requiredFilter}
+              isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
+              onRequiredFilterPickerOpenChange={
+                onRequiredFilterPickerOpenChange
+              }
               updateQuestion={updateQuestion}
             />
           ) : (
