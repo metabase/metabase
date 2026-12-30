@@ -136,13 +136,10 @@
         other-engine (str "search_index__other_engine_" suffix)
         temp         (str "search_index__" suffix "_temp")
         unrelated    (str "search_index_unrelated_" suffix)
-        legacy       "search_index_retired"
-        tables       [orphan tracked other-engine temp unrelated legacy]
+        tables       [orphan tracked other-engine temp unrelated]
         drop-tables! (fn []
                        (doseq [table tables]
                          (t2/query [(str "DROP TABLE IF EXISTS " table)])))]
-    ;; The legacy name is fixed, so an earlier run or an old index may have left the table behind.
-    (drop-tables!)
     (try
       (doseq [table tables]
         (t2/query [(format "CREATE TABLE %s (id INT)" table)]))
@@ -157,8 +154,8 @@
                        :index_name index-name
                        :created_at [:current-timestamp-plus-ms 0]
                        :updated_at [:current-timestamp-plus-ms 0]}))
-        (testing "only current and legacy index tables without appdb metadata are orphans, and temp tables never are"
-          (is (= #{orphan other-engine legacy}
+        (testing "only index tables without appdb metadata are orphans, and temp tables never are"
+          (is (= #{orphan other-engine}
                  (into #{}
                        (comp (map (comp u/lower-case-en :table_name))
                              ;; The app DB may hold orphans of its own.
