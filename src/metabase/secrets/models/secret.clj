@@ -388,6 +388,14 @@
       (log/infof "Deleting secret IDs %s from app DB because their owning databases no longer use them" (sort secret-ids))
       (secrets.db/delete-secrets! (vec secret-ids)))))
 
+(defn without-secret-ids
+  "`details`, as a client sent them, without the ids of Secrets."
+  [details driver]
+  ;; not [[secret-conn-props-by-name]], which misses a Secret in a list inside a group, as for the SSH tunnel
+  (let [fields (keys (driver.u/collect-all-props-by-name
+                      (driver.u/connection-props-server->client driver (driver/connection-properties driver))))]
+    (apply dissoc details (keep #(some-> (re-find #"(.*)-value$" %) second ->id-kw) fields))))
+
 (defn- handle-secrets-for-details-key
   "Process secret-type connection properties in `details-key` of `database`, converting raw secret
   values into Secret records and storing only the secret ID. Returns the updated database."
@@ -402,8 +410,9 @@
                                     id-kw           (keyword (str conn-prop-nm "-id"))
                                     secret-id       (get original-details id-kw)
                                     secret          (secret-map-from-details db-details conn-prop)
-                                    cleared-details (apply dissoc db-details (vals kws))]
-                                (if secret
+                                    no-secret?      (nil? (get db-details id-kw ::absent))
+                                    cleared-details (apply dissoc db-details id-kw (vals kws))]
+                                (if (or secret no-secret?)
                                   (if (:value secret)
                                     (let [{:keys [id]} (upsert-secret-value!
                                                         secret-id
@@ -415,7 +424,10 @@
                                     (do
                                       (when secret-id
                                         (delete-secrets! [secret-id]))
-                                      (dissoc cleared-details id-kw)))
+                                      ;; without the null, a writable or admin connection would use the main password
+                                      (cond-> cleared-details
+                                        (and (or no-secret? (and secret-id (= :password (keyword (:secret-kind conn-prop)))))
+                                             (not= details-key :details)) (assoc id-kw nil))))
                                   ;; Don't throw out a secret even if the client didn't send it back
                                   (m/assoc-some cleared-details id-kw secret-id)))))]
       (assoc database details-key updated-details))

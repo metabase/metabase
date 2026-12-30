@@ -8,6 +8,19 @@ nav: false
 
 ## Metabase 0.67.0
 
+- `PUT /api/database/:id`, `PUT /api/database/by-name` and `POST /api/database/validate` with the `id` of a database no
+  longer use a saved password when the request changes the engine or a connection setting, such as the host. Sync and
+  display preferences do not count. Send `details` with the password again. A redacted password (`**MetabasePass**`) gets
+  a `400` with `errors` for its field, and one that `details` omits, or has as `null` or empty, is removed. A change of
+  `engine` without `details`, and a password sent as a file path, such as `ssl-key-password-path`, get a `400` if a
+  password is saved. The `PUT` endpoints also return `400` when the change would move a writable or admin connection
+  that has its own saved password, or one that inherits the password but has other settings, or would change the
+  password that the latter inherits.
+
+- `POST /api/database`, `PUT /api/database/:id`, `PUT /api/database/by-name`, `POST /api/database/validate` and
+  `POST /api/ee/database-routing/destination-database` ignore the id of a stored credential, such as
+  `ssl-key-password-id`, in the request.
+
 - Card, transform, segment and measure tests are no longer refused because of how a database's connections are set up.
   `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/revision/revert` and
   `POST /api/ee/<type>-test/:id/run`, where `<type>` is `transform`, `card`, `segment` or `measure`, no longer answer

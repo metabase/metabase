@@ -4437,6 +4437,7 @@
            sync
            util
            warehouses
+           warehouses.secrets
            workspaces}
    :model-exports #{:model/DatabaseRouter}
    :model-imports #{:model/Database :model/Transform}}
