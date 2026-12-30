@@ -1448,6 +1448,75 @@
            :feature    :test-feature
            :encryption :when-encryption-key-set)))))
 
+(defsetting test-explained-setting
+  "Test setting - this only shows up in dev (explained)"
+  :visibility :internal
+  :sensitive? true
+  :default    "the default")
+
+(def ^:private explained-setting-enabled? (atom true))
+
+(defsetting test-explained-disabled-setting
+  "Test setting - this only shows up in dev (explained, and it can be disabled)"
+  :visibility :internal
+  :encryption :no
+  :enabled?   (fn [] @explained-setting-enabled?))
+
+(defsetting test-explained-feature-setting
+  "Test setting - this only shows up in dev (explained, and it needs a feature)"
+  :visibility :internal
+  :encryption :no
+  :default    "the default"
+  :feature    :test-feature)
+
+(defsetting test-explained-init-setting
+  "Test setting - this only shows up in dev (explained, and it generates its value)"
+  :visibility :internal
+  :encryption :no
+  :init       (constantly "generated"))
+
+(deftest explain-sources-test
+  (mt/with-temporary-raw-setting-values [test-explained-setting nil]
+    (testing "the default"
+      (is (= {:source :default, :candidates [:default], :env-var nil, :gate nil, :custom-getter? false}
+             (setting/explain :test-explained-setting))))
+    (test-explained-setting! "stored-secret")
+    (testing "a stored value wins over the default"
+      (is (=? {:source :database, :candidates [:database :default], :env-var nil}
+              (setting/explain :test-explained-setting))))
+    (testing "an environment variable wins over a stored value, which stays listed"
+      (mt/with-temp-env-var-value! [mb-test-explained-setting "env-secret"]
+        (let [explanation (setting/explain :test-explained-setting)]
+          (is (=? {:source :env, :candidates [:env :database :default], :env-var "MB_TEST_EXPLAINED_SETTING"}
+                  explanation))
+          (testing "no value is in the result"
+            (is (not (re-find #"secret|the default" (pr-str explanation))))))))))
+
+(deftest explain-gates-test
+  (testing "a missing feature makes the default apply, whatever is stored"
+    (mt/with-premium-features #{:test-feature}
+      (mt/with-temporary-setting-values [test-explained-feature-setting "stored"]
+        (is (=? {:source :database, :gate nil} (setting/explain :test-explained-feature-setting)))
+        (mt/with-premium-features #{}
+          (is (=? {:source     :default
+                   :candidates [:database :default]
+                   :gate       {:reason :missing-feature, :feature :test-feature}}
+                  (setting/explain :test-explained-feature-setting)))
+          (is (= "the default" (test-explained-feature-setting)))))))
+  (testing "a disabled setting without a default has no source"
+    (mt/with-temporary-setting-values [test-explained-disabled-setting "stored"]
+      (try
+        (reset! explained-setting-enabled? false)
+        (is (=? {:source nil, :candidates [:database], :gate {:reason :disabled}}
+                (setting/explain :test-explained-disabled-setting)))
+        (finally
+          (reset! explained-setting-enabled? true))))))
+
+(deftest explain-does-not-initialize-test
+  (mt/with-temporary-raw-setting-values [test-explained-init-setting nil]
+    (is (=? {:source nil, :candidates []} (setting/explain :test-explained-init-setting)))
+    (is (nil? (setting/db-stored-value :test-explained-init-setting)))))
+
 (deftest validate-settable-ex-data-test
   (testing "Settings that can't be written report a status code, so the API doesn't surface them as a 500"
     (testing "premium feature not available"

@@ -105,11 +105,14 @@
 
 (defn- reading
   "What the tool knows of `setting`: the `:source` of its value, the `:source-value` that this source gives, and the
-  `:value` in effect. The two values differ when the getter or the license gives another value."
+  `:value` in effect. The two values differ when the getter gives another value, or when there is a `:gate`, as
+  [[setting/explain]] gives it. `:unused-saved-value?` says that an environment variable hides a saved value."
   [setting]
-  (let [source (setting/get-raw-value-source setting)]
+  (let [{[source :as candidates] :candidates, :keys [gate]} (setting/explain setting)]
     {:setting      setting
      :source       source
+     :gate         gate
+     :unused-saved-value? (and (= :env source) (boolean (some #{:database} candidates)))
      ;; With no source, `get-value-of-type` runs the `:init` function of the setting, which can save a value.
      :source-value (when source (source-value setting))
      :value        (read-value setting)}))
@@ -132,21 +135,23 @@
 (defn- override-text
   "Why the value in effect is not the one that an environment variable or Metabase stores. It shows the stored value
   only when the disclosure `kind` is `:show`."
-  [{:keys [setting source-value]} kind]
+  [{:keys [gate source-value]} kind]
   (str (when (= :show kind)
          (str "; the stored value is " (value-text source-value)))
        ", but "
-       (if-let [feature (missing-feature setting)]
-         (str "the license has no `" feature "` feature, so Metabase uses the default")
+       (case (:reason gate)
+         :missing-feature (str "the license has no `" (name (:feature gate)) "` feature, so Metabase uses the default")
+         :disabled        "this instance cannot use the setting now, so Metabase uses the default"
          "Metabase computes the value in effect from it and from other settings")))
 
 (defn- origin-text
   "Where the value in effect of a [[reading]] comes from. It holds a value only when the disclosure `kind` is `:show`."
-  [{:keys [setting source source-value] :as a-reading} kind]
+  [{:keys [setting source source-value unused-saved-value?] :as a-reading} kind]
   (let [overridden (overridden? a-reading)]
     (case source
       :env      (str "set by the environment variable " (first (setting/env-var-source setting))
                      " on this node, so it cannot be changed in Admin settings"
+                     (when unused-saved-value? ", and the value saved in Metabase is not used")
                      (when overridden (override-text a-reading kind)))
       :database (str "saved in Metabase" (when overridden (override-text a-reading kind)))
       (cond

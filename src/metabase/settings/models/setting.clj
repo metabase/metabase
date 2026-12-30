@@ -719,18 +719,61 @@
      (when (pred v)
        v))))
 
+(def ^:private value-sources
+  "Where a Setting's raw value can come from, in the order that [[get-raw-value]] tries them."
+  [:user-local :database-local :env :database :default])
+
+(defn- value-from-source [setting source]
+  (case source
+    :user-local     (user-local-value setting)
+    :database-local (database-local-value setting)
+    :env            (env-var-value setting)
+    :database       (db-or-cache-value setting)
+    :default        (:default setting)))
+
 (defn get-raw-value-source
   "Get the source of the raw value of a Setting from wherever it may be specified.
   Priority order is specified in `get-raw-value`."
   ([setting-definition-or-name]
    (let [setting (resolve-setting setting-definition-or-name)]
-     (cond
-       (some? (user-local-value setting)) :user-local
-       (some? (database-local-value setting)) :database-local
-       (some? (env-var-value setting)) :env
-       (some? (db-or-cache-value setting)) :database
-       (some? (:default setting)) :default
-       :else nil))))
+     (m/find-first #(some? (value-from-source setting %)) value-sources))))
+
+(defn- gate
+  "Why reading `setting` gives its default whatever its sources hold, or nil when they decide its value."
+  [{:keys [feature enabled?] :as setting}]
+  (cond
+    (and feature (not (has-feature? feature)))
+    {:reason :missing-feature, :feature feature}
+
+    (and enabled? (not (enabled?)))
+    {:reason :disabled}
+
+    (and *database* (disabled-for-db-reasons? setting *database*))
+    {:reason :disabled-for-database}))
+
+(defn explain
+  "Where the value of a Setting comes from, without any value, so the result is safe to log for a sensitive Setting:
+
+  - `:source`: the source in effect, one of those [[get-raw-value-source]] gives, or nil when the Setting has no value.
+  - `:candidates`: every source that holds a value, the one that wins first.
+  - `:env-var`: the environment variable that holds a value, if one does. It can be the Setting's deprecated name.
+  - `:gate`: why the default applies whatever the candidates are, or nil. Its `:reason` is `:missing-feature`, with the
+    `:feature`, or `:disabled`, or `:disabled-for-database`.
+  - `:custom-getter?`: whether the Setting has its own getter, which can return something other than the source holds.
+
+  It never runs the Setting's getter or `:init`. Its `:enabled?` function does run."
+  [setting-definition-or-name]
+  (let [setting    (resolve-setting setting-definition-or-name)
+        candidates (filterv #(some? (value-from-source setting %)) value-sources)
+        gate       (gate setting)]
+    {:source         (if gate
+                       (when (some? (:default setting)) :default)
+                       (first candidates))
+     :candidates     candidates
+     :env-var        (when (some #{:env} candidates)
+                       (first (env-var-source setting)))
+     :gate           gate
+     :custom-getter? (:custom-getter? setting)}))
 
 (defmulti get-value-of-type
   "Get the value of `setting-definition-or-name` as a value of type `setting-type`. This is used as the default getter
@@ -850,9 +893,8 @@
   Note: If the setting has an initializer, and this is the first time accessing, a value will be generated and saved
   unless *disable-init* has been bound to a truthy value."
   [setting-definition-or-name]
-  (let [setting-def                       (resolve-setting setting-definition-or-name)
-        {:keys [getter enabled? feature]} setting-def
-        disable-cache?                    (or config/*disable-setting-cache* (not (:cache? setting-def)))]
+  (let [{:keys [getter] :as setting-def} (resolve-setting setting-definition-or-name)
+        disable-cache?                   (or config/*disable-setting-cache* (not (:cache? setting-def)))]
     ;; Reading database-local settings is failure prone, so catch easy mistakes.
     (when (= :only (:database-local setting-def))
       (cond
@@ -866,9 +908,7 @@
         (and (:enabled-for-db? setting-def) (not *database*))
         (log/warnf "Skipping enabled-for-db? check for %s as we don't have the underlying toucan2 db instance."
                    (:name setting-def))))
-    (if (or (and feature (not (has-feature? feature)))
-            (and enabled? (not (enabled?)))
-            (and *database* (disabled-for-db-reasons? setting-def *database*)))
+    (if (gate setting-def)
       (:default setting-def)
       (if (= config/*disable-setting-cache* disable-cache?) ;; Optimization: only bind dynvar if necessary.
         (getter)
