@@ -47,15 +47,20 @@
                                      :name)]
    1 254])
 
-(mu/defn accepted-admin-emails
-  "The emails of the active personal superusers who have logged in at least once, in id order."
+(mu/defn accepted-admins :- [:sequential [:map [:id ::lib.schema.id/user] [:email ms/Email]]]
+  "The IDs and emails of active personal superusers who have logged in at least once."
   []
-  (t2/select-fn-set :email :model/User
-                    :is_superuser true
-                    :is_active    true
-                    :last_login   [:not= nil]
-                    :type         "personal"
-                    {:order-by [[:id :asc]]}))
+  (t2/select [:model/User :id :email]
+             :is_superuser true
+             :is_active    true
+             :last_login   [:not= nil]
+             :type         "personal"
+             {:order-by [[:id :asc]]}))
+
+(mu/defn accepted-admin-emails :- [:set ms/Email]
+  "The email addresses of [[accepted-admins]]."
+  []
+  (into #{} (map :email) (accepted-admins)))
 
 (mu/defn user-contact-info
   "The name, email, locale, and derived common name of the User with `user-id`, or nil."

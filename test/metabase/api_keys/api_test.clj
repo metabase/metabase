@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [metabase.api-keys.core :as-alias api-keys]
    [metabase.api-keys.models.api-key :as api-key]
+   [metabase.notification.core :as notification]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -15,6 +16,79 @@
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db :test-users :web-server))
+
+(defn- do-with-api-key-emails! [f]
+  (mt/with-fake-inbox
+    ;; Let the requests commit so their after-commit callbacks run.
+    (mt/test-helpers-set-global-values!
+      (mt/with-temp [:model/User creator {:is_superuser true :last_login [:now]}
+                     :model/User admin   {:is_superuser true :last_login [:now]}]
+        (mt/with-model-cleanup [:model/ApiKey :model/User]
+          (f creator admin))))))
+
+(deftest api-key-email-test
+  (mt/with-temporary-setting-values [site-name "Birdhouse" site-url "https://birds.example.com"]
+    (do-with-api-key-emails!
+     (fn [creator admin]
+       (mt/with-temp [:model/User             pending  {:is_superuser true}
+                      :model/User             inactive {:is_superuser true :is_active false :last_login [:now]}
+                      :model/PermissionsGroup group    {:name "Birdwatchers"}]
+         (let [result (mt/user-http-request creator :post 200 "api-key"
+                                            {:request-options {:headers {"x-forwarded-for" "192.0.2.1"}}}
+                                            {:name "Finch <test>" :group_id (:id group)})
+               body   (get-in @mt/inbox [(:email admin) 0 :body 0 :content] "")]
+           (doseq [user [creator admin]]
+             (is (= ["[Birdhouse] API key created"] (map :subject (@mt/inbox (:email user))))))
+           (is (empty? (select-keys @mt/inbox [(:email pending) (:email inactive)])))
+           (doseq [detail ["Finch &lt;test&gt;" "Birdwatchers" (:email creator) "192.0.2.1" "UTC"
+                           "https://birds.example.com/admin/settings/authentication/api-keys"]]
+             (is (str/includes? body detail)))
+           (is (not (str/includes? body (api-key/prefix (:unmasked_key result)))))))))))
+
+(deftest api-key-regeneration-email-test
+  (do-with-api-key-emails!
+   (fn [creator admin]
+     (let [params {:name (mt/random-name) :group_id (:id (perms-group/all-users))}
+           path   (str "api-key/" (:id (mt/user-http-request creator :post 200 "api-key" params)))]
+       (mt/reset-inbox!)
+       (testing "Failures and edits do not send email"
+         (mt/user-http-request creator :post 400 "api-key" params)
+         (mt/user-http-request creator :put 200 path {:name "Wren" :group_id (:id (perms-group/admin))})
+         (is (empty? @mt/inbox)))
+       (testing "Regeneration identifies the acting admin and the current group. Deletion sends nothing."
+         (mt/user-http-request admin :put 200 (str path "/regenerate"))
+         (mt/user-http-request admin :delete 204 path)
+         (let [emails (@mt/inbox (:email creator))]
+           (is (=? [{:subject #".* API key regenerated"}] emails))
+           (doseq [detail ["Wren" "Administrators" (:email admin)]]
+             (is (str/includes? (get-in emails [0 :body 0 :content] "") detail)))))))))
+
+(deftest api-key-email-rollback-test
+  (do-with-api-key-emails!
+   (fn [creator _]
+     (t2/with-transaction [_conn nil {:rollback-only true}]
+       (mt/user-http-request creator :post 200 "api-key" {:name (mt/random-name) :group_id (:id (perms-group/admin))}))
+     (is (empty? @mt/inbox)))))
+
+(deftest api-key-email-automation-test
+  (do-with-api-key-emails!
+   (fn [creator admin]
+     (let [params {:name "Automation" :group_id (:id (perms-group/admin))}
+           queued (atom nil)
+           fail!  (fn [message]
+                    (reset! queued message)
+                    (throw (ex-info "Queue unavailable" {})))
+           result (mt/with-dynamic-fn-redefs [notification/send-notification! fail!]
+                    (mt/with-log-level [metabase.app-db.connection :fatal]
+                      (mt/user-http-request creator :post 200 "api-key" params)))]
+       (testing "A queue failure leaves a working key and no key material in the notification"
+         (is (some? @queued))
+         (is (not (str/includes? (pr-str @queued) (api-key/prefix (:unmasked_key result)))))
+         (client/client :post 200 "api-key" {:request-options {:headers {"x-api-key" (:unmasked_key result)}}}
+                        {:name "Finch" :group_id (:id (perms-group/all-users))}))
+       (testing "The email names the source key and goes only to people"
+         (is (str/includes? (get-in @mt/inbox [(:email admin) 0 :body 0 :content] "") "Automation"))
+         (is (not-any? #(str/ends-with? % "@api-key.invalid") (keys @mt/inbox))))))))
 
 (deftest api-key-creation-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "Cool Friends"}]

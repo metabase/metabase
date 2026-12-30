@@ -757,7 +757,14 @@
 (def event-topic->event-info-schema
   "The `:event_info` schema published for each supported system event topic (a literal keyword, not a `require`,
   to avoid a dependency cycle with the module that publishes each event)."
-  {:event/user-invited                 ::event-info.user-invited
+  {:event/api-key-generated            [:map {:closed true}
+                                        [:action     [:enum "created" "regenerated"]]
+                                        [:actor      :string]
+                                        [:ip-address [:maybe :string]]
+                                        [:timestamp  :string]
+                                        [:key-name   :string]
+                                        [:group-name [:maybe :string]]]
+   :event/user-invited                 ::event-info.user-invited
    :event/notification-create          ::event-info.notification-create
    :event/slack-token-invalid          [:map {:closed true}]
    :event/comment-created              ::event-info.comment-created
