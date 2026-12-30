@@ -126,15 +126,16 @@
   (u/prog1 result
     (when (and (:success? result)
                (:user result))
-      (let [;; These can be newer than the settings the login used: whether and how to sync groups doesn't depend on the
-            ;; server that found the user.
-            settings (ldap/ldap-settings)
-            groups (get-in result [:user-data :groups])]
-        (when (and (:sync-groups? settings) groups)
-          (log/debugf "Syncing LDAP groups for user %s: %s" (get-in result [:user :id]) groups)
-          (try
-            (let [group-ids (ldap.impl/ldap-groups->mb-group-ids groups settings)
-                  all-mapped-ids (ldap.impl/all-mapped-group-ids settings)]
-              (sso/sync-group-memberships! (:user result) group-ids all-mapped-ids))
-            (catch Exception e
-              (log/errorf "Error syncing LDAP group memberships: %s" (ex-message e)))))))))
+      ;; The lookup returns no groups when group sync is off, so an ordinary login needs no more settings.
+      (when-let [groups (get-in result [:user-data :groups])]
+        ;; These can be newer than the settings the login used: whether and how to sync groups doesn't depend on the
+        ;; server that found the user.
+        (let [settings (ldap/ldap-settings)]
+          (when (:sync-groups? settings)
+            (log/debugf "Syncing LDAP groups for user %s: %s" (get-in result [:user :id]) groups)
+            (try
+              (let [group-ids (ldap.impl/ldap-groups->mb-group-ids groups settings)
+                    all-mapped-ids (ldap.impl/all-mapped-group-ids settings)]
+                (sso/sync-group-memberships! (:user result) group-ids all-mapped-ids))
+              (catch Exception e
+                (log/errorf "Error syncing LDAP group memberships: %s" (ex-message e))))))))))
