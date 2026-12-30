@@ -13,6 +13,7 @@ import {
   setupDatabasesEndpoints,
   setupNativeQuerySnippetEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupRereadSandboxSnapshotsEndpoint,
   setupTranslateSandboxQueryEndpoint,
   setupUserAttributesEndpoint,
   setupValidateSandboxEndpoint,
@@ -45,6 +46,7 @@ import type {
   DatasetQuery,
   GroupTableAccessPolicy,
   ParameterTarget,
+  RereadSandboxSnapshotsResponse,
   SandboxQuestion,
   TranslateSandboxQueryRequest,
   TranslateSandboxQueryResponse,
@@ -347,6 +349,7 @@ interface SetupOpts {
   copyError?: string;
   /** Controlled resolution for a copy. */
   pendingCopy?: Promise<CopySandboxQuestionsResponse>;
+  rereadResponse?: RereadSandboxSnapshotsResponse;
   /** The refusal of a translation to snapshot ids. */
   translateError?: string;
   /** Controlled resolution for translating to original ids. */
@@ -362,6 +365,7 @@ const setup = async ({
   copyResponse,
   copyError,
   pendingCopy,
+  rereadResponse,
   translateError,
   translateOriginals,
   validateError,
@@ -371,6 +375,7 @@ const setup = async ({
     ...(policy?.questions ?? []),
     ...(draft?.questions ?? []),
     ...(copyResponse?.questions ?? []),
+    ...(rereadResponse?.questions ?? []),
   ];
   const database = createSampleDatabase({ features: features });
 
@@ -400,6 +405,9 @@ const setup = async ({
     fetchMock.post("path:/api/mt/gtap/copy", () => pendingCopy);
   } else if (copyResponse != null) {
     setupCopySandboxQuestionsEndpoint(copyResponse);
+  }
+  if (rereadResponse != null) {
+    setupRereadSandboxSnapshotsEndpoint(rereadResponse);
   }
   const translator = createTranslator(knownQuestions);
   if (translateOriginals != null) {
@@ -554,6 +562,11 @@ const copyTestCard = async () => {
 const getCopyBodies = () =>
   fetchMock.callHistory
     .calls("path:/api/mt/gtap/copy")
+    .map((call): unknown => JSON.parse(String(call.options.body)));
+
+const getRereadBodies = () =>
+  fetchMock.callHistory
+    .calls("path:/api/mt/gtap/reread")
     .map((call): unknown => JSON.parse(String(call.options.body)));
 
 const getTranslateBodies = () =>
@@ -1501,6 +1514,99 @@ describe("EditSandboxingModal", () => {
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
       expect(onSave).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("re-reading a snapshot", () => {
+    const lowerSnapshot = { ...LOWER_SNAPSHOT, state: "changed" } as const;
+    const lowerCopy = createMockSandboxQuestion({
+      id: 22,
+      name: "lower snapshot, re-read",
+      source_question_id: lowerSnapshot.source_question_id,
+      query: PEOPLE_QUERY,
+    });
+    const upperCopy = createMockSandboxQuestion({
+      ...SNAPSHOT,
+      id: 21,
+      question_ids: [lowerCopy.id],
+    });
+    const rereadQuery = createCardTagQuery(upperCopy.id, "saved-question");
+
+    it("should stage the re-read query and its copies, and show them at once", async () => {
+      const { onSave } = await setup({
+        policy: {
+          ...SNAPSHOT_POLICY,
+          questions: [
+            SNAPSHOT_POLICY.questions[0],
+            { ...SNAPSHOT, state: "current" },
+            lowerSnapshot,
+          ],
+        },
+        rereadResponse: {
+          questions: [lowerCopy, upperCopy],
+          replacements: {
+            [SNAPSHOT.id]: upperCopy.id,
+            [lowerSnapshot.id]: lowerCopy.id,
+          },
+          added: [],
+          dropped: [],
+          query: rereadQuery,
+        },
+      });
+
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await userEvent.click(
+        within(
+          await screen.findByRole("listitem", { name: "lower snapshot" }),
+        ).getByRole("button", { name: "Re-read" }),
+      );
+      await userEvent.click(
+        await within(
+          await screen.findByRole("dialog", {
+            name: "Re-read changed questions?",
+          }),
+        ).findByRole("button", { name: "Re-read" }),
+      );
+
+      expect(getRereadBodies()).toEqual([
+        { query: SNAPSHOT_QUERY, snapshot_ids: [lowerSnapshot.id] },
+      ]);
+      expect(
+        await screen.findByRole("listitem", {
+          name: "lower snapshot, re-read",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("listitem", { name: "lower snapshot" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Original has changed"),
+      ).not.toBeInTheDocument();
+      expect(
+        await within(screen.getByTestId("sandbox-query-preview")).findByTestId(
+          "mock-native-query-editor",
+        ),
+      ).toBeInTheDocument();
+      expect(onSave).not.toHaveBeenCalled();
+
+      await save();
+
+      expect(getSavedDraft(onSave)).toEqual({
+        write: {
+          id: 1,
+          group_id: 1,
+          table_id: PEOPLE_ID,
+          attribute_remappings: {},
+          query: rereadQuery,
+        },
+        questions: [lowerCopy, { ...upperCopy, state: "current" }],
+      });
+    });
+
+    it("should list no snapshots for a sandbox that filters by a column", async () => {
+      await setup({ policy: ATTRIBUTE_ONLY_POLICY });
+
+      expect(screen.queryByTestId("sandbox-snapshots")).not.toBeInTheDocument();
     });
   });
 
