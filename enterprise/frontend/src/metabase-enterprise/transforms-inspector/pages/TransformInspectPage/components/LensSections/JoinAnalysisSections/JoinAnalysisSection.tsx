@@ -118,6 +118,7 @@ export const JoinAnalysisSection = ({ cards }: JoinAnalysisSectionProps) => {
             <JoinStepStatCell
               value={row.original.cardStats?.["output_count"]}
               isLoading={!row.original.cardStats}
+              hasFailed={row.original.cardStats?.["no_data"] === true}
             />
           ),
         },
@@ -129,6 +130,7 @@ export const JoinAnalysisSection = ({ cards }: JoinAnalysisSectionProps) => {
             <JoinStepStatCell
               value={row.original.cardStats?.["matched_count"]}
               isLoading={!row.original.cardStats}
+              hasFailed={row.original.cardStats?.["no_data"] === true}
             />
           ),
         },

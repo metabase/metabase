@@ -12,8 +12,8 @@
             :join-analysis
             {:metadata {:card_type "join_step"}}
             [100 80]))))
-  (testing "nil row returns no_data with zero counts"
-    (is (= {"no_data" true "output_count" 0 "matched_count" 0 "null_count" 0 "null_rate" nil}
+  (testing "a missing row has no counts rather than zeros"
+    (is (= {"no_data" true}
            (inspector.core/compute-card-result
             :join-analysis
             {:metadata {:card_type "join_step"}}

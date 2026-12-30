@@ -699,5 +699,77 @@ describe("TransformInspectPage", () => {
         ]),
       );
     });
+
+    it("says a join couldn't be counted when its query fails, instead of showing zeros", async () => {
+      setup({
+        availableLenses: [JOIN_ANALYSIS_LENS],
+        lenses: [JOIN_ANALYSIS_LENS_RESPONSE],
+        queryRowsByLens: {
+          [JOIN_ANALYSIS_LENS.id]: _.omit(JOIN_QUERY_ROWS, JOIN_STEP_SQL),
+        },
+      });
+
+      const treegrid = await screen.findByRole("treegrid");
+      await waitFor(() =>
+        expect(getCellTexts(getTreegridRows(treegrid)[0])).toEqual([
+          "",
+          "Animals - Name",
+          "Failed",
+          "Failed",
+          "9",
+        ]),
+      );
+
+      await userEvent.hover(within(treegrid).getAllByText("Failed")[0]);
+      expect(
+        await screen.findByRole("tooltip", {
+          name: "This count couldn't be calculated",
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("explains why the joins can't be counted and lists them", async () => {
+      setup({
+        availableLenses: [
+          SUMMARY_LENS,
+          { ...JOIN_ANALYSIS_LENS, complexity: { level: "fast" } },
+        ],
+        lenses: [
+          SUMMARY_LENS_RESPONSE,
+          {
+            id: "join-analysis",
+            display_name: "Join Analysis",
+            sections: [],
+            cards: [],
+            unavailable: {
+              reason: "non-table-source",
+              message: "One of these joins reads a CTE or a subquery.",
+              joins: [
+                { alias: "recent_orders", strategy: "left-join" },
+                { alias: "people", strategy: "inner-join" },
+              ],
+            },
+          },
+        ],
+      });
+
+      await userEvent.click(
+        await screen.findByRole("tab", { name: /Join Analysis/ }),
+      );
+
+      expect(
+        await screen.findByText(
+          "One of these joins reads a CTE or a subquery.",
+        ),
+      ).toBeInTheDocument();
+      const joins = screen.getByRole("list", { name: "Joins in this query" });
+      expect(
+        within(joins)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["recent_orders", "people"]);
+      expect(screen.queryByTestId("lens-tab-loader")).not.toBeInTheDocument();
+      expect(screen.queryByRole("treegrid")).not.toBeInTheDocument();
+    });
   });
 });
