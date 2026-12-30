@@ -498,3 +498,15 @@
       (is (str/includes? rendered "Before you filter on a categorical field, check its actual values"))
       (is (not (str/includes? rendered "Before any filtering, check actual field values")))
       (is (not (str/includes? rendered "relationships, and actual values"))))))
+
+(deftest ^:parallel sql-editor-table-metadata-guidance-test
+  (let [rendered (render-template "sql-querying-only.selmer" all-yes-perms active-sql-tool-names)]
+    (testing "the prompt does not promise table metadata that the context can lack"
+      (is (not (str/includes? rendered "You will be provided with the metadata for tables and models"))))
+    (testing "tables in the context need no search"
+      (is (str/includes? rendered "When the context has \"Tables used\"")))
+    (testing "a table that the context does not show is read first, and searched only when the read does not show it"
+      (is (str/includes? rendered "When the SQL names a table that \"Tables used\" does not show"))
+      (is (str/includes? rendered "`metabase://database/{id}/schemas/{schema}/tables`"))
+      (is (str/includes? rendered "`metabase://database/{id}/tables` when the SQL names no schema"))
+      (is (str/includes? rendered "Search for the table only if that read fails, or if the list is truncated")))))

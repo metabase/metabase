@@ -92,6 +92,7 @@
    [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.warehouses.core :as warehouses]
    [ring.util.codec :as codec]
@@ -1070,9 +1071,9 @@
       :can_write   (boolean (:can_write document))
       :description (if (seq blocks)
                      (str "Top-level blocks, listed as `[index] type`. Inserting at `position` i "
-                          "places new content before the block currently at index i:\n"
-                          (str/join "\n" (map-indexed document-block-line blocks)))
-                     "The document is empty.")})))
+                          "places new content before the block currently at index i:")
+                     "The document is empty.")
+      :lines       (map-indexed document-block-line blocks)})))
 
 (def ^:private query-withheld-message
   "Names no particular grant: the body is withheld whenever [[shared.content-store/query-for-export]]
@@ -1096,11 +1097,12 @@
   as a chart mention). A query the user may not see is withheld."
   [query-id]
   (if-let [query (get (shared/current-queries-state) query-id)]
-    (entity-result
-     {:type        "conversation-query"
-      :id          query-id
-      :description (or (export-state-query query-id query)
-                       query-withheld-message)})
+    (let [query-text (export-state-query query-id query)]
+      (entity-result
+       {:type        "conversation-query"
+        :id          query-id
+        :description (when-not query-text query-withheld-message)
+        :query_text  query-text}))
     ;; The ids are the agent's own — it minted them in this conversation — so echoing them back is
     ;; not instance content.
     (not-in-conversation! {:id        query-id
@@ -1126,9 +1128,9 @@
                           (or (some-> (get-in chart [:visualization_settings :chart_type]) name)
                               "table")
                           (cond
-                            (nil? query) "\nNo query is attached to this chart."
-                            query-text   (str "\nQuery:\n" query-text)
-                            :else        (str "\n" query-withheld-message)))}))
+                            (nil? query)      ". No query is attached to this chart."
+                            (nil? query-text) (str ". " query-withheld-message)))
+        :query_text  query-text}))
     (fetch-conversation-query chart-id)))
 
 ;; ----- Dispatch -----
@@ -1384,6 +1386,19 @@
     ;; fallback — should not happen, but better than EDN
     (llm-shape/entity->xml structured)))
 
+(mu/defn- with-linked-fields-listed-once :- [:sequential :map]
+  "Return the `entries` of one call with the fields of each linked table written in one place only.
+
+  Only the `:output` text changes, never the `:structured-output`.
+  See [[metabase.metabot.tools.shared.llm-shape/list-linked-fields-once]]."
+  [entries :- [:sequential :map]]
+  (let [originals (mapv #(when-not (:failed? %) (:structured-output %)) entries)]
+    (mapv (fn [entry original listed-once]
+            (cond-> entry
+              (not= (first (llm-shape/list-linked-fields-once [original])) listed-once)
+              (assoc :output (format-content listed-once))))
+          entries originals (llm-shape/list-linked-fields-once originals))))
+
 (defn- resource-element
   "Wrap a resource body in XML, escaping its URI attribute."
   [uri body]
@@ -1505,7 +1520,7 @@
           error-length (quot max-batch-error-length (max 1 (count (filter :failed? entries))))]
       (cond-> {:output (str "<resources>\n"
                             (str/join "\n"
-                                      (for [{:keys [item output failed?]} entries]
+                                      (for [{:keys [item output failed?]} (with-linked-fields-listed-once entries)]
                                         (resource-element (:uri item)
                                                           (if failed?
                                                             (str "**Error:** " (text-preview output error-length count))

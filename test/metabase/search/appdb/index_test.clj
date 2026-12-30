@@ -974,6 +974,40 @@
         (testing "But eventually we refresh"
           (is (= active-after (active-table-after period))))))))
 
+(deftest search-reads-the-table-another-node-activated-test
+  (when (search/supports-index?)
+    (with-temp-index-version "search-current-table-test"
+      (mc/with-bindings {(search.index/indexes-handle) {}}
+        (search.index/reset-index!)
+        (let [retired (search.index/active-table)
+              current (search.index/gen-table-name)
+              version (search.index/index-version)]
+          (search-index-metadata/create-pending! nil :appdb version current)
+          (search.index/create-table! current)
+          (search-index-metadata/activate-named-pending! nil :appdb version current)
+          (testing "the tracking state still names the retired table"
+            (is (= retired (search.index/active-table))))
+          (testing "a search reads the table that is active now"
+            (is (= current (search.index/current-active-table)))
+            (is (= current (search.index/do-with-active-table identity)))))))))
+
+(deftest search-does-not-read-the-index-of-another-locale-test
+  (when (search/supports-index?)
+    (with-temp-index-version "search-other-locale-test"
+      (mc/with-bindings {(search.index/indexes-handle) {}}
+        (binding [i18n/*site-locale-override* "en"]
+          (search.index/reset-index!))
+        (binding [i18n/*site-locale-override* "de"]
+          (testing "the tracking state still names the index of the old locale"
+            (is (some? (search.index/active-table))))
+          (testing "a search in a locale with no index finds none"
+            (is (nil? (search.index/current-active-table)))
+            (is (=? {:search/index-not-found? true}
+                    (try
+                      (search.index/do-with-active-table identity)
+                      (catch Exception e
+                        (ex-data e)))))))))))
+
 (deftest pending-table-expiry-test
   (when (search/supports-index?)
     (with-temp-index-version "pending-timeout-test"

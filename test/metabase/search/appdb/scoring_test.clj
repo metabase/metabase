@@ -172,6 +172,22 @@
               ["card" 2 "Sales Revenue Report"]]
              (search-results :exact "sales revenue"))))))
 
+(deftest ^:parallel table-display-name-scores-test
+  (with-index-contents
+    [{:model "table" :id 1 :name "telemetry" :display_name "Pa Events"}
+     {:model "table" :id 2 :name "Summary" :description "Telemetry and Pa Events"}]
+    (doseq [[scorer query] [[:exact "pa events"] [:prefix "pa eve"] [:exact "telemetry"] [:prefix "tele"]]]
+      (testing (str scorer " on " query)
+        (is (= [1 2] (mapv second (search-results scorer query)))))))
+  (testing "A table whose names both match scores the same as one with a single match"
+    (with-index-contents
+      [{:model "table" :id 1 :name "pa_events" :display_name "Pa Events"}
+       {:model "table" :id 2 :name "Pa Events" :display_name "Pa Events"}]
+      (doseq [[scorer query] [[:exact "pa events"] [:prefix "pa eve"]]]
+        (testing (str scorer " on " query)
+          (is (= 2 (count (search-results* query))))
+          (is (indifferent? scorer query)))))))
+
 (deftest ^:parallel title-scores-respect-accents-test
   (when (#{:mysql :postgres} (mdb/db-type))
     (testing "An accented title that matched only through its description scores no title match"
@@ -186,6 +202,19 @@
          {:model "card", :id 2, :name "Cafeteria"}]
         (is (= [["card" 2 "Cafeteria"]
                 ["card" 1 "Cafés"]]
+               (search-results :prefix "cafe")))))
+    (testing "The same holds for a table's display name"
+      (with-index-contents
+        [{:model "table", :id 1, :name "t1", :display_name "Café", :description "cafe"}
+         {:model "table", :id 2, :name "t2", :display_name "Cafe"}]
+        (is (= [["table" 2 "t2"]
+                ["table" 1 "t1"]]
+               (search-results :exact "cafe"))))
+      (with-index-contents
+        [{:model "table", :id 1, :name "t1", :display_name "Cafés",     :description "cafeteria"}
+         {:model "table", :id 2, :name "t2", :display_name "Cafeteria"}]
+        (is (= [["table" 2 "t2"]
+                ["table" 1 "t1"]]
                (search-results :prefix "cafe")))))))
 
 (deftest ^:parallel prefix-test

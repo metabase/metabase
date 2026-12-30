@@ -2,6 +2,7 @@
   (:require
    [clojure.core.cache :as cache]
    [clojure.test :refer :all]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib-be.metadata.jvm :as metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -464,6 +465,58 @@
                               first)]
               (is (=? {:model "table", :curated true, :data_layer "final"}
                       result)))))))))
+
+(deftest moved-collection-reindexes-subcollection-items-test
+  (search.tu/with-appdb-search-if-available-without-fallback
+    (mt/with-premium-features #{:remote-sync}
+      (doseq [[how move!] {"through the API"
+                           (fn [id parent-id]
+                             (mt/user-http-request :crowberto :put 200 (str "collection/" id) {:parent_id parent-id}))
+                           "by an import"
+                           (fn [id parent-id]
+                             (collection/update-collections! [{:id id, :location (if parent-id (str "/" parent-id "/") "/")}]
+                                                             {:writer :import}))}]
+        (testing (str "The items at every level under a collection moved " how " follow the synced state of its new parent")
+          (mt/with-temp [:model/Collection {synced-id :id}     {:name "Synced target" :is_remote_synced true}
+                         :model/Collection {parent-id :id}     {:name "Moved parent"}
+                         :model/Collection {child-id :id}      {:name "Moved child" :location (str "/" parent-id "/")}
+                         :model/Collection {grandchild-id :id} {:name     "Moved grandchild"
+                                                                :location (str "/" parent-id "/" child-id "/")}
+                         :model/Card       {parent-card :id}   {:name "Subtree move card" :collection_id parent-id}
+                         :model/Card       {child-card :id}    {:name "Subtree move card" :collection_id child-id}
+                         :model/Dashboard  {child-dash :id}    {:name "Subtree move dashboard" :collection_id child-id}
+                         :model/Card       {deep-card :id}     {:name "Subtree move card" :collection_id grandchild-id}
+                         :model/Dashboard  {deep-dash :id}     {:name "Subtree move dashboard" :collection_id grandchild-id}]
+            (search/reindex! {:async? false :in-place? true})
+            (let [items  [["card" parent-card] ["card" child-card] ["dashboard" child-dash]
+                          ["card" deep-card] ["dashboard" deep-dash]]
+                  flags  (fn []
+                           (into {}
+                                 (for [[model id] items]
+                                   [[model id] (t2/select-one [(search.index/active-table) :is_remote_synced :curated]
+                                                              :model model :model_id (str id))])))
+                  ;; the subcollections' own documents
+                  locations (fn []
+                              (mapv #(t2/select-one-fn :collection_location (search.index/active-table)
+                                                       :model "collection" :model_id (str %))
+                                    [child-id grandchild-id]))
+                  below  (fn [prefix]
+                           [(str prefix parent-id "/") (str prefix parent-id "/" child-id "/")])
+                  expect (fn [synced?]
+                           (zipmap items (repeat {:is_remote_synced synced? :curated synced?})))]
+              (testing "before the move, no item is synced or curated"
+                (is (= (expect false) (flags))))
+              (testing "after the move in, every item is"
+                (move! parent-id synced-id)
+                (is (= (expect true) (flags)))
+                (is (= (below (str "/" synced-id "/")) (locations))))
+              ;; so that the move out starts from a right index, whatever the move in did
+              (search/reindex! {:async? false :in-place? true})
+              (is (= (expect true) (flags)))
+              (testing "after the move out, no item is"
+                (move! parent-id nil)
+                (is (= (expect false) (flags)))
+                (is (= (below "/") (locations)))))))))))
 
 (defn- queued-updates!
   "Run `f` with a fresh ingestion queue swapped in, and return the updates that end up on it."
