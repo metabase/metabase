@@ -35,6 +35,7 @@ const propsSchema: Yup.SchemaOf<InteractiveQuestionInternalProps> = Yup.object({
   onSqlParametersChange: Yup.mixed().optional(),
   hiddenParameters: Yup.mixed().optional(),
   isSaveEnabled: Yup.mixed().optional(),
+  isTitleEditable: Yup.mixed().optional(),
   onBeforeSave: Yup.mixed().optional(),
   onNavigateBack: Yup.mixed().optional(),
   onRun: Yup.mixed().optional(),

@@ -57,6 +57,7 @@ export type BaseSdkQuestionProps = SdkQuestionIdProps & {
     | "entityTypes"
     | "dataPicker"
     | "isSaveEnabled"
+    | "isTitleEditable"
     | "initialSqlParameters"
     | "withDownloads"
     | "withAlerts"
@@ -170,6 +171,7 @@ export const _SdkQuestion = ({
   className,
   style,
   title,
+  isTitleEditable,
   withChartTypeSelector = true,
   withEditorButton = true,
   onVisualizationChange,
@@ -180,6 +182,7 @@ export const _SdkQuestion = ({
     className,
     style,
     title,
+    isTitleEditable,
     withChartTypeSelector,
     withEditorButton,
     isSaveEnabled,
@@ -212,6 +215,7 @@ export const _SdkQuestion = ({
         onSave={onSave}
         onRun={onRun}
         isSaveEnabled={isSaveEnabled}
+        isTitleEditable={isTitleEditable}
         entityTypes={entityTypes}
         dataPicker={dataPicker}
         targetCollection={targetCollection}

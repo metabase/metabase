@@ -13,11 +13,12 @@ import S from "./EditableQuestionTitle.module.css";
 export const QuestionTitleLockContext = createContext(false);
 
 export const useCanRenameQuestion = () => {
-  const { question, isSaveEnabled } = useSdkQuestionContext();
+  const { question, isSaveEnabled, isTitleEditable } = useSdkQuestionContext();
   const isTitleLocked = useContext(QuestionTitleLockContext);
 
   return Boolean(
     !isTitleLocked &&
+    isTitleEditable &&
     isSaveEnabled &&
     question?.isSaved() &&
     question.canWrite() &&

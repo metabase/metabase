@@ -301,7 +301,11 @@ function MetabaseBrowserContent({ settings }: MetabaseBrowserProps) {
 
 const MetabaseBrowserInner = ({ settings }: MetabaseBrowserProps) => (
   // Question titles can be edited only with read-only="false"
-  <QuestionTitleLockContext.Provider value={settings.readOnly ?? true}>
+  <QuestionTitleLockContext.Provider
+    value={
+      (settings.readOnly ?? true) || settings.isQuestionTitleEditable === false
+    }
+  >
     <SdkInternalNavigationProvider
       keepChildrenMounted
       // Needed so dashboards and questions opened via click behavior can scroll

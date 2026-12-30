@@ -51,6 +51,7 @@ export const ALLOWED_EMBED_SETTING_KEYS_MAP = {
   chart: [
     "questionId",
     "isSaveEnabled",
+    "isTitleEditable",
     "withTitle",
     "withDownloads",
     "withAlerts",
@@ -80,6 +81,7 @@ export const ALLOWED_EMBED_SETTING_KEYS_MAP = {
     "withNewQuestion",
     "withNewDashboard",
     "enableEntityNavigation",
+    "isQuestionTitleEditable",
   ] satisfies (keyof BrowserEmbedOptions)[],
   metabot: [
     "layout",
