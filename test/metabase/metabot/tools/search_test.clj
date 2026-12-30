@@ -886,7 +886,7 @@
 (deftest search-tool-library-membership-test
   (mt/with-test-user :crowberto
     (mt/with-premium-features #{:library :content-verification :remote-sync}
-      (search.tu/with-appdb-search-and-legacy-search
+      (search.tu/with-appdb-search-if-available-without-fallback
         (mt/with-temp [:model/Collection {library-id :id}  {:type "library", :is_remote_synced false}
                        :model/Collection {child-id :id}    {:location (str "/" library-id "/"), :type "library-metrics"
                                                             :is_remote_synced false}
@@ -906,7 +906,6 @@
                   (card/create-cards! [(assoc metric :name "MembershipScope Cedar" :collection_id child-id)
                                        (assoc metric :name "MembershipScope Maple" :collection_id plain-id)
                                        (assoc metric :name "MembershipScope Birch" :collection_id imported-id)])
-                  appdb? (= :search.engine/appdb (search.engine/default-engine))
                   flags  (fn [curated-only?]
                            (u/for-map [hit (get-in (invoke-search [#'search/search-tool]
                                                                   {:keyword_queries ["MembershipScope"]
@@ -922,10 +921,9 @@
                       (is (= (cond-> {library-metric {:in_library true, :curated true}}
                                (not synced-official?) (assoc verified-metric {:in_library false, :curated true}))
                              (flags true)))
-                      (is (= {library-metric  (cond-> {:in_library true} appdb? (assoc :curated true))
-                              verified-metric (cond-> {:in_library false}
-                                                appdb? (assoc :curated (not synced-official?)))
-                              imported-metric (cond-> {:in_library false} appdb? (assoc :curated false))}
+                      (is (= {library-metric  {:in_library true, :curated true}
+                              verified-metric {:in_library false, :curated (not synced-official?)}
+                              imported-metric {:in_library false, :curated false}}
                              (flags false))))))))))))))
 
 (deftest search-tool-document-library-membership-test

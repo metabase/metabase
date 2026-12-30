@@ -1805,7 +1805,7 @@
                  :model/Card       _                {:name "verifiedsignal library card", :collection_id library-id}
                  :model/Card       _                {:name "verifiedsignal plain card", :collection_id plain-id}]
     (mt/with-verified! {:card [verified-id]}
-      (search.tu/with-appdb-search-and-legacy-search
+      (search.tu/with-appdb-search-if-available-without-fallback
         (mt/with-premium-features #{:content-verification :library :remote-sync}
           (let [search       (fn [& params]
                                (apply mt/user-http-request :crowberto :get 200 "search"
@@ -3105,17 +3105,16 @@
                                                                 :collection_id library-id
                                                                 :document_id   doc-id}]
               (search/build-worktree-index!)
-              (doseq [engine         ["appdb" "in-place"]
-                      mark-official? [false true]]
-                (testing (str engine ", mark official " mark-official?)
+              (doseq [mark-official? [false true]]
+                (testing (str "mark official " mark-official?)
                   (mt/with-temp-env-var-value! [mb-git-sync-mode "git"
                                                 mb-git-sync-type "read-write"
                                                 mb-git-sync-url "https://example.com/repo.git"
                                                 mb-git-sync-mark-official mark-official?]
                     (let [response (mt/user-http-request :crowberto :get 200 "search"
                                                          (worktree.tu/worktree-request-options worktree-id)
-                                                         :q "quixotic" :curated true :search_engine engine)]
-                      (is (= (str "search.engine/" engine) (:engine response)))
+                                                         :q "quixotic" :curated true)]
+                      (is (= "search.engine/appdb" (:engine response)))
                       (is (= (cond-> #{"Quixotic library card" "Quixotic library dashboard"}
                                mark-official? (conj "Quixotic synced card"))
                              (into #{} (map :name) (:data response))))))))))

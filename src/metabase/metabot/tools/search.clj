@@ -131,7 +131,7 @@
   [{:keys [model id collection]}]
   (case model
     "collection" id
-    ("card" "dashboard" "dataset" "document" "metric") (:id collection)
+    ("action" "card" "dashboard" "dataset" "document" "metric") (:id collection)
     nil))
 
 (defn- mark-synced-collections
@@ -634,10 +634,6 @@
         ;; Live document validation can remove stale and unreadable hits from the ranked page.
         visible         (search/with-stage page-ctx :enrich
                           #(->> data
-                                ;; Every ranked query applied the same curated filter before fusion.
-                                (map (fn [hit]
-                                       (cond-> hit
-                                         (and use-curated? (nil? (:curated hit))) (assoc :curated true))))
                                 mark-synced-collections
                                 (map postprocess-search-result)
                                 enrich-with-collection-descriptions

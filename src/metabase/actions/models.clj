@@ -1165,7 +1165,11 @@
                    ;; workaround for actions not having revisions (yet)
                    :last-edited-at :updated_at
                    :created-at     true
-                   :updated-at     true}
+                   :updated-at     true
+                   :collection-type     :collection.type
+                   :collection-location :collection.location
+                   ;; Read for Library membership and curation, as for cards.
+                   :root-collection-type {:batch-fn collection/root-collection-types}}
     :search-terms [:name :description]
     :render-terms {:model-id   :model.id
                    :model-name :model.name}

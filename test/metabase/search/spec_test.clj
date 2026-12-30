@@ -254,7 +254,9 @@
                "dataset"    :collection.location
                "metric"     :collection.location
                "dashboard"  :collection.location
-               "document"   :collection.location}
+               "document"   :collection.location
+               ;; for the root collection type that gives an action's Library membership
+               "action"     :collection.location}
               columns)))
     (testing "not the models that read nothing a move changes, as a model can have thousands of indexed values"
-      (is (= #{} (set (filter #{"indexed-entity" "action"} (keys columns))))))))
+      (is (not (contains? columns "indexed-entity"))))))

@@ -18,9 +18,6 @@
 (p/import-vars
  [metabase.collections.create
   create-collection!]
- [metabase.collections.db
-  published-table-collection-ids
-  root-collection-types-by-ids]
  [metabase.collections.update
   update-collection!]
  [metabase.collections.models.collection

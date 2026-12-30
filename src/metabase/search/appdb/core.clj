@@ -4,7 +4,6 @@
    [clojure.string :as str]
    [environ.core :as env]
    [java-time.api :as t]
-   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
@@ -85,7 +84,7 @@
        ;; this relies on the corresponding scorer, which is not great coupling.
        ;; ideally we would make per-user computed attributes part of the spec itself.
        :bookmark   (pos? (:bookmarked index-row 0))
-       :curated    (boolean (api/bit->boolean (:is_curated index-row)))
+       :curated    (collections.curation/as-bool (:is_curated index-row))
        :root_collection_type (:root_collection_type index-row)
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
