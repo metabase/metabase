@@ -344,8 +344,8 @@ export type SdkIframeEmbedBaseSettings = {
    * `name`), e.g. `["custom:Thumbs", "custom:Calendar"]`. Only
    * listed plugins are loaded. Omit or pass `[]` to disable.
    *
-   * Ignored in guest embeds: custom visualizations need an authenticated
-   * user.
+   * In guest embeds, only the custom visualizations of the signed question or
+   * dashboard can load, and only when they are listed here.
    */
   allowedCustomVisualizations?: `custom:${string}`[];
 };

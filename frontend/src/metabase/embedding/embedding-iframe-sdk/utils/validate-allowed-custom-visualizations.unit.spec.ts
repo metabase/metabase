@@ -1,6 +1,5 @@
 import {
   resetWarnOnceForTesting,
-  resolveAllowedCustomVisualizations,
   validateAllowedCustomVisualizations,
 } from "./validate-allowed-custom-visualizations";
 
@@ -71,49 +70,5 @@ describe("validateAllowedCustomVisualizations", () => {
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringContaining("Expected an array"),
     );
-  });
-});
-
-describe("resolveAllowedCustomVisualizations", () => {
-  it("forces an empty allowlist for guest embeds, even when one is passed", () => {
-    expect(
-      resolveAllowedCustomVisualizations({
-        isGuest: true,
-        allowedCustomVisualizations: ["custom:demo-viz"],
-      }),
-    ).toEqual([]);
-  });
-
-  it("warns when a guest embed passes a non-empty allowlist", () => {
-    resolveAllowedCustomVisualizations({
-      isGuest: true,
-      allowedCustomVisualizations: ["custom:demo-viz"],
-    });
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining("ignored in guest embeds"),
-    );
-  });
-
-  it("does not warn when a guest embed passes no allowlist", () => {
-    resolveAllowedCustomVisualizations({ isGuest: true });
-    resolveAllowedCustomVisualizations({
-      isGuest: true,
-      allowedCustomVisualizations: [],
-    });
-    expect(warnSpy).not.toHaveBeenCalled();
-  });
-
-  it("returns the validated allowlist for non-guest embeds", () => {
-    expect(
-      resolveAllowedCustomVisualizations({
-        isGuest: false,
-        allowedCustomVisualizations: ["custom:demo-viz", "not-custom"],
-      }),
-    ).toEqual(["custom:demo-viz"]);
-  });
-
-  it("returns an empty allowlist when settings are missing", () => {
-    expect(resolveAllowedCustomVisualizations(undefined)).toEqual([]);
-    expect(resolveAllowedCustomVisualizations({})).toEqual([]);
   });
 });

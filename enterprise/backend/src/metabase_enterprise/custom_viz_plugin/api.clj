@@ -3,6 +3,7 @@
   (:require
    [clj-http.client :as http]
    [clojure.core.async :as a]
+   [metabase-enterprise.custom-viz-plugin.api.guest :as api.guest]
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
    [metabase-enterprise.custom-viz-plugin.db :as custom-viz-plugin.db]
    [metabase-enterprise.custom-viz-plugin.manifest :as manifest]
@@ -12,7 +13,9 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.api.routes.common :refer [+auth]]
+   [metabase.api.routes.common :as routes.common :refer [+auth +message-only-exceptions]]
+   [metabase.api.util.handlers :as handlers]
+   [metabase.request.core :as request]
    [metabase.server.streaming-response :as sr]
    [metabase.util.http :as u.http]
    [metabase.util.log :as log]
@@ -406,6 +409,20 @@
       (let [result (custom-viz-plugin.db/non-blob-plugin id)]
         (plugin->response result)))))
 
+(defn- without-current-user
+  "Run `handler` with no current user, keeping only the request's locale: a guest embed is authorized by its signed
+  token, never by the visitor's session."
+  [handler]
+  (fn [request respond raise]
+    (request/do-with-current-user (select-keys request [:user-locale])
+                                  #(handler request respond raise))))
+
+(def ^:private ^{:arglists '([handler])} +without-current-user
+  (routes.common/wrap-middleware-for-open-api-spec-generation without-current-user))
+
 (def routes
   "`/api/ee/custom-viz-plugin` routes."
-  (api.macros/ns-handler *ns* +auth))
+  (handlers/routes
+   ;; first, because the routes after it refuse a request without a session
+   (handlers/route-map-handler {"/guest" (+message-only-exceptions (+without-current-user api.guest/routes))})
+   (api.macros/ns-handler *ns* +auth)))

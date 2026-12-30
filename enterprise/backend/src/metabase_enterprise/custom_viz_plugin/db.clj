@@ -4,6 +4,7 @@
   (:require
    [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase.app-db.core :as app-db]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -85,3 +86,24 @@
   "The CustomVizPlugins with `ids`, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
   (app-db/select-batched #(t2/select [:model/CustomVizPlugin :id :identifier :display_name] :id [:in %]) ids))
+
+(mu/defn embedded-card
+  "The `:id`, `:display`, `:enable_embedding` and `:archived` of the Card with `card-id`, or nil."
+  [card-id :- ::lib.schema.id/card]
+  (t2/select-one [:model/Card :id :display :enable_embedding :archived] :id card-id))
+
+(mu/defn embedded-dashboard
+  "The `:id`, `:enable_embedding` and `:archived` of the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one [:model/Dashboard :id :enable_embedding :archived] :id dashboard-id))
+
+(mu/defn dashboard-dashcards
+  "What each DashboardCard of the Dashboard with `dashboard-id` shows: `:card_id`, `:action_id` and
+  `:visualization_settings`."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select [:model/DashboardCard :id :card_id :action_id :visualization_settings] :dashboard_id dashboard-id))
+
+(mu/defn unarchived-card-displays
+  "The set of displays of the Cards with `card-ids` that are not archived."
+  [card-ids :- [:sequential {:min 1} ::lib.schema.id/card]]
+  (t2/select-fn-set :display [:model/Card :id :display] :id [:in card-ids] :archived false))
