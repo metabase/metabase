@@ -25,6 +25,7 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.secrets.core :as secret]
    [metabase.serialization.core :as serialization]
+   [metabase.settings.core :refer [defsetting]]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -1075,6 +1076,47 @@
       (is (= ["older" "newer"]
              (for [{:keys [id]} [older newer]]
                (:database-workspace-schema (t2/select-one-fn :settings :model/Database :id id))))))))
+
+(defsetting exported-database-setting
+  "A Database-local setting that serialization carries"
+  :type           :boolean
+  :database-local :only
+  :export?        true
+  :encryption     :no)
+
+(defsetting local-database-setting
+  "A Database-local setting that stays on its instance"
+  :type           :boolean
+  :database-local :only
+  :export?        false
+  :encryption     :no)
+
+(deftest export-flag-decides-which-database-settings-travel-test
+  (testing "serialization carries the :export? settings of a Database, and leaves the others and unknown ones alone"
+    (let [settings (fn [value]
+                     {:exported-database-setting value
+                      :local-database-setting    value
+                      :unknown-database-setting  value})]
+      (mt/with-model-cleanup [:model/Database]
+        (mt/with-temp [:model/Database {db-id :id :as database} {:engine   :postgres
+                                                                 :name     "import-export-flag"
+                                                                 :settings (settings false)}]
+          (let [entity (exported-database database)]
+            (testing "an export"
+              (is (= {:exported-database-setting false}
+                     (:settings entity))))
+            (testing "an import that updates a Database"
+              (serialization/load :model/Database [(assoc entity :settings (settings true))])
+              (is (= (assoc (settings false) :exported-database-setting true)
+                     (t2/select-one-fn :settings :model/Database :id db-id))))
+            (testing "an import of a file without settings"
+              (serialization/load :model/Database [(dissoc entity :settings)])
+              (is (= (dissoc (settings false) :exported-database-setting)
+                     (t2/select-one-fn :settings :model/Database :id db-id))))
+            (testing "an import that creates a Database"
+              (serialization/load :model/Database [(assoc entity :name "import-export-flag-new" :settings (settings true))])
+              (is (= {:exported-database-setting true}
+                     (t2/select-one-fn :settings :model/Database :name "import-export-flag-new"))))))))))
 
 (deftest create-database-with-null-details-test
   (testing "Details should get a default value of {} if unspecified"

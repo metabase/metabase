@@ -1485,7 +1485,8 @@
 
   Whether this Setting is included in the `settings.yaml` of a serialization export, and whether an import sets it.
   See [[unexportable-reason]] for the other conditions.
-  It does not apply to Database-local values: the export of their Database decides which of those to include.
+  It also decides whether the Database-local values of this Setting are exported and imported with their Database,
+  see [[database-value-exportable?]].
 
   ###### `:getter`
 
@@ -1700,6 +1701,16 @@
       (= (:visibility setting) :internal)      "it is internal"
       (not (:export? setting))                 "it is not exported"
       (not (allows-site-wide-values? setting)) "it has no site-wide value")))
+
+(defn database-value-exportable?
+  "Whether serialization carries the value a Database has for the setting with `setting-name`: whether it is a
+  registered Database-local setting marked `:export?`, whatever its visibility. A name no setting has is not."
+  [setting-name]
+  (boolean
+   (when (registered? setting-name)
+     (let [setting (resolve-setting setting-name)]
+       (and (:export? setting)
+            (allows-database-local-values? setting))))))
 
 (defn- user-facing-info
   [{:keys [default description], k :name, :as setting} & {:as options}]

@@ -152,12 +152,14 @@
       (is (= 1 (count (sut/format-env-var-docs [setting])))))))
 
 (deftest exported-settings-are-exportable-test
-  (testing "a setting marked :export? true is one that an export can contain"
+  (testing "a setting marked :export? true is one that settings.yaml can contain, or a Database can hold"
     ;; tests define settings that break this on purpose
     (is (= {}
            (u/for-map [{setting-name :name, :keys [export? namespace]}
                        (sut/get-settings #(re-matches #"metabase.*\.settings" %))
-                       :when (and export? (not (str/ends-with? (str namespace) "-test")))
+                       :when (and export?
+                                  (not (str/ends-with? (str namespace) "-test"))
+                                  (not (setting/database-value-exportable? setting-name)))
                        :let  [reason (setting/unexportable-reason setting-name)]
                        :when reason]
              [setting-name reason])))))

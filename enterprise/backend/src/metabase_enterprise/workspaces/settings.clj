@@ -56,6 +56,7 @@
   :type           :string
   :encryption     :no
   :visibility     :admin
+  ;; it names a schema in this instance's warehouse, which another instance's transforms must not write to
   :export?        false
   :database-local :only)
 

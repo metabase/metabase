@@ -42,14 +42,6 @@
   [database-id :- [:maybe ::lib.schema.id/database]]
   (t2/select-one :model/Database :id database-id))
 
-(mu/defn database-settings-by-name :- [:map-of :string [:maybe ::warehouses.schema/database.settings]]
-  "The `:settings` of the oldest Database with each of `database-names`, by name, with no other column read."
-  [database-names :- [:sequential :string]]
-  ;; the last row of a name wins
-  (mdb/select-batched-map #(t2/select-fn->fn :name :settings [:model/Database :name :settings] :name [:in %]
-                                             {:order-by [[:id :desc]]})
-                          (distinct database-names)))
-
 (mu/defn non-destination-database
   "The Database with `database-id` if it is not a routing destination, or nil."
   [database-id :- ::lib.schema.id/database]
