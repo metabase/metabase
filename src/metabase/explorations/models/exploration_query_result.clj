@@ -203,7 +203,9 @@
                                                :visualization_settings visualization-settings
                                                :document_id            document-id
                                                :collection_id          collection-id}
-                                              (:id creator))])))]
+                                              (:id creator))]
+                                            ;; the result is already there, so its query needs no required filter
+                                            {:copy? true})))]
           ;; Record the (card -> stored_result) refs for lifecycle/GC tracking. For a combine we
           ;; reference the new composite snapshot plus every source, so a delete of any source
           ;; cascades; for a single-query embed the snapshot *is* the source, so one row covers it.

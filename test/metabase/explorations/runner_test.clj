@@ -1,6 +1,7 @@
 (ns metabase.explorations.runner-test
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.api.common :as api]
    [metabase.contextual-interestingness.core :as contextual-interestingness]
    [metabase.explorations.interestingness :as explorations.interestingness]
@@ -432,6 +433,92 @@
           (runner/run-query! (:id row)))
         (is (= (:id u) @seen)
             "discovery must run as the exploration's creator, not with no user bound")))))
+
+(defn- orders-count-query []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count)))))
+
+(defn- run-orders-by-quantity!
+  "Run a new deferred row of `query-type` that breaks the metric `card-id` on orders out by Quantity. Returns the final
+  row."
+  [user-id card-id query-type params]
+  (let [thread-id (:id (temp-thread! user-id))
+        block-id  (t2/insert-returning-pk! :model/ExplorationBlock
+                                           {:exploration_thread_id thread-id
+                                            :metrics    [{:card_id            card-id
+                                                          :dimension_mappings [{:dimension-id "d1"
+                                                                                :table-id     (mt/id :orders)
+                                                                                :target       ["field" {} (mt/id :orders :quantity)]}]}]
+                                            :dimensions [{:dimension-id   "d1"
+                                                          :display-name   "Quantity"
+                                                          :effective-type "type/Integer"}]})
+        page-id   (t2/insert-returning-pk! :model/ExplorationPage
+                                           {:exploration_block_id block-id
+                                            :card_id              card-id
+                                            :dimension_id         "d1"
+                                            :query_type           query-type})]
+    (drain-until-terminal!
+     (t2/insert-returning-pk! :model/ExplorationQuery
+                              {:exploration_thread_id thread-id
+                               :card_id               card-id
+                               :database_id           (mt/id)
+                               :page_id               page-id
+                               :dimension_id          "d1"
+                               :query_type            query-type
+                               :params                params
+                               :dataset_query         nil
+                               :status                "pending"
+                               :position              0}))))
+
+(defn- first-stage-filters [row]
+  (lib/filters (lib/query (mt/metadata-provider) (:dataset_query row)) 0))
+
+(deftest exploration-query-gets-the-required-filter-default-test
+  (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-count-query)}]
+    (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                             {:required_filter_field_id (mt/id :orders :created_at)
+                              :required_filter_default  {:type "relative-date", :value -30, :unit "year"}
+                              :required_filter_set_at   (t/offset-date-time)}
+      (doseq [[query-type params] [["default" {}]
+                                   ["top-n-other" {:k 2}]]]
+        (testing (str "a " query-type " query of a metric with no filter gets the default filter and returns rows")
+          (let [warehouse-queries (atom [])
+                preprocess        (mt/original-fn #'qp.preprocess/preprocess)
+                row               (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fn [query]
+                                                                                         (swap! warehouse-queries conj query)
+                                                                                         (preprocess query))]
+                                    (run-orders-by-quantity! (mt/user->id :crowberto) card-id query-type params))]
+            (is (=? {:status "done", :error_message nil} row))
+            (is (=? [[:time-interval {} [:field {} (mt/id :orders :created_at)] -30 :year]]
+                    (first-stage-filters row)))
+            (is (pos? (:row_count (stored-result-for (:id row)))))
+            (testing "and so does every other query it runs"
+              (is (every? #(= 1 (count (lib/filters % 0))) @warehouse-queries)))))))))
+
+(deftest exploration-query-with-no-required-filter-default-test
+  (testing "a query of a metric with no filter fails with the rule's message when the rule has no default value"
+    (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (orders-count-query)}]
+      (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                               {:required_filter_field_id (mt/id :orders :created_at)
+                                :required_filter_set_at   (t/offset-date-time)}
+        (is (=? {:status        "error"
+                 :error_message "Queries on Orders need a filter on Created At."}
+                (run-orders-by-quantity! (mt/user->id :crowberto) card-id "default" {})))))))
+
+(deftest exploration-query-keeps-its-own-required-filter-test
+  (testing "a query of a metric that filters on the required field gets no second filter"
+    (let [query (orders-count-query)
+          query (lib/filter query (lib/> (lib.metadata/field query (mt/id :orders :created_at)) "2019-01-01"))]
+      (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query query}]
+        (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                                 {:required_filter_field_id (mt/id :orders :created_at)
+                                  :required_filter_default  {:type "relative-date", :value -30, :unit "year"}
+                                  :required_filter_set_at   (t/offset-date-time)}
+          (let [row (run-orders-by-quantity! (mt/user->id :crowberto) card-id "default" {})]
+            (is (=? {:status "done"} row))
+            (is (=? [[:> {} [:field {} (mt/id :orders :created_at)] "2019-01-01"]]
+                    (first-stage-filters row)))))))))
 
 (deftest finalize-row-stores-the-resolved-source-ids-test
   (testing "finalizing a deferred row stores the resolved source ids its lens stamp was computed over beside the stamp"

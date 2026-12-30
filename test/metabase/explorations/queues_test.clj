@@ -22,6 +22,7 @@
    [metabase.explorations.runner :as runner]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.mq.core :as mq]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.mq.test-util :as mq.tu]
@@ -318,6 +319,23 @@
           "the failure propagates, so mq retries the batch with backoff")
       (is (= [] @failed)
           "and nothing was stamped terminally on the way out — the batch is going to be retried"))))
+
+(deftest whole-batch-of-required-filter-failures-is-recorded-not-rethrown-test
+  (testing "a retry cannot add a filter that a Table's rule needs, so a batch in which every message lacks one is
+            recorded at once and the user does not wait out the backoff ladder"
+    (let [mp      (lib.tu/merged-mock-metadata-provider
+                   (mt/metadata-provider)
+                   {:tables [{:id (mt/id :orders), :required-filter-field-id (mt/id :orders :created_at)}]})
+          error   (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                      lib/required-filter-violation
+                      (lib/required-filter-violation-error true))
+          failed  (atom [])
+          handle! (fn [_] (throw error))
+          fail!   (fn [msg e] (swap! failed conj [msg (ex-message e)]) 7)]
+      (is (= #{7} (#'explorations.queues/deliver-batch! [{:id 1} {:id 2}] handle! fail!)))
+      (is (= [[{:id 1} "Queries on Orders need a filter on Created At."]
+              [{:id 2} "Queries on Orders need a filter on Created At."]]
+             @failed)))))
 
 (deftest lone-failing-message-is-recorded-not-rethrown-test
   (testing "a batch of one that fails is far more likely a bad query than an outage — there are no

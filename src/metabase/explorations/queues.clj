@@ -52,18 +52,24 @@
     (catch Throwable e
       {:message message :error e})))
 
+(defn- missing-required-filter?
+  "Whether the message of `result` failed because its query lacks a Table's required filter. It fails the same way on
+  every retry."
+  [{:keys [error]}]
+  (= :metabase.lib.required-filter/missing-required-filter (:type (ex-data error))))
+
 (defn- deliver-batch!
   "Runs `handle!` on every message of a batch. Returns the distinct non-nil thread-ids it touched.
 
   A failure is recorded terminally via `fail!` and swallowed, so it never costs its batch-mates.
-  The exception is a multi-message batch in which *every* message failed: that is rethrown for mq
-  to redeliver, and nothing is recorded.
+  The exception is a multi-message batch in which *every* message failed, none of them for a missing
+  required filter: that is rethrown for mq to redeliver, and nothing is recorded.
 
   Both `handle!` and `fail!` return the affected thread-id (or nil). The caller runs those threads'
   completion checks, OUTSIDE this per-message swallow, so a failing check can still reach mq."
   [messages handle! fail!]
   (let [results (mapv #(attempt-message! handle! %) messages)]
-    (if (and (next results) (every? :error results))
+    (if (and (next results) (every? :error results) (not-any? missing-required-filter? results))
       ;; No single message can be blamed when they all failed, so read it as an outage and let mq's
       ;; backoff ladder run instead of burning a transient blip into terminal, user-visible state.
       ;; A lone failure gets no such benefit of the doubt: with no batch-mates to compare against,
