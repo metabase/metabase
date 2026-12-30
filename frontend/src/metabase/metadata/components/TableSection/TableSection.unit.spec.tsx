@@ -92,11 +92,11 @@ describe("TableSection", () => {
     });
 
     await userEvent.click(
-      screen.getByRole("button", { name: /Required filter/ }),
+      screen.getByRole("button", { name: "Required filter" }),
     );
     expect(onRequiredFilterClick).toHaveBeenCalledTimes(1);
 
-    await userEvent.click(screen.getByRole("button", { name: /Sync options/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Sync options" }));
     expect(onSyncOptionsClick).toHaveBeenCalledTimes(1);
   });
 

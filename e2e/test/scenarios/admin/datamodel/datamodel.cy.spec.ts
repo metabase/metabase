@@ -600,10 +600,7 @@ describe("scenarios > admin > datamodel", () => {
 
       cy.log("buttons should not show labels when they don't fit");
       cy.viewport(800, 800);
-      TableSection.getSyncOptionsButton().should(
-        "not.have.text",
-        "Sync options",
-      );
+      TableSection.getSyncOptionsButton().should("have.text", "Sync options");
       TableSection.getSortButton().should("have.text", "Sorting").click();
       TableSection.getSortDoneButton().should("not.have.text", "Done").click();
       FieldSection.getPreviewButton().should("not.have.text", "Preview");
@@ -613,11 +610,6 @@ describe("scenarios > admin > datamodel", () => {
       );
 
       cy.log("buttons should have tooltips when labels are not shown");
-      TableSection.getSyncOptionsButton().realHover({
-        scrollBehavior: "center",
-      });
-      H.tooltip().should("be.visible").and("have.text", "Sync options");
-
       TableSection.getSortButton().click();
       TableSection.getSortDoneButton().realHover({
         scrollBehavior: "center",

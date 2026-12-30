@@ -36,30 +36,37 @@ export const createTestPill = (name: string): PillContent => ({
   icon: "filter",
 });
 
-const TEST_TREE_ADAPTER: FilterBarTreeAdapter<string> = {
+const createDefaultTestTreeAdapter = <F>(): FilterBarTreeAdapter<F> => ({
   columnGroups: () => [],
   operators: () => [],
   toFilter: () => null,
-  toPill: createTestPill,
+  toPill: (filter) => createTestPill(String(filter)),
   formatValues: () => "",
+});
+
+const createDefaultTestAdapter = <F>(): FilterBarAdapter<F> => {
+  const treeAdapter = createDefaultTestTreeAdapter<F>();
+  return {
+    tree: () => treeAdapter,
+  };
 };
 
-export const TEST_ADAPTER: FilterBarAdapter<string> = {
-  tree: () => TEST_TREE_ADAPTER,
-};
+export const TEST_ADAPTER: FilterBarAdapter<string> =
+  createDefaultTestAdapter();
 
 const createTestContext = <F = string>(
   context: Partial<EditorContext<F>> = {},
-): EditorContext<F> => ({
-  getAdapter: () => {
-    throw new Error("No adapter provided to createTestContext");
-  },
-  openExternalEditor: () => {},
-  onSuggestionChange: () => {},
-  onValuePickerChange: () => {},
-  onPopoverKeyDown: () => false,
-  ...context,
-});
+): EditorContext<F> => {
+  const defaultAdapter = createDefaultTestAdapter<F>();
+  return {
+    getAdapter: () => defaultAdapter,
+    openExternalEditor: () => {},
+    onSuggestionChange: () => {},
+    onValuePickerChange: () => {},
+    onPopoverKeyDown: () => false,
+    ...context,
+  };
+};
 
 export const createTestExtensions = <F = string>(
   context: Partial<EditorContext<F>> = {},

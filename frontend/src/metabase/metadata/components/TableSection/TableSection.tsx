@@ -231,7 +231,7 @@ function TableActionsRow({
     <Group gap="md" wrap="wrap">
       <Button
         px="sm"
-        leftSection={<Icon name="filter" />}
+        leftSection={<Icon name="filter" aria-hidden />}
         onClick={onRequiredFilterClick}
       >
         {t`Required filter`}
@@ -240,7 +240,7 @@ function TableActionsRow({
       {showSyncOptions && (
         <Button
           px="sm"
-          leftSection={<Icon name="gear_settings_filled" />}
+          leftSection={<Icon name="gear_settings_filled" aria-hidden />}
           onClick={onSyncOptionsClick}
         >
           {t`Sync options`}
