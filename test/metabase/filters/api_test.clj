@@ -289,6 +289,30 @@
                                          :query (dissoc query :lib/metadata))))
           (is (= [["Category" nil]] (map (juxt :name :known_values) (filters.tu/prompt-columns sent)))))))))
 
+(deftest ask-ai-model-metadata-values-test
+  (testing "a model's metadata can keep a field's values out of the prompt, but cannot add them"
+    (letfn [(prompt-values [name-metadata]
+              (let [metadata (mapv #(cond-> % (= "NAME" (:name %)) (merge name-metadata))
+                                   (-> (qp/process-query (table-query :venues)) :data :results_metadata :columns))]
+                (mt/with-temp [:model/Card {card-id :id} {:type            :model
+                                                          :dataset_query   (table-query :venues)
+                                                          :result_metadata metadata}]
+                  (metabot.tu/with-fake-llm! [sent rejected]
+                    (let [mp    (mt/metadata-provider)
+                          query (lib/query mp (lib.metadata/card mp card-id))]
+                      (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                                            (assoc (request-body "a request" :venues ["Name"])
+                                                   :query (dissoc query :lib/metadata))))
+                    (:known_values (first (filters.tu/prompt-columns sent)))))))]
+      (testing "a model that marks a column of names as a category sends no values"
+        (is (nil? (prompt-values {:semantic_type :type/Category}))))
+      (mt/with-temp-vals-in-db :model/Field (mt/id :venues :name) {:semantic_type "type/Category"}
+        (testing "a model over a category field sends its values"
+          (is (= 100 (count (prompt-values {})))))
+        (mt/with-temp-vals-in-db :model/Field (mt/id :venues :name) {:data_sensitivity "PII"}
+          (testing "a model that marks a field labelled PII as public sends no values"
+            (is (nil? (prompt-values {:data_sensitivity :PUBLIC})))))))))
+
 ;;; ------------------------------------------- The answer and its clauses -------------------------------------------
 
 (def ^:private use-cases

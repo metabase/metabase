@@ -43,12 +43,16 @@
   ;; of people.
   #{:type/Category :type/Enum :type/Source})
 
+(defn- listed-type-and-sensitivity?
+  [semantic-type data-sensitivity]
+  (and (contains? listed-semantic-types semantic-type)
+       ;; nil means never scanned; any label but `:PUBLIC` marks the field as sensitive
+       (contains? #{nil :PUBLIC} data-sensitivity)))
+
 (defn- may-list-values?
   [{:keys [kind column]}]
   (and (= :string kind)
-       (contains? listed-semantic-types (:semantic-type column))
-       ;; nil means never scanned; any label but `:PUBLIC` marks the field as sensitive
-       (contains? #{nil :PUBLIC} (:data-sensitivity column))))
+       (listed-type-and-sensitivity? (:semantic-type column) (:data-sensitivity column))))
 
 ;; [[kind-operators]] and [[value-kind]] copy the filter Bar's operator rules: `getOperators` and `getValueKind` in
 ;; `frontend/src/metabase/querying/filters/components/QueryFilterBar/operators.ts`, and `getBooleanOperatorGroups` in
@@ -132,12 +136,16 @@
 
 (defn- listed-values
   "A map from a field id to `{:values strings, :complete? boolean}`, for each of `field-ids` whose values the current
-  user may see and that has 1 to [[max-listed-values]] of them. `:complete?` is false when the stored list was cut."
+  user may see, whose Field has a semantic type of [[listed-semantic-types]] and no data sensitivity label, and that
+  has 1 to [[max-listed-values]] values. `:complete?` is false when the stored list was cut."
   [field-ids]
   (if (empty? field-ids)
     {}
     (let [fields (into []
                        (comp (filter :can_query)
+                             ;; a model's column takes both from the model's saved metadata, which the model's author
+                             ;; can change
+                             (filter #(listed-type-and-sensitivity? (:semantic_type %) (:data_sensitivity %)))
                              ;; the value reader turns a Field into column metadata, which refuses the extra key
                              (map #(dissoc % :can_query)))
                        (t2/hydrate (filters.db/fields field-ids) :table :can_query))]
@@ -171,8 +179,8 @@
 (mu/defn prompt-columns :- [:sequential ::prompt-column]
   "The columns of stage `stage-number` of `query` that the model may see, from `sent-columns`, the `:columns` of the
   request. Each is a map with the Lib `:column`, its prompt `:key` (`c0`, `c1`, ...), `:kind`, `:name`, `:table`,
-  `:operators` and, for a text column of [[listed-semantic-types]] that no data sensitivity label marks and that has
-  1 to [[max-listed-values]] stored values, `:values` and `:values-complete?`.
+  `:operators` and, for a text column of [[listed-semantic-types]] that no data sensitivity label marks, on the column
+  and on its Field, and that has 1 to [[max-listed-values]] stored values, `:values` and `:values-complete?`.
 
   A date column gets Ask AI's date operators, whatever operators were sent for it. Leaves out a sent column that the
   stage does not have, a column of an implicitly joined table that the current user may not query, a field that a
