@@ -38,8 +38,11 @@ import {
   clearWell,
   dropOnWell,
   filterFieldSections,
+  filterFunctionItems,
+  getColumnFunctionItems,
   getDimensionItems,
   getFieldSections,
+  getFunctionFieldSections,
   getValueItems,
   getWellFieldSections,
   hasNewSummaryClause,
@@ -501,6 +504,73 @@ describe("filterFieldSections", () => {
 
   it("returns no sections when nothing matches", () => {
     expect(filterFieldSections(sections, "nothing like this")).toEqual([]);
+  });
+});
+
+describe("aggregation functions", () => {
+  const query = createOrdersQuery();
+  const functionItems = getColumnFunctionItems(query, STAGE_INDEX);
+
+  function findFunction(name: string) {
+    const item = functionItems.find((item) => item.name === name);
+    if (item == null) {
+      throw new Error(`No function named ${name}`);
+    }
+    return item;
+  }
+
+  it("offers only the functions that take a column", () => {
+    const names = functionItems.map((item) => item.name);
+
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "Sum of ...",
+        "Average of ...",
+        "Minimum of ...",
+        "Maximum of ...",
+      ]),
+    );
+    expect(names).not.toContain("Count of rows");
+  });
+
+  it("finds a function by its name or its short name, ignoring case, and none for a blank text", () => {
+    const getNames = (searchText: string) =>
+      filterFunctionItems(functionItems, searchText).map((item) => item.name);
+
+    expect(getNames(" AVER ")).toEqual(["Average of ..."]);
+    expect(getNames("avg")).toEqual(["Average of ..."]);
+    expect(getNames("max")).toEqual(["Maximum of ..."]);
+    expect(getNames("  ")).toEqual([]);
+  });
+
+  it("keeps the columns that a function takes, and aggregates the picked one with it", () => {
+    const sections = getWellFieldSections(
+      getFieldSections(query, STAGE_INDEX),
+      "values",
+    );
+    const averageSections = getFunctionFieldSections(
+      query,
+      STAGE_INDEX,
+      sections,
+      findFunction("Average of ...").operator,
+    );
+    const averageItemNames = averageSections.flatMap((section) =>
+      section.items.map((item) => item.name),
+    );
+
+    expect(getSectionNames(averageSections)).not.toContain("Basic");
+    expect(averageItemNames).toEqual(
+      expect.arrayContaining(["Total", "Quantity", "Price"]),
+    );
+    expect(averageItemNames).not.toContain("Category");
+
+    const nextQuery = addField(
+      query,
+      STAGE_INDEX,
+      "values",
+      findField(averageSections, "Total"),
+    );
+    expect(getValueLabels(nextQuery)).toEqual([["column", "Average of Total"]]);
   });
 });
 

@@ -93,6 +93,15 @@
   cursor: text;
 }
 
+.wellPendingFunction {
+  display: inline-flex;
+  align-items: center;
+  height: var(--well-field-height);
+  font-weight: bold;
+  color: var(--mb-color-core-summarize);
+  white-space: nowrap;
+}
+
 .searchDropdown .searchOptions {
   padding: var(--mantine-spacing-xs);
 }
