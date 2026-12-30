@@ -103,7 +103,9 @@
     ;; the QP returns a failed userland query as a `:status :failed` map, and a canceled one without a status
     (when-not (= (:status result) :completed)
       (throw (ex-info (or (:error result) "Exploration query did not complete")
-                      {:status (:status result)})))
+                      ;; `u/auto-retry` would run a query that timed out a second time
+                      {:status                             (:status result)
+                       :metabase.util.jvm/no-auto-retry? true})))
     result))
 
 (defn- run-top-k-discovery
