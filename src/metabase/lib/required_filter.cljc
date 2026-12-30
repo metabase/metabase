@@ -33,11 +33,13 @@
     (lib.metadata.protocols/table (lib.metadata/->metadata-provider query) table-id)))
 
 (defn- required-field
-  "The required field of `table`, or nil when the Table has none or the field is inactive, sensitive or retired."
+  "The required field of `table`, or nil when the Table has none or the field is inactive, sensitive, retired or a field
+  of another Table."
   [query table]
   (when-let [field-id (:required-filter-field-id table)]
     (when-let [field (lib.metadata/field query field-id)]
-      (when ((lib.metadata.protocols/active-column-pred) field)
+      (when (and (= (:table-id field) (:id table))
+                 ((lib.metadata.protocols/active-column-pred) field))
         field))))
 
 (defn- refers-to-field?
