@@ -32,6 +32,12 @@
   [test-user-name-or-user-id attributes-map & body]
   `(do-with-user-attributes! ~test-user-name-or-user-id ~attributes-map (fn [] ~@body)))
 
+(defn do-with-sandbox-card!
+  "Calls `thunk` while the Sandbox with `sandbox-id` reads the Card with `card-id`."
+  [sandbox-id card-id thunk]
+  (tu/with-temp-vals-in-db :model/Sandbox sandbox-id {:card_id card-id}
+    (thunk)))
+
 (defn- do-with-gtap-defs!
   [group [[table-kw {:keys [query remappings]} :as gtap-def] & more] f]
   (if-not gtap-def

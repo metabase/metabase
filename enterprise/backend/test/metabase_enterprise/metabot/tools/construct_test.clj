@@ -355,9 +355,16 @@
       (let [mp (mt/metadata-provider)]
         (mt/with-temp [:model/Card {inner-id :id} {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}
                        :model/Card {outer-id :id} {:dataset_query (lib/query mp (lib.metadata/card mp inner-id))}]
-          (t2/update! :model/Sandbox :table_id (mt/id :venues) {:card_id outer-id})
-          (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" "false"]
-            (check-access-rules-refusal! (count-query "VENUES") "saved question")))))))
+          (sandbox.tu/do-with-sandbox-card!
+           (t2/select-one-pk :model/Sandbox :table_id (mt/id :venues))
+           outer-id
+           (fn []
+             (testing "precondition: the sandbox runs while nested queries are enabled"
+               (is (map? (get-in (test-util/call-tool construct/construct-notebook-query-tool
+                                                      {:query (count-query "VENUES") :reasoning "count venues"})
+                                 [:structured-output :query]))))
+             (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" "false"]
+               (check-access-rules-refusal! (count-query "VENUES") "saved question")))))))))
 
 (deftest construct-tools-allow-sandbox-database-failure-test
   (testing "a database failure while a sandbox is applied is not reported as a broken access rule"

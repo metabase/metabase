@@ -181,10 +181,11 @@
 
 (deftest oss-preserves-sandboxed-view-data-test
   (testing "PUT /api/permissions/graph in OSS preserves stored EE sandbox config on rows it never surfaces"
-    (mt/with-model-cleanup [:model/Sandbox]
-      (mt/with-temp [:model/PermissionsGroup {gid :id} {}
-                     :model/Card {cid1 :id} {}
-                     :model/Card {cid2 :id} {}]
+    (mt/with-temp [:model/PermissionsGroup {gid :id} {}
+                   :model/Card {cid1 :id} {}
+                   :model/Card {cid2 :id} {}]
+      ;; the Sandboxes go first, as a Sandbox's card cannot be deleted while the Sandbox is there
+      (mt/with-model-cleanup [:model/Sandbox]
         (mt/with-premium-features #{:advanced-permissions :sandboxes}
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
