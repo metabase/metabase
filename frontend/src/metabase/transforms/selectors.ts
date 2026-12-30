@@ -17,7 +17,7 @@ export const canAccessTransforms = (state: State): boolean =>
     ? canReadTransforms(state)
     : getUserIsAdmin(state) && !getSetting(state, "transforms-setup-complete");
 
-const hasTransformsPermission = (state: State): boolean =>
+export const hasTransformsPermission = (state: State): boolean =>
   getUser(state)?.permissions?.can_create_transforms ?? false;
 
 export const canCreateTransforms = (state: State): boolean =>

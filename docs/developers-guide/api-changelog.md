@@ -349,6 +349,9 @@ nav: false
   returns `403 Forbidden` in a remote sync worktree, and `DELETE /api/transform/:id/table` returns `400 Bad Request`
   there.
 
+- `POST /api/ee/replacement/replace-model-with-transform` returns `400 Bad Request` in a remote sync worktree. Before,
+  it returned `202 Accepted`, and the conversion failed later and left a transform behind.
+
 - `GET /api/card/:id` no longer accepts the query parameter `legacy-mbql`. The endpoint ignores it, and always
   returns the Card's `dataset_query` as MBQL 5. Before, `?legacy-mbql=true` returned the query as MBQL 4 (legacy
   MBQL).
