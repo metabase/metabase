@@ -1,3 +1,4 @@
+# Add `align: right` to a category to put its tab on the right side of the docs navbar.
 categories:
   - name: "Getting started"
     url: "getting-started/start"
@@ -951,6 +952,7 @@ categories:
 
   - name: "Other resources"
     url: "other-resources/start"
+    align: right
     pages:
       - name: "Overview"
         url: "other-resources/start"
