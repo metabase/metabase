@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import { Box } from "metabase/ui";
@@ -22,6 +22,7 @@ import type {
   SummaryFieldSection,
   SummaryQueryChangeOptions,
   SummaryValueItem,
+  SummaryWellFunctions,
   SummaryWellId,
 } from "../types";
 import {
@@ -99,13 +100,12 @@ export function SummaryWells({
     () => getWellFieldSections(sections, "values"),
     [sections],
   );
-  const functionItems = useMemo(
-    () => getColumnFunctionItems(query, stageIndex),
-    [query, stageIndex],
-  );
-  const getFunctionSections = useCallback(
-    (operator: Lib.AggregationOperator) =>
-      getFunctionFieldSections(query, stageIndex, valueSections, operator),
+  const valueFunctions = useMemo(
+    (): SummaryWellFunctions => ({
+      items: getColumnFunctionItems(query, stageIndex),
+      getSections: (operator) =>
+        getFunctionFieldSections(query, stageIndex, valueSections, operator),
+    }),
     [query, stageIndex, valueSections],
   );
   const dimensionSections = useMemo(
@@ -149,8 +149,7 @@ export function SummaryWells({
           formulaInput={formulaInputs?.values}
           formulaGenerator={formulaGenerator}
           sections={valueSections}
-          functionItems={functionItems}
-          getFunctionSections={getFunctionSections}
+          functions={valueFunctions}
           hasItems={valueItems.length > 0}
           autoFocus
           onPick={(field) => onPick("values", field)}

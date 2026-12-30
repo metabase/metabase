@@ -641,21 +641,36 @@ describe("SummaryWells", () => {
   });
 
   describe("functions in Summarize by", () => {
+    // the accessible name of the field changes to tell the picked function
+    const getField = () => screen.getByTestId("summary-well-input-values");
+
     function getOptionTexts() {
       return screen.getAllByRole("option").map((option) => option.textContent);
+    }
+
+    async function pickFunction(searchText: string, name: string) {
+      await userEvent.type(getField(), searchText);
+      await userEvent.click(await findOption(name));
+    }
+
+    function expectNoPendingFunction() {
+      expect(getField()).toHaveAccessibleName("Add a value by name");
+      expect(getField()).toHaveAttribute(
+        "placeholder",
+        "Type or drag a metric or column",
+      );
     }
 
     it("starts from a function and then offers only the columns it takes", async () => {
       const { onPick } = setup({ spec: DEFAULT_TEST_QUERY });
 
-      await userEvent.type(getValuesField(), "aver");
-      await userEvent.click(await findOption("Average of ..."));
+      await pickFunction("aver", "Average of ...");
 
-      expect(
-        screen.getByTestId("summary-well-pending-function"),
-      ).toHaveTextContent("Average of ...");
-      expect(getValuesField()).toHaveValue("");
-      expect(getValuesField()).toHaveAttribute("placeholder", "Pick a column");
+      expect(getField()).toHaveAccessibleName(
+        "Pick a column for Average of ...",
+      );
+      expect(getField()).toHaveValue("");
+      expect(getField()).toHaveAttribute("placeholder", "Pick a column");
       expect(getOptionTexts()).toEqual(
         expect.arrayContaining(["Total", "Price"]),
       );
@@ -663,7 +678,7 @@ describe("SummaryWells", () => {
       expect(getOptionTexts()).not.toContain("Count of rows");
       expect(getOptionTexts()).not.toContain("Average of ...");
 
-      await userEvent.type(getValuesField(), "pric");
+      await userEvent.type(getField(), "pric");
       await userEvent.click(await findOption("Price"));
 
       expect(onPick).toHaveBeenCalledTimes(1);
@@ -675,35 +690,51 @@ describe("SummaryWells", () => {
           ({ label }) => label,
         ),
       ).toEqual(["Average of Price"]);
-      expect(
-        screen.queryByTestId("summary-well-pending-function"),
-      ).not.toBeInTheDocument();
+      expectNoPendingFunction();
     });
 
     it("picks a function with Enter", async () => {
       setup({ spec: DEFAULT_TEST_QUERY });
 
-      await userEvent.type(getValuesField(), "max");
+      await userEvent.type(getField(), "max");
       await findOption("Maximum of ...");
       await userEvent.keyboard("{Enter}");
 
-      expect(
-        screen.getByTestId("summary-well-pending-function"),
-      ).toHaveTextContent("Maximum of ...");
+      expect(getField()).toHaveAccessibleName(
+        "Pick a column for Maximum of ...",
+      );
     });
 
     it("drops the function on Backspace in the empty field and keeps the chips", async () => {
       const { onChange } = setup();
 
-      await userEvent.type(getValuesField(), "avg");
-      await userEvent.click(await findOption("Average of ..."));
+      await pickFunction("avg", "Average of ...");
       await userEvent.keyboard("{Backspace}");
 
-      expect(
-        screen.queryByTestId("summary-well-pending-function"),
-      ).not.toBeInTheDocument();
+      expect(getField()).toHaveAccessibleName("Add a value by name");
       expect(onChange).not.toHaveBeenCalled();
       expect(getChipLabels("values")).toEqual(["Count", "Sum of Total"]);
+    });
+
+    it("drops the function on Escape and closes the typeahead", async () => {
+      setup({ spec: DEFAULT_TEST_QUERY });
+
+      await pickFunction("avg", "Average of ...");
+      await userEvent.keyboard("{Escape}");
+
+      expectNoPendingFunction();
+      await waitFor(() =>
+        expect(screen.queryByRole("option")).not.toBeInTheDocument(),
+      );
+    });
+
+    it("drops the function when the field loses the focus", async () => {
+      setup({ spec: DEFAULT_TEST_QUERY });
+
+      await pickFunction("avg", "Average of ...");
+      await userEvent.click(getGroupingField());
+
+      expectNoPendingFunction();
     });
 
     it("offers no functions to Group by", async () => {

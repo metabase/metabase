@@ -136,7 +136,7 @@ export function filterFieldSections(
   );
 }
 
-/** The aggregation functions of the stage that take a column, when the stage has such a column. */
+/** The aggregation functions of the stage that take a column, each with at least one column of the stage that it takes. */
 export function getColumnFunctionItems(
   query: Lib.Query,
   stageIndex: number,
@@ -158,7 +158,7 @@ export function getColumnFunctionItems(
     }));
 }
 
-/** The functions whose name or short name, such as `avg`, contains the text. None for a blank text. */
+/** The functions whose name or `key` contains the text, ignoring case. None for a blank text. */
 export function filterFunctionItems(
   items: SummaryFunctionItem[],
   searchText: string,
@@ -181,13 +181,18 @@ export function getFunctionFieldSections(
   sections: SummaryFieldSection[],
   operator: Lib.AggregationOperator,
 ): SummaryFieldSection[] {
+  const operatorColumns = Lib.aggregationOperatorColumns(operator);
   return withoutEmptySections(
     sections.map((section) => ({
       ...section,
       items: section.items.flatMap((item) =>
         item.field.kind === "column" &&
-        findOperatorColumn(query, stageIndex, operator, item.field.column) !=
-          null
+        Lib.findMatchingColumn(
+          query,
+          stageIndex,
+          item.field.column,
+          operatorColumns,
+        ) != null
           ? [{ ...item, field: { ...item.field, operator } }]
           : [],
       ),

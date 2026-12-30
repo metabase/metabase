@@ -12,7 +12,6 @@ import { t } from "ttag";
 
 import { UNDO_HISTORY_PASSTHROUGH_PROPS } from "metabase/common/undo-history";
 import { Box, Combobox, Icon, PillsInput, useCombobox } from "metabase/ui";
-import type * as Lib from "metabase-lib";
 
 import { useIsFormulaBarOpen } from "../../../FormulaBar";
 import { MatchedLabel } from "../MatchedLabel";
@@ -24,6 +23,7 @@ import type {
   SummaryField,
   SummaryFieldSection,
   SummaryFunctionItem,
+  SummaryWellFunctions,
   SummaryWellId,
 } from "../types";
 import { filterFieldSections, filterFunctionItems } from "../utils";
@@ -48,16 +48,12 @@ import {
 } from "./utils";
 
 const FUNCTION_SECTION_KEY = "functions";
-const NO_FUNCTION_ITEMS: SummaryFunctionItem[] = [];
 
 type SummaryWellInputProps = {
   wellId: SummaryWellId;
   sections: SummaryFieldSection[];
   /** Offered by name; picking one narrows the typeahead to the columns it takes. */
-  functionItems?: SummaryFunctionItem[];
-  getFunctionSections?: (
-    operator: Lib.AggregationOperator,
-  ) => SummaryFieldSection[];
+  functions?: SummaryWellFunctions;
   children?: ReactNode;
   hasItems: boolean;
   autoFocus?: boolean;
@@ -71,8 +67,7 @@ type SummaryWellInputProps = {
 export function SummaryWellInput({
   wellId,
   sections,
-  functionItems = NO_FUNCTION_ITEMS,
-  getFunctionSections,
+  functions,
   children,
   hasItems,
   autoFocus = false,
@@ -102,9 +97,7 @@ export function SummaryWellInput({
   const isFormulaBarOpen = useIsFormulaBarOpen();
   const formulaBarOpenRef = useLatest(isFormulaBarOpen);
   const isGenerating = generateState.status === "loading";
-  const texts = getFieldTexts(wellId, hasItems);
-  const placeholder = pendingFunction ? t`Pick a column` : texts.placeholder;
-  const noMatches = pendingFunction ? t`No matching columns` : texts.noMatches;
+  const texts = getFieldTexts(wellId, hasItems, pendingFunction?.name);
 
   useEffect(() => {
     if (autoFocus) {
@@ -114,10 +107,10 @@ export function SummaryWellInput({
 
   const pendingFunctionSections = useMemo(
     () =>
-      pendingFunction && getFunctionSections
-        ? getFunctionSections(pendingFunction.operator)
+      pendingFunction && functions
+        ? functions.getSections(pendingFunction.operator)
         : null,
-    [pendingFunction, getFunctionSections],
+    [pendingFunction, functions],
   );
   const matchingSections = useMemo(
     () => filterFieldSections(pendingFunctionSections ?? sections, searchText),
@@ -125,8 +118,10 @@ export function SummaryWellInput({
   );
   const matchingFunctions = useMemo(
     () =>
-      pendingFunction ? [] : filterFunctionItems(functionItems, searchText),
-    [pendingFunction, functionItems, searchText],
+      pendingFunction || !functions
+        ? []
+        : filterFunctionItems(functions.items, searchText),
+    [pendingFunction, functions, searchText],
   );
   const hasMatches =
     matchingSections.length > 0 || matchingFunctions.length > 0;
@@ -329,11 +324,7 @@ export function SummaryWellInput({
         <Box ref={fieldRef} className={S.wellField}>
           {children}
           {pendingFunction && (
-            <Box
-              component="span"
-              className={S.wellPendingFunction}
-              data-testid="summary-well-pending-function"
-            >
+            <Box component="span" className={S.wellPendingFunction} aria-hidden>
               {pendingFunction.name}
             </Box>
           )}
@@ -341,7 +332,7 @@ export function SummaryWellInput({
             <PillsInput.Field
               ref={mergedInputRef}
               className={S.wellFieldInput}
-              placeholder={placeholder}
+              placeholder={texts.placeholder}
               value={searchText}
               readOnly={isGenerating}
               aria-label={texts.label}
@@ -375,29 +366,10 @@ export function SummaryWellInput({
               state={generateState}
               access={formulaGenerator.access}
               isBlocked={isOtherWellGenerating}
-              fallback={<Combobox.Empty>{noMatches}</Combobox.Empty>}
+              fallback={<Combobox.Empty>{texts.noMatches}</Combobox.Empty>}
             />
           ) : (
-            !hasMatches && <Combobox.Empty>{noMatches}</Combobox.Empty>
-          )}
-          {matchingFunctions.length > 0 && (
-            <Combobox.Group label={t`Functions`}>
-              {matchingFunctions.map((item) => (
-                <Combobox.Option
-                  key={item.key}
-                  value={getOptionValue(FUNCTION_SECTION_KEY, item.key)}
-                >
-                  <Icon
-                    name="function"
-                    className={S.searchOptionIcon}
-                    aria-hidden
-                  />
-                  <Box className={S.searchOptionText}>
-                    <MatchedLabel label={item.name} searchText={searchText} />
-                  </Box>
-                </Combobox.Option>
-              ))}
-            </Combobox.Group>
+            !hasMatches && <Combobox.Empty>{texts.noMatches}</Combobox.Empty>
           )}
           {matchingSections.map((section) => (
             <Combobox.Group key={section.key} label={section.name}>
@@ -418,6 +390,25 @@ export function SummaryWellInput({
               ))}
             </Combobox.Group>
           ))}
+          {matchingFunctions.length > 0 && (
+            <Combobox.Group label={t`Functions`}>
+              {matchingFunctions.map((item) => (
+                <Combobox.Option
+                  key={item.key}
+                  value={getOptionValue(FUNCTION_SECTION_KEY, item.key)}
+                >
+                  <Icon
+                    name="function"
+                    className={S.searchOptionIcon}
+                    aria-hidden
+                  />
+                  <Box className={S.searchOptionText}>
+                    <MatchedLabel label={item.name} searchText={searchText} />
+                  </Box>
+                </Combobox.Option>
+              ))}
+            </Combobox.Group>
+          )}
           {formulaInput && pendingFunction == null && (
             <CustomFormulaOption wellId={wellId} disabled={isGenerating} />
           )}

@@ -44,9 +44,16 @@ export type SummaryFieldItem = {
 
 /** An aggregation function that takes a column, offered by the Summarize by typeahead. */
 export type SummaryFunctionItem = {
+  /** The short name of the operator, such as `avg`. The typeahead matches it too. */
   key: string;
   name: string;
   operator: Lib.AggregationOperator;
+};
+
+/** The functions that a well offers, and the columns that each one takes. */
+export type SummaryWellFunctions = {
+  items: SummaryFunctionItem[];
+  getSections: (operator: Lib.AggregationOperator) => SummaryFieldSection[];
 };
 
 export type SummaryFieldSection = {
