@@ -63,7 +63,7 @@ Because Metabase needs to know information about your data _before_ you send a q
 
 Metabase's [application database](../installation-and-operation/configuring-application-database.md) is a database (separate from the databases you connect Metabase to) where Metabase keeps all of its app data: people's accounts, settings, saved questions, logs - as well as the metadata about your connected databases (like columns and their types).
 
-When you build a query the query builder, Metabase can look up the information about your data in the application database, use that information to give you filter widgets, charts types, and drill downs.
+When you build a query in the query builder, Metabase can look up the information about your data in the application database, use that information to give you filter widgets, charts types, and drill downs.
 
 (If you’re on Metabase Cloud, you never have to think about the application database - Metabase Cloud handles it for you. But if you’re self-hosting, you’ll need to provision a separate database to serve as an application database.)
 
@@ -73,7 +73,7 @@ Maybe there’s a dashboard that everyone on your team looks at regularly, like 
 
 You can tell Metabase to [cache results](../configuring-metabase/caching.md) in its application database (not your connected database). This way, when someone goes to the cached dashboard, the dashboard will load faster because your database will just return the pre-computed results to Metabase.
 
-Metabase will cache _results only_. So for example, if you query computes the number of items sold last month, Metabase will cache only _that number_, and not data about the items. Your data is still in your database.
+Metabase will cache _results only_. So for example, if your query computes the number of items sold last month, Metabase will cache only _that number_, and not data about the items. Your data is still in your database.
 
 ## Writing data back to your database with transforms
 
@@ -99,7 +99,7 @@ This can get expensive and time-consuming for large models, so for some database
 
 ## Next steps
 
-- [Adding and managing database](./connecting.md)
+- [Adding and managing databases](./connecting.md)
 - [Syncing and scanning databases](./sync-scan.md)
 - [Configuring Metabase application database](../installation-and-operation/configuring-application-database.md)
 - [Caching query results](../configuring-metabase/caching.md)

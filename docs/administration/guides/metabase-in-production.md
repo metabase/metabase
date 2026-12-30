@@ -34,7 +34,7 @@ Metabase saves all its entities (dashboards, questions, accounts, configurations
 
 So the one thing you want to avoid doing is using the default application database that ships with the Metabase JAR. That embedded database is intended for local use only. We include that embedded database as a kind of party favor for people who just want to try out Metabase on their machine. That embedded H2 database also houses some sample data that people can play with. It's NOT meant for production.
 
-Similarly, if you're running Metabase in a container, you'll lose your all of your work whenever your container is replaced with a new version. Containers are meant to be ephemeral, so don't keep your data inside them.
+Similarly, if you're running Metabase in a container, you'll lose all of your work whenever your container is replaced with a new version. Containers are meant to be ephemeral, so don't keep your data inside them.
 
 Lastly, because the embedded H2 database lives on a file on each host or container, it cannot be shared between multiple instances of Metabase running at the same time. You cannot run Metabase behind a [load balancer](#using-a-load-balancer) or in a [highly-available configuration](./metabase-at-scale.md) when using the H2 database.
 
@@ -129,7 +129,7 @@ Some context on the load test:
 - We performed this specific load test with fewer resources than what we recommend (for 100 concurrent users, we would recommend 6 cores and 11GB of RAM). We used fewer resources on purpose to show that the app can withstand traffic spikes without significantly degrading performance when it has enough cores and memory available.
 - Although this load test checked several API endpoints, it _didn't_ test for CPU/memory intensive operations like X-Rays, or asynchronous operations like subscriptions, alerts, database syncs or database scans/fingerprinting.
 
-Load tests, however, can't mimic real-life usage. People's activity in your Metabase will generate different a variety of API call patterns. You'll also have asynchronous processes running in the background. If Metabase lacks sufficient CPU resources, it'll queue operations and start consuming more memory. If the queue overflows, Metabase may crash trying to deal with all the requests. In which case, you'll need to allocate more cores and more memory.
+Load tests, however, can't mimic real-life usage. People's activity in your Metabase will generate a variety of API call patterns. You'll also have asynchronous processes running in the background. If Metabase lacks sufficient CPU resources, it'll queue operations and start consuming more memory. If the queue overflows, Metabase may crash trying to deal with all the requests. In which case, you'll need to allocate more cores and more memory.
 
 ## Async processes
 
@@ -228,20 +228,20 @@ Learn from the trials of others.
 
 ### We recommend that you avoid services that claim to scale automagically
 
-Based on our experience, many services that claim that scale to automagically are, well, not magical. We instead recommend that you put some observability metrics in place, monitor them, and make the scaling changes you need to make based on those observations, as your Metabase usage will grow as your company grows.
+Based on our experience, many services that claim to scale to automagically are, well, not magical. We instead recommend that you put some observability metrics in place, monitor them, and make the scaling changes you need to make based on those observations, as your Metabase usage will grow as your company grows.
 
 ### Avoid services that shut down servers when they're not in use
 
-If you must go with a auto-scaling service, avoid any service that periodically turns off servers when they're not in use.
+If you must go with an auto-scaling service, avoid any service that periodically turns off servers when they're not in use.
 
 The reason is twofold:
 
 1. **Async processes**. Metabase runs some async processes, for example to get metadata for your tables, or refresh models, or get filter values. If these processes can't run, people won't see many of the features that Metabase offers.
-2. **Startup time** The first people to log into your application the next will suffer a massive performance penalty, as the server will have to spin up from a complete cold start.
+2. **Startup time** The first people to log into your application the next day will suffer a massive performance penalty, as the server will have to spin up from a complete cold start.
 
 ### Issues with running on other cloud providers
 
-Just something to be aware of: many cloud service providers will host you on shared infrastructure. In this case, tenants share access to CPUs. Multi-tenant servers can be cheaper to rent, and they can offer decent performance, provided your CPU usage stays under 100%. If your Metabase server uses 100% of CPU for a certain amount of time, the provider may throttle the performance of your assigned CPUs, and your performance will significantly degrade. The same throttling can happens with disk IOPS in shared infrastructure.
+Just something to be aware of: many cloud service providers will host you on shared infrastructure. In this case, tenants share access to CPUs. Multi-tenant servers can be cheaper to rent, and they can offer decent performance, provided your CPU usage stays under 100%. If your Metabase server uses 100% of CPU for a certain amount of time, the provider may throttle the performance of your assigned CPUs, and your performance will significantly degrade. The same throttling can happen with disk IOPS in shared infrastructure.
 
 ## Upgrading to a new major version of Metabase
 

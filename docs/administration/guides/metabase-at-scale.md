@@ -68,7 +68,7 @@ Architecting a data warehouse is beyond the scope of this article, but you shoul
 
 Here are some ways you can improve data warehouse performance:
 
-- **Structure your data in a way that anticipates the questions people will ask.** Identify your usage patterns and store your data in a way that make its easy to return results for questions common in your organization. Compose ETLs to create new tables that bring together frequently queried data from multiple sources.
+- **Structure your data in a way that anticipates the questions people will ask.** Identify your usage patterns and store your data in a way that make it easy to return results for questions common in your organization. Compose ETLs to create new tables that bring together frequently queried data from multiple sources.
 - **Tune your databases.** Read up on the documentation for your databases to learn how to improve their performance via indexing, caching, and other optimizations.
 - **Filter your data**. Encourage people to filter data when asking questions. They should also take advantage of Metabase's data exploration tools (including record previews) so they only query data relevant to the question they're trying to answer.
 - **Decide whether to use a database or a data warehouse.** Folks often get started with Metabase using a transactional database like [MySQL][mysql] or [PostgreSQL][postgresql]. While these databases scale quite well, they often aren't optimized for the type of analytical queries that Metabase will use. Operations like `sum` or `max` can slow down once you reach a certain scale. As analytics adoption grows, you may find the need to explore dedicated data warehouses like [Amazon Redshift][redshift], [Google BigQuery][google-bigquery], or [Snowflake][snowflake].
@@ -82,7 +82,7 @@ Here are some strategies to get the most out of your Metabase application:
 - [Cache your queries](#cache-your-queries).
 - [Look for bottlenecks](#look-for-bottlenecks).
 - [Increase the maximum number of connections to the app db](#increase-the-maximum-number-of-connections-to-the-app-db).
-- [Increase the maximum number of connection to each database](#increase-the-maximum-number-of-connections-to-each-database).
+- [Increase the maximum number of connections to each database](#increase-the-maximum-number-of-connections-to-each-database).
 - [Sync with your databases only when you need to](#sync-with-your-databases-only-when-you-need-to).
 - [Upgrade to the latest version of Metabase](#upgrade-to-the-latest-version-of-metabase).
 - [Keep your browser up to date](#keep-your-browser-up-to-date).
@@ -103,7 +103,7 @@ So make sure each question is necessary to complete the dashboard, and be especi
 
 ### Use a managed relational database to store your Metabase application data
 
-The application database stores all of your questions, dashboards, collections, permissions, and other data related to the Metabase application. You can use an relational database (like PostgreSQL or MySQL) to manage your application database, but we recommend a managed solution like [AWS RDS][amazon-rds]. RDS will automate backups and make it easy for you to adjust storage and compute as you scale, giving you one less thing to worry about.
+The application database stores all of your questions, dashboards, collections, permissions, and other data related to the Metabase application. You can use a relational database (like PostgreSQL or MySQL) to manage your application database, but we recommend a managed solution like [AWS RDS][amazon-rds]. RDS will automate backups and make it easy for you to adjust storage and compute as you scale, giving you one less thing to worry about.
 
 ### Cache your queries
 

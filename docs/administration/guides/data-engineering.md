@@ -41,7 +41,7 @@ Disabling this process is a good choice if your database has massive tables or s
 
 Consequence: people won't see the list of available values when trying to filter on a text field in questions and dashboards. They'll have to either enter a value in an input or search box. If you configure the field to show a search box, Metabase will fire a `LIKE` query statement to the database to look for the value that the person enters, so take precautions if your database struggles with those types of queries.
 
-If even the search box approach is a problem, you might want to consider getting the field values through an external process. You can grab those values more efficiently, then populate the filter values in Metabase dashboards via an API call. For example, you could create a data pipeline queries your database to get the unique values of a column via optimized statements (e.g., HLL or approximate count), and then call Metabase's API to update the filters in the dashboards.
+If even the search box approach is a problem, you might want to consider getting the field values through an external process. You can grab those values more efficiently, then populate the filter values in Metabase dashboards via an API call. For example, you could create a data pipeline that queries your database to get the unique values of a column via optimized statements (e.g., HLL or approximate count), and then call Metabase's API to update the filters in the dashboards.
 
 ### Disabling fingerprinting
 
