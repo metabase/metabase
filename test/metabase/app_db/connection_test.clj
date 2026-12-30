@@ -1087,3 +1087,17 @@
         (is (= ["slow" "nested"]
                (deref result 10000 :timed-out)))
         (future-cancel result)))))
+
+(deftest stale-savepoint-does-not-roll-back-a-later-one-test
+  (testing "a scope that outlives its transaction can't roll back the writes of the next one on the same connection"
+    (when (= :mysql (mdb.connection/db-type))
+      (t2/with-connection [conn]
+        (let [stale-savepoint (t2/with-transaction [_ conn]
+                                (#'mdb.connection/create-savepoint! conn))
+              email           (mt/random-email)]
+          (t2/with-transaction [_ conn {:rollback-only true}]
+            (#'mdb.connection/create-savepoint! conn)
+            (t2/insert! :conn conn :model/User {:email email, :password "password"})
+            (is (thrown-with-msg? SQLException #"SAVEPOINT .* does not exist"
+                                  (#'mdb.connection/rollback-savepoint! conn stale-savepoint)))
+            (is (true? (t2/exists? :conn conn :model/User :email email)))))))))

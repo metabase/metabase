@@ -290,13 +290,14 @@
     (.execute stmt sql)))
 
 (defn- create-savepoint!
-  "Create a savepoint on `connection`, where `open-count` savepoints are open."
-  ^Savepoint [^java.sql.Connection connection open-count]
+  "Create a savepoint on `connection`."
+  ^Savepoint [^java.sql.Connection connection]
   ;; In the MariaDB client, `.setSavepoint` is the one savepoint method that doesn't take the connection's lock. If
   ;; another thread in the transaction is running a query, each can read the other's reply, and then the connection
   ;; hangs or fails. Statements take the lock.
   (if (.isWrapperFor connection org.mariadb.jdbc.Connection)
-    (let [savepoint-name (str "metabase_" open-count)]
+    ;; Never reuse a name: a scope that outlives its transaction could then roll back a later transaction's savepoint.
+    (let [savepoint-name (str "`" (random-uuid) "`")]
       (execute-sql! connection (str "SAVEPOINT " savepoint-name))
       (->SqlSavepoint savepoint-name))
     (.setSavepoint connection)))
@@ -314,7 +315,7 @@
 (defn- set-savepoint! [^java.sql.Connection connection]
   (let [open *open-savepoints*]
     (locking open
-      (let [savepoint (create-savepoint! connection (count @open))]
+      (let [savepoint (create-savepoint! connection)]
         (swap! open conj {:savepoint savepoint, :finished? false})
         savepoint))))
 
