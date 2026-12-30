@@ -193,11 +193,11 @@
   (t2/select-one [:model/AuthIdentity :provider] :id auth-identity-id))
 
 (mu/defn user-by-email
-  "The id, SSO source, and active flag of the User whose email matches `email` case-insensitively, or nil."
+  "The id, type, SSO source, and active flag of the User whose email matches `email` case-insensitively, or nil."
   [email :- :string]
   (when-not (string? email)
     (throw (ex-info "email must be a string" {:email email})))
-  (t2/select-one [:model/User :id :sso_source :is_active] {:where [:= [:lower :email] (u/lower-case-en email)]}))
+  (t2/select-one [:model/User :id :type :sso_source :is_active] {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user
   "The User with `user-id`, or nil."

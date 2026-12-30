@@ -409,3 +409,18 @@
                                          (provider/login! :provider/test-sso-notify-rollback {:session/skip? true}))))
                  (is (not (t2/exists? :model/User :email email)))
                  (is (empty? (get @mt/inbox (:email admin)))))))))))))
+
+(deftest login!-refuses-the-user-of-an-api-key-test
+  (doseq [[user-type succeeds?] {:personal true, :api-key false}]
+    (testing user-type
+      (mt/with-temp [:model/User user {:type user-type}]
+        (let [result (provider/login! :provider/test-plain-attribution
+                                      {:user-id     (:id user)
+                                       :device-info {:device_id          "test"
+                                                     :embedded           false
+                                                     :token_exchange     false
+                                                     :device_description "Test"
+                                                     :ip_address         "127.0.0.1"}})]
+          (is (= succeeds? (:success? result)))
+          (is (= succeeds? (some? (:session result))))
+          (is (= succeeds? (t2/exists? :model/Session :user_id (:id user)))))))))
