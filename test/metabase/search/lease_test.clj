@@ -19,6 +19,7 @@
    [metabase.search.lease :as lease]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
    [metabase.search.spec :as search.spec]
+   [metabase.search.worktree :as search.worktree]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -1593,3 +1594,20 @@
             (deliver release true)))
         (is (= ::search.deadline/exceeded (deref worker 5000 ::timeout)))
         (is (=? {:acquired? true} (lease/do-with-lease coordinate (constantly :next))))))))
+
+(deftest ^:synchronized busy-reindex-leaves-worktree-builds-to-the-running-rebuild-test
+  (let [requests (atom [])]
+    (with-redefs [search.engine/reindex! (fn [& _] {"card" 1})]
+      (mt/with-dynamic-fn-redefs [search.engine/active-engines          (constantly [:search.engine/appdb])
+                                  search.worktree/request-index-builds! (fn [& args] (swap! requests conj args))]
+        (testing "while another rebuild holds the lease, the reindex requests no worktree builds"
+          (let [claim (lease/try-acquire! (lease/coordinates :search.engine/appdb))]
+            (try
+              (is (some? claim))
+              (is (nil? @(search/reindex! {:async? false})))
+              (is (= [] @requests))
+              (finally
+                (lease/release! claim)))))
+        (testing "a reindex that holds the lease requests them"
+          (is (= {"card" 1} @(search/reindex! {:async? false})))
+          (is (= [[{:rebuild? true}]] @requests)))))))

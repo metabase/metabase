@@ -305,7 +305,7 @@
               (doseq [[model cnt] report]
                 (analytics/inc! :metabase-search/index-reindexes {:model model} cnt))
               (log/infof "Done reindexing in %.0fms %s" duration (sort-by (comp - val) report)))
-            report)
+            {:acquired? acquired?, :report report})
           (catch Exception e
             (report-failure! "reindex" e)
             (throw e)))))))
@@ -331,12 +331,16 @@
   Runs asynchronously and returns a future.
   Runs synchronously and returns a delivered promise if `:async?` is false or [[search.ingestion/*force-sync*]] is true.
   Works in the default remote sync worktree, whichever one the caller works in.
-  Then requests the builds of the other worktrees' indexes, see [[search.worktree/request-index-builds!]]."
+  Then, unless another rebuild held every engine's lease, requests the builds of the other worktrees' indexes, see
+  [[search.worktree/request-index-builds!]]."
   [& {:keys [async?] :or {async? true} :as opts}]
   ;; the indexes hold only the rows of the default worktree
   (let [f #(mdb/with-default-worktree-scope
-             (u/prog1 (reindex-logic! opts)
-               (search.worktree/request-index-builds! {:rebuild? true})))]
+             (let [{:keys [acquired? report]} (reindex-logic! opts)]
+               ;; A caller that lost every lease to a running rebuild leaves the worktrees to that rebuild.
+               (when acquired?
+                 (search.worktree/request-index-builds! {:rebuild? true}))
+               report))]
     (if (or search.ingestion/*force-sync* (not async?))
       (doto (promise) (deliver (f)))
       (future (f)))))
