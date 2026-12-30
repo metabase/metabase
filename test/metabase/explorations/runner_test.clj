@@ -376,6 +376,28 @@
         (is (zero? (t2/count :model/ExplorationQueryResult
                              :exploration_query_id (:id row))))))))
 
+(deftest failed-qp-result-fails-the-query-test
+  (testing "the QP returns a failed userland query as a map instead of throwing: the row is marked error, no result row is written"
+    (mt/with-temp [:model/User u {:email "qp-failed@example.com"}
+                   :model/Card card {:type :metric
+                                     :creator_id (:id u)
+                                     :dataset_query (venues-count-query)}]
+      (let [thread         (temp-thread! (:id u))
+            assert-errored (fn [query message-re]
+                             (let [row   (pending-query! (:id thread) (:id card) query)
+                                   final (drain-until-terminal! (:id row))]
+                               (is (= "error" (:status final)))
+                               (is (re-find message-re (str (:error_message final))))
+                               (is (some? (:finished_at final)))
+                               (is (zero? (t2/count :model/ExplorationQueryResult
+                                                    :exploration_query_id (:id row))))))]
+        (testing "the warehouse rejects the query"
+          (assert-errored (lib/native-query (mt/metadata-provider) "SELECT * FROM no_such_table")
+                          #"(?i)no_such_table"))
+        (testing "the creator may not query the table"
+          (mt/with-no-data-perms-for-all-users!
+            (assert-errored (venues-count-query) #"(?i)permission")))))))
+
 (deftest token-computation-failure-fails-the-query-test
   (testing "a snapshot is NEVER persisted without a data_access_token: when capturing the creator's
             lens throws (unexpected — the QP itself just ran under the same lens), the failure
