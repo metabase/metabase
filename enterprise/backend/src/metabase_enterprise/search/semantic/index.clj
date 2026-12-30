@@ -1101,6 +1101,8 @@
   Mark the kept hits past [[max-cosine-distance]] with `:weak_match`.
   Every keyword hit is kept and stays strong. Under `:floor`, a keyword hit among the nearest `:vector-k` vector hits
   takes one of the `:vector-k` places.
+  With a `:candidate-k` in `search-context`, `:floor` also keeps the next nearest hits, up to `:candidate-k` in all, and
+  marks each of them with `:extra_candidate`.
   `docs` have passed the semantic engine's read and collection checks, so `:floor` tops up with hits the user can read.
   The search pipeline checks more after this, such as query permission on a table, so a kept hit can still be dropped
   for a user who may read it but not query it."
@@ -1112,16 +1114,19 @@
         strong?     #(<= (::distance %) max-cosine-distance)
         weak-keys   (into #{} (comp (remove strong?) (map doc-key)) vector-only)
         by-distance (sort-by ::distance (filter ::distance docs))
-        kept-keys   (case rule
-                      :cutoff nil
-                      :floor  (let [{strong true, weak false} (group-by strong? by-distance)]
-                                (into #{} (map doc-key) (concat strong (take (- k (count strong)) weak)))))
+        nearest     (fn [n]
+                      (let [{strong true, weak false} (group-by strong? by-distance)]
+                        (into #{} (map doc-key) (concat strong (take (- n (count strong)) weak)))))
+        usual-keys  (when (= :floor rule) (nearest k))
+        kept-keys   (when usual-keys (nearest (max k (:candidate-k search-context 0))))
+        extra?      #(and usual-keys (weak-keys %) (not (usual-keys %)))
         dropped     (if kept-keys
                       (into #{} (comp (map doc-key) (remove kept-keys)) vector-only)
                       #{})]
     (into []
           (comp (remove (comp dropped doc-key))
-                (map #(cond-> % (weak-keys (doc-key %)) (assoc :weak_match true)))
+                (map #(cond-> % (weak-keys (doc-key %)) (assoc :weak_match true)
+                             (extra? (doc-key %)) (assoc :extra_candidate true)))
                 (map #(dissoc % ::distance ::keyword-match?)))
           docs)))
 
