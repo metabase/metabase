@@ -1,0 +1,17 @@
+name: Database every key
+description: text
+engine: postgres
+creator_id: user@example.com
+timezone: UTC
+auto_run_queries: false
+refingerprint: false
+is_full_sync: false
+settings:
+  persist-models-enabled: true
+caveats: text
+points_of_interest: text
+serdes/meta:
+- model: Database
+default_schema: text
+uploads_schema_name: text
+uploads_table_prefix: text

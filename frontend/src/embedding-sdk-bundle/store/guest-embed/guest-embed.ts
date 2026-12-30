@@ -1,3 +1,5 @@
+import { recordSdkPageMark } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/event";
+import { withSdkTimingMarks } from "embedding-sdk-shared/lib/with-sdk-timing-marks";
 import type { MetabaseAuthConfig } from "embedding-sdk-shared/types/auth-config";
 import {
   type OnBeforeRequestHandlerConfig,
@@ -14,6 +16,7 @@ import { getOrRefreshGuestSession } from "./auth";
 export const initGuestEmbed = createAsyncThunk<void, MetabaseAuthConfig>(
   "sdk/token/INIT_GUEST_EMBED",
   async (authConfig: MetabaseAuthConfig, { dispatch }) => {
+    recordSdkPageMark("init_start");
     overrideRequestsForGuestEmbeds();
 
     if (authConfig.isGuest && authConfig.guestEmbedProviderUri) {
@@ -71,6 +74,9 @@ export const initGuestEmbed = createAsyncThunk<void, MetabaseAuthConfig>(
         };
     }
 
-    await dispatch(refetchSiteSettings());
+    await withSdkTimingMarks(recordSdkPageMark, "session_properties", () =>
+      dispatch(refetchSiteSettings()),
+    );
+    recordSdkPageMark("init_end");
   },
 );

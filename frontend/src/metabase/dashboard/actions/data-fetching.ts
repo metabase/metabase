@@ -33,6 +33,7 @@ import {
   fetchDataOrError,
   getAllDashboardCards,
   getCurrentTabDashboardCards,
+  getDashcardGoalSourcesScope,
 } from "metabase/dashboard/utils";
 import {
   paramFieldsFetched,
@@ -41,6 +42,7 @@ import {
 import { getSavedDashboardUiParameters } from "metabase/parameters/utils/dashboards";
 import { getParameterValuesByIdFromQueryParams } from "metabase/parameters/utils/parameter-parsing";
 import { makePivotAwareQueryRunner } from "metabase/querying/api/query-endpoints";
+import { fetchGoalSourceResults } from "metabase/querying/goal-source-results";
 import { runAdhocDatasetQuery } from "metabase/querying/run-query";
 import type {
   DashboardLinkTargets,
@@ -56,6 +58,8 @@ import {
 import { PERFORMANCE_MARKS, markOnce } from "metabase/utils/performance-marks";
 import { throwIfSignalAborted } from "metabase/utils/retry";
 import { uuid } from "metabase/utils/uuid";
+import { DEFAULT_VISUALIZER_DISPLAY } from "metabase/visualizer/constants";
+import type { GoalCard } from "metabase/viz-core";
 import { getParameterValuesBySlug } from "metabase-lib/v1/parameters/utils/parameter-values";
 import type {
   Card,
@@ -311,6 +315,16 @@ export const fetchCardDataAction = createAsyncThunk<
     }
 
     cancelFetchCardData(card.id, dashcard.id);
+
+    const goalCard = getDashcardGoalCard(card, dashcard);
+    if (goalCard != null) {
+      fetchGoalSourceResults(
+        dispatch,
+        getDashcardGoalSourcesScope(dashcard),
+        goalCard,
+        { ignoreCache },
+      );
+    }
 
     // When dashcard parameters change, we need to clean previous (stale)
     // state so that the loader spinner shows as expected (#33767)
@@ -662,6 +676,45 @@ export const clearCardData = createAction(
   (cardId, dashcardId) => ({ payload: { cardId, dashcardId } }),
 );
 
+// keep in sync with `goal-scope` in dynamic_goals.clj, which picks the goals anonymous goal routes run
+function getDashcardGoalCard(
+  card: Card,
+  dashcard: DashboardCard,
+): GoalCard | null {
+  if (dashcard.card_id != null && card.id !== dashcard.card_id) {
+    return null;
+  }
+
+  if (!isVisualizerDashboardCard(dashcard)) {
+    // adding multiple series to a scalar makes it not a scalar anymore, so resolving a goal does not make sense
+    const isMultiSeriesScalar =
+      card.display === "scalar" &&
+      "series" in dashcard &&
+      (dashcard.series?.length ?? 0) > 0;
+
+    if (isMultiSeriesScalar) {
+      return null;
+    }
+
+    return {
+      display: card.display,
+      visualization_settings: {
+        ...card.visualization_settings,
+        ...dashcard.visualization_settings,
+      },
+    };
+  }
+
+  const { display, settings } = dashcard.visualization_settings.visualization;
+  return {
+    display: display ?? DEFAULT_VISUALIZER_DISPLAY,
+    visualization_settings: {
+      ...settings,
+      ..._.omit(dashcard.visualization_settings, "visualization"),
+    },
+  };
+}
+
 function getDatasetQueryParams(datasetQuery?: JsonQuery) {
   const parameters = datasetQuery?.parameters ?? [];
   return parameters
@@ -783,6 +836,16 @@ export const fetchDashboard = createAsyncThunk(
 
       const dashboardType = getDashboardType(dashId);
       const loadedDashboard = getDashboardById(getState(), dashId);
+      // A dashboard definition already holds the card layout, so it is published for the loading skeleton before the query metadata arrives.
+      // Only on a fresh open: a dashboard that is already on screen never shows the skeleton.
+      const isOpeningDashboard = getDashboardId(getState()) === null;
+      const publishLayout = (dashboard: Dashboard) =>
+        dispatch(
+          dashboardLayoutFetched(
+            normalize(copyVirtualCardsToCards(dashboard), dashboardSchema)
+              .entities,
+          ),
+        );
 
       if (!clearCache && loadedDashboard) {
         entities = {
@@ -871,6 +934,9 @@ export const fetchDashboard = createAsyncThunk(
         // The dashboard was just handed to us (e.g. a save response), so skip
         // the GET. We still warm the query metadata cache exactly as the normal
         // path does (served from cache via forceRefetch: false).
+        if (isOpeningDashboard) {
+          publishLayout(prefetchedDashboard);
+        }
         linkTargets = toLinkTargets(
           await runRtkEndpoint(
             { id: dashId, dashboard_load_id: dashboardLoadId },
@@ -894,20 +960,10 @@ export const fetchDashboard = createAsyncThunk(
           { forceRefetch: false },
         );
 
-        // The dashboard definition already holds the card layout and usually
-        // arrives well before the query metadata, so publish it right away for
-        // the loading skeleton. Only on a fresh open: a dashboard that is
-        // already on screen never shows the skeleton.
-        const isOpeningDashboard = getDashboardId(getState()) === null;
+        // The dashboard definition usually arrives well before the query metadata.
         if (isOpeningDashboard) {
           dashboardRequest.then(
-            (response) =>
-              dispatch(
-                dashboardLayoutFetched(
-                  normalize(copyVirtualCardsToCards(response), dashboardSchema)
-                    .entities,
-                ),
-              ),
+            publishLayout,
             // A failed request is surfaced by the `Promise.all` below.
             () => {},
           );

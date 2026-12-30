@@ -1,3 +1,5 @@
+import { isBaseEntityID } from "metabase-types/api/entity-id";
+
 type QueryData<T> = {
   data: T;
 };
@@ -25,4 +27,19 @@ export async function handleQueryFulfilled<T>(
   } catch {
     handleError?.();
   }
+}
+
+/**
+ * Calls `handleEntity` with the query's data when `id` is an entity ID and the query returns an object, and does nothing otherwise.
+ */
+export function handleLoadedByEntityId<T>(
+  id: unknown,
+  queryFulfilled: Promise<QueryData<T>>,
+  handleEntity: (entity: T) => void,
+) {
+  if (!isBaseEntityID(id)) {
+    return undefined;
+  }
+
+  return handleQueryFulfilled(queryFulfilled, handleEntity);
 }

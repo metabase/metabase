@@ -1,5 +1,5 @@
 /**
- * Non-active items border color is pretty much hardcoded in Mantine v8.
+ * Non-active items border color is pretty much hardcoded in Mantine v9.
  * Therefore we need to override it for non-active items.
  */
 .item {

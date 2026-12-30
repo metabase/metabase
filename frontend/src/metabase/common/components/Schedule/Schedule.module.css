@@ -1,5 +1,4 @@
 .Schedule {
-  line-height: 2.5rem;
   display: grid;
   grid-template-columns: min-content auto;
   gap: var(--schedule-grid-gap, 0.5rem);
@@ -18,6 +17,7 @@
 }
 
 .TextInFirstColumn {
+  align-self: center;
   display: flex;
   flex-flow: row wrap;
   white-space: nowrap;
@@ -56,10 +56,12 @@
 
   & .ControlGroup {
     flex-grow: 1;
+    flex-shrink: 1;
   }
 
   & .ControlGroup > * {
     flex-grow: 1;
+    flex-shrink: 1 !important;
   }
 
   /* AutoWidthSelect sets an inline width on the input wrapper;

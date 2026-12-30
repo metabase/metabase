@@ -1,0 +1,6 @@
+creator_id: user@example.com
+entity_id: denormalized_00000028
+members: []
+name: Test suite every key
+serdes/meta:
+- model: TestSuite

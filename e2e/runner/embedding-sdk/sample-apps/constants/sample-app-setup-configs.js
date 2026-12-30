@@ -1,8 +1,12 @@
 const BRANCH_NAME = "main"; // Affects the `local` testing only. On CI is passed as an ENV variable.
 
+const SAMPLE_APP_ENVIRONMENT =
+  process.env.SAMPLE_APP_ENVIRONMENT === "development"
+    ? "development"
+    : "production";
+
 const BASE_ENV = {
-  WATCH:
-    process.env.SAMPLE_APP_ENVIRONMENT === "development" ? "true" : "false",
+  WATCH: SAMPLE_APP_ENVIRONMENT === "development" ? "true" : "false",
   PREMIUM_EMBEDDING_TOKEN:
     process.env.CYPRESS_MB_ALL_FEATURES_TOKEN ||
     process.env.CYPRESS_ALL_FEATURES_TOKEN ||
@@ -60,6 +64,7 @@ export const SAMPLE_APP_SETUP_CONFIGS = {
       DATADOG_SITE: process.env.SHOPPY_DATADOG_SITE,
       DATADOG_SERVICE: "shoppy",
       DATADOG_ENV: process.env.SHOPPY_DATADOG_ENV,
+      COMPOSE_PROJECT_NAME: `shoppy-${SAMPLE_APP_ENVIRONMENT}`,
     },
     appName: "shoppy",
   },

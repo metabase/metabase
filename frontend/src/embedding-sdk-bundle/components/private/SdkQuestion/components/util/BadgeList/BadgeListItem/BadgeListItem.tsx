@@ -18,7 +18,7 @@ const _BadgeListItem = (
 ) => (
   <Badge
     ref={ref}
-    size="sm"
+    size="lg"
     tt="capitalize"
     variant="light"
     classNames={{

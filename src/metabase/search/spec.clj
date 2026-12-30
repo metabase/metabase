@@ -7,6 +7,7 @@
    [clojure.string :as str]
    [malli.error :as me]
    [metabase.config.core :as config]
+   [metabase.models.resolution :as models.resolution]
    [metabase.search.config :as search.config]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -14,6 +15,8 @@
    [metabase.util.match :as match]
    [toucan2.core :as t2]
    [toucan2.tools.transformed :as t2.transformed]))
+
+(set! *warn-on-reflection* true)
 
 (def search-models
   "Search model string names, ordered by indexing priority.
@@ -39,17 +42,6 @@
              ;; These can easily dwarf the cardinality of other entities, hence being dead last.
              "indexed-entity"])))
 
-(def raw-spec-forms
-  "Stores the raw (unevaluated) spec forms captured at macro expansion time.
-  Used to compute a deterministic hash for index versioning."
-  (atom {}))
-
-(def ^:private search-model->toucan-model
-  (into {}
-        (map (fn [search-model]
-               [search-model (-> search-model search.config/model->db-model :db-model)]))
-        search-models))
-
 (def ^:private SearchModel
   (into [:enum] search-models))
 
@@ -64,12 +56,21 @@
   [:union :boolean :keyword vector? :map
    [:map
     [:fn fn?]
+    [:fields {:optional true} [:vector :keyword]]
+    [:omit-on-error? {:optional true} :boolean]]
+   [:map
+    [:batch-fn fn?]
     [:fields {:optional true} [:vector :keyword]]]])
 
 (defn function-attr?
-  "Attributes populate by clojure functions"
+  "Attributes populated by clojure functions, one record (`:fn`) or a batch of records (`:batch-fn`) at a time."
   [attr-def]
-  (and (map? attr-def) (:fn attr-def)))
+  (and (map? attr-def) (or (:fn attr-def) (:batch-fn attr-def))))
+
+(defn batch-function-attr?
+  "Attributes populated by a clojure function of a batch of records."
+  [attr-def]
+  (and (map? attr-def) (:batch-fn attr-def)))
 
 (defn collect-fn-attr-req-fields
   "Return set of required appdb fields declared in a spec's function attrs"
@@ -86,9 +87,7 @@
    surface to clients. Consumers: `metabase.search.ingestion/->document`."
   ;; `:collection_type` and `:collection_location` deliberately stay IN `legacy_input`:
   ;; - `metabase.search.impl/serialize` reads `:collection_type` to build the response's `:collection.type`
-  ;; - `metabase.search.impl/add-dataset-collection-hierarchy` reads `:collection_location` to hydrate
-  ;;   `:collection_effective_ancestors`, and the collection-result hydration path reads `:location` from
-  ;;   the toucan instance (which the render-term keeps populated).
+  ;; The collection-result hydration path reads `:location` from the toucan instance.
   ;; `:document` is the document model's prose-mirror body: it's indexed as searchable text (via
   ;; ast->text) but the raw JSON should never be echoed back in the search response or bloat the index row.
   ;; `:data_layer` also stays IN: Metabot surfaces it on table results so the LLM sees a table's data layer.
@@ -97,6 +96,7 @@
   #{:dataset_query
     :document
     :exploration_id
+    :is_remote_synced
     :last_viewed_at
     :native_query
     :pinned
@@ -121,8 +121,10 @@
    :last-editor-id          :pk
    :last-viewed-at          :timestamp
    :name                    :text
+   :display-name            :text
    :native-query            nil
    :official-collection     :boolean
+   :is-remote-synced        :boolean
    :pinned                  :boolean
    :updated-at              :timestamp
    :verified                :boolean
@@ -134,7 +136,6 @@
    :collection-location     :text
    :root-collection-type    :text
    :data-layer              :text
-   :data-authority          :text
    ;; Precomputed at ingestion (see metabase.search.ingestion) from the curation signals above, so the
    ;; "verified or curated content" filter is a single indexed boolean rather than a composite OR.
    :curated                 :boolean})
@@ -151,7 +152,9 @@
        (into
         [:id                                                ;;  in addition to being a filter, this is a key property
          :name
+         :display-name                                      ;; table search term, also scored as a title
          :official-collection
+         :is-remote-synced
          :dashboard-id
          :dashboardcard-count
          :exploration-id
@@ -163,10 +166,9 @@
          :is-published
          :source-type
          :collection-type                                   ;;  surfaced for downstream consumers (metabase.search.impl/serialize)
-         :collection-location                               ;;  surfaced for downstream consumers (add-dataset-collection-hierarchy)
+         :collection-location                               ;;  collection ancestry
          :root-collection-type                              ;;  indexed for :library scorer — type of the top-level ancestor collection
-         :data-layer                                        ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
-         :data-authority])                                  ;;  input to the precomputed :curated flag (authoritative tables)
+         :data-layer])                                      ;;  indexed for the :data-layer scorer (table.data_layer; per-tier weights under :data-layer/*)
        distinct
        vec))
 
@@ -263,7 +265,10 @@
 (defn- find-fields-kw [acc kw]
   ;; Filter out SQL functions
   (if (or (str/starts-with? (name kw) "%")
-          (#{:else :integer :float} kw))
+          (#{:else
+             :float
+             :integer
+             :signed} kw))
     acc
     (conj! acc
            (if-let [table (get-table kw)]
@@ -323,6 +328,9 @@
     (sequential? expr)
     (into (empty expr) (map #(replace-qualification % from to) expr))
 
+    (map? expr)
+    (update-vals expr #(replace-qualification % from to))
+
     :else
     expr))
 
@@ -370,29 +378,46 @@
                               (some? (first column))))]
     (qualify-column table column)))
 
-(defmulti spec*
-  "Impl for [[spec]]."
-  {:arglists '([search-model])}
+(defmulti spec
+  "The search specifications of the Toucan `model`, as `{search-model spec}` where each `search-model` is a string of
+  [[search-models]], such as `{\"card\" {...} \"dataset\" {...} \"metric\" {...}}` for `:model/Card`. A model implements
+  this to be indexed for search, and the specification of each of its search models is read with [[search-model-spec]].
+
+  Spec keys:
+  - `:attrs` - Map of search index attributes (required)
+  - `:search-terms` - Searchable text fields: a vector of column keywords, or a map of
+    column keyword to either `true` (use the raw value) or a transform fn applied for
+    full-text search (required)
+  - `:embedding-exclude` - Set of `:search-terms` keys to omit from the semantic-search
+    embedding text (they remain in full-text search). Use for fields whose raw value is
+    not suitable for semantic search.
+  - `:render-terms` - Additional attributes needed for display (required)
+  - `:visibility` - `:all` (default) or `:app-user` (non-sandboxed, non-impersonated, non-routed users only) or `:superuser`
+  - `:where` - HoneySQL where clause to filter indexed records
+  - `:bookmark` - HoneySQL join expression to detect if entity is bookmarked by current user
+  - `:joins` - Map of join aliases to [model join-condition] tuples
+
+  Attribute value formats:
+  - `true` - Use column with same name (snake_case)
+  - `:column_name` - Use specified database column
+  - `{:fn function :fields [:field1 :field2]}` - Write the function result to the attribute's
+    snake_case column. Set `:omit-on-error?` for optional text derived from stored content.
+    An extraction error leaves that column nil. Interruptions still abort the rebuild.
+  - `{:batch-fn function :fields [:field1 :field2]}` - Execute a clojure function at index time on a batch of records,
+    once per batch, returning one value per record, in order, each written as an `:fn` value is.
+
+  A function in a specification must be a named `defn`, not an anonymous fn, since [[index-version-hash]] identifies it
+  by name."
+  {:arglists '([model])}
   identity)
 
-(defn spec
-  "Register a Metabase model as a search-model.
-  Once we're trying up the fulltext search project, we can inline a detailed explanation.
-  For now, see its schema, and the existing definitions that use it."
-  ([search-model]
-   ;; make sure the model namespace is loaded.
-   (t2/resolve-model (search-model->toucan-model search-model))
-   (spec* search-model)))
-
-(defn specifications
-  "A mapping from each search-model to its specification."
-  []
-  (into {}
-        (map (fn [[search-model toucan-model]]
-               ;; make sure the model namespace is loaded.
-               (t2/resolve-model toucan-model)
-               [search-model (spec search-model)]))
-        search-model->toucan-model))
+(defn- complete-spec
+  "The `spec` of `search-model` of `model` with its name, model, default visibility and default attrs."
+  [model search-model spec]
+  (-> spec
+      (assoc :name search-model :model model)
+      (update :visibility #(or % :all))
+      (update :attrs #(merge default-attrs %))))
 
 (defn validate-spec!
   "Check whether a given specification is valid"
@@ -403,40 +428,42 @@
           :when (not= :this table)]
     (assert (contains? (:joins spec) table) (str "Reference to table without a join: " table))))
 
-(defmacro define-spec
-  "Define a search specification for indexing and searching a Metabase model.
+(defn- build-specifications
+  "The validated, completed specification of every search model that a model defines, after loading every model
+  namespace."
+  []
+  (u/for-map [[search-model [model model-spec]] (models.resolution/spec-entries-by-name spec)]
+    [search-model (complete-spec model search-model model-spec)]))
 
-   Spec keys:
-   - `:model` - Toucan model keyword (required)
-   - `:attrs` - Map of search index attributes (required)
-   - `:search-terms` - Searchable text fields: a vector of column keywords, or a map of
-     column keyword to either `true` (use the raw value) or a transform fn applied for
-     full-text search (required)
-   - `:embedding-exclude` - Set of `:search-terms` keys to omit from the semantic-search
-     embedding text (they remain in full-text search). Use for fields whose raw value is
-     not suitable for semantic search.
-   - `:render-terms` - Additional attributes needed for display (required)
-   - `:visibility` - `:all` (default) or `:app-user` (non-sandboxed, non-impersonated, non-routed users only)
-   - `:where` - HoneySQL where clause to filter indexed records
-   - `:bookmark` - HoneySQL join expression to detect if entity is bookmarked by current user
-   - `:joins` - Map of join aliases to [model join-condition] tuples
+(def ^:private specifications*
+  ;; The key is only an invalidation token, as for `model-hooks*`: the value comes from the static search-models list,
+  ;; so the first call builds a complete map even though resolving those models registers more methods while it runs.
+  (memoize/fifo
+   (fn [_spec-methods]
+     (let [specs (build-specifications)]
+       (doseq [search-model search-models]
+         (when-not (contains? specs search-model)
+           (throw (ex-info (str "No search specification for " search-model) {:search-model search-model}))))
+       (run! validate-spec! (vals specs))
+       specs))
+   :fifo/threshold 1))
 
-   Attribute value formats:
-   - `true` - Use column with same name (snake_case)
-   - `:column_name` - Use specified database column
-   - `{:fn function :fields [:field1 :field2]}` - Execute a clojure function at index time; its scalar
-     return value is written to the column named after the attr key (snake_case)."
-  [search-model spec]
-  `(do
-     ;; Capture raw form before evaluation (symbols stay as symbols, not function objects)
-     (swap! raw-spec-forms assoc ~search-model '~spec)
-     (let [spec# (-> ~spec
-                     (assoc :name ~search-model)
-                     (update :visibility #(or % :all))
-                     (update :attrs #(merge ~default-attrs %)))]
-       (validate-spec! spec#)
-       (derive (:model spec#) :hook/search-index)
-       (defmethod spec* ~search-model [~'_] spec#))))
+(defn specifications
+  "A mapping from each search-model to its specification."
+  []
+  (specifications* (methods spec)))
+
+(defn search-model-spec
+  "The specification of `search-model`, a string of [[search-models]], with its `:name`, `:model`, `:visibility` and
+  `:attrs` completed with the defaults."
+  [search-model]
+  (or (get (specifications) search-model)
+      (throw (ex-info (str "No search specification for " (pr-str search-model)) {:search-model search-model}))))
+
+(defn indexed-model?
+  "Whether the Toucan `model`, or a model it derives from, has a search specification."
+  [model]
+  (some? (get-method spec model)))
 
 (def ^:private model-hooks*
   ;; Specs are immutable in production, and keying on the methods map also does the useful thing after a
@@ -455,28 +482,12 @@
 (defn model-hooks
   "Return an inverted map of data dependencies to search models, used for updating them based on underlying models."
   []
-  (model-hooks* (methods spec*)))
-
-(defn- collect-updated-columns
-  "The `:updated`-qualified columns `expr` references, without their table qualifier."
-  [expr]
-  (into #{}
-        (comp (filter #(and (keyword? %) (has-table? :updated %)))
-              (map #(remove-table :updated %)))
-        (tree-seq coll? seq expr)))
-
-(defn hook-where-fields
-  "The columns of `model` whose row values parameterize the where-clauses of the search hooks it feeds.
-  A capture layer must snapshot (at least) these for [[search-models-to-update]] to work on a row that no
-  longer exists, e.g. the pre-image of a deleted row."
-  [model]
-  (not-empty
-   (into #{}
-         (mapcat (comp collect-updated-columns :where))
-         (get (model-hooks) model))))
+  (model-hooks* (methods spec)))
 
 (defn- instance->db-values
-  "Given a transformed toucan map, get back a mapping to the raw db values that we can use in a query."
+  "Given a transformed toucan map, get back a mapping to the raw db values that we can use in a query, leaving as it is
+  a value that its write transform refuses, such as the `:unknown` an unrecognized stored value reads as, since only the
+  columns the hooks read are looked up in the result."
   [instance]
   (let [xforms (try
                  (let [model (t2/model instance)]
@@ -487,7 +498,12 @@
                    nil))]
     (reduce-kv
      (fn [m k v]
-       (assoc m k (if-let [f (get xforms k)] (f v) v)))
+       (assoc m k (if-let [f (get xforms k)]
+                    (try
+                      (f v)
+                      (catch Exception _
+                        v))
+                    v)))
      {}
      instance)))
 
@@ -502,12 +518,24 @@
                [search-model (insert-values where :updated @raw-values)])))
           (get (model-hooks) (t2/model instance)))))
 
-(comment
-  (doseq [d (descendants :hook/search-index)]
-    (underive d :hook/search-index))
-  (doseq [d (keys (model-hooks))]
-    (derive d :hook/search-index))
+(def ^:private moved-collection-columns
+  "The columns that a move changes in the Collections under the moved one."
+  #{:location :is_remote_synced})
 
+(defn collection-location-columns
+  "The `[search-model column]` pairs of every search model whose documents change when a Collection above theirs moves,
+  with the column that holds the `location` of their Collection: their own for Collections, that of the joined
+  Collection otherwise.
+  Leaves out the search models that read no column of the Collection that the move changes."
+  []
+  (for [[search-model {:keys [model joins] :as spec}] (specifications)
+        :let [fields (find-fields spec)]
+        [table-alias table-model] (cons [:this model] (update-vals joins first))
+        :when (and (= :model/Collection table-model)
+                   (some moved-collection-columns (fields table-alias)))]
+    [search-model (add-table table-alias :location)]))
+
+(comment
   (methods spec)
   (model-hooks)
 
@@ -523,16 +551,27 @@
 
 ;;;; index version hashing
 
+(defn- fn-name
+  "The qualified name of the function `f`, which must be a named `defn`."
+  [f]
+  (let [qualified (Compiler/demunge (.getName (class f)))]
+    (when (re-find #"fn--\d+" qualified)
+      (throw (ex-info "A search specification holds an anonymous function; name it with defn" {:fn qualified})))
+    qualified))
+
 (defn- canonicalize
   "Convert a form to a canonical, JSON-serializable representation.
-   Symbols and keywords become strings, maps are sorted."
+   Symbols and keywords become strings, functions become their qualified names, maps are sorted, and sets become sorted
+   vectors."
   [form]
   (cond
+    (fn? form) (fn-name form)
     (symbol? form) (str form)
     (keyword? form) (str form)
     (map? form) (into (sorted-map)
                       (for [[k v] form]
                         [(canonicalize k) (canonicalize v)]))
+    (set? form) (vec (sort-by pr-str (map canonicalize form)))
     (sequential? form) (mapv canonicalize form)
     :else form))
 
@@ -541,20 +580,30 @@
   "Override for tests that need a specific index version."
   nil)
 
+(defn- compute-index-version-hash
+  "The hash of the search `specs`, with the default attrs and the attr types."
+  [specs]
+  (-> {:specs        specs
+       :default-attrs default-attrs
+       :attr-types    attr-types}
+      canonicalize
+      json/encode
+      buddy-hash/sha256
+      codecs/bytes->hex))
+
 (def ^{:arglists '([testing-only-index-version-hash]) :private true} index-version-hash*
   (memoize (fn [testing-only-index-version-hash]
              (or testing-only-index-version-hash
-                 (let [data {:specs        @raw-spec-forms
-                             :default-attrs default-attrs
-                             :attr-types    attr-types}]
-                   (-> data
-                       canonicalize
-                       json/encode
-                       buddy-hash/sha256
-                       codecs/bytes->hex))))))
+                 (compute-index-version-hash (specifications))))))
 
 (defn index-version-hash
   "Compute a deterministic hash of all search specifications.
-   Includes raw spec forms, default-attrs, and attr-types."
+   Includes the specifications with their functions named, default-attrs, and attr-types."
   []
   (index-version-hash* *testing-only-index-version-hash*))
+
+(defn effective-index-version
+  "The app-db index compatibility identity shared by metadata and rebuild leases."
+  []
+  ;; Increment when data, layout, or coordination changes outside the specification hash.
+  (str (index-version-hash) "-lease-1"))

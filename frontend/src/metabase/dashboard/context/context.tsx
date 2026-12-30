@@ -64,6 +64,8 @@ export type DashboardContextOwnProps = {
   onLoad?: (dashboard: Dashboard) => void;
   onError?: (error: unknown) => void;
   onLoadWithoutCards?: (dashboard: Dashboard) => void;
+  /** Called when every card query of a load is done, unlike `onLoad` it also waits for every series of a multi-series card. */
+  onLoadingComplete?: () => void;
   onAddQuestion?: (dashboard: Dashboard | null) => void;
   navigateToNewCardFromDashboard:
     | ((opts: NavigateToNewCardFromDashboardOpts) => void)
@@ -119,7 +121,6 @@ export type DashboardContextReturned = DashboardContextOwnResult &
   Required<DashboardControls> &
   DashboardContextErrorState &
   DashboardFullscreenControls & {
-    fullscreenRef: ReturnType<typeof useDashboardFullscreen>["ref"];
     onChangeLocation: NavigateFunction;
   } & DashboardRefreshPeriodControls &
   EmbedThemeControls;
@@ -144,6 +145,7 @@ const DashboardContextProviderInner = forwardRef(
       parameterQueryParams = {},
       onLoad,
       onLoadWithoutCards,
+      onLoadingComplete,
       onError,
       dashcardMenu,
       dashboardActions: initDashboardActions,
@@ -220,11 +222,7 @@ const DashboardContextProviderInner = forwardRef(
     const { onRefreshPeriodChange, refreshPeriod, setRefreshElapsedHook } =
       useDashboardRefreshPeriod({ onRefresh: refreshDashboardCardData });
 
-    const {
-      isFullscreen,
-      onFullscreenChange,
-      ref: fullscreenRef,
-    } = useDashboardFullscreen();
+    const { isFullscreen, onFullscreenChange } = useDashboardFullscreen();
 
     const handleError = useCallback(
       (error: unknown) => {
@@ -295,9 +293,11 @@ const DashboardContextProviderInner = forwardRef(
 
       try {
         if (hasDashboardLoaded) {
-          fetchDashboardCardData({ reload: false, clearCache: true });
+          fetchDashboardCardData({ reload: false, clearCache: true })?.then(
+            onLoadingComplete,
+          );
         } else if (hasTabChanged || hasParameterValueChanged) {
-          fetchDashboardCardData();
+          fetchDashboardCardData()?.then(onLoadingComplete);
         }
       } catch (e) {
         handleError?.(e);
@@ -305,6 +305,7 @@ const DashboardContextProviderInner = forwardRef(
     }, [
       fetchDashboardCardData,
       handleError,
+      onLoadingComplete,
       parameterValues,
       previousDashboard,
       previousParameterValues,
@@ -455,7 +456,6 @@ const DashboardContextProviderInner = forwardRef(
 
           isFullscreen,
           onFullscreenChange,
-          fullscreenRef,
           refreshPeriod,
           setRefreshElapsedHook,
           onRefreshPeriodChange,

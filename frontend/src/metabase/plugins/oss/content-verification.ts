@@ -1,34 +1,50 @@
-import type { State } from "metabase/redux/store";
-import type { CollectionEssentials } from "metabase-types/api";
+import type { ComponentType, ReactElement } from "react";
+
+import { PluginPlaceholder } from "metabase/plugins/components/PluginPlaceholder";
+import type { IconProps } from "metabase/ui";
+import type Question from "metabase-lib/v1/Question";
+import type { Card, Dashboard, ModerationReview } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
-export type ModelFilterControlsProps = any;
-export type ModelFilterSettings = {
-  verified: boolean;
+export type EntityModerationIconProps = {
+  moderationReviews?: ModerationReview[];
 };
 
-export type MetricFilterControlsProps = any;
-export type MetricFilterSettings = {
-  verified: boolean;
+export type ModerationReviewTextForQuestionProps = {
+  question: Question;
 };
 
-const getDefaultPluginContentVerification = () => ({
-  contentVerificationEnabled: false,
-  sortCollectionsByVerification: (
-    _a: CollectionEssentials,
-    _b: CollectionEssentials,
-  ) => 0,
+export type ModerationReviewTextForDashboardProps = {
+  dashboard: Dashboard;
+};
 
-  ModelFilterControls: (_props: ModelFilterControlsProps) => null,
-  getDefaultModelFilters: (_state: State): ModelFilterSettings => ({
-    verified: false,
-  }),
+export type ModerationStatusIconProps = {
+  status: string | null | undefined;
+  filled?: boolean;
+} & Partial<IconProps>;
 
-  getDefaultMetricFilters: (_state: State): MetricFilterSettings => ({
-    verified: false,
-  }),
-  MetricFilterControls: (_props: MetricFilterControlsProps) => null,
+type PluginContentVerification = {
+  isEnabled: boolean;
+  EntityModerationIcon: ComponentType<EntityModerationIconProps>;
+  ModerationReviewTextForQuestion: ComponentType<ModerationReviewTextForQuestionProps>;
+  ModerationReviewTextForDashboard: ComponentType<ModerationReviewTextForDashboardProps>;
+  ModerationStatusIcon: ComponentType<ModerationStatusIconProps>;
+  useCardMenuItems: (card: Card, reload?: () => void) => ReactElement[];
+  useDashboardMenuItems: (
+    dashboard: Dashboard,
+    reload?: () => void,
+  ) => ReactElement[];
+};
+
+const getDefaultPluginContentVerification = (): PluginContentVerification => ({
+  isEnabled: false,
+  EntityModerationIcon: PluginPlaceholder,
+  ModerationReviewTextForQuestion: PluginPlaceholder,
+  ModerationReviewTextForDashboard: PluginPlaceholder,
+  ModerationStatusIcon: PluginPlaceholder,
+  useCardMenuItems: () => [],
+  useDashboardMenuItems: () => [],
 });
 
 export const PLUGIN_CONTENT_VERIFICATION = definePluginSlot(

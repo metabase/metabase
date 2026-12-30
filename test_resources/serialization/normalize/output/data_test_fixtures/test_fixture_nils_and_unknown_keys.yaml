@@ -1,0 +1,12 @@
+columns:
+- cast_type: text
+  name: column_4
+creator_id: user@example.com
+entity_id: denormalized_00000068
+format: rows
+name: Test fixture every key
+rows:
+- column_0: null
+  unexpected: true
+serdes/meta:
+- model: TestFixture

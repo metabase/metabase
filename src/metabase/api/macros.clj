@@ -38,6 +38,7 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.describe :as umd]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -420,29 +421,10 @@
        (str/replace #" " "-")
        (str/replace #":" ""))))
 
-(def ^:private decode-transformer
-  (mtx/transformer
-   (mtx/string-transformer)
-   (mtx/json-transformer)
-   (mtx/default-value-transformer)
-   {:name :api}
-   {:name :normalize}
-   ;; A param map drops the keys it doesn't declare instead of rejecting them, so a client sending a field the
-   ;; endpoint has no use for is still served -- which in turn means every key an endpoint reads has to be declared,
-   ;; at every level of nesting. A `{:closed false}` map opts out, for values we deliberately
-   ;; pass through as they arrived: a query, viz settings, database details, a settings bag.
-   ;;
-   ;; Runs last: `:normalize` renames keys into the ones the schema declares, so stripping any earlier would drop
-   ;; them before they are recognized.
-   (mtx/strip-extra-keys-transformer)))
-
 (def ^:private encode-transformer
   (mtx/transformer
    (mtx/default-value-transformer)
    {:name :api}))
-
-(defn- decoder [schema]
-  (mr/cached ::decoder schema #(mc/decoder schema decode-transformer)))
 
 (defn- encoder [schema]
   (mr/cached ::encoder schema #(mc/encoder schema encode-transformer)))
@@ -491,6 +473,18 @@
       me/with-spell-checking
       (me/humanize {:wrap mu/humanize-include-value})))
 
+(defn- schema-to-describe
+  "The schema to describe for an error at schema `path` in `schema`: the nearest schema on the path, going up from the
+  failing one (but ignoring the numeric tail of the path). If top-level schema is reached, return `nil` to avoid
+  describing an overly large schema which may be expensive."
+  [schema path]
+  (loop [path path, skip-int true]
+    (cond (empty? path) nil ;; Prevent full schema to be returned which may be costly.
+          (and (integer? (peek path)) skip-int) (recur (pop path) true) ;; Skip numberic subpath at the tail.
+          :else (if-let [subschema (malli.util/get-in schema path)]
+                  subschema
+                  (recur (pop path) false)))))
+
 (defn- invalid-params-errors [{:keys [schema], :as explanation}]
   (reduce
    (fn [m {:keys [path in], :as _explanation}]
@@ -500,17 +494,9 @@
        ;; probably won't make any sense (for some weird reason Malli `:and` schemas don't short-circut)
        (if (get-in m error-path)
          m
-         (let [nice-path     (loop [path (vec path)]
-                               (if (integer? (last path))
-                                 (recur (pop path))
-                                 path))
-               nested-schema (loop [path nice-path]
-                               (when (seq path)
-                                 (or (malli.util/get-in schema path)
-                                     (recur (pop path)))))]
-           (assoc-in m error-path (if nested-schema
-                                    (umd/describe nested-schema)
-                                    "unexpected key"))))))
+         (assoc-in m error-path (if-let [nested-schema (schema-to-describe schema (vec path))]
+                                  (umd/describe nested-schema)
+                                  "unexpected key")))))
    {}
    (:errors explanation)))
 
@@ -529,7 +515,7 @@
    schema      :- ::schema-form-or-instance
    params      :- ::decode-params-input]
   (let [params  (or params {})
-        decoded ((decoder schema) params)]
+        decoded ((mu.decoder/decoder schema) params)]
     (when-not (mr/validate schema decoded)
       (let [explanation (mr/explain schema decoded)]
         (throw (ex-info (format "Invalid %s" (case params-type
@@ -664,7 +650,7 @@
            ...))))
 
   Note that the schema functions are generated only once and reused for better performance.
-  See: [[mr/validator]], [[mr/expaliner]], [[decoder]], and [[encoder]].
+  See: [[mr/validator]], [[mr/expaliner]], [[mu.decoder/decoder]], and [[encoder]].
 
   This is a drop-in wrapper for a form like
 
@@ -857,6 +843,8 @@
                                                  [:max-file-size  {:optional true} [:or :int symbol? seq?]]
                                                  [:max-file-count {:optional true} [:or :int symbol? seq?]]]]]
    [:deprecated  {:optional true} [:or :boolean :string]]
+   ;; The offset-paging middleware parses these arguments before the endpoint's query schema.
+   [:paging      {:optional true} [:enum [:limit] [:limit :offset]]]
    [:tool        {:optional true} [:map {:closed true}
                                    [:name         :string]
                                    [:title        {:optional true} :string]

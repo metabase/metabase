@@ -5,7 +5,7 @@ summary: Table variables let you dynamically select which database table to quer
 
 # Table variables
 
-![Table variables](../images/table-variable.png)
+![Table variables](https://cdn.metabase.com/docs/844d2e3d83b3abe245da277196f9537c47edcb7566252ce444f0b7c0e88dbc96/table-variable.png)
 
 Table variables let you write a SQL query with a placeholder for the table name. When you run the query, Metabase substitutes the variable with the schema and table name.
 

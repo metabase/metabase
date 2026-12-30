@@ -95,51 +95,6 @@ export const getEntityPickerSyntheticLibraryItem: GetEntityPickerSyntheticLibrar
     };
   };
 
-export const getLibraryCollectionEmptyStateMessages = (
-  type: LibrarySubCollectionType,
-) => {
-  if (type === "library-data") {
-    return {
-      title: t`No published tables yet`,
-      description: t`Publish tables in the semantic layer to see them here.`,
-    };
-  }
-
-  if (type === "library-dashboards") {
-    return {
-      title: t`No dashboards yet`,
-      description: t`Put dashboards in the semantic layer to see them here.`,
-    };
-  }
-
-  return {
-    title: t`No metrics yet`,
-    description: t`Put metrics in the semantic layer to see them here.`,
-  };
-};
-
-export const isLibrarySubCollectionType = (
-  type?: string | null,
-): type is LibrarySubCollectionType => {
-  return (
-    type === "library-data" ||
-    type === "library-metrics" ||
-    type === "library-dashboards"
-  );
-};
-
-export const isLibraryDataCollectionType = (
-  type?: string | null,
-): type is "library-data" => {
-  return type === "library-data";
-};
-
-export const isLibraryCollectionType = (
-  type?: string | null,
-): type is LibrarySubCollectionType => {
-  return isLibrarySubCollectionType(type) || type === "library";
-};
-
 /** The Library section collection of `type` that the collection tree holds */
 export function getAccessibleCollection(
   rootCollection: Collection,

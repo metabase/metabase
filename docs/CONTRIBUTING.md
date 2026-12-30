@@ -2,6 +2,7 @@
 title: Contributing to Metabase
 redirect_from:
   - /docs/latest/developers-guide/contributing
+nav: false
 ---
 
 # Contributing to Metabase
@@ -103,6 +104,6 @@ In situations where a design has already been done, we can always use some help.
 
 Generally speaking, any issue in [Help Wanted](https://github.com/metabase/metabase/labels/.Help%20Wanted) is fair game.
 
-### #YOLO JUST SUBMIT A PR
+## Using LLMs
 
-If you come up with something cool, and want to share it with us, just submit a PR. If it hasn't gone through the above process, we probably won't merge it as is, but if it's compelling, we're more than willing to help you via code review, design review and generally OCD nitpicking so that it fits into the rest of our codebase.
+We use LLMs to build Metabase and you're welcome to use them too. But you're responsible for the quality and legibility of what you submit. Read every line, run it, test it, and make sure you can explain why it works. Make sure the description is legible. We'll close PRs that are sloppy, illegible or low quality.

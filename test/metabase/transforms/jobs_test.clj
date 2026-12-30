@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.transforms.jobs-test
+(ns metabase.transforms.jobs-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -275,7 +275,7 @@
                 (is (true? @run-called?)
                     "Non-metered transforms are not gated by lock state")))))))))
 
-(deftest job-run-boom-test
+(deftest ^:mb/driver-tests job-run-boom-test
   (mt/with-premium-features #{:transforms-basic}
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (mt/dataset transforms-dataset/transforms-test
@@ -341,7 +341,7 @@
                    :message   "Timed out: crashed"}
                   (t2/select-one :model/TransformJobRun :id (:id run)))))))))
 
-(deftest job-run-with-tranform-run-failure-test
+(deftest ^:mb/driver-tests job-run-with-tranform-run-failure-test
   (mt/with-premium-features #{:transforms-basic :hosting}
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
       (mt/dataset transforms-dataset/transforms-test
@@ -437,7 +437,7 @@
                       ;; so the email carries the tally rather than the name
                       (is (mt/received-email-body? :crowberto #"1 downstream transform\(s\)")))))))))))))
 
-(deftest run-mbql-transform-anonymous-user-routing-error-test
+(deftest ^:mb/driver-tests run-mbql-transform-anonymous-user-routing-error-test
   (mt/when-ee-evailable
    (mt/with-premium-features #{:database-routing :transforms-basic :hosting}
      (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
@@ -550,7 +550,7 @@
                  (jobs/run-transforms! 1 #{} {:order [(plan-transform 1)] :deps {1 #{}}} {:run-method :cron})))
           (is (= #{} @ran)))))))
 
-(deftest run-transforms!-race-condition-test
+(deftest ^:mb/driver-tests run-transforms!-race-condition-test
   ;; Previously a race would ensure one transform run got the duplicate key error and aborted.
   ;; Because it is possible to set up transforms to run on overlapping schedules, such races are inevitable.
   ;; On duplicate key error we should go back to the waiting loop until the is_active slot is available.

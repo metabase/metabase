@@ -27,7 +27,8 @@ const REQUEST_TIMEOUT_MS = 15_000;
 function resolveRunContext(testSuite: string): RunContext {
   const env = process.env;
   return {
-    repo_id: toNumber(env.REPO_ID ?? env.GITHUB_REPOSITORY_ID),
+    // `||` so a blank REPO_ID (unset workflow var) still falls back.
+    repo_id: toNumber(env.REPO_ID || env.GITHUB_REPOSITORY_ID),
     run_id: toNumber(env.GITHUB_RUN_ID),
     attempt: toNumber(env.GITHUB_RUN_ATTEMPT),
     job_id: toNumber(env.JOB_ID),

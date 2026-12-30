@@ -1,0 +1,66 @@
+## Since report_card.curated_dimensions holds every Metric's curated dimension list (see
+## 20261211_convert_metric_dimensions_to_curated_dimensions.yaml), nothing reads report_card.dimensions,
+## report_card.dimension_mappings or report_card.card_schema. These changesets rename the three columns and keep what
+## they hold, so that `migrate down` to the previous major release renames them back with their values: that release
+## then finds each Metric's list from before the upgrade, and each Card's card_schema. The next major release drops
+## them.
+##
+## Nothing writes the renamed columns, so a Card created after the upgrade gets the column defaults. The default of
+## card_schema_for_downgrade is 24 rather than 20: the previous release reads a Card below 24 as one created before v64
+## and gives a Metric with no stored list every column reachable through a foreign key.
+##
+## The changesets rename with SQL rather than Liquibase's renameColumn. On MySQL and MariaDB, renameColumn writes a
+## CHANGE statement that redefines the column from its columnDataType and remarks alone, so it would drop the NOT NULL
+## and the default of card_schema unless columnDataType restated them. RENAME COLUMN keeps the whole column definition
+## on every supported app DB.
+
+databaseChangeLog:
+  - changeSet:
+      id: pbtzi0
+      author: camsaul
+      comment: Rename report_card.dimensions to dimensions_for_downgrade
+      changes:
+        - sql:
+            sql: ALTER TABLE report_card RENAME COLUMN dimensions TO dimensions_for_downgrade
+      rollback:
+        - sql:
+            sql: ALTER TABLE report_card RENAME COLUMN dimensions_for_downgrade TO dimensions
+
+  - changeSet:
+      id: cp45wr
+      author: camsaul
+      comment: Rename report_card.dimension_mappings to dimension_mappings_for_downgrade
+      changes:
+        - sql:
+            sql: ALTER TABLE report_card RENAME COLUMN dimension_mappings TO dimension_mappings_for_downgrade
+      rollback:
+        - sql:
+            sql: ALTER TABLE report_card RENAME COLUMN dimension_mappings_for_downgrade TO dimension_mappings
+
+  - changeSet:
+      id: ss3p8j
+      author: camsaul
+      comment: Rename report_card.card_schema to card_schema_for_downgrade
+      changes:
+        - sql:
+            sql: ALTER TABLE report_card RENAME COLUMN card_schema TO card_schema_for_downgrade
+      rollback:
+        - sql:
+            sql: ALTER TABLE report_card RENAME COLUMN card_schema_for_downgrade TO card_schema
+
+  - changeSet:
+      id: rq7d2k
+      author: camsaul
+      comment: Default report_card.card_schema_for_downgrade to 24, so a downgrade reads a new Card as current
+      changes:
+        - addDefaultValue:
+            tableName: report_card
+            columnName: card_schema_for_downgrade
+            columnDataType: int
+            defaultValueNumeric: 24
+      rollback:
+        - addDefaultValue:
+            tableName: report_card
+            columnName: card_schema_for_downgrade
+            columnDataType: int
+            defaultValueNumeric: 20

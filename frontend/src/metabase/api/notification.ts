@@ -11,6 +11,8 @@ import type {
   Notification,
   NotificationId,
   SendNotificationResponse,
+  UndoUnsubscribeRequest,
+  UndoUnsubscribeResponse,
   UnsubscribeRequest,
   UnsubscribeResponse,
   UpdateNotificationRequest,
@@ -166,8 +168,8 @@ export const notificationApi = Api.injectEndpoints({
       }),
     }),
     undoUnsubscribeFromNotificationByEmail: builder.mutation<
-      UnsubscribeResponse,
-      UnsubscribeRequest
+      UndoUnsubscribeResponse,
+      UndoUnsubscribeRequest
     >({
       query: (body) => ({
         method: "POST",

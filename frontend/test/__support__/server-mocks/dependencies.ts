@@ -24,8 +24,27 @@ export function setupDependencyCountsErrorEndpoint() {
   fetchMock.get("path:/api/ee/dependencies/counts", { status: 500 });
 }
 
-export function setupListGraphNodeDependentsEndpoint(nodes: DependencyNode[]) {
-  fetchMock.get("path:/api/ee/dependencies/graph/dependents", nodes);
+/**
+ * Answers the dependents request with `nodes`. With `params`, answers only the
+ * requests whose query has each of these values, and other requests with no
+ * nodes.
+ */
+export function setupListGraphNodeDependentsEndpoint(
+  nodes: DependencyNode[],
+  params?: Record<string, string[]>,
+) {
+  fetchMock.get(
+    "path:/api/ee/dependencies/graph/dependents",
+    params == null
+      ? nodes
+      : (call) => {
+          const searchParams = new URL(call.url).searchParams;
+          const isMatch = Object.entries(params).every(([key, values]) =>
+            values.every((value) => searchParams.getAll(key).includes(value)),
+          );
+          return isMatch ? nodes : [];
+        },
+  );
 }
 
 export function setupListBreakingGraphNodesEndpoint(
@@ -46,4 +65,29 @@ export function setupListUnreferencedGraphNodesEndpoint(
 
 export function setupDependencyGraphEndpoint(response: DependencyGraph) {
   fetchMock.get("path:/api/ee/dependencies/graph", response);
+}
+
+/**
+ * Answers the graph request of each entity with its graph, and any other
+ * entity with a 404. The route is named "dependency-graph".
+ */
+export function setupDependencyGraphsEndpoint(
+  graphs: {
+    entity: Pick<DependencyNode, "id" | "type">;
+    graph: DependencyGraph;
+  }[],
+) {
+  fetchMock.get(
+    "path:/api/ee/dependencies/graph",
+    (call) => {
+      const params = new URL(call.url).searchParams;
+      const match = graphs.find(
+        ({ entity }) =>
+          String(entity.id) === params.get("id") &&
+          entity.type === params.get("type"),
+      );
+      return match?.graph ?? { status: 404 };
+    },
+    { name: "dependency-graph" },
+  );
 }

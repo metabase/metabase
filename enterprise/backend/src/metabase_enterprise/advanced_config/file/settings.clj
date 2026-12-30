@@ -34,7 +34,7 @@
 (defmethod advanced-config.file.i/initialize-section! :settings
   [_section-name settings]
   (log/info "Setting setting values from config file")
-  (doseq [[setting-name setting-value] (sort-by-dependency-order settings)]
+  (doseq [[setting-name setting-value] (sort-by-dependency-order (setting/without-shadowed-deprecated-names settings))]
     (log/infof "Setting value for Setting %s" setting-name)
     (if (setting/registered? setting-name)
       (setting/set! setting-name setting-value)

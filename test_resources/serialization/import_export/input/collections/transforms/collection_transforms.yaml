@@ -1,0 +1,6 @@
+name: Collection transforms
+entity_id: transforms_0000000000
+slug: collection_transforms
+namespace: transforms
+serdes/meta:
+- model: Collection

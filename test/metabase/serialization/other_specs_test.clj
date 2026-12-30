@@ -5,6 +5,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (defn- extract-one [model-name entity]
@@ -47,3 +48,38 @@
         (is (=? {:source {:query {:database (mt/id)}}
                  :target {:database (mt/id)}}
                 row))))))
+
+(deftest import-same-change-of-model-without-update-fn-query-count-test
+  (testing "importing one change to many Glossary rows takes as many queries as to few"
+    (mt/with-model-cleanup [:model/Glossary]
+      (let [import-changed! (fn [n]
+                              (let [rows     (t2/insert-returning-instances!
+                                              :model/Glossary
+                                              (for [i (range n)]
+                                                {:term (str "serdes glossary " n " " i) :definition "original"
+                                                 :creator_id (mt/user->id :rasta)}))
+                                    exported (mapv #(assoc (extract-one :model/Glossary %) :definition "changed") rows)]
+                                (u/prog1 (t2/with-call-count [call-count]
+                                           (serialization/load :model/Glossary exported)
+                                           (call-count))
+                                  (is (= #{"changed"}
+                                         (t2/select-fn-set :definition :model/Glossary :id [:in (map :id rows)]))))))]
+        (import-changed! 1)
+        (is (= (import-changed! 4) (import-changed! 12)))))))
+
+(deftest database-is-audit-is-exported-but-not-imported-test
+  (mt/with-temp [:model/Database {marked-id :id}   {:engine :postgres :details {} :is_audit true}
+                 :model/Database {unmarked-id :id} {:engine :postgres :details {}}]
+    (testing "an export keeps is_audit"
+      (is (true? (:is_audit (extract-one :model/Database (t2/select-one :model/Database :id marked-id))))))
+    (testing "an import with is_audit leaves an existing Database unmarked"
+      (let [exported (extract-one :model/Database (t2/select-one :model/Database :id unmarked-id))]
+        (serialization/load :model/Database [(assoc exported :is_audit true)])
+        (is (false? (t2/select-one-fn :is_audit :model/Database :id unmarked-id)))))
+    (testing "an import with is_audit creates a new Database unmarked"
+      (mt/with-model-cleanup [:model/Database]
+        (let [db-name  "serdes is_audit import"
+              exported (-> (extract-one :model/Database (t2/select-one :model/Database :id unmarked-id))
+                           (assoc :name db-name :is_audit true :serdes/meta [{:model "Database" :id db-name}]))]
+          (serialization/load :model/Database [exported])
+          (is (false? (t2/select-one-fn :is_audit :model/Database :name db-name))))))))

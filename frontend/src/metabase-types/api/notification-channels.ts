@@ -61,6 +61,12 @@ export type NotificationChannel<Details = ChannelDetails> = {
   description: string;
 };
 
+export type NotificationChannelUsageInfo = {
+  notifications: number;
+  notifications_with_no_other_destination: number;
+  dashboard_subscriptions: number;
+};
+
 type NotificationChannelTestErrorResponse = {
   data: {
     "request-body": string;

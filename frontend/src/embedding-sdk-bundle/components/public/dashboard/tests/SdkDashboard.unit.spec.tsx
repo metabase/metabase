@@ -1,13 +1,97 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import {
+  setupCardEndpoints,
+  setupCardQueryEndpoints,
+  setupCardQueryMetadataEndpoint,
+} from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
 import type { MetabaseProviderProps } from "embedding-sdk-bundle/types/metabase-provider";
+import type { VisualizerColumnReference } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockCardQueryMetadata,
+  createMockDataset,
+  createMockDatasetData,
+  createMockDatetimeColumn,
+  createMockNumericColumn,
+  createMockVisualizerDashboardCard,
+} from "metabase-types/api/mocks";
 
 import type { SdkDashboardProps } from "../SdkDashboard";
 import { SdkDashboard } from "../SdkDashboard";
 
 import { TEST_DASHBOARD_ID, setupSdkDashboard } from "./setup";
+
+const SERIES_A_CARD = createMockCard({
+  id: 101,
+  name: "Series A question",
+  display: "line",
+});
+const SERIES_B_CARD = createMockCard({
+  id: 102,
+  name: "Series B question",
+  display: "line",
+});
+
+const getColumnRef = (
+  name: string,
+  originalName: string,
+  cardId: number,
+): VisualizerColumnReference => ({
+  name,
+  originalName,
+  sourceId: `card:${cardId}`,
+});
+
+const VISUALIZER_DASHCARD = createMockVisualizerDashboardCard({
+  id: 77,
+  dashboard_id: TEST_DASHBOARD_ID,
+  dashboard_tab_id: 1,
+  card_id: SERIES_A_CARD.id,
+  card: SERIES_A_CARD,
+  series: [SERIES_B_CARD],
+  size_x: 12,
+  size_y: 8,
+  visualization_settings: {
+    visualization: {
+      display: "line",
+      columnValuesMapping: {
+        COLUMN_1: [getColumnRef("COLUMN_1", "CREATED_AT", SERIES_A_CARD.id)],
+        COLUMN_2: [getColumnRef("COLUMN_2", "count", SERIES_A_CARD.id)],
+        COLUMN_3: [getColumnRef("COLUMN_3", "CREATED_AT", SERIES_B_CARD.id)],
+        COLUMN_4: [getColumnRef("COLUMN_4", "count", SERIES_B_CARD.id)],
+      },
+      settings: {
+        "card.title": "Visualizer chart",
+        "graph.dimensions": ["COLUMN_1", "COLUMN_3"],
+        "graph.metrics": ["COLUMN_2", "COLUMN_4"],
+      },
+    },
+  },
+});
+
+const VISUALIZER_DATASET = createMockDataset({
+  data: createMockDatasetData({
+    cols: [
+      createMockDatetimeColumn({
+        name: "CREATED_AT",
+        display_name: "Created At",
+        source: "breakout",
+      }),
+      createMockNumericColumn({
+        name: "count",
+        display_name: "Count",
+        source: "aggregation",
+      }),
+    ],
+    rows: [
+      ["2024-01-01T00:00:00Z", 1],
+      ["2024-02-01T00:00:00Z", 2],
+    ],
+  }),
+});
 
 const setup = async (
   options: {
@@ -232,5 +316,32 @@ describe("SdkDashboard", () => {
 
     expect(dashcardMenuPopover).not.toBeInTheDocument();
     expect(onClickCustomAction).toHaveBeenCalled();
+  });
+
+  it("should open questions from visualizer dashcard title menu", async () => {
+    fetchMock.post(
+      "express:/api/dashboard/:dashboardId/dashcard/:dashcardId/card/:cardId/query",
+      VISUALIZER_DATASET,
+    );
+    [SERIES_A_CARD, SERIES_B_CARD].forEach((card) => {
+      setupCardEndpoints(card);
+      setupCardQueryEndpoints(card, VISUALIZER_DATASET);
+      setupCardQueryMetadataEndpoint(card, createMockCardQueryMetadata());
+    });
+    await setupSdkDashboard({
+      component: SdkDashboard,
+      dashcards: [VISUALIZER_DASHCARD],
+    });
+
+    await userEvent.click(await screen.findByText("Visualizer chart"));
+
+    const menu = await screen.findByTestId("legend-caption-menu");
+    await userEvent.click(
+      within(menu).getByRole("menuitem", { name: "Series B question" }),
+    );
+
+    expect(
+      await screen.findByTestId("query-visualization-root"),
+    ).toBeInTheDocument();
   });
 });

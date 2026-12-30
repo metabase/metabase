@@ -37,7 +37,7 @@ describe("MeasureList", () => {
       screen.getByRole("listitem", { name: "Total Revenue" }),
     ).toHaveAttribute(
       "href",
-      "/data-studio/data/database/1/schema/1:PUBLIC/table/1/measures/1",
+      "/data-studio/data/database/1/schema/1:PUBLIC/table/1/measures/1-total-revenue",
     );
   });
 
@@ -77,7 +77,7 @@ describe("MeasureList", () => {
         measures: [],
         isAdmin: true,
         remoteSyncType: "read-only",
-        table: { is_published: false },
+        table: { collection: null },
       });
 
       expect(

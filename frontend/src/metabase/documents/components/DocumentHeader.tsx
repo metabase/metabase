@@ -11,6 +11,7 @@ import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
 import { getUserIsAdmin } from "metabase/current-user";
 import { usePrintContext } from "metabase/documents/contexts/PrintContext";
+import { PublicLinkMenuItem } from "metabase/embedding/components/SharingMenu/MenuItems/PublicLinkMenuItem";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import {
@@ -33,6 +34,7 @@ import type { Document } from "metabase-types/api";
 
 import { trackDocumentPrint } from "../analytics";
 import { DOCUMENT_TITLE_MAX_LENGTH } from "../constants";
+import { useDocumentCommentUrl } from "../hooks/use-document-comment-url";
 
 import S from "./DocumentHeader.module.css";
 import { DocumentPublicLinkPopover } from "./DocumentHeader/DocumentPublicLinkPopover/DocumentPublicLinkPopover";
@@ -94,6 +96,7 @@ export const DocumentHeader = ({
   const hasPublicLink = !!document?.public_uuid;
 
   const { prepareForPrint } = usePrintContext();
+  const allCommentsUrl = useDocumentCommentUrl({ childTargetId: "all" });
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isPreparingForPrint, setIsPreparingForPrint] = useState(false);
@@ -174,6 +177,7 @@ export const DocumentHeader = ({
           transition={saveButtonTransition}
           duration={200}
           keepMounted
+          keepMountedMode="display-none"
         >
           {(style) => (
             <Box
@@ -194,7 +198,7 @@ export const DocumentHeader = ({
                 <ActionIcon
                   variant="subtle"
                   component={Link}
-                  to={`/document/${document.id}/comments/all`}
+                  to={allCommentsUrl}
                   size="md"
                   aria-label={t`Show all comments`}
                   data-hide-on-print
@@ -238,43 +242,38 @@ export const DocumentHeader = ({
               </Menu.Item>
               {!isNewDocument && (
                 <>
-                  {isAdmin && (
-                    <Menu.Item
-                      leftSection={<Icon name="link" />}
-                      onClick={() => setIsPublicLinkPopoverOpen(true)}
-                      {...(!isPublicSharingEnabled && {
-                        onClick: undefined,
-                        component: "div",
-                        disabled: true,
-                      })}
-                    >
-                      {isPublicSharingEnabled ? (
-                        hasPublicLink ? (
-                          t`Public link`
-                        ) : (
-                          t`Create a public link`
-                        )
-                      ) : (
-                        <>
-                          {t`Public link`}
-                          <Button
-                            component={Link}
-                            to="/admin/settings/public-sharing"
-                            target="_blank"
-                            variant="transparent"
-                            size="compact-md"
-                            h="auto"
-                            lh="inherit"
-                            ml="sm"
-                            bd={0}
-                            className={CS.floatRight}
-                          >
-                            {t`Enable`}
-                          </Button>
-                        </>
-                      )}
-                    </Menu.Item>
-                  )}
+                  {isAdmin &&
+                    (isPublicSharingEnabled ? (
+                      document && (
+                        <PublicLinkMenuItem
+                          hasPublicLink={hasPublicLink}
+                          entity={{ model: "document", id: document.id }}
+                          onClick={() => setIsPublicLinkPopoverOpen(true)}
+                        />
+                      )
+                    ) : (
+                      <Menu.Item
+                        leftSection={<Icon name="globe" aria-hidden />}
+                        component="div"
+                        disabled
+                      >
+                        {t`Public link`}
+                        <Button
+                          component={Link}
+                          to="/admin/settings/public-sharing"
+                          target="_blank"
+                          variant="transparent"
+                          size="compact-md"
+                          h="auto"
+                          lh="inherit"
+                          ml="sm"
+                          bd={0}
+                          className={CS.floatRight}
+                        >
+                          {t`Enable`}
+                        </Button>
+                      </Menu.Item>
+                    ))}
                   {canWrite && (
                     <Menu.Item
                       leftSection={<Icon name="move" />}

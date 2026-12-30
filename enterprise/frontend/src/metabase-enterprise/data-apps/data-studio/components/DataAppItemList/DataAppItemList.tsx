@@ -7,23 +7,28 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { useNavigate } from "metabase/router";
 import {
   Card,
-  Ellipsified,
   Flex,
   Icon,
   Stack,
   TextInput,
   TreeTable,
-  type TreeTableColumnDef,
   TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 import type { CollectionItem, DataApp } from "metabase-types/api";
 
+import { getColumns } from "./utils";
+
+export type DataAppItemUrlOpts = {
+  id: number;
+  name: string;
+};
+
 type DataAppItemListProps = {
   app: DataApp;
   model: "card" | "action";
   emptyMessage: string;
-  getItemUrl: (itemId: number) => string;
+  getItemUrl: (opts: DataAppItemUrlOpts) => string;
 };
 
 export function DataAppItemList({
@@ -42,23 +47,12 @@ export function DataAppItemList({
 
   const handleRowActivate = useCallback(
     (row: { original: CollectionItem }) => {
-      navigate(getItemUrl(row.original.id));
+      navigate(getItemUrl(row.original));
     },
     [navigate, getItemUrl],
   );
 
-  const columns = useMemo<TreeTableColumnDef<CollectionItem>[]>(
-    () => [
-      {
-        id: "name",
-        accessorKey: "name",
-        header: t`Name`,
-        minWidth: 200,
-        cell: ({ row }) => <Ellipsified>{row.original.name}</Ellipsified>,
-      },
-    ],
-    [],
-  );
+  const columns = useMemo(() => getColumns(), []);
 
   const treeTableInstance = useTreeTableInstance({
     data: items,

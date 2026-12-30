@@ -13,7 +13,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest db-timezone-test
+(deftest ^:parallel db-timezone-test
   (mt/test-driver :vertica
     (is (= "UTC"
            (driver/db-default-timezone :vertica (lib.metadata/database (mt/metadata-provider)))))))
@@ -93,7 +93,7 @@
                                :target [:dimension [:template-tag "x"]]
                                :value  "ouija_board"}]})))))))
 
-(deftest array-is-returned-correctly-test
+(deftest ^:parallel array-is-returned-correctly-test
   (mt/test-driver :vertica
     (is (= [[["a" "b" "c"]]]
            (->> (mt/native-query {:query (tx/native-array-query :vertica)})

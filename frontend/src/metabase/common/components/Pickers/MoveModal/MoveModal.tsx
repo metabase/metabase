@@ -12,13 +12,15 @@ import {
   canPlaceEntityInCollection,
   canPlaceEntityInCollectionOrDescendants,
   isItemCollection,
+  isLibraryRootOrSubCollection,
+  isLibrarySubCollection,
 } from "metabase/common/collections/utils";
 import {
   EntityPickerModal,
   isInCollectionTree,
 } from "metabase/common/components/Pickers";
 import { isItemInCollectionOrItsDescendants } from "metabase/common/components/Pickers/utils";
-import { PLUGIN_LIBRARY, PLUGIN_TENANTS } from "metabase/plugins";
+import { PLUGIN_TENANTS } from "metabase/plugins";
 import type { CollectionId, CollectionItem } from "metabase-types/api";
 
 import type {
@@ -216,12 +218,12 @@ export function canMoveCollectionToLibraryDestination(
 
   const destinationType = getCollectionType(destination);
 
-  if (!PLUGIN_LIBRARY.isLibraryCollectionType(destinationType)) {
+  if (!isLibraryRootOrSubCollection({ type: destinationType })) {
     return true;
   }
 
   if (destinationType === "library") {
-    return PLUGIN_LIBRARY.isLibrarySubCollectionType(movingItem.type);
+    return isLibrarySubCollection(movingItem);
   }
 
   return movingItem.type === destinationType;

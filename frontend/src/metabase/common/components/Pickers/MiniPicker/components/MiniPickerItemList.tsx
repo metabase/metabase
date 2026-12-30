@@ -16,7 +16,6 @@ import { getCollectionItemsOptions } from "metabase/common/components/Pickers/ut
 import { VirtualizedList } from "metabase/common/components/VirtualizedList";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import { useGetIcon } from "metabase/hooks/use-icon";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { LibrarySubCollectionType } from "metabase/plugins/oss/library";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
@@ -41,6 +40,7 @@ import type {
 } from "metabase-types/api";
 
 import { type MiniPickerSearchParams, useMiniPickerContext } from "../context";
+import { useGetResolvedLibraryCollection } from "../hooks";
 import type {
   MiniPickerCollectionItem,
   MiniPickerDatabaseItem,
@@ -85,7 +85,7 @@ function RootItemList() {
   const { isLoading: isLoadingRootCollection, error: rootCollectionError } =
     useGetCollectionQuery({ id: "root" });
   const { data: libraryCollection, isLoading } =
-    PLUGIN_LIBRARY.useGetResolvedLibraryCollection();
+    useGetResolvedLibraryCollection();
   const enableNestedQueries = useSetting("enable-nested-queries");
 
   if (isLoading || isLoadingRootCollection) {

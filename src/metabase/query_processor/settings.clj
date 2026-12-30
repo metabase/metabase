@@ -16,7 +16,11 @@
   :type       :boolean
   :default    false
   :export?    false
-  :visibility :internal)
+  :visibility :internal
+  ;; Lazy resolve to avoid a load-time cycle: pivot.metrics requires qp.settings.
+  :on-change  (fn [_old new]
+                (when-let [updater (requiring-resolve 'metabase.query-processor.pivot.metrics/update-setting-gauge!)]
+                  (updater (= "true" new)))))
 
 ;;; the default values for the next two settings live in [[metabase.query-processor.middleware.constraints]] instead of
 ;;; as setting `:default`s... there is some sort of reason for this but I don't understand it -- Cam
@@ -57,7 +61,7 @@
 (defsetting attachment-row-limit
   "Row limit in file attachments excluding the header."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :positive-integer)
 
 ;;; TODO (Cam 8/19/25) -- Make this a function backed by a dynamic variable so we can override it in tests without
@@ -80,7 +84,7 @@
 (defsetting download-row-limit
   "Row limit in file exports excluding the header. Enforces 1048575 excluding header as minimum. xlsx downloads are inherently limited to 1048575 rows even if this limit is higher."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :positive-integer
   :getter     (fn []
                 (let [limit (setting/get-value-of-type :positive-integer :download-row-limit)]

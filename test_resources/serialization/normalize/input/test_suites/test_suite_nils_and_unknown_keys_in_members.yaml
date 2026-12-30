@@ -1,0 +1,10 @@
+creator_id: user@example.com
+entity_id: denormalized_00000029
+members:
+- position: 0
+  test_entity_id: transformtest_0000001
+  test_type: transform
+  unexpected: true
+name: Test suite every key
+serdes/meta:
+- model: TestSuite

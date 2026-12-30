@@ -5,7 +5,7 @@
    [metabase.formatter.core :as formatter]
    [metabase.test :as mt])
   (:import
-   [java.math BigDecimal BigInteger]))
+   (java.math BigDecimal BigInteger)))
 
 (set! *warn-on-reflection* true)
 
@@ -14,7 +14,7 @@
 
 (defn- single-rule [column operator value & {:as overrides}]
   (merge {:columns       [column]
-          :type          :single
+          :type          "single"
           :operator      operator
           :value         value
           :color         "#ff0000"

@@ -13,6 +13,7 @@
   (:require
    [clojure.string :as str]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
+   [metabase.appearance.core :as appearance]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema :as lib.schema]
@@ -23,6 +24,8 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.quoting :as quoting]
    [ring.util.codec :as codec]
    [selmer.parser :as selmer]))
 
@@ -176,15 +179,47 @@
         (str/replace "<" "&lt;")
         (str/replace ">" "&gt;"))))
 
+(defn one-line-content
+  "Render `s` as XML-safe text on one line, or return nil for nil.
+  Line breaks and invisible characters become `\\uXXXX` escapes; anything else stays as written."
+  [s]
+  (some-> s escape-xml-content (quoting/escape-code-points quoting/invisible-code-point?)))
+
+(defn quoted-description
+  "Render a description as quoted, XML-safe text on one line, or return nil for a blank description."
+  [description]
+  (when-not (str/blank? description)
+    (quoting/quoted (escape-xml-content description))))
+
+(defn- escape-xml-attr-text
+  "`s` as the value of an XML attribute on one line, for text whose backslashes are already escapes: each invisible
+  or line-breaking character as `\\uXXXX`, and XML special characters escaped."
+  [s]
+  (-> s
+      (quoting/escape-code-points quoting/invisible-code-point?)
+      escape-xml))
+
+(defn- escape-xml-attr-line
+  "`s` as the value of an XML attribute on one line: each backslash doubled, each invisible or line-breaking
+  character as `\\uXXXX`, and XML special characters escaped.
+  Use it for text others can write, so it can't read as more lines, or as an escape it doesn't contain."
+  [s]
+  (when s
+    (escape-xml-attr-text (str/replace (str s) "\\" "\\\\"))))
+
+(mu/defn- escape-xml-line :- :string
+  "Return `s` as XML-safe text on one line, without quotes around it.
+
+    (escape-xml-line \"a<b\\nc\") ;=> \"a&lt;b c\""
+  [s :- :string]
+  ;; These values have no quotes, so the model reads them raw, and any other escape would need explaining to it.
+  (str/replace (escape-xml-content s) #"\R" " "))
+
 (defn- markdown-cell
   "Render `v` as the text of one markdown table cell in `|safe` template output.
   Pipes are escaped and each line break becomes a space, so the value stays in its column."
   [v]
-  ;; The model copies these values into filters and reads them raw, so any other escape would need explaining to it.
-  (-> (str v)
-      escape-xml-content
-      (str/replace "|" "\\|")
-      (str/replace #"\r\n|\r|\n" " ")))
+  (str/replace (escape-xml-line (str v)) "|" "\\|"))
 
 (defn- json-cell-safe
   "Keep a JSON string valid inside a markdown table cell. Markdown `\\|` escaping is not
@@ -250,7 +285,7 @@
   "Render a Selmer template with the supplied context."
   [type context]
   (let [template (prompts/get-cached-llm-shape-template)
-        payload (merge (type-flags type) context)]
+        payload (merge {:application_name (appearance/application-name)} (type-flags type) context)]
     (if template
       (try
         (-> (selmer/render template payload)
@@ -285,6 +320,13 @@
     (str database_schema "." name)
     name))
 
+(mu/defn- fk-target-fqn :- [:maybe :string]
+  "Return the `schema.table.field` that a foreign key with the portable path `fk-target` leads to, or nil."
+  [fk-target :- [:maybe [:sequential [:maybe :string]]]]
+  (when (and (vector? fk-target) (>= (count fk-target) 4))
+    (let [[_db schema table & field-path] fk-target]
+      (str (fully-qualified-name schema table) "." (str/join "." field-path)))))
+
 (defn field->xml
   "Format a field/column as XML element.
    Matches Python Column.llm_representation exactly, plus — when the column is a foreign key
@@ -304,13 +346,8 @@
     :field_display_name  (or display_name name)
     :field_base_type     (when type (clojure.core/name type))
     :field_database_type (database-type-or-unknown database_type)
-    :field_description   description
-    :field_fk_target_fqn (when (and (vector? fk_target_portable_fk)
-                                    (>= (count fk_target_portable_fk) 4))
-                           (let [[_db schema table & field-path] fk_target_portable_fk]
-                             (str (fully-qualified-name schema table)
-                                  "."
-                                  (str/join "." field-path))))}))
+    :field_description   (quoted-description description)
+    :field_fk_target_fqn (fk-target-fqn fk_target_portable_fk)}))
 
 (defn collection->xml
   "Format collection for LLM consumption.
@@ -322,7 +359,7 @@
    {:collection_id              (some-> id str)
     :collection_name            (or name "Our analytics")
     :collection_path            path
-    :collection_description     description
+    :collection_description     (quoted-description description)
     ;; A Collection read from the app DB has its authority level as a keyword.
     :collection_authority_level (some-> authority_level u/qualified-name)
     :collection_archived        (boolean archived)}))
@@ -350,7 +387,7 @@
    (merge {:measure_id                 (str id)
            :measure_name               (or name "")
            :measure_display_name       (or display-name name "")
-           :measure_description        description
+           :measure_description        (quoted-description description)
            :measure_portable_entity_id (or portable-entity-id portable_entity_id)
            :measure_definition         (repr-data->llm-block definition)
            :measure_definition_description definition-description}
@@ -368,7 +405,7 @@
    (merge {:segment_id                 (str id)
            :segment_name               (or name "")
            :segment_display_name       (or display-name name "")
-           :segment_description        description
+           :segment_description        (quoted-description description)
            :segment_portable_entity_id (or portable-entity-id portable_entity_id)
            :segment_definition         (repr-data->llm-block definition)
            :segment_definition_description definition-description}
@@ -378,10 +415,128 @@
   "Cap on a related table's description."
   512)
 
+(mu/defn- same-spelling? :- :boolean
+  "Return whether two names differ only in case, spaces and punctuation, like `USER_ID` and \"User ID\".
+
+  A symbol, `%` or `#` makes a difference: `price` and \"Price ($)\" are not the same spelling."
+  [name-1 :- [:maybe :string]
+   name-2 :- [:maybe :string]]
+  ;; The marks (\p{M}) stay, because two names can differ only in a vowel sign, like "की" and "कि".
+  ;; Unicode has % and # as punctuation, not as symbols (\p{S}), so the pattern names them.
+  (let [without-punctuation #(str/replace (u/lower-case-en (or % "")) #"[^\p{L}\p{M}\p{N}\p{S}%#]" "")]
+    (= (without-punctuation name-1) (without-punctuation name-2))))
+
+(mu/defn- type-hides-database-type? :- :boolean
+  "Return whether `field-type`, the short type of a field, hides what SQL on the field needs to know.
+
+    (type-hides-database-type? :string \"type/UUID\")       ;=> true
+    (type-hides-database-type? :datetime \"type/DateTime\") ;=> false
+
+  This is so for a string that is not plain text, like a UUID or an enum, and for a datetime with a time zone."
+  [field-type :- [:maybe :keyword]
+   base-type  :- [:maybe [:or :string :keyword]]]
+  (let [base-type (keyword base-type)]
+    (case field-type
+      :string   (not (contains? #{nil :type/Text} base-type))
+      :datetime (isa? base-type :type/DateTimeWithTZ)
+      false)))
+
+(mu/defn- name-on-line :- :string
+  "Return a name as XML-safe text on one line.
+
+  A name with a line break becomes a JSON string, like `\"Net\\nAmount\"`, so the model can copy the real name.
+  Any other name has no quotes."
+  [s :- :string]
+  ;; The model has copied quotes into field references before, so only a name that needs an escape gets them.
+  (let [escaped (escape-xml-content s)]
+    (if (re-find #"\R" escaped)
+      (quoting/quoted escaped)
+      escaped)))
+
+(mu/defn- linked-field->line :- :string
+  "Format a field of a linked table as one line.
+
+    52 STATE string: \"The state of the account's address\"
+    37 USER_ID number -> PUBLIC.PEOPLE.ID
+    61 created_at datetime database_type=\"timestamptz\"
+
+  The line has the display name only when it is more than another spelling of the name, and the database type only
+  when the type is unknown or hides it (see [[type-hides-database-type?]]), or when Metabase converts the column to
+  another type.
+
+  [[name-on-line]] writes the name and the foreign key target."
+  [{:keys [field_id name display_name type base_type database_type coercion_strategy description
+           fk_target_portable_fk]} :- :map]
+  (let [fk-target   (fk-target-fqn fk_target_portable_fk)
+        description (quoted-description description)]
+    (str (escape-xml-line (str field_id))
+         " " (name-on-line (str name))
+         " " (if type (clojure.core/name type) "unknown")
+         (when fk-target
+           (str " -> " (name-on-line fk-target)))
+         (when-not (or (str/blank? display_name) (same-spelling? name display_name))
+           (str " display_name=\"" (escape-xml-attr-line display_name) "\""))
+         (when (and database_type (or (nil? type) coercion_strategy (type-hides-database-type? type base_type)))
+           (str " database_type=\"" (escape-xml-attr-line database_type) "\""))
+         (when description
+           (str ": " description)))))
+
+(mu/defn- field-list :- [:maybe [:tuple :any [:sequential :map]]]
+  "Return what identifies the list of fields of a table: its ID and the fields. Nil when it has no fields."
+  [{:keys [id fields]} :- :map]
+  (when (seq fields)
+    [id fields]))
+
+(mu/defn- field-list-places :- :map
+  "Map each [[field-list]] in `entities` to the `[entity-index entry-index]` where its fields are written.
+
+  This is the table's own list when a table of `entities` has it, at entry index -1, because a table's own fields come
+  before its linked tables. Otherwise it is the first linked entry with the list."
+  [entities :- [:sequential [:maybe :map]]]
+  (let [own-lists    (for [[i entity] (map-indexed vector entities)
+                           ;; a model's ID is a card ID, which can be the same number as a table ID
+                           :when      (= :table (:type entity))]
+                       [(field-list entity) [i -1]])
+        linked-lists (for [[i entity] (map-indexed vector entities)
+                           [j linked] (map-indexed vector (:related_tables entity))]
+                       [(field-list linked) [i j]])]
+    ;; the last pair of a key wins: an own list, else the first linked entry
+    (dissoc (into {} (concat (reverse linked-lists) own-lists)) nil)))
+
+(mu/defn- with-fields-at :- :map
+  "Return the linked entry at `place`, whose fields are written at `list-place`.
+
+  When the places differ, `:fields_listed` replaces the fields."
+  [linked     :- :map
+   place      :- [:tuple :int :int]
+   list-place :- [:tuple :int :int]]
+  (if (= list-place place)
+    linked
+    (-> (dissoc linked :fields)
+        (assoc :fields_listed (if (neg? (compare list-place place)) :above :below)))))
+
+(mu/defn list-linked-fields-once :- [:sequential [:maybe :map]]
+  "Return `entities`, the items of one text in order, with the fields of each linked table in one place only.
+
+  Every other entry in `:related_tables` with an equal list has `:fields_listed` instead of `:fields`:
+
+    {:id 9, :related_by {:name \"to_account_id\"}, :fields [...]}
+    ;=> {:id 9, :related_by {:name \"to_account_id\"}, :fields_listed :above}
+
+  `:below` means that the list comes later in the text. The own fields of an entity never change."
+  [entities :- [:sequential [:maybe :map]]]
+  (let [places (field-list-places entities)]
+    (vec (for [[i entity] (map-indexed vector entities)]
+           (cond-> entity
+             (seq (:related_tables entity))
+             (assoc :related_tables (vec (for [[j linked] (map-indexed vector (:related_tables entity))
+                                               :let [place [i j]]]
+                                           (with-fields-at linked place (get places (field-list linked) place))))))))))
+
 (defn- related-table->xml
   "Format a related table for LLM consumption.
   Used for both :related_tables and :related_tables_without_columns."
-  [{:keys [id name related_by database_name database_schema description fields]}]
+  [{:keys [id name related_by database_name database_schema description fields fields_listed]}]
   (render-llm-template
    :related_table
    {:related_table_id              (when (some? id) (str id))
@@ -390,9 +545,9 @@
     :related_table_related_by_id   (str (:id related_by))
     :related_table_database_name   database_name
     :related_table_fqn             (fully-qualified-name database_schema name)
-    :related_table_description     (when (not-empty description)
-                                     (truncate description max-related-table-description-length))
-    :related_table_fields_xml      (when (seq fields) (str/join "\n" (map field->xml fields)))}))
+    :related_table_description     (quoted-description (truncate description max-related-table-description-length))
+    :related_table_field_lines     (when (seq fields) (str/join "\n" (map linked-field->line fields)))
+    :related_table_fields_listed   (some-> fields_listed clojure.core/name)}))
 
 (defn- related-tables->xml
   "Render the related-tables block for a table/model.
@@ -413,7 +568,8 @@
     (when (or with-fields-xml without-fields-xml)
       (render-llm-template
        :related_tables
-       {:related_tables_with_fields_xml    with-fields-xml
+       {:related_tables_have_field_lines   (boolean (some (comp seq :fields) related-tables))
+        :related_tables_with_fields_xml    with-fields-xml
         :related_tables_without_fields_xml without-fields-xml
         :related_tables_surfaced           surfaced
         :related_tables_truncated          truncated?
@@ -513,7 +669,7 @@
    {:metric_id                     (str id)
     :metric_name                   name
     :metric_verified               (boolean verified)
-    :metric_description            description
+    :metric_description            (quoted-description description)
     :metric_database_name          database_name
     :metric_base_table_fqn         (when (and (vector? base_table_portable_fk)
                                               (= 3 (count base_table_portable_fk)))
@@ -538,9 +694,11 @@
    the representations-format `construct_notebook_query` tool. A table in the audit database
    also carries `sql_unavailable`, because Metabase runs no SQL there."
   [{:keys [id name database_id database_name database_engine database_schema
-           description fields related_tables related_tables_total
-           related_tables_without_fields measures segments]}]
-  (let [fqn (fully-qualified-name database_schema name)]
+           description fields related_tables_total
+           related_tables_without_fields measures segments]
+    :as   table}]
+  (let [fqn                        (fully-qualified-name database_schema name)
+        [{:keys [related_tables]}] (list-linked-fields-once [table])]
     (render-llm-template
      :table
      {:table_id                 (str id)
@@ -550,7 +708,7 @@
       :table_database_engine    (database-engine-or-unknown database_engine)
       :table_sql_unavailable    (= audit/audit-db-id database_id)
       :table_fqn                fqn
-      :table_description        description
+      :table_description        (quoted-description description)
       :table_fields_xml         (when (seq fields)
                                   (str/join "\n" (map field->xml fields)))
       :table_related_tables_xml (related-tables->xml related_tables
@@ -583,9 +741,11 @@
    representations form used elsewhere. Note: Python uses <metabase-model> tag but closes
    with </model>."
   [{:keys [id name description verified fields database_id database_name database_engine
-           related_tables related_tables_total related_tables_without_fields
-           measures segments portable_entity_id query_json]}]
-  (let [fqn (model-fully-qualified-name id name)]
+           related_tables_total related_tables_without_fields
+           measures segments portable_entity_id query_json]
+    :as   model}]
+  (let [fqn                        (model-fully-qualified-name id name)
+        [{:keys [related_tables]}] (list-linked-fields-once [model])]
     (render-llm-template
      :model
      {:model_id                 (str id)
@@ -596,7 +756,7 @@
       :model_database_engine    (database-engine-or-unknown database_engine)
       :model_sql_unavailable    (= audit/audit-db-id database_id)
       :model_fqn                fqn
-      :model_description        description
+      :model_description        (quoted-description description)
       :model_portable_entity_id portable_entity_id
       :model_query_json         (repr-data->llm-block query_json)
       :model_fields_xml         (when (seq fields)
@@ -645,8 +805,8 @@
 
    Accepts either canonical keys (`:query-type`, `:database_id`) or the keys
    produced by the SQL / notebook tool results (`:result-type`, `:database`).
-   For SQL tool results the `:query` map carries `:type :native` which we surface
-   as query-type \"sql\"."
+   A native-only `:query`, as the SQL tools return, is surfaced as query-type \"sql\",
+   and so is a legacy query whose `:type` is the keyword `:native`."
   [{:keys [query-type result-type query-id database database_id query query-content result]}]
   (let [qtype (or query-type
                   (when (or (= :native (:type query))
@@ -698,7 +858,7 @@
    {:question_id (str id)
     :question_verified (boolean verified)
     :question_name name
-    :question_description description
+    :question_description (quoted-description description)
     :question_display_type (some-> display clojure.core/name)
     :question_portable_entity_id portable_entity_id
     :question_collection_xml (when collection (collection->xml collection))
@@ -728,7 +888,7 @@
     :viz_card_width (str width)
     :viz_card_height (str height)
     :viz_card_title title
-    :viz_card_description description
+    :viz_card_description (quoted-description description)
     :viz_card_chart_xml (when chart (visualization->xml chart))}))
 
 (defn- dashcard->xml
@@ -742,7 +902,7 @@
     ;; Default to viz card
     (viz-card->xml card)))
 
-(def ^:private max-dashboard-filters
+(def max-dashboard-filters
   "Cap on the filters listed for a dashboard."
   50)
 
@@ -750,33 +910,63 @@
   "Cap on a dashboard filter's name."
   100)
 
-(def ^:private max-dashboard-filter-default-values
-  "Cap on the values listed for a dashboard filter's default."
+(def ^:private max-dashboard-filter-values
+  "Cap on the values listed for a dashboard filter's default or current value."
   10)
 
-(def ^:private max-dashboard-filter-default-length
-  "Cap on a dashboard filter's default, as written in the prompt."
+(def ^:private max-dashboard-filter-value-length
+  "Cap on a dashboard filter's default or current value, as written in the prompt."
   500)
 
-(defn- dashboard-filter-default
-  "The text of a dashboard filter's `default`, with at most [[max-dashboard-filter-default-values]] of its values and
-  [[max-dashboard-filter-default-length]] characters, and a note of how many values were left out.
-  A string default is written as it is, anything else as JSON."
-  [default]
-  (let [shown (cond-> default (sequential? default) (->> (take max-dashboard-filter-default-values) vec))
-        more  (when (sequential? default) (- (count default) (count shown)))]
-    (str (truncate (if (string? shown) shown (json/encode shown)) max-dashboard-filter-default-length)
+(defn dashboard-filter-name
+  "A dashboard filter's `name` as an XML attribute value on one line, cut to [[max-dashboard-filter-name-length]]
+  characters and escaped as [[escape-xml-attr-line]] escapes it."
+  [name]
+  (escape-xml-attr-line (truncate name max-dashboard-filter-name-length)))
+
+(defn- truncate-json
+  "`json` as [[truncate]] cuts it, without the half of an escape that the cut left before the ellipsis."
+  [json max-len]
+  ;; A backslash that starts an escape, alone or with part of a `\uXXXX`, before the ellipsis. JSON that wasn't cut
+  ;; never ends in one.
+  (str/replace (truncate json max-len) #"(?<!\\)((?:\\\\)*)\\(?:u[0-9a-fA-F]{0,3})?\.\.\.$" "$1..."))
+
+(defn dashboard-filter-value
+  "The text of a dashboard filter's default or current `value` as an XML attribute value on one line, with at most
+  [[max-dashboard-filter-values]] of its values and [[max-dashboard-filter-value-length]] characters, and a note of
+  how many values were left out.
+  A string is escaped as [[escape-xml-attr-line]] escapes it, and anything else is written as JSON."
+  [value]
+  (let [shown (cond-> value (sequential? value) (->> (take max-dashboard-filter-values) vec))
+        more  (when (sequential? value) (- (count value) (count shown)))]
+    (str (if (string? shown)
+           (escape-xml-attr-line (truncate shown max-dashboard-filter-value-length))
+           ;; JSON already escapes backslashes and line breaks, and a `\uXXXX` escape keeps it valid JSON
+           (escape-xml-attr-text (truncate-json (json/encode shown) max-dashboard-filter-value-length)))
          (when (pos-int? more) (str " (+" more " more)")))))
+
+(defn dashboard-filter-cleared?
+  "Whether the dashboard filter value `value` applies no filter, as the QP reads it.
+  That is nil, or a list of nothing but nils, the empty list included."
+  [value]
+  (or (nil? value) (and (sequential? value) (every? nil? value))))
 
 (defn dashboard-filter->xml
   "The `<filter>` element for the dashboard filter `parameter`.
-  It shows the filter's default and the dashcards it filters (`:connected_dashcards`), when it has them."
-  [{:keys [id name type default connected_dashcards]}]
-  (str "<filter id=\"" (escape-xml id)
-       "\" name=\"" (escape-xml (truncate name max-dashboard-filter-name-length))
-       "\" type=\"" (escape-xml (u/qualified-name type)) "\""
+  It shows the filter's default and the dashcards it filters (`:connected_dashcards`), when it has them.
+  A filter on the dashboard the user is viewing can also carry `:current_value`, the value on the user's screen.
+  A filter without that key says nothing about its value on screen."
+  [{:keys [id name type default connected_dashcards] :as parameter}]
+  ;; A dashboard's editors write its filters, and a link can set the value on the user's screen
+  (str "<filter id=\"" (escape-xml-attr-line id)
+       "\" name=\"" (dashboard-filter-name name)
+       "\" type=\"" (escape-xml-attr-line (u/qualified-name type)) "\""
        (when (some? default)
-         (str " default=\"" (escape-xml (dashboard-filter-default default)) "\""))
+         (str " default=\"" (dashboard-filter-value default) "\""))
+       (when-let [[_ value] (find parameter :current_value)]
+         (if (dashboard-filter-cleared? value)
+           " cleared=\"true\""
+           (str " current_value=\"" (dashboard-filter-value value) "\"")))
        (when (seq connected_dashcards)
          (str " connected_dashcards=\"" (str/join ", " connected_dashcards) "\""))
        "/>"))
@@ -834,7 +1024,7 @@
       :dashboard_verified (boolean verified)
       :dashboard_archived (boolean archived)
       :dashboard_name name
-      :dashboard_description description
+      :dashboard_description (quoted-description description)
       :dashboard_history_xml (dashboard-history->xml dashboard)
       :dashboard_collection_xml (when collection (collection->xml collection))
       :dashboard_filters_xml (dashboard-filters->xml parameters)
@@ -849,7 +1039,7 @@
   (render-llm-template
    :database_schema
    {:database_schema_name name
-    :database_schema_description description}))
+    :database_schema_description (quoted-description description)}))
 
 (defn database->xml
   "Format database for LLM consumption.
@@ -859,7 +1049,7 @@
    :database
    {:database_id (str id)
     :database_name name
-    :database_description description
+    :database_description (quoted-description description)
     :database_schemas_xml (when (seq schemas)
                             (str/join "" (map database-schema->xml schemas)))}))
 
@@ -922,10 +1112,12 @@
    human-readable name the LLM needs as the first slot of every portable FK in
    `construct_notebook_query`. A result in the audit database carries `sql_unavailable`, as in [[table->xml]].
 
+   The Library attribute preserves both boolean values and is omitted when membership is unknown.
+
    Metric results also identify the source to use with `[metric, {}, <portable_entity_id>]` in an aggregation.
    `base_table_fully_qualified_name` and `database_name` identify a table source; `source_card_portable_entity_id`
    identifies a card source. `source_unavailable` means that no usable source can be offered."
-  [{:keys [id type name description verified official curated can_write data_authority data_layer collection
+  [{:keys [id type name description verified official curated in_library can_write data_layer collection weak_match
            database_id database_name database_engine database_schema portable_entity_id
            base_table_portable_fk source_card_name source_card_portable_entity_id source_unavailable]}]
   (let [fqn (cond
@@ -949,18 +1141,19 @@
                     (when-let [uri-type (search-result-uri-type type)]
                       (metabase-uri uri-type id)))
       :search_name name
+      :search_weak_match (boolean weak_match)
       :search_has_verified (some? verified)
       :search_verified verified
       :search_has_official (some? official)
       :search_official official
       :search_has_curated (some? curated)
       :search_curated curated
+      :search_has_in_library (some? in_library)
+      :search_in_library in_library
       :search_has_can_write (some? can_write)
       :search_can_write can_write
       :search_data_layer (some-> data_layer clojure.core/name)
-      :search_data_authority (when (and data_authority (not= "unconfigured" (clojure.core/name data_authority)))
-                               (clojure.core/name data_authority))
-      :search_description description
+      :search_description (quoted-description description)
       :search_collection_name (:name collection)
       :search_database_id (when database_id (str database_id))
       :search_database_name database_name
@@ -983,6 +1176,13 @@
    :search_results
    {:search_results_xml (str/join "\n" (map search-result->xml results))}))
 
+(defn- sample-value-cell
+  [_key value]
+  (let [text (str value)]
+    (markdown-cell (if (or (str/starts-with? text "\"") (re-find #"\R" text))
+                     (quoting/quoted text)
+                     text))))
+
 (defn field-values-metadata->xml
   "Format field values metadata for LLM consumption.
    Based on Python FieldValuesMetadata.llm_representation, with cells escaped by [[markdown-cell]].
@@ -994,7 +1194,7 @@
                               (te/markdown-table
                                (map vector field_values)
                                {:value "Value"}
-                               {:value-fn escape-value}))
+                               {:value-fn sample-value-cell}))
         shown               (count field_values)
         partial?            (and field_values_total
                                  (or has_more_values (< shown field_values_total)))
@@ -1078,7 +1278,7 @@
    :transform
    {:transform_id              (str id)
     :transform_name            name
-    :transform_description     description
+    :transform_description     (quoted-description description)
     :transform_source_type     (some-> (:type source) clojure.core/name)
     :transform_source_database (when-let [db (:source-database source)] (str db))
     :transform_source_query    (transform-query->text (:query source))
@@ -1130,8 +1330,8 @@
   "Render one item from a metabot-list response."
   [{:keys [description] :as item}]
   (let [attrs (item-attrs->xml item)]
-    (if description
-      (str "<item " attrs ">" (escape-xml description) "</item>")
+    (if-let [description (quoted-description description)]
+      (str "<item " attrs ">" description "</item>")
       (str "<item " attrs "/>"))))
 
 (defn metabot-list->xml
@@ -1180,11 +1380,18 @@
          "</list>")))
 
 (defn metabot-entity->xml
-  "Render a single entity as a flat XML element with attrs and an optional description body."
-  [{:keys [type description] :as entity}]
+  "Render a single entity as a flat XML element with attrs and an optional body.
+  The body holds the description on one line, then each of `:lines` on its own line, then `:query_text` in a code
+  block, which keeps its line breaks."
+  [{:keys [type description lines query_text] :as entity}]
   (let [tag   (clojure.core/name (or type :entity))
-        attrs (item-attrs->xml entity)]
-    (if description
+        attrs (item-attrs->xml entity)
+        body  (str (quoted-description description)
+                   (when (seq lines)
+                     (str "\n" (str/join "\n" (map one-line-content lines)) "\n"))
+                   (when query_text
+                     (str "\n" (te/code query_text))))]
+    (if (seq body)
       (str "<" tag (when-not (str/blank? attrs) (str " " attrs)) ">"
-           (escape-xml description) "</" tag ">")
+           body "</" tag ">")
       (str "<" tag (when-not (str/blank? attrs) (str " " attrs)) "/>"))))

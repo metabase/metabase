@@ -20,6 +20,7 @@ import { useGetDataAppGroupPermissionWarningsQuery } from "metabase-enterprise/a
 import type { DataApp, DataAppGroup } from "metabase-types/api";
 
 import S from "./DataAppGroupSidebar.module.css";
+import { MissingActionsSection } from "./MissingActionsSection";
 import { MissingTablesSection } from "./MissingTablesSection";
 
 type DataAppGroupSidebarProps = {
@@ -39,9 +40,8 @@ export function DataAppGroupSidebar({
   onResizeStop,
   onClose,
 }: DataAppGroupSidebarProps) {
-  const { data: warnings } = useGetDataAppGroupPermissionWarningsQuery(
-    app.slug,
-  );
+  const { data: warnings, refetch: refetchWarnings } =
+    useGetDataAppGroupPermissionWarningsQuery(app.slug);
   const warning = warnings?.find(({ group_id }) => group_id === group.id);
 
   const groupUrl = group.is_tenant_group
@@ -109,6 +109,12 @@ export function DataAppGroupSidebar({
         </Stack>
         {warning != null && warning.missing_tables.length > 0 && (
           <MissingTablesSection tables={warning.missing_tables} />
+        )}
+        {warning != null && warning.missing_actions.length > 0 && (
+          <MissingActionsSection
+            actions={warning.missing_actions}
+            onPermissionsClose={refetchWarnings}
+          />
         )}
       </Stack>
     </SidebarResizableBox>

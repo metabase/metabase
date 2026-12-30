@@ -1,0 +1,114 @@
+## Adds data_app_action: the actions of the data actions namespace that a data app opts in to, which its requests may run
+## besides the actions in its own collection. The rows are written with the app's data_app.yaml, and deleted with the app
+## or the action.
+
+databaseChangeLog:
+  - changeSet:
+      id: z0m4zt
+      author: Alexander Polyankin
+      comment: Add data_app_action
+      changes:
+        - createTable:
+            tableName: data_app_action
+            remarks: An action of the data actions namespace that a data app may run
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  remarks: Unique ID
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The worktree of the row, the default one (1) for the main app
+                  defaultValueNumeric: 1
+                  constraints:
+                    nullable: false
+              - column:
+                  name: data_app_id
+                  type: int
+                  remarks: The data app that may run the action
+                  constraints:
+                    nullable: false
+              - column:
+                  name: action_id
+                  type: int
+                  remarks: The action the data app may run
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: dcnnt6
+      author: Alexander Polyankin
+      comment: Make the action of a data app unique in data_app_action in each worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: data_app_action
+            columnNames: data_app_id, action_id, worktree_id
+            constraintName: uq_data_app_action_data_app_id_action_id_worktree_id
+
+  - changeSet:
+      id: a9siyq
+      author: Alexander Polyankin
+      comment: Index data_app_action.worktree_id
+      changes:
+        - createIndex:
+            tableName: data_app_action
+            indexName: idx_data_app_action_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: j1mpj5
+      author: Alexander Polyankin
+      comment: Delete the data_app_action rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: data_app_action
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_data_app_action_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: giapg7
+      author: Alexander Polyankin
+      comment: Delete the data_app_action rows of a data app with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: data_app_action
+            baseColumnNames: data_app_id
+            referencedTableName: data_app
+            referencedColumnNames: id
+            constraintName: fk_data_app_action_data_app_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: n2uxve
+      author: Alexander Polyankin
+      comment: Index data_app_action.action_id
+      changes:
+        - createIndex:
+            tableName: data_app_action
+            indexName: idx_data_app_action_action_id
+            columns:
+              - column:
+                  name: action_id
+
+  - changeSet:
+      id: on47up
+      author: Alexander Polyankin
+      comment: Delete the data_app_action rows of an action with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: data_app_action
+            baseColumnNames: action_id
+            referencedTableName: action
+            referencedColumnNames: id
+            constraintName: fk_data_app_action_action_id
+            onDelete: CASCADE

@@ -1,0 +1,13 @@
+active: false
+description: text
+details:
+  auth-info:
+    text: text
+  auth-method: none
+  fe-form-type: api-key
+  method: get
+  url: https://example.com
+name: Channel every key
+type: channel/http
+serdes/meta:
+- model: Channel

@@ -97,7 +97,7 @@ export const ParametersSettings = ({
                 <h3>
                   {parameter.name}
                   {parameter.required && (
-                    <Text color="feedback-negative" component="span">
+                    <Text c="feedback-negative" component="span">
                       &nbsp;*
                     </Text>
                   )}

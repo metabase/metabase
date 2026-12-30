@@ -13,7 +13,7 @@ redirect_from:
 
 # Limitations of Metabase Cloud
 
-There are some limitations that could impact your migration to Metabase Cloud. These limitations apply to all [Metabase Cloud plans](https://www.metabase.com/pricing).
+These limitations apply to all [Metabase Cloud plans](https://www.metabase.com/pricing), and they could affect your migration to Metabase Cloud.
 
 ## Metabase Cloud only supports official databases
 
@@ -33,7 +33,7 @@ Metabase Cloud does not support customization of the "from address" for emailed 
 
 ## No access to application database
 
-You won't be able to access the application database; if you want insights into how people are using your Metabase, check out [Usage analytics](../usage-and-performance-tools/usage-analytics.md).
+You won't be able to access the application database; if you want insights into how people are using your Metabase, check out [Usage analytics](../monitor/usage-analytics.md).
 
 ## Queries time out after 20 minutes
 

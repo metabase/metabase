@@ -1,0 +1,10 @@
+entity_id: dimension_00000000003
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_HAS_FIELD_VALUES_SEARCH
+name: text
+type: internal
+serdes/meta:
+- model: Dimension

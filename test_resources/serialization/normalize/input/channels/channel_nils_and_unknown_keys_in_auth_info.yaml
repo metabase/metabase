@@ -1,0 +1,7 @@
+details:
+  auth-info: null
+  unexpected: true
+name: Denormalized 55
+type: channel/http
+serdes/meta:
+- model: Channel

@@ -19,6 +19,7 @@ import type {
   SdkBrowserCollectionId,
 } from "embedding-sdk-bundle/types/collection";
 import type { CommonStylingProps } from "embedding-sdk-bundle/types/props";
+import { useGetCollectionQuery } from "metabase/api";
 import { COLLECTION_PAGE_SIZE } from "metabase/collections/components/CollectionContent";
 import { CollectionItemsTable } from "metabase/collections/components/CollectionContent/CollectionItemsTable";
 import { EmptyState } from "metabase/common/components/EmptyState";
@@ -27,9 +28,8 @@ import { getVisibleColumnsMap } from "metabase/common/components/ItemsTable/util
 import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useLocale } from "metabase/common/hooks/use-locale";
 import { usePagination } from "metabase/common/hooks/use-pagination";
-import { CollectionBreadcrumbsView } from "metabase/nav/components/CollectionBreadcrumbs/CollectionBreadcrumbsView";
-import { collectionToCrumbs } from "metabase/nav/components/CollectionBreadcrumbs/utils";
-import { CollectionBreadcrumbs } from "metabase/nav/containers/CollectionBreadcrumbs";
+import { CollectionBreadcrumbTrail } from "metabase/nav/components/CollectionBreadcrumbTrail";
+import { collectionToCrumbs } from "metabase/nav/utils";
 import { Box, Group, Icon, Stack } from "metabase/ui";
 import { isNotNull } from "metabase/utils/types";
 import type {
@@ -193,6 +193,11 @@ export const CollectionBrowserInner = ({
     setInternalCollectionId(baseCollectionId);
   }, [baseCollectionId, setInternalCollectionId]);
 
+  const { data: breadcrumbCollection } = useGetCollectionQuery(
+    { id: internalCollectionId ?? "root" },
+    { skip: isAllMode || isGlobalBreadcrumbEnabled },
+  );
+
   useEffect(() => {
     if (!isGlobalBreadcrumbEnabled || isFetchingCollection) {
       return;
@@ -265,6 +270,14 @@ export const CollectionBrowserInner = ({
     .map((entityType) => ENTITY_NAME_MAP[entityType])
     .filter(isNotNull);
 
+  const collectionCrumbs = breadcrumbCollection
+    ? collectionToCrumbs({
+        collection: breadcrumbCollection,
+        baseCollectionId,
+        onClick: (item) => setInternalCollectionId(item.id),
+      })
+    : [];
+
   const allModeCrumbs = [
     {
       kind: "static" as const,
@@ -295,16 +308,11 @@ export const CollectionBrowserInner = ({
 
   return (
     <Stack w="100%" h="100%" gap="sm" className={className} style={style}>
-      {!isGlobalBreadcrumbEnabled &&
-        (isAllMode ? (
-          <CollectionBreadcrumbsView path={allModeCrumbs} />
-        ) : (
-          <CollectionBreadcrumbs
-            collectionId={internalCollectionId ?? undefined}
-            onClick={(item) => setInternalCollectionId(item.id)}
-            baseCollectionId={baseCollectionId}
-          />
-        ))}
+      {!isGlobalBreadcrumbEnabled && (
+        <CollectionBreadcrumbTrail
+          path={isAllMode ? allModeCrumbs : collectionCrumbs}
+        />
+      )}
 
       {isAllModeRootEmpty &&
         (EmptyContentComponent ? (

@@ -469,14 +469,15 @@
           (is (some? (disconnected-count srv))))))))
 
 (deftest stream-gzip-close-drops-upstream-connection-test
-  (testing "a gzip body, which clj-http decompresses, also drops the connection when it closes"
+  (testing "a gzip body returns events before the reader's buffer is full, and drops the connection when it closes"
     (with-chunked-server! {:total 2000 :interval-ms 10 :gzip? true}
       (fn [srv]
         (let [{:keys [result thrown elapsed-ms]} (timed-reduce #(reduce (take-events 3) [] (openrouter-stream srv)))]
           (is (nil? thrown))
           (is (= 3 (count result)))
           (is (< elapsed-ms 2000))
-          (is (dropped-early? srv 100)))))))
+          ;; a reader that waits to fill its buffer takes more than 50 events before it returns the first
+          (is (dropped-early? srv 30)))))))
 
 (defn- read-one-buffer
   "A `:read-stream` like Bedrock's `runtime-events`: its reduction opens `body` with `with-open`, reads one buffer
@@ -546,6 +547,31 @@
                           :http-client (recording-client log)}
                          stream-opts)
            :closed @log)))
+
+(deftest stream-checks-the-deadline-after-auth-test
+  (let [sent (atom [])
+        p    (update @#'openrouter/provider :auth (fn [auth]
+                                                    (fn [p req]
+                                                      (Thread/sleep 300)
+                                                      (auth p req))))
+        stream-within
+        (fn [left-ms]
+          (reset! sent [])
+          (with-redefs [http/request (fn [req]
+                                       (swap! sent conj req)
+                                       {:status 200 :body (java.io.ByteArrayInputStream. (.getBytes ^String stub-sse))})]
+            (timed-reduce #(reduce conj []
+                                   (adapter/stream! p
+                                                    (assoc stub-request-opts
+                                                           :deadline-nanos (+ (System/nanoTime) (* left-ms 1000000)))
+                                                    {:path "/v1/chat/completions" :body {}})))))]
+    (testing "auth that outlasts the deadline keeps the request from being sent"
+      (is (=? {:thrown some?} (stream-within 100)))
+      (is (empty? @sent)))
+    (testing "the timeouts sent are the time left after auth, and the deadline itself is not sent"
+      (is (=? {:thrown nil?} (stream-within 2000)))
+      (is (=? [{:socket-timeout #(<= 1 % 1700)}] @sent))
+      (is (not (contains? (first @sent) :deadline-nanos))))))
 
 (deftest stream-close-order-test
   (testing "the client closes before the body, so the body close does not read the rest of the stream"

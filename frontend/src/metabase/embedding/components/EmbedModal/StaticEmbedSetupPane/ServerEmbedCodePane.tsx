@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
+import { MissingEmbeddingSecretAlert } from "metabase/embedding/components/MissingEmbeddingSecretAlert";
 import { getEmbedServerCodeExampleOptions } from "metabase/embedding/lib/code";
 import type {
   EmbedResource,
@@ -12,6 +13,7 @@ import type {
 } from "metabase/embedding/types";
 import { useSelector } from "metabase/redux";
 import { getCanWhitelabel } from "metabase/selectors/whitelabel";
+import { Stack } from "metabase/ui";
 
 import { CodeSample } from "./CodeSample";
 import { getDefaultDisplayOptions } from "./config";
@@ -83,18 +85,20 @@ export const ServerEmbedCodePane = ({
   });
 
   return (
-    <CodeSample
-      dataTestId="embed-backend"
-      className={className}
-      title={title}
-      selectedOptionId={selectedServerCodeOptionId}
-      languageOptions={serverCodeOptions}
-      source={selectedServerCodeOption.source}
-      language={selectedServerCodeOption.language}
-      highlightedTexts={highlightedTexts}
-      onChangeOption={setSelectedServerCodeOptionId}
-      onCopy={onCopy}
-    />
+    <Stack gap="md" className={className}>
+      <MissingEmbeddingSecretAlert />
+      <CodeSample
+        dataTestId="embed-backend"
+        title={title}
+        selectedOptionId={selectedServerCodeOptionId}
+        languageOptions={serverCodeOptions}
+        source={selectedServerCodeOption.source}
+        language={selectedServerCodeOption.language}
+        highlightedTexts={highlightedTexts}
+        onChangeOption={setSelectedServerCodeOptionId}
+        onCopy={onCopy}
+      />
+    </Stack>
   );
 };
 

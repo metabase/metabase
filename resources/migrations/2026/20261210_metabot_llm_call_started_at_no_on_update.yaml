@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: jetyqz
+      author: ChrisVandoo
+      comment: Remove ON UPDATE from metabot_llm_call.started_at on mysql, mariadb
+      preConditions:
+        - onFail: MARK_RAN
+        - dbms:
+            type: mysql,mariadb
+      changes:
+        - sql:
+            sql: ALTER TABLE `metabot_llm_call` MODIFY `started_at` timestamp(6) NOT NULL DEFAULT current_timestamp(6) COMMENT 'When the attempt started, before the request to the provider';
+      rollback: []

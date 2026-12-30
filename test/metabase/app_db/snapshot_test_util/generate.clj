@@ -1,41 +1,49 @@
 (ns metabase.app-db.snapshot-test-util.generate
-  "Writes the checked-in snapshots that [[metabase.app-db.snapshot-test-util/load-snapshot!]] reads.
+  "Generate the SQL files for the Publish App DB Snapshots workflow.
 
-  To regenerate, start a REPL with the `:dev` and `:test` aliases and Docker running, and call [[generate!]] once for
-  each of [[metabase.app-db.snapshot-test-util/flavors]].
-  Regenerate after editing a changeset or custom migration the snapshot already records, after changing the dumpers,
-  or when moving the boundary.
-  A changeset that lands before the boundary after the snapshot was cut needs no regeneration: it runs after the
-  snapshot loads, as it would on an upgrading install.
-  If the drift test in [[metabase.app-db.snapshot-test]] then fails, that changeset gives a different result when it
-  runs late, as it will on existing installs, so fix the changeset rather than regenerate.
+  A changeset that lands before a boundary after its snapshot was published needs no new snapshot. It runs after
+  the snapshot loads, as it does on an upgrading install. If the drift test in [[metabase.app-db.snapshot-test]] then
+  fails, the changeset gives a different result when it runs late, so fix the changeset, not the snapshot.
+
+  To add a snapshot, create `test_resources/app_db_snapshots/<version>/meta.edn` with a cross-DB boundary changeset
+  and its date, and merge it:
+
+    {:through-changeset-id \"ks9hno\"
+     :executed-at          \"2026-11-28T00:00:00Z\"}
+
+  `:executed-at` is the `dateexecuted` of every changelog row in the snapshot. By convention it is the date of the
+  boundary changeset, so the rows read as plausible. The generator never changes it, so regenerating an unchanged
+  schema writes the same file.
+
+  A push to master that changes a `meta.edn` starts the Publish App DB Snapshots workflow. It runs
+  [[generate-snapshots!]] for each version whose `meta.edn` has no `:generated-at`, publishes the files, writes
+  `:generated-at` (the time it generated them) and the new `SHA256SUMS`, and opens a PR that merges when CI passes.
+  Tests ignore a version until it has a `:generated-at`.
+  To move a boundary, change `:through-changeset-id` and `:executed-at`, and remove `:generated-at`, in the same PR.
+  Tests ignore that version until the workflow regenerates it after the merge. A manual run with `all` regenerates
+  every version.
+
+  To try one file locally, start a REPL with `:dev` and `:test` and Docker running, and call [[generate!]].
   The check in [[metabase.app-db.snapshot-regeneration-test]] shows whether regenerating would change a file.
-  It runs only with `MB_APP_DB_SNAPSHOT_REGENERATION_TEST=true`, and needs Docker.
 
-  To move the boundary to a newer changeset:
-
-  1. Rename `test_resources/app_db_snapshots/<version>/`, and set
-     [[metabase.app-db.snapshot-test-util/snapshot-version]] to the new name.
-  2. In its `meta.edn`, set `:through-changeset-id` to the new boundary and `:executed-at` to that changeset's date.
-  3. Regenerate every flavor.
-  4. Run [[metabase.app-db.snapshot-test]] against each dialect with `MB_APP_DB_SNAPSHOT_DRIFT_TEST=true`.
-
-  The boundary can go no later than the last changeset with a `vNN.` id until this namespace also writes the snapshot's
-  `databasechangelog_version` rows, because loading a snapshot backfills its version from those ids.
+  Boundaries at a legacy `vNN.` id omit `databasechangelog_version` so the loader backfills versions from those ids.
+  Boundaries at a version-less id write `databasechangelog_version` rows: `mjrNNN` for each legacy major and
+  [[metabase.app-db.snapshot-test-util/deployment-id]] for the version-less rows at `x.<major>.0.0`.
+  This groups all version-less changesets in the test history under the first post-legacy major (currently `v66`).
+  After a full replay, migrating down to 66 undoes nothing. Changesets from different releases can interleave on
+  master, so one boundary per major cannot reconstruct release history. To undo only the changes under test, see
+  [[metabase.app-db.liquibase.rollback/rollback-to-deployment!]] and
+  [[metabase.app-db.schema-migrations-test/search-index-metadata-worktree-rollback-test]].
 
   On an arm64 Mac, a fresh container of the amd64 `metabase/mariadb:10.6` image can have a stray `.cache` directory in
-  its data directory, which MariaDB lists as a database named `#mysql50#.cache`.
-  A v65 precondition that scans every database then fails while generating `:mariadb-legacy-timestamp`.
-  Removing `/var/lib/mysql/.cache` in the container once it is ready lets generation finish.
-  CI has not hit this.
-
-  Generating needs the migration-test harness in [[metabase.app-db.schema-migrations-test.impl]], which itself loads
-  snapshots.
-  Keeping the write side in a namespace of its own leaves that dependency running one way."
+  its data directory. MariaDB lists it as a database named `#mysql50#.cache`, and a v65 precondition that scans every
+  database then fails for `:mariadb-legacy-timestamp`. Remove `/var/lib/mysql/.cache` in the container once it is
+  ready."
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase.app-db.custom-migrations :as custom-migrations]
+   [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.snapshot-test-util :as snapshot]
    [metabase.app-db.snapshot-test-util.dump :as dump]
@@ -84,10 +92,45 @@
   (when-not (.getAutoCommit conn)
     (.commit conn)))
 
+(defn- stamp-versioned-changelog!
+  "Stamp a version-tracked snapshot's changelog and version tables with `executed-at` and
+  [[metabase.app-db.snapshot-test-util/deployment-id]] so regenerating an unchanged schema writes the same file.
+  Legacy `vNN.` rows keep their `mjrNNN` deployments; version-less rows take `deployment-id` and get a ran-version row
+  for `version`."
+  [^java.sql.Connection conn db-type version ^java.time.OffsetDateTime executed-at]
+  (let [major          (parse-long (subs version 1))
+        highest-legacy (with-open [stmt (.prepareStatement conn "SELECT MAX(DEPLOYMENT_ID) FROM DATABASECHANGELOG WHERE DEPLOYMENT_ID LIKE 'mjr%'")
+                                   rs   (.executeQuery stmt)]
+                         (if (and (.next rs) (.getString rs 1))
+                           (parse-long (subs (.getString rs 1) 3))
+                           0))]
+    (when (not= major (inc highest-legacy))
+      (throw (ex-info (format "Cannot generate a %s snapshot at a version-less boundary. Use the first version-less major (v%d)."
+                              version (inc highest-legacy))
+                      {:version version, :major major, :highest-legacy highest-legacy})))
+    (with-open [stmt (.prepareStatement conn "UPDATE DATABASECHANGELOG SET DATEEXECUTED = ?")]
+      (.setObject stmt 1 (.toLocalDateTime executed-at))
+      (.executeUpdate stmt))
+    (with-open [stmt (.prepareStatement conn "UPDATE DATABASECHANGELOG SET DEPLOYMENT_ID = ? WHERE DEPLOYMENT_ID IS NULL OR DEPLOYMENT_ID NOT LIKE 'mjr%'")]
+      (.setString stmt 1 snapshot/deployment-id)
+      (.executeUpdate stmt))
+    (with-open [stmt (.prepareStatement conn (format "DELETE FROM %s WHERE DEPLOYMENT_ID NOT LIKE 'mjr%%'"
+                                                     (versions/versions-table-name)))]
+      (.executeUpdate stmt))
+    (versions/record-deployment-version! conn snapshot/deployment-id (versions/major->version major) true)
+    (with-open [stmt (.prepareStatement conn (format "UPDATE %s SET DEPLOYED_AT = ?" (versions/versions-table-name)))]
+      ;; MySQL/MariaDB store deployed_at as timestamp(6) without zone, while Postgres and H2 use timestamp with time zone
+      (.setObject stmt 1 (if (= db-type :mysql)
+                           (.toLocalDateTime executed-at)
+                           executed-at))
+      (.executeUpdate stmt))
+    (when-not (.getAutoCommit conn)
+      (.commit conn))))
+
 (defn- migrate-and-dump!
-  "Migrate the empty DB `server` is running through the snapshot boundary and dump it.
-  Returns `{:flavor ..., :content ...}`. With a nil `server` it uses a fresh in-memory H2 DB."
-  [flavor version server]
+  "Migrate the empty DB `server` is running through the snapshot boundary, stamp its changelog with `executed-at`,
+  and dump it. Returns `{:flavor ..., :content ...}`. With a nil `server` it uses a fresh in-memory H2 DB."
+  [flavor version executed-at server]
   (let [[db-type spec] (if server
                          [(:db-type server)
                           (sql-jdbc.conn/connection-details->spec (:db-type server) (:details server))]
@@ -108,46 +151,77 @@
                           {:flavor flavor, :detected detected}))))
       (log/info (u/format-color 'blue "Migrating empty %s app db through %s..." flavor through))
       ;; migration tests' bindings, and no sample content, as for every test app DB
-      (impl/do-with-app-db-bindings
-       db-type data-source
-       (fn []
-         (binding [custom-migrations/*create-sample-content* false]
-           ;; without version tracking: the snapshot then looks like an install from before
-           ;; `databasechangelog_version` existed, and whatever loads it backfills its version from the `vNN.` ids, the
-           ;; way such an install is upgraded. Migration tests split it into per-major deployments as they would a full
-           ;; replay.
-           (impl/run-migrations-in-range! conn ["v00.00-000" through] {:track-versions? false}))))
-      (stamp-changelog! conn (snapshot/executed-at version))
+      (let [version-less-boundary? (nil? (versions/legacy-major through))]
+        (impl/do-with-app-db-bindings
+         db-type data-source
+         (fn []
+           (binding [custom-migrations/*create-sample-content* false]
+             ;; Legacy `vNN.` boundaries omit version tracking so the loader backfills from those ids, as on an
+             ;; upgrading pre-tracking install. Version-less boundaries cannot be backfilled from ids and carry
+             ;; `databasechangelog_version` rows instead.
+             (impl/run-migrations-in-range! conn ["v00.00-000" through]
+                                            {:track-versions? version-less-boundary?}))
+           (if version-less-boundary?
+             (stamp-versioned-changelog! conn db-type version executed-at)
+             (stamp-changelog! conn executed-at)))))
       {:flavor  flavor
        :content (file-content version flavor
                               (dump/dump-statements (flavor->dumper flavor) server conn))})))
 
 (defn dump-snapshot!
-  "Migrate an empty app DB of `flavor` through [[metabase.app-db.snapshot-test-util/through-changeset-id]] and dump it.
+  "Migrate an empty app DB of `flavor` through [[metabase.app-db.snapshot-test-util/through-changeset-id]] of `version`
+  (default [[metabase.app-db.snapshot-test-util/snapshot-version]]) and dump it.
   Returns `{:flavor ..., :content ...}`: the dialect it was taken as, and the text its snapshot file should hold.
-  It writes nothing, so a test can ask what regenerating would produce without touching what is checked in.
+  It writes nothing, so a test can ask what regenerating would produce without changing the cache.
 
   Every flavor but `:h2` runs against a server this starts itself, from the image
   [[metabase.app-db.snapshot-test-util.server]] pins for it.
   All it needs is a working `docker`, with no `MB_<DB>_TEST_*` settings and no server already running."
-  [flavor]
-  (let [version snapshot/snapshot-version]
-    (if (= flavor :h2)
-      (migrate-and-dump! flavor version nil)
-      (server/do-with-server! flavor #(migrate-and-dump! flavor version %)))))
+  ([flavor]
+   (dump-snapshot! flavor snapshot/snapshot-version))
+  ([flavor version]
+   (dump-snapshot! flavor version (snapshot/executed-at version)))
+  ([flavor version executed-at]
+   (if (= flavor :h2)
+     (migrate-and-dump! flavor version executed-at nil)
+     (server/do-with-server! flavor #(migrate-and-dump! flavor version executed-at %)))))
 
 (defn generate!
-  "Regenerate the checked-in snapshot for `flavor` and return the file written.
+  "Write the SQL for `version` and `flavor` to the CI staging directory and return the file.
+  The changelog rows carry `executed-at`, by default the one in the version's `meta.edn`."
+  ([flavor]
+   (generate! flavor snapshot/snapshot-version))
+  ([flavor version]
+   (generate! flavor version (snapshot/executed-at version)))
+  ([flavor version executed-at]
+   (let [{:keys [flavor content]} (dump-snapshot! flavor version executed-at)
+         file                     (io/file "target/app-db-snapshots/generated" (snapshot/sql-path version flavor))]
+     (io/make-parents file)
+     (spit file content)
+     (log/info (u/format-color 'green "Wrote %s" (str file)))
+     file)))
 
-  The flavor is the dialect the file is for, one of [[metabase.app-db.snapshot-test-util/flavors]].
-  There is a file per flavor, so regenerating the MariaDB one means passing `:mariadb`, not the `:mysql` it is reached
-  as.
-  See [[dump-snapshot!]] for what this needs."
-  [flavor]
-  (let [{:keys [flavor content]} (dump-snapshot! flavor)
-        file                     (io/file "test_resources"
-                                          (snapshot/resource-path snapshot/snapshot-version flavor "sql"))]
-    (io/make-parents file)
-    (spit file content)
-    (log/info (u/format-color 'green "Wrote %s" (str file)))
-    file))
+(defn meta-content
+  "The text of the `meta.edn` of `version` with its boundary, its `executed-at` and `generated-at`.
+  Times print as UTC instants, which always keep their seconds."
+  [version ^java.time.Instant generated-at]
+  (format "{:through-changeset-id %s\n :executed-at          %s\n :generated-at         %s}\n"
+          (pr-str (snapshot/through-changeset-id version))
+          (pr-str (str (.toInstant (snapshot/executed-at version))))
+          (pr-str (str generated-at))))
+
+(defn- write-meta!
+  [version ^java.time.Instant generated-at]
+  (spit (io/file "test_resources/app_db_snapshots" version "meta.edn")
+        (meta-content version generated-at)))
+
+(defn generate-snapshots!
+  "Generate every flavor of each pending version, or of every version with `:all true`, then write the generation time
+  to each `meta.edn` as `:generated-at`. Without `:all` it does nothing when no version is pending.
+  Pending versions are [[metabase.app-db.snapshot-test-util/pending-versions]]."
+  [{:keys [all]}]
+  (let [generated-at (.truncatedTo (java.time.Instant/now) java.time.temporal.ChronoUnit/SECONDS)]
+    (doseq [version (if all (snapshot/all-versions) (snapshot/pending-versions))]
+      (doseq [flavor (sort snapshot/flavors)]
+        (generate! flavor version))
+      (write-meta! version generated-at))))

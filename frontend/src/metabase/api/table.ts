@@ -10,12 +10,15 @@ import type {
   GetTableDataRequest,
   GetTableQueryMetadataRequest,
   GetTableRequest,
+  ListTableSummariesRequest,
+  ListTableSummariesResponse,
   RescanTablesValuesRequest,
   SyncTablesSchemaRequest,
   Table,
   TableData,
   TableId,
   TableListQuery,
+  TableSummary,
   UpdateTableFieldsOrderRequest,
   UpdateTableListRequest,
   UpdateTableRequest,
@@ -42,6 +45,28 @@ export const tableApi = Api.injectEndpoints({
         params,
       }),
       providesTags: (tables = []) => provideTableListTags(tables),
+    }),
+    // The same request as `listTables`, kept to the fields that summaries read.
+    // It isn't hydrated into the metadata store, so an instance-wide list
+    // doesn't fill `state.entities` with every table of the instance.
+    listTableSummaries: builder.query<
+      TableSummary[],
+      ListTableSummariesRequest | void
+    >({
+      query: (params) => ({
+        method: "GET",
+        url: "/api/table",
+        params,
+      }),
+      transformResponse: (tables: ListTableSummariesResponse) =>
+        tables.map(toTableSummary),
+      providesTags: (tables = []) => [
+        listTag("table"),
+        ...tables.map((table) => idTag("table", table.id)),
+        ...[...new Set(tables.map((table) => table.db_id))].map((databaseId) =>
+          idTag("database", databaseId),
+        ),
+      ],
     }),
     getTable: builder.query<Table, GetTableRequest>({
       query: ({ id }) => ({
@@ -265,9 +290,32 @@ export const tableApi = Api.injectEndpoints({
   }),
 });
 
+function toTableSummary({
+  id,
+  db_id,
+  schema,
+  owner_user_id,
+  owner_email,
+  data_layer,
+  estimated_row_count,
+  collection,
+}: Table): TableSummary {
+  return {
+    id,
+    db_id,
+    schema,
+    owner_user_id,
+    owner_email,
+    data_layer,
+    estimated_row_count,
+    collection,
+  };
+}
+
 export const {
   useListTablesQuery,
   useLazyListTablesQuery,
+  useListTableSummariesQuery,
   useGetTableQuery,
   useLazyGetTableQuery,
   useGetTableQueryMetadataQuery,

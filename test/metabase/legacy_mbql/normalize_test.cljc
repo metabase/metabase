@@ -298,6 +298,29 @@
    {{:query {"FILTER" ["starts_with" 10 "ABC" {"case_sensitive" true}]}}
     {:query {:filter [:starts-with [:field 10 nil] "ABC" {:case-sensitive true}]}}}))
 
+(deftest ^:parallel normalize-filter-temporal-unit-test
+  (normalize-tests
+   "string units in absolute-datetime, time, during and temporal-extract clauses should get normalized (#85072)"
+   {{:query {"FILTER" ["between" ["field" 10 nil]
+                       ["absolute-datetime" "2019-03-01" "day"]
+                       ["absolute-datetime" "2019-03-31T10:00:00" "hour"]]}}
+    {:query {:filter [:between [:field 10 nil]
+                      [:absolute-datetime "2019-03-01" :day]
+                      [:absolute-datetime "2019-03-31T10:00:00" :hour]]}}
+
+    {:query {"FILTER" ["<" ["field" 10 nil] ["time" "08:00:00" "minute"]]}}
+    {:query {:filter [:< [:field 10 nil] [:time "08:00:00" :minute]]}}
+
+    {:query {"FILTER" ["and"
+                       ["during" ["field" 10 nil] "2019-03-01" "month"]
+                       ["=" ["field" 11 nil] "x"]]}}
+    {:query {:filter [:and
+                      [:during [:field 10 nil] "2019-03-01" :month]
+                      [:= [:field 11 nil] "x"]]}}
+
+    {:query {"FILTER" ["=" ["temporal-extract" ["field" 10 nil] "day-of-week"] 1]}}
+    {:query {:filter [:= [:temporal-extract [:field 10 nil] :day-of-week] 1]}}}))
+
 (deftest ^:parallel normalize-parmaeters-test
   (normalize-tests
    "make sure we're not running around trying to normalize the type in native query params"

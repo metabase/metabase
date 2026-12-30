@@ -7,8 +7,6 @@ import type {
   SessionUser,
 } from "metabase-types/api";
 
-import type { SessionsTimePreset } from "./SessionsPage/types";
-
 export const getSessionUserName = (user: SessionUser): string =>
   user.common_name ?? user.email;
 
@@ -31,19 +29,12 @@ export const getSessionTypeLabel = (type: SessionType): string =>
     .with("full-app-embed", () => t`Embedded`)
     .exhaustive();
 
-export const getTimePresetLabel = (preset: SessionsTimePreset): string =>
-  match(preset)
-    .with("hour", () => t`Past hour`)
-    .with("day", () => t`Past day`)
-    .with("week", () => t`Past week`)
-    .with("month", () => t`Past month`)
-    .exhaustive();
-
 export const getEndReasonLabel = (reason: SessionEndReason): string =>
   match(reason)
     .with("admin", () => t`Revoked by admin`)
     .with("logout", () => t`Signed out`)
     .with("password-change", () => t`Password changed`)
+    .with("forced-password-change", () => t`Password reset forced`)
     .with("user-deactivated", () => t`User deactivated`)
     .with("tenant-deactivated", () => t`Tenant deactivated`)
     .with("sso-logout", () => t`SSO logout`)

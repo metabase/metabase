@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { EMBEDDING_SECRET_PLACEHOLDER } from "metabase/embedding/constants";
 import { useSdkIframeEmbedSetupContext } from "metabase/embedding/embedding-iframe-sdk-setup/context";
 import { getResourceTypeFromExperience } from "metabase/embedding/embedding-iframe-sdk-setup/utils/get-resource-type-from-experience";
 import { isQuestionOrDashboardSettings } from "metabase/embedding/embedding-iframe-sdk-setup/utils/is-question-or-dashboard-settings";
@@ -63,16 +64,15 @@ export function useSdkIframeEmbedServerSnippet() {
   );
 
   const siteUrl = useSetting("site-url");
-  const secretKey = useSetting("embedding-secret-key");
 
   const resourceType = getResourceTypeFromExperience(experience);
 
   const serverSnippetOptions = useMemo(
     () =>
-      resource && resourceType && secretKey
+      resource && resourceType
         ? getEmbedServerCodeExampleOptions({
             siteUrl,
-            secretKey,
+            secretKey: EMBEDDING_SECRET_PLACEHOLDER,
             resourceType,
             resourceId: resource.id,
             params: previewParameterValuesBySlug,
@@ -80,7 +80,7 @@ export function useSdkIframeEmbedServerSnippet() {
             withIframeSnippet: false,
           })
         : [],
-    [previewParameterValuesBySlug, resource, resourceType, secretKey, siteUrl],
+    [previewParameterValuesBySlug, resource, resourceType, siteUrl],
   );
 
   const [selectedServerSnippetId, setSelectedServerSnippetId] = useState(

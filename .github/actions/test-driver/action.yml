@@ -49,8 +49,22 @@ inputs:
     default: "true"
     description: >-
       When "true" (default), a re-run of a failed job runs only the tests that failed on the
-      previous attempt (hawk `:only`). Stress workflows set this to "false": they intentionally
-      run a fixed test set `:times N`, and narrowing to failures would drop that repetition.
+      previous attempt (hawk `:only`). A re-run after the tests stopped before the end runs the
+      full suite or, with `job-timeout-minutes` set, every test that has not passed yet. Stress
+      workflows set this to "false": they intentionally run a fixed test set `:times N`, and
+      narrowing to failures would drop that repetition.
+  job-timeout-minutes:
+    required: false
+    description: >-
+      The calling job's `timeout-minutes`. When set, the tests stop at a deadline
+      `deadline-reserve-minutes` before it, so the job is not cancelled: the steps below record
+      which tests passed, and a re-run of the job resumes with the tests that have not. Needs
+      `granular-rerun`. Ignored for multi-JVM runs (`runner-index`).
+  deadline-reserve-minutes:
+    required: false
+    default: "6"
+    description: >-
+      Minutes kept free after the test deadline for the steps that report and upload results.
 
 outputs:
   test-outcome:
@@ -62,10 +76,38 @@ runs:
   steps:
     - name: Prepare back-end environment
       uses: ./.github/actions/prepare-backend
+      with:
+        restore-app-db-snapshots: "true"
     - name: Resolve current job id
       # Resolve JOB_ID early (before the long test step) so the ci-conductor
       # reporter below can link failures to this exact job. Best-effort.
       uses: ./.github/actions/resolve-job-id
+
+    # The deadline counts from the job's start, which the Actions API reports, so the steps before
+    # this action (checkout, python-runner setup) count against it too. When the start time can't be
+    # read, it counts from now and the reserve has to absorb the difference.
+    - name: Set the test deadline
+      if: ${{ inputs.job-timeout-minutes != '' && inputs.runner-index == '' && inputs.granular-rerun == 'true' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        JOB_TIMEOUT_MINUTES: ${{ inputs.job-timeout-minutes }}
+        RESERVE_MINUTES: ${{ inputs.deadline-reserve-minutes }}
+      run: |
+        set +e
+        started_epoch=""
+        if [ -n "$JOB_ID" ]; then
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB_ID" --jq '.started_at // empty' 2>/dev/null)
+          [ -n "$started" ] && started_epoch=$(date -u -d "$started" +%s 2>/dev/null)
+        fi
+        if [ -z "$started_epoch" ]; then
+          echo "::warning::Could not read this job's start time, so the test deadline counts from now."
+          started_epoch=$(date +%s)
+        fi
+        deadline=$((started_epoch + (JOB_TIMEOUT_MINUTES - RESERVE_MINUTES) * 60))
+        echo "TEST_DEADLINE_EPOCH=$deadline" >> "$GITHUB_ENV"
+        echo "Tests stop at $(date -u -d "@$deadline" +%H:%M:%SZ) if they are still running."
+
     - name: Download static viz bundle
       if: ${{ inputs.build-static-viz == 'true' }}
       uses: ./.github/actions/download-static-viz
@@ -100,10 +142,10 @@ runs:
     # `pattern` (not `name`) because the artifact is legitimately absent whenever the
     # previous attempt recorded nothing: `name` treats that as an error, `pattern`
     # downloads nothing and moves on. The value is a literal — no glob metacharacters —
-    # so it matches exactly one artifact, which lands at `target/failed-tests`. A pattern
-    # that ever matched two would nest them under their artifact names instead, leaving
-    # the file absent and falling back to the full suite.
-    - name: Restore previously-failed tests
+    # so it matches exactly one artifact, whose files land at `target/failed-tests` and
+    # `target/passed-tests`. A pattern that ever matched two would nest them under their
+    # artifact names instead, leaving the files absent and falling back to the full suite.
+    - name: Restore the previous attempt's test lists
       if: ${{ inputs.granular-rerun == 'true' && github.run_attempt != '1' }}
       continue-on-error: true
       uses: actions/download-artifact@v8
@@ -112,37 +154,74 @@ runs:
         path: target
 
     - name: Test database driver
-      # On a rerun with a non-empty failed-tests file, target only those vars via
-      # hawk `:only` (a var-level selector bypasses `:only-tags`, which is fine —
-      # every listed var already passed that filter on the first attempt).
-      # Otherwise run exactly as before. Quote the file so the whole `[ns/var ...]`
-      # vector reaches clojure -X as a single argument.
+      # When a deadline is configured, stop the tests early so later steps can upload results.
+      # GNU timeout signals the process group, including the JVM.
+      #
+      # Hawk writes one summary per JVM after it finishes writing JUnit.
+      # A failed run with fewer summaries than expected can have partial results.
       run: |
-        ALIASES="dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
-        BASE="clojure -X:dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
+        run_tests() {
+          local rc=0
+          if [ -z "$TEST_DEADLINE_EPOCH" ]; then
+            "$@" || rc=$?
+          else
+            local remaining=$((TEST_DEADLINE_EPOCH - $(date +%s)))
+            if [ "$remaining" -le 0 ]; then
+              echo "::error::No time was left before the test deadline, so no tests ran. Re-run this job to run the tests that have not passed yet."
+              echo "incomplete=true" >> "$GITHUB_OUTPUT"
+              return 124
+            fi
+            echo "Tests stop in $((remaining / 60)) minutes if they are still running."
+            timeout --signal=TERM --kill-after=60 "$remaining" "$@" || rc=$?
+          fi
+          # The JVM can die before creating target/junit; find would then fail the step under errexit.
+          local summaries=0
+          if [ -d target/junit ]; then
+            summaries=$(find target/junit -name mb_hawk_summary.json | wc -l)
+          fi
+          if [ "$rc" -ne 0 ] && [ "$summaries" -lt "$expected_summaries" ]; then
+            local what="exited with code $rc before finishing" rerun="the full suite again"
+            if [ -n "$TEST_DEADLINE_EPOCH" ]; then
+              rerun="the tests that have not passed yet"
+              [ "$(date +%s)" -lt "$TEST_DEADLINE_EPOCH" ] || what="reached the deadline before the job's timeout and were stopped"
+            fi
+            echo "::error::The tests $what. Re-run this job to run $rerun."
+            echo "incomplete=true" >> "$GITHUB_OUTPUT"
+          fi
+          return "$rc"
+        }
+        # One summary per JVM: only run-backend-test-jvms.sh starts more than one.
+        expected_summaries=1
+        aliases="dev:ci:${{ inputs.edition }}:${{ inputs.edition }}-dev:drivers:drivers-dev:test"
         # `:profile-tests` overrides `:test`'s exec-fn, so it has to come last. See dev.profile-tests.
         # The `profiled` output is what the collection steps below key off, so that the decision is
         # recorded by the step that acts on it rather than re-derived from the environment.
         if [ "$PROFILE_TESTS" = "true" ]; then
           echo "Profiling this run; a flamegraph will be attached to the job."
           echo "profiled=true" >> "$GITHUB_OUTPUT"
-          ALIASES="$ALIASES:profile-tests"
-          BASE="$BASE:profile-tests"
+          aliases="$aliases:profile-tests"
         fi
+        test_command=(clojure "-X:$aliases")
+        test_args=(${{ inputs.test-args }})
         # An explicit selection wins over the rerun narrowing below: it was asked for by hand, on this
         # attempt. Names may be separated by commas or spaces; hawk wants them as one vector argument.
         if [ -n "$ONLY_TESTS" ]; then
           ONLY="[$(echo "$ONLY_TESTS" | tr ',' ' ')]"
           echo "Running only: $ONLY"
-          $BASE :only "$ONLY"
+          test_args=(:only "$ONLY")
         elif [ "${{ inputs.granular-rerun }}" = "true" ] && [ "${{ github.run_attempt }}" != "1" ] && [ -s target/failed-tests ]; then
-          echo "Granular rerun of previously-failed tests: $(cat target/failed-tests)"
-          clojure -X:"$ALIASES" :only "$(cat target/failed-tests)"
+          failed_tests=$(cat target/failed-tests)
+          echo "Granular rerun of previously-failed tests: $failed_tests"
+          test_args=(:only "$failed_tests")
         elif [ -n "$TEST_RUNNER_INDEX" ]; then
-          CLOJURE_ALIASES="$ALIASES" ./.github/scripts/run-backend-test-jvms.sh ${{ inputs.test-args }}
-        else
-          clojure -X:"$ALIASES" ${{ inputs.test-args }}
+          export CLOJURE_ALIASES="$aliases"
+          expected_summaries="$TEST_JVMS_PER_RUNNER"
+          test_command=(./.github/scripts/run-backend-test-jvms.sh)
+        elif [ -n "$TEST_DEADLINE_EPOCH" ] && [ "${{ github.run_attempt }}" != "1" ] && [ -s target/passed-tests ]; then
+          echo "Resuming: skipping $(wc -l < target/passed-tests) tests that passed on earlier attempts."
+          test_args+=(:skip-tests-file '"target/passed-tests"')
         fi
+        run_tests "${test_command[@]}" "${test_args[@]}"
       shell: bash
       id: run-test
       env:
@@ -159,8 +238,7 @@ runs:
         TEST_RUNNER_COUNT: ${{ inputs.runner-count }}
         TEST_JVMS_PER_RUNNER: ${{ inputs.jvms-per-runner }}
         TEST_HEAP_PER_JVM: ${{ inputs.heap-per-jvm }}
-      # Keep this step continue-on-error because the quarantine gate below controls whether it
-      # ultimately fails.
+      # The quarantine gate below decides whether the job fails.
       continue-on-error: true
 
     - name: Collect profile
@@ -179,35 +257,43 @@ runs:
         test-suite: ${{ inputs.junit-name }}
         adapter: backend
 
-    # Granular rerun: record which tests failed so a re-run of this
-    # job targets only those (restored above). Reuses the backend JUnit adapter
-    # from the ci-conductor sources the report step just prepared. Best-effort:
-    # writes nothing unless every failure is attributable to a var, so an
-    # unattributable failure falls back to a full rerun.
-    - name: Collect failed tests for rerun
+    # A failed-only rerun skips tests that never started.
+    # After a deadline-enabled run stops early, keep its passes for the next attempt.
+    - name: Collect tests for rerun
+      id: collect-rerun
       if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
       continue-on-error: true
       shell: bash
-      # Clear the restored set first, so a collector that dies before deciding
-      # can't leave the previous attempt's file to be uploaded as this one's.
+      # Remove the restored failure list so a full rerun cannot reuse it.
       run: |
         rm -f target/failed-tests
-        bun release/ci-conductor/src/collect-failed-backend.ts
+        if [ "${{ steps.run-test.outputs.incomplete }}" = "true" ] && [ -n "$TEST_DEADLINE_EPOCH" ]; then
+          bun release/ci-conductor/src/collect-passed-backend.ts
+        else
+          rm -f target/passed-tests
+          if [ "${{ steps.run-test.outputs.incomplete }}" != "true" ]; then
+            bun release/ci-conductor/src/collect-failed-backend.ts
+          fi
+        fi
 
-    - name: Upload failed tests for rerun
-      if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
+    # A failed collector can leave a restored passed-tests file or a partial result.
+    - name: Upload tests for rerun
+      if: ${{ !cancelled() && steps.collect-rerun.outcome == 'success' }}
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:
         name: ${{ env.RERUN_ARTIFACT }}
-        path: target/failed-tests
+        path: |
+          target/failed-tests
+          target/passed-tests
         if-no-files-found: ignore
 
     - name: Publish Test Report (JUnit)
       uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
       # As per the documentation: https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#steps-context
       # test.outcome gives us access to the result before `continue-on-error` overrides it and sets it to 'success'.
-      # We want test reports even if the test step gets cancelled (e.g. times out), hence we match anything that is not a 'success'.
+      # With no status function in the `if`, GitHub adds `success()`, so a cancelled job (one that hit its timeout)
+      # publishes no report. Tests stopped at the deadline (`job-timeout-minutes`) fail the step instead, so they do.
       if: ${{ steps.run-test.outcome != 'success' }}
       with:
         path: "target/junit/**/*.xml"
@@ -230,8 +316,7 @@ runs:
       # Failing to upload the artifact should never affect the outcome of the whole test run.
       continue-on-error: true
 
-    # Last, because this is the only step allowed to fail the job: everything above it reports the
-    # failure (JUnit report, logs, ci-conductor) and must run regardless of the verdict below.
+    # Report results and upload logs before deciding whether the job fails.
     - name: Quarantine gate
       if: ${{ !cancelled() && steps.run-test.outcome == 'failure' }}
       uses: ./.github/actions/quarantine-gate
@@ -239,3 +324,4 @@ runs:
         adapter: backend
         test-suite: ${{ inputs.junit-name }}
         enforce-quarantine: "true"
+        incomplete-run: ${{ steps.run-test.outputs.incomplete }}

@@ -41,6 +41,7 @@
   get-path-in-filesystem
   nio-path
   project-root-directory
+  relative-files
   temporary-file
   with-open-jar-file-system
   zip-directory->file]

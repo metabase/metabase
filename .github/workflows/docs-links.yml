@@ -15,6 +15,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # The merge commit and its first parent, the base branch, for the CDN check.
+          fetch-depth: 2
           sparse-checkout: |
             docs
             .lychee
@@ -48,6 +50,10 @@ jobs:
       - name: Check docs links in the source code
         if: ${{ !cancelled() }}
         run: docs/util/check-links.sh src
+
+      - name: Check the docs image CDN urls this PR adds
+        if: ${{ !cancelled() }}
+        run: docs/util/check-links.sh cdn HEAD^1
 
   gate:
     permissions:

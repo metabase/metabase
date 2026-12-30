@@ -1,0 +1,14 @@
+entity_id: earlier_0000000000014
+name: Embedding theme every key
+settings:
+  card_id: 1
+  database: 1
+  field:
+  - field
+  - 1
+  - null
+  source-table: 1
+serdes/meta:
+- id: earlier_0000000000014
+  label: text
+  model: EmbeddingTheme

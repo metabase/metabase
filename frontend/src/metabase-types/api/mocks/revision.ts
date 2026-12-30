@@ -8,6 +8,7 @@ export const createMockRevision = (opts?: Partial<Revision>): Revision => ({
   is_creation: true,
   is_reversion: false,
   has_multiple_changes: false,
+  is_revertible: true,
   user: {
     id: 1,
     first_name: "Admin",

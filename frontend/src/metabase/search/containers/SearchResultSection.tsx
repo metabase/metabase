@@ -7,6 +7,7 @@ import type { SearchResult as ApiSearchResult } from "metabase-types/api";
 export const SearchResultSection = ({
   results,
   totalResults,
+  isTotalCapped = false,
   searchEngine,
   searchRequestId,
   searchTerm,
@@ -15,17 +16,25 @@ export const SearchResultSection = ({
 }: {
   results: ApiSearchResult[];
   totalResults: number;
+  /** The search reached its cap, so the total is a lower bound. */
+  isTotalCapped?: boolean;
   searchEngine?: string;
   searchRequestId?: string;
   searchTerm?: string;
   page?: number;
   pageSize?: number;
 }) => {
-  const resultsLabel = ngettext(
-    msgid`${totalResults} result`,
-    `${totalResults} results`,
-    totalResults,
-  );
+  const resultsLabel = isTotalCapped
+    ? ngettext(
+        msgid`${totalResults}+ result`,
+        `${totalResults}+ results`,
+        totalResults,
+      )
+    : ngettext(
+        msgid`${totalResults} result`,
+        `${totalResults} results`,
+        totalResults,
+      );
 
   return (
     <Paper px="sm" py="lg">

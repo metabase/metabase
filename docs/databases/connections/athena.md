@@ -51,7 +51,7 @@ Part of IAM credentials for AWS. Metabase will encrypt these credentials.
 
 ### Additional Athena connection string options
 
-You can specify [additional options](https://docs.aws.amazon.com/athena/latest/ug/jdbc-v3-driver-advanced-connection-parameters.html) via a string, e.g., `LogPath=/tmp;ResultFetcher=S3;`.
+You can specify [additional options](https://docs.aws.amazon.com/athena/latest/ug/jdbc-v3-driver-advanced-connection-parameters.html) as a string, like `ResultFetcher=S3;`.
 
 ### Include User ID and query hash in queries
 
@@ -220,7 +220,7 @@ With database routing, an admin can build a question once using a single data co
 
 Admittedly, the name "database routing" is misleading for Athena, because the term "database" in Athena is closer to "schema" in other databases. You _can't_ use database routing to route queries between different _databases_ in Athena, but you _can_ route between different data _connections_, e.g., different regions or buckets, or different IAM users, or different data sources/catalogs.
 
-See [Database routing](../../permissions/database-routing.md).
+See [Database routing](../database-routing.md).
 
 ## Danger zone
 

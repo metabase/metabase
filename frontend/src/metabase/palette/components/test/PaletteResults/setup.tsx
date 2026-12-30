@@ -17,16 +17,18 @@ import {
   createMockState,
 } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
+import { PaletteModals } from "metabase/palette/components/PaletteModals";
 import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
-import { useCommandPaletteBasicActions } from "metabase/palette/hooks/useCommandPaletteBasicActions";
-import { Route, useLocation, useParams } from "metabase/router";
+import { Route, useLocation } from "metabase/router";
 import { parseSearchQuery } from "metabase/utils/browser";
 import type {
+  Collection,
   CollectionItem,
   Database,
   RecentItem,
   SearchResult,
   Settings,
+  TokenFeatures,
   UserMetabotPermissions,
 } from "metabase-types/api";
 import {
@@ -34,6 +36,7 @@ import {
   createMockCollectionItem,
   createMockDatabase,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockTokenFeatures,
   createMockUser,
   createMockUserMetabotPermissions,
@@ -50,9 +53,7 @@ const TestComponent = ({
   isLoggedIn: boolean;
 }) => {
   const location = useLocation();
-  const params = useParams();
   const locationQuery = parseSearchQuery(location.search);
-  useCommandPaletteBasicActions({ location, params, isLoggedIn });
   const {
     searchRequestId,
     searchResults,
@@ -73,13 +74,24 @@ const TestComponent = ({
   }, [q, query]);
 
   return (
-    <PaletteResults
-      locationQuery={locationQuery}
-      searchRequestId={searchRequestId}
-      searchResults={searchResults}
-      liveSearchTerm={liveSearchTerm}
-      debouncedSearchTerm={debouncedSearchTerm}
-    />
+    <>
+      <button
+        aria-label="Hide palette"
+        onClick={() => query.setVisualState(VisualState.hidden)}
+      />
+      <button
+        aria-label="Show palette"
+        onClick={() => query.setVisualState(VisualState.showing)}
+      />
+      <PaletteModals isLoggedIn={isLoggedIn} />
+      <PaletteResults
+        locationQuery={locationQuery}
+        searchRequestId={searchRequestId}
+        searchResults={searchResults}
+        liveSearchTerm={liveSearchTerm}
+        debouncedSearchTerm={debouncedSearchTerm}
+      />
+    </>
   );
 };
 
@@ -112,9 +124,8 @@ const dashboard = createMockCollectionItem({
   description: "Such Bar. Much Wow.",
 });
 
-const recents_1 = createMockRecentCollectionItem({
+const recents_1 = createMockRecentModel({
   ..._.pick(model_1, "id", "name"),
-  model: "dataset",
   moderated_status: "verified",
   parent_collection: {
     id: "root",
@@ -132,30 +143,38 @@ const recents_2 = createMockRecentCollectionItem({
   },
 });
 
-const TOKEN_FEATURES = createMockTokenFeatures({
+const TOKEN_FEATURES: Partial<TokenFeatures> = {
   content_verification: true,
-});
+};
 
 export interface CommonSetupProps {
   query?: string;
   settings?: Partial<Settings>;
+  tokenFeatures?: Partial<TokenFeatures>;
   recents?: RecentItem[];
   searchItems?: (CollectionItem | SearchResult)[];
   isEE?: boolean;
   isAdmin?: boolean;
   databases?: Database[];
   metabotPermissions?: Partial<UserMetabotPermissions>;
+  collections?: Collection[];
+  initialRoute?: string;
+  routePath?: string;
 }
 
 export const commonSetup = ({
   query,
   settings = {},
+  tokenFeatures = {},
   recents = [recents_1, recents_2],
   searchItems = [model_1, model_2, dashboard],
   isEE,
   isAdmin = false,
   databases = [DATABASE],
   metabotPermissions,
+  collections = [],
+  initialRoute,
+  routePath = "*",
 }: CommonSetupProps = {}) => {
   setupDatabasesEndpoints(databases);
   setupUserMetabotPermissionsEndpoint(
@@ -164,7 +183,10 @@ export const commonSetup = ({
   setupSearchEndpoints(searchItems);
   setupRecentViewsEndpoints(recents);
   setupCollectionByIdEndpoint({
-    collections: [createMockCollection({ id: "root", can_write: true })],
+    collections: [
+      createMockCollection({ id: "root", can_write: true }),
+      ...collections,
+    ],
   });
   const adminState = isAdmin
     ? createMockAdminState({
@@ -180,6 +202,11 @@ export const commonSetup = ({
               path: "/admin/settings",
               key: "settings",
             },
+            {
+              getName: () => "AI",
+              path: "/admin/metabot",
+              key: "metabot",
+            },
           ],
         }),
       })
@@ -187,7 +214,13 @@ export const commonSetup = ({
 
   const storeInitialState = createMockState({
     admin: adminState,
-    settings: mockSettings({ ...settings, "token-features": TOKEN_FEATURES }),
+    settings: mockSettings({
+      ...settings,
+      "token-features": createMockTokenFeatures({
+        ...TOKEN_FEATURES,
+        ...tokenFeatures,
+      }),
+    }),
     currentUser: createMockUser({
       is_superuser: isAdmin,
       permissions: createMockUserPermissions({
@@ -202,10 +235,17 @@ export const commonSetup = ({
   }
 
   return renderWithProviders(
-    <Route path="*" element={<TestComponent q={query} isLoggedIn />} />,
+    <>
+      <Route
+        path={routePath}
+        element={<TestComponent q={query} isLoggedIn />}
+      />
+      {routePath !== "*" && <Route path="*" element={null} />}
+    </>,
     {
       withKBar: true,
       withRouter: true,
+      initialRoute,
       storeInitialState,
     },
   );

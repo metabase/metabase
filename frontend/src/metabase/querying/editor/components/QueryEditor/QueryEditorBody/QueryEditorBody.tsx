@@ -13,8 +13,8 @@ import { Box } from "metabase/ui";
 import type * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type {
+  BaseRecentCollectionItem,
   NativeQuerySnippet,
-  RecentCollectionItem,
 } from "metabase-types/api";
 
 import type {
@@ -57,9 +57,11 @@ type QueryEditorBodyProps = {
   isShowingSnippetSidebar: boolean;
   isShowingTemplateTagsSidebar: boolean;
   shouldDisableDatabase?: (database: QueryEditorDatabasePickerItem) => boolean;
-  shouldDisableItem?: (item: OmniPickerItem | RecentCollectionItem) => boolean;
+  shouldDisableItem?: (
+    item: OmniPickerItem | BaseRecentCollectionItem,
+  ) => boolean;
   getItemTooltip?: (
-    item: OmniPickerItem | RecentCollectionItem,
+    item: OmniPickerItem | BaseRecentCollectionItem,
   ) => string | undefined;
   shouldShowLibrary?: boolean;
   onBlur?: () => void;

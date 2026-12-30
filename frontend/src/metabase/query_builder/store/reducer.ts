@@ -1,4 +1,5 @@
 import { type Reducer, combineReducers, createReducer } from "@reduxjs/toolkit";
+import _ from "underscore";
 
 import {
   createCardPublicLink,
@@ -6,17 +7,27 @@ import {
   updateCardEmbeddingParams,
   updateCardEnableEmbedding,
 } from "metabase/api";
+import {
+  createUndoHistory,
+  recordUndoHistoryEntry,
+  redoUndoHistoryEntry,
+  undoUndoHistoryEntry,
+} from "metabase/common/undo-history";
 import { EDIT_QUESTION, NAVIGATE_TO_NEW_CARD } from "metabase/redux/dashboard";
 import {
+  ADD_METABOT_CARD_BASELINE,
   API_UPDATE_QUESTION,
   EDIT_SUMMARY,
   INITIALIZE_QB,
   RESET_QB,
+  SET_PENDING_METABOT_CARD,
   SET_UI_CONTROLS,
 } from "metabase/redux/query-builder";
 import type {
   ForeignKeyReference,
   InitialChartSettingState,
+  MetabotCardBaseline,
+  PendingMetabotCard,
   QueryBuilderLoadingControls,
   QueryBuilderParentEntityState,
   QueryBuilderQueryStatus,
@@ -44,6 +55,7 @@ import {
   DEFAULT_UI_CONTROLS,
   UI_CONTROLS_SIDEBAR_DEFAULTS,
 } from "../defaults";
+import { isSameQuestionSnapshot } from "../utils/question-history";
 
 import {
   API_CREATE_QUESTION,
@@ -74,6 +86,7 @@ import {
   RESET_ROW_ZOOM,
   RESET_UI_CONTROLS,
   RUN_QUERY,
+  type ResetUIControlsPayload,
   SELECT_TIMELINE_EVENTS,
   SET_CARD_AND_RUN,
   SET_CURRENT_STATE,
@@ -94,6 +107,10 @@ import {
   TOGGLE_TEMPLATE_TAGS_EDITOR,
   UPDATE_QUESTION,
   ZOOM_IN_ROW,
+  recordQuestionHistoryEntry,
+  redoQuestionHistoryEntry,
+  resetQuestionHistory,
+  undoQuestionHistoryEntry,
 } from "./actions";
 
 function setUIControls(
@@ -134,10 +151,17 @@ const uiControls = createReducer<QueryBuilderUIControls>(
       >(SET_UI_CONTROLS, (state, action) =>
         setUIControls(state, action.payload),
       )
-      .addCase(RESET_UI_CONTROLS, (state) => ({
-        ...DEFAULT_UI_CONTROLS,
-        isRunning: state.isRunning,
-      }))
+      .addCase<string, { type: string; payload?: ResetUIControlsPayload }>(
+        RESET_UI_CONTROLS,
+        (state, action) => ({
+          ...DEFAULT_UI_CONTROLS,
+          isRunning: state.isRunning,
+          ...(action.payload?.keepSummarySidebar && {
+            isShowingSummarySidebar: state.isShowingSummarySidebar,
+            summaryGeneratedExpressions: state.summaryGeneratedExpressions,
+          }),
+        }),
+      )
       .addCase<
         string,
         { type: string; payload: { uiControls: QueryBuilderUIControls } }
@@ -231,9 +255,26 @@ const uiControls = createReducer<QueryBuilderUIControls>(
         highlightedNativeQueryLineNumbers:
           DEFAULT_UI_CONTROLS.highlightedNativeQueryLineNumbers,
       }))
-      .addCase(CANCEL_QUERY, (state) => ({ ...state, isRunning: false }))
-      .addCase(QUERY_COMPLETED, (state) => ({ ...state, isRunning: false }))
-      .addCase(QUERY_ERRORED, (state) => ({ ...state, isRunning: false }))
+      .addCase(CANCEL_QUERY, (state) => ({
+        ...state,
+        isRunning: false,
+        scrollToLastColumn: false,
+      }))
+      .addCase<string, { type: string; payload: { queryResults: Dataset[] } }>(
+        QUERY_COMPLETED,
+        (state, action) => ({
+          ...state,
+          isRunning: false,
+          scrollToLastColumn:
+            state.scrollToLastColumn &&
+            !action.payload.queryResults.some((result) => result.error),
+        }),
+      )
+      .addCase(QUERY_ERRORED, (state) => ({
+        ...state,
+        isRunning: false,
+        scrollToLastColumn: false,
+      }))
       .addCase<string, { type: string; payload: InitialChartSettingState }>(
         SHOW_CHART_SETTINGS,
         (state, action) => ({
@@ -268,7 +309,9 @@ const uiControls = createReducer<QueryBuilderUIControls>(
             | undefined;
         }
       >(OPEN_CHART_SETTINGS, (state, action) => {
-        const { initialChartSettings, showSidebarTitle = false } =
+        const isSidebarTitleShown =
+          state.isShowingChartSettingsSidebar && state.showSidebarTitle;
+        const { initialChartSettings, showSidebarTitle = isSidebarTitleShown } =
           action.payload ?? {};
         return {
           ...state,
@@ -464,6 +507,30 @@ const queryResults = createReducer<Dataset[] | null>(null, (builder) => {
     .addCase(CLEAR_QUERY_RESULT, () => null);
 });
 
+const pendingMetabotCard = createReducer<PendingMetabotCard | null>(
+  null,
+  (builder) => {
+    builder.addCase<
+      string,
+      { type: string; payload: PendingMetabotCard | null }
+    >(SET_PENDING_METABOT_CARD, (_state, action) => action.payload);
+  },
+);
+
+// Never cleared, so Back and Forward return to questions that still match.
+const metabotCardBaselines = createReducer<MetabotCardBaseline[]>(
+  [],
+  (builder) => {
+    builder.addCase<string, { type: string; payload: MetabotCardBaseline }>(
+      ADD_METABOT_CARD_BASELINE,
+      (state, action) =>
+        state.some((baseline) => _.isEqual(baseline, action.payload))
+          ? state
+          : [...state, action.payload],
+    );
+  },
+);
+
 const metadataDiff = createReducer<Record<string, Partial<Field>>>(
   {},
   (builder) => {
@@ -529,19 +596,17 @@ const parameterValues = createReducer<ParameterValuesMap>({}, (builder) => {
     });
 });
 
-const currentState = createReducer<{
-  card: Card;
-  cardId?: number;
-  serializedCard: string;
-} | null>(null, (builder) => {
-  builder.addCase<
-    string,
-    {
-      type: string;
-      payload: { card: Card; cardId?: number; serializedCard: string };
-    }
-  >(SET_CURRENT_STATE, (_state, action) => action.payload);
-});
+const currentState = createReducer<QueryBuilderState["currentState"]>(
+  null,
+  (builder) => {
+    builder
+      .addCase(INITIALIZE_QB, () => null)
+      .addCase<
+        string,
+        { type: string; payload: QueryBuilderState["currentState"] }
+      >(SET_CURRENT_STATE, (_state, action) => action.payload);
+  },
+);
 
 const parentEntity = createReducer<QueryBuilderParentEntityState>(
   DEFAULT_PARENT_ENTITY_STATE,
@@ -716,8 +781,38 @@ const card = createReducer<Card | null>(null, (builder) => {
   );
 });
 
+const history: Reducer<QueryBuilderState["history"]> = (
+  state = createUndoHistory(),
+  action,
+) => {
+  if (
+    action.type === INITIALIZE_QB ||
+    action.type === RESET_QB ||
+    action.type === API_CREATE_QUESTION ||
+    resetQuestionHistory.match(action)
+  ) {
+    return createUndoHistory();
+  }
+  if (recordQuestionHistoryEntry.match(action)) {
+    return recordUndoHistoryEntry(
+      state,
+      action.payload,
+      isSameQuestionSnapshot,
+    );
+  }
+  if (undoQuestionHistoryEntry.match(action)) {
+    return undoUndoHistoryEntry(state);
+  }
+  if (redoQuestionHistoryEntry.match(action)) {
+    return redoUndoHistoryEntry(state);
+  }
+  return state;
+};
+
 export const queryBuilderReducer: Reducer<QueryBuilderState> = combineReducers({
   uiControls,
+  pendingMetabotCard,
+  metabotCardBaselines,
   loadingControls,
   queryStatus,
   zoomedRowObjectId,
@@ -733,4 +828,5 @@ export const queryBuilderReducer: Reducer<QueryBuilderState> = combineReducers({
   parentEntity,
   selectedTimelineEventIds,
   card,
+  history,
 });

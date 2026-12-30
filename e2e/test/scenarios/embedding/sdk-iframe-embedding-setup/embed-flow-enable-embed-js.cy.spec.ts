@@ -36,8 +36,6 @@ describe("scenarios > embedding > sdk iframe embed setup > enable embed js (EE)"
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
-
-    H.mockEmbedJsToDevServer();
   });
 
   Object.entries(DATA_BY_EMBEDDING_TYPE).forEach(([key, value]) => {
@@ -81,7 +79,7 @@ describe("scenarios > embedding > sdk iframe embed setup > enable embed js (EE)"
         embedModalEnableEmbeddingCard().should("not.contain.text", cardText);
 
         cy.log("shows tooltip with fair usage info");
-        getEmbedSidebar().findByLabelText("info icon").trigger("mouseover");
+        getEmbedSidebar().findByLabelText("info icon").realHover();
 
         H.hovercard().contains(tooltipText).should("be.visible");
 
@@ -96,13 +94,11 @@ describe("scenarios > embedding > sdk iframe embed setup > enable embed js (EE)"
         cy.log("shows tooltip with fair usage info");
         embedModalEnableEmbeddingCard()
           .findByLabelText("info icon")
-          .trigger("mouseover");
+          .realHover();
 
         H.hovercard().contains(tooltipText).should("be.visible");
 
-        embedModalEnableEmbeddingCard()
-          .findByLabelText("info icon")
-          .trigger("mouseout");
+        cy.get("body").realMouseMove(0, 0, { position: "topLeft" });
 
         cy.findByRole("button", { name: "Agree and enable" }).should(
           "be.visible",
@@ -179,8 +175,6 @@ describe("scenarios > embedding > sdk iframe embed setup > enable embed js (oss 
       if (token) {
         H.activateToken(token);
       }
-
-      H.mockEmbedJsToDevServer();
     });
 
     const openNewGuestEmbed = () => {
@@ -216,7 +210,7 @@ describe("scenarios > embedding > sdk iframe embed setup > enable embed js (oss 
         });
 
         cy.log("shows tooltip with fair usage info");
-        getEmbedSidebar().findByLabelText("info icon").trigger("mouseover");
+        getEmbedSidebar().findByLabelText("info icon").realHover();
 
         H.hovercard()
           .contains(
@@ -252,7 +246,7 @@ describe("scenarios > embedding > sdk iframe embed setup > enable embed js (oss 
         cy.log("shows tooltip with fair usage info");
         embedModalEnableEmbeddingCard()
           .findByLabelText("info icon")
-          .trigger("mouseover");
+          .realHover();
 
         H.hovercard()
           .contains(
@@ -260,9 +254,7 @@ describe("scenarios > embedding > sdk iframe embed setup > enable embed js (oss 
           )
           .should("be.visible");
 
-        embedModalEnableEmbeddingCard()
-          .findByLabelText("info icon")
-          .trigger("mouseout");
+        cy.get("body").realMouseMove(0, 0, { position: "topLeft" });
 
         cy.findByRole("button", { name: "Agree and enable" }).should(
           "be.visible",

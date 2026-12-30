@@ -1,0 +1,4 @@
+.cell,
+.cell[data-truncate] {
+  white-space: pre;
+}

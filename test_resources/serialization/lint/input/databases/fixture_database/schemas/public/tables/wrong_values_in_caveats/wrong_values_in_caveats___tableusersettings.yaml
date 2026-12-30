@@ -1,0 +1,32 @@
+caveats:
+  unexpected: true
+collection_id:
+  unexpected: true
+data_authority:
+  unexpected: true
+data_layer:
+  unexpected: true
+data_source:
+  unexpected: true
+description:
+  unexpected: true
+display_name:
+  unexpected: true
+entity_type:
+  unexpected: true
+field_order:
+  unexpected: true
+is_published:
+  unexpected: true
+owner_email:
+  unexpected: true
+owner_user_id:
+  unexpected: true
+points_of_interest:
+  unexpected: true
+show_in_getting_started:
+  unexpected: true
+table_id:
+  unexpected: true
+serdes/meta:
+- model: TableUserSettings

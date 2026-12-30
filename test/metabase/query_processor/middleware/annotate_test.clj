@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.annotate-test
+(ns metabase.query-processor.middleware.annotate-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.annotate-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.query-processor.middleware.annotate-test]}}}}}}
   (:require
@@ -311,7 +311,7 @@
                     cols)
                 "cols has wrong display name")))))))
 
-(deftest ^:parallel preserve-original-join-alias-e2e-test
+(deftest ^:parallel ^:mb/driver-tests preserve-original-join-alias-e2e-test
   (testing "The join alias for the `:field_ref` in results metadata should match the one originally specified (#27464)"
     (mt/test-drivers (mt/normal-drivers-with-feature :left-join)
       (let [join-alias "Products with a very long name - Product ID with a very long name"
@@ -406,3 +406,16 @@
                   "Grandparent"
                   "Grandparent: Parent"]
                  (mapv :display_name cols))))))))
+
+(deftest stored-field-settings-on-plain-column-test
+  (testing "The link settings stored on a Field come with its plain (not aggregated) column in query results (VIZ-199)"
+    (let [link-settings {:view_as   "link"
+                         :link_text "Link to venue {{ID}}"
+                         :link_url  "https://metabase.test?venue={{ID}}"}]
+      (mt/with-temp-vals-in-db :model/Field (mt/id :venues :id) {:settings link-settings}
+        (let [cols (mt/cols (mt/run-mbql-query venues {:fields [$id $name], :limit 2}))]
+          (is (=? [{:id (mt/id :venues :id), :settings link-settings}
+                   {:id (mt/id :venues :name)}]
+                  cols))
+          (testing "other columns keep their own settings"
+            (is (nil? (get-in (second cols) [:settings :view_as])))))))))

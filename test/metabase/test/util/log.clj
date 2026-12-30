@@ -26,12 +26,12 @@
       ;; prevent events to be passed to the root logger's appenders which will log to the Console
       ;; https://logging.apache.org/log4j/2.x/manual/configuration.html#Additivity
       (when parent-is-root?
-        (.setAdditive logger false))
+        (logger/set-ns-additive! a-namespace false))
       (logger/set-ns-log-level! a-namespace level)
       (thunk)
       (finally
         (when parent-is-root?
-          (.setAdditive logger is-additive))
+          (logger/set-ns-additive! a-namespace is-additive))
         (logger/set-ns-log-level! a-namespace original-log-level)))))
 
 (defmacro with-log-level

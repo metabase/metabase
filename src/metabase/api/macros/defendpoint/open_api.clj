@@ -6,10 +6,12 @@
   (:require
    [clojure.string :as str]
    [malli.core :as mc]
+   [malli.util :as mut]
    [medley.core :as m]
    [metabase.api.open-api]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.json-schema :as mu.json-schema]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -39,6 +41,51 @@
 (def ^:private file-schema
   (dissoc (mu.json-schema/transform ms/File {:definitions-path "#/components/schemas/"}) :definitions))
 
+(declare fix-json-schema)
+
+(defn- finish-json-schema
+  "Clean up the JSON schema `schema`, whose nested branches [[fix-json-schema]] has already fixed: merge or keep its
+  `allOf`, recognise a file input, and fix its properties and items."
+  [schema]
+  (cond
+    ;; this happens when we use `[:and ... [:fn ...]]`, the `:fn` schema gets converted into an empty object
+    (:allOf schema)
+    (let [schema (update schema :allOf (partial remove (partial = {})))]
+      (if-let [merged (mu.json-schema/merge-one-branch schema :allOf)]
+        (finish-json-schema merged)
+        ;; the rest of the schema still needs its clean-up, such as which properties are required
+        (cond-> (finish-json-schema (dissoc schema :allOf))
+          (seq (:allOf schema)) (assoc :allOf (vec (:allOf schema))))))
+
+    (= (select-keys schema (keys file-schema)) file-schema)
+    ;; I got this from StackOverflow and docs are not in agreement, but RapiDoc
+    ;; shows file input, so... :)
+    (merge {:type :string, :format :binary}
+           (select-keys schema [:description :default]))
+
+    (:properties schema)
+    (merge-required
+     (update schema :properties (fn [properties]
+                                  (into (sorted-map)
+                                        (map (fn [[k v]]
+                                               [(u/qualified-name k) (fix-json-schema v)]))
+                                        properties))))
+
+    (and (= (:type schema) :array) (:items schema))
+    (update schema :items (fn [items]
+                            ;; apparently `:tuple` creates multiple `:items` entries... I don't think this is
+                            ;; correct. I think we're supposed to use `:prefixItems` instead. See
+                            ;; https://stackoverflow.com/questions/57464633/how-to-define-a-json-array-with-concrete-item-definition-for-every-index-i-e-a
+                            (if (sequential? items)
+                              (mapv fix-json-schema items)
+                              (fix-json-schema items))))
+
+    (and (= (:type schema) :array) (false? (:items schema)))
+    (dissoc schema :items)
+
+    :else
+    schema))
+
 (mu/defn- fix-json-schema :- :metabase.api.open-api/parameter.schema
   "Clean-up JSON schema to make it more understandable for OpenAPI tools.
 
@@ -50,54 +97,19 @@
   (try
     ;; Helper to recursively fix nested schemas and strip :optional (which is only
     ;; meaningful at the top level for parameter detection, not inside oneOf/anyOf/allOf)
-    (let [fix-nested #(dissoc (fix-json-schema %) :optional)
-          schema (-> schema
-                     (m/update-existing :description str)
-                     (m/update-existing :type keyword)
-                     (m/update-existing :definitions #(update-vals % fix-nested))
-                     (m/update-existing :oneOf #(mapv fix-nested %))
-                     (m/update-existing :anyOf #(mapv fix-nested %))
-                     (m/update-existing :allOf #(mapv fix-nested %))
-                     (m/update-existing :not fix-nested)
-                     (m/update-existing :additionalProperties (fn [additional-properties]
-                                                                (cond-> additional-properties
-                                                                  (map? additional-properties) fix-nested))))]
-      (cond
-        ;; this happens when we use `[:and ... [:fn ...]]`, the `:fn` schema gets converted into an empty object
-        (:allOf schema)
-        (let [schema (update schema :allOf (partial remove (partial = {})))]
-          (if (= (count (:allOf schema)) 1)
-            (fix-json-schema (merge (dissoc schema :allOf) (first (:allOf schema))))
-            schema))
-
-        (= (select-keys schema (keys file-schema)) file-schema)
-        ;; I got this from StackOverflow and docs are not in agreement, but RapiDoc
-        ;; shows file input, so... :)
-        (merge {:type :string, :format :binary}
-               (select-keys schema [:description :default]))
-
-        (:properties schema)
-        (merge-required
-         (update schema :properties (fn [properties]
-                                      (into (sorted-map)
-                                            (map (fn [[k v]]
-                                                   [(u/qualified-name k) (fix-json-schema v)]))
-                                            properties))))
-
-        (and (= (:type schema) :array) (:items schema))
-        (update schema :items (fn [items]
-                                ;; apparently `:tuple` creates multiple `:items` entries... I don't think this is
-                                ;; correct. I think we're supposed to use `:prefixItems` instead. See
-                                ;; https://stackoverflow.com/questions/57464633/how-to-define-a-json-array-with-concrete-item-definition-for-every-index-i-e-a
-                                (if (sequential? items)
-                                  (mapv fix-json-schema items)
-                                  (fix-json-schema items))))
-
-        (and (= (:type schema) :array) (false? (:items schema)))
-        (dissoc schema :items)
-
-        :else
-        schema))
+    (let [fix-nested #(dissoc (fix-json-schema %) :optional)]
+      (-> schema
+          (m/update-existing :description str)
+          (m/update-existing :type keyword)
+          (m/update-existing :definitions #(update-vals % fix-nested))
+          (m/update-existing :oneOf #(mapv fix-nested %))
+          (m/update-existing :anyOf #(mapv fix-nested %))
+          (m/update-existing :allOf #(mapv fix-nested %))
+          (m/update-existing :not fix-nested)
+          (m/update-existing :additionalProperties (fn [additional-properties]
+                                                     (cond-> additional-properties
+                                                       (map? additional-properties) fix-nested)))
+          finish-json-schema))
     (catch Throwable e
       (throw (ex-info (format "Error fixing schema: %s" (ex-message e))
                       {:schema schema}
@@ -146,7 +158,17 @@
   [schema  :- :metabase.api.macros/schema-form-or-instance
    in-fn   :- ifn?
    renames :- [:maybe [:map-of :string :string]]]
-  (let [{:keys [properties required]} (mjs-collect-definitions schema)
+  ;; Named parameter schemas need dereferencing before their map entries are visible.
+  (let [schema                        (-> schema mc/schema mc/deref-all)
+        schema                        (if (= :maybe (mc/type schema))
+                                        (mc/deref-all (first (mc/children schema)))
+                                        schema)
+        hidden-keys                   (when (= :map (mc/type schema))
+                                        (for [[k entry] (mc/entries schema)
+                                              :when (:openapi/hidden (mc/properties entry))]
+                                          k))
+        schema                        (reduce mut/dissoc schema hidden-keys)
+        {:keys [properties required]} (mjs-collect-definitions schema)
         required                      (set required)]
     (for [[k param-schema] properties
           :let             [k (get renames k k)]
@@ -166,6 +188,18 @@
   {"2XX" {:description "Successful response"}
    "4XX" {:description "Client error response"}
    "5XX" {:description "Server error response"}})
+
+(defn- paging-params
+  [form query-params]
+  (when-let [paging (get-in form [:metadata :paging])]
+    (let [declared (into #{} (map :name) query-params)]
+      (for [param paging
+            :let [param-name (name param)]
+            :when (not (declared param-name))]
+        {:in :query, :name param-name, :required false, :schema {:type :integer}
+         :description (case param
+                        :limit "The maximum number of results to return."
+                        :offset "The number of results to skip.")}))))
 
 (mr/def ::response-override
   "The `:openapi/response` property of a response schema.
@@ -220,11 +254,13 @@
           params          (concat
                            (for [param route-params]
                              (assoc param :in :path))
-                           query-params)
+                           query-params
+                           (paging-params form query-params))
           ctype           (if (get-in form [:metadata :multipart])
                             "multipart/form-data"
                             "application/json")
-          body-schema     (some-> (get-in form [:params :body :schema])
+          body-form       (get-in form [:params :body :schema])
+          body-schema     (some-> body-form
                                   mjs-collect-definitions
                                   fix-json-schema)
           response-schema (:response-schema form)
@@ -235,7 +271,10 @@
                :description (some-> (:docstr form) str)
                :parameters params
                :responses  default-response-schema}
-        body-schema     (assoc :requestBody {:content {ctype {:schema body-schema}}})
+        body-schema     (assoc :requestBody (cond-> {:content {ctype {:schema body-schema}}}
+                                              ;; An absent body goes through the same decoder as an empty map.
+                                              (not (mr/validate body-form ((mu.decoder/decoder body-form) {})))
+                                              (assoc :required true)))
         ;; the endpoint's own success response replaces the default `2XX` stub, even when it names an exact status
         response-schema (update :responses #(merge (dissoc % "2XX") (schema->response-obj response-schema)))
         deprecated?     (assoc :deprecated true)))

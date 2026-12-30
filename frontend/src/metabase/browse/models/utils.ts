@@ -7,12 +7,11 @@ import type {
   SortingOptions,
 } from "metabase-types/api";
 
-import type { ModelResult, RecentModel, SortColumn } from "./types";
+import type { ModelResult, SortColumn } from "./types";
 
 export const isModel = (item: SearchResult) => item.model === "dataset";
 
-export const isRecentModel = (item: RecentItem): item is RecentModel =>
-  item.model === "dataset";
+export const isRecentModel = (item: RecentItem) => item.model === "dataset";
 
 export const getModelDescription = (item: ModelResult) => {
   if (item.collection && !item.description?.trim()) {

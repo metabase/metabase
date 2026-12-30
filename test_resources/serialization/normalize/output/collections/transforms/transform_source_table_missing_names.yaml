@@ -1,0 +1,25 @@
+creator_id: internal@metabase.com
+entity_id: denormalized_00000103
+indexes: []
+name: Transform source table missing names
+source:
+  body: text
+  source-database: Fixture Database
+  source-tables:
+  - alias: orders
+    database_id: Fixture Database
+    schema: PUBLIC
+    table: ORDERS
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  type: python
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

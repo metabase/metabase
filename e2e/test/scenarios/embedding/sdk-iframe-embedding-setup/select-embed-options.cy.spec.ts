@@ -1,8 +1,5 @@
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
-import {
-  embedModalEnableEmbedding,
-  mockEmbedJsToDevServer,
-} from "e2e/support/helpers";
+import { embedModalEnableEmbedding } from "e2e/support/helpers";
 
 import {
   codeBlock,
@@ -36,8 +33,6 @@ describe("OSS", { tags: "@OSS" }, () => {
       H.updateSetting("enable-embedding-modular", true);
 
       cy.intercept("GET", "/api/dashboard/**").as("dashboard");
-
-      mockEmbedJsToDevServer();
     });
 
     it("should show upsell for Allow subscriptions option", () => {
@@ -71,8 +66,6 @@ describe("EE without license", () => {
       H.updateSetting("enable-embedding-modular", true);
 
       cy.intercept("GET", "/api/dashboard/**").as("dashboard");
-
-      mockEmbedJsToDevServer();
     });
 
     it("should show upsell banner", () => {
@@ -100,8 +93,6 @@ describe(suiteTitle, () => {
     cy.intercept("PUT", "/api/setting/sdk-iframe-embed-setup-settings").as(
       "persistSettings",
     );
-
-    mockEmbedJsToDevServer();
   });
 
   afterEach(() => {
@@ -245,14 +236,10 @@ describe(suiteTitle, () => {
     getEmbedSidebar().within(() => {
       cy.button("Next").click();
 
-      // Trigger mouseover (not mouseenter) because this HoverCard is outside a
-      // HoverCardGroup, so Mantine attaches a React onMouseEnter prop. React 18
-      // simulates onMouseEnter from mouseover events (which bubble to the React
-      // root for delegation). Native mouseenter doesn't bubble and React ignores it.
       cy.findByLabelText("Allow subscriptions")
         .closest("[data-testid=tooltip-warning]")
         .icon("info")
-        .trigger("mouseover");
+        .realHover();
     });
     H.hovercard().should(
       "contain.text",
@@ -589,7 +576,7 @@ describe(suiteTitle, () => {
       cy.findByLabelText("Allow alerts")
         .closest("[data-testid=tooltip-warning]")
         .icon("info")
-        .trigger("mouseover");
+        .realHover();
     });
     H.hovercard().should(
       "contain.text",

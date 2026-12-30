@@ -16,7 +16,7 @@ Return:
 - `title`: required — a short, human-friendly name for the query, written like a saved-question name.
 - `description`: required — a short description of what the query returns.
 - `visualization`: optional `{"chart_type": "bar"}` (sibling of `query`, never embedded inside it).
-- `show_chart`: optional, and offered only when you can read the results with `run_query`. Pass `false` when you build the query only to read its values: the user is then shown nothing, so give them the values in your answer.
+- `show_chart`: offered only when you can read the results with `run_query`, and then required. Pass `true` when the user asked to see the data, a list or a chart. Pass `false` when you build the query only to read its values: the user is then shown nothing, so give them the values in your answer.
 
 > The Slackbot variant of this tool has a different contract: `reasoning` is **required**, `title` is optional and there's no `description`; it uses `display` (a Slack-specific visualization-type enum) instead of `visualization`. See the Slackbot system prompt for its exact argument set.
 
@@ -128,7 +128,7 @@ Shape rules:
 - **`source-card` columns are referenced by output name** (string in slot 3), not portable FK.
 
 Editing an existing query (the user asks to change, add, or remove part of the question they're viewing):
-- Start from the query shown in context and change only what the user asked for. Copy every other clause unchanged, including filters, breakouts, aggregations, and their order.
+- Start from the query that the latest context shows. When it names the query by ID instead, use that query's text from the earlier tool result or message that holds it. Change only what the user asked for. Copy every other clause unchanged, including filters, breakouts, aggregations, and their order.
 - Keep each existing filter as its own `filters:` entry. To change one filter, replace just that entry. Never merge it with another filter into an `and`. The notebook shows a combined filter as one custom expression, so the user sees their untouched filters rewritten.
 
 Anti-hallucination:

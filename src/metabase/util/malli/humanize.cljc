@@ -42,7 +42,7 @@
     msg-2
 
     (seq? msg-1)
-    (distinct (concat msg-1 (if (seq? msg-2) msg-2 [msg-2])))
+    (doall (distinct (concat msg-1 (if (seq? msg-2) msg-2 [msg-2]))))
 
     (and (map? msg-1)
          (map? msg-2))

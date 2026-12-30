@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.actions-rest.api-test
+(ns metabase.actions-rest.api-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.actions-rest.api-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.actions-rest.api-test]}}}}}}
   (:require
@@ -12,7 +12,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.search.core :as search]
    [metabase.test :as mt]
@@ -366,9 +366,9 @@
            (let [created (mt/user-http-request :crowberto :post 200 "action"
                                                (cross-db-native-action model-id model-db-id model-db-id))
                  url     (str "action/" (:id created))]
-             (testing "blanking the query leaves the action on the database it was created against"
-               (is (=? {:database_id model-db-id}
-                       (mt/user-http-request :crowberto :put 200 url {:dataset_query {}}))))
+             (testing "blanking the query is refused and leaves the action on the database it was created against"
+               (is (=? {:specific-errors {:dataset_query some?}}
+                       (mt/user-http-request :crowberto :put 400 url {:dataset_query {}}))))
              (testing "a database_id in the body is dropped"
                (is (=? {:database_id model-db-id}
                        (mt/user-http-request :crowberto :put 200 url {:database_id other-db-id}))))
@@ -622,6 +622,17 @@
                        mt/rows
                        ffirst)))))))))
 
+(deftest action-update-with-id-in-body-test
+  (testing "an update whose body repeats the action's id, as the frontend sends it, moves the action"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {coll-id :id}  {:namespace "data-actions"}
+                       :model/Collection {other-id :id} {:namespace "data-actions"}]
+          (let [{action-id :id} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action coll-id))]
+            (is (=? {:id action-id :collection_id other-id}
+                    (mt/user-http-request :crowberto :put 200 (str "action/" action-id)
+                                          {:id action-id :archived false :collection_id other-id})))))))))
+
 (deftest query-action-database-is-its-query-database-test
   (testing "a query action's database is always its query's: a database_id in a create or update body is dropped"
     (mt/with-actions-test-data-and-actions-enabled
@@ -636,9 +647,32 @@
             (is (= (mt/id) (t2/select-one-fn :database_id :model/QueryAction :action_id (:id created)))))))))
   (testing "a query action needs a query"
     (mt/with-actions-test-data-and-actions-enabled
-      (is (= "Must provide a dataset_query for query actions"
-             (mt/user-http-request :crowberto :post 400 "action"
-                                   (dissoc (model-less-query-action nil) :dataset_query)))))))
+      (is (=? {:errors          {:dataset_query some?}
+               :specific-errors {:dataset_query some?}}
+              (mt/user-http-request :crowberto :post 400 "action"
+                                    (dissoc (model-less-query-action nil) :dataset_query))))
+      (testing "that is not empty"
+        (mt/with-model-cleanup [:model/Action]
+          (is (=? {:specific-errors {:dataset_query some?}}
+                  (mt/user-http-request :crowberto :post 400 "action"
+                                        (assoc (model-less-query-action nil) :dataset_query {})))))))))
+
+(deftest query-action-update-needs-real-query-test
+  (testing "PUT /api/action/:id refuses an empty query, takes a native one, and edits an action whose stored query is empty"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (let [{id :id} (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))
+              path     (str "action/" id)]
+          (is (=? {:specific-errors {:dataset_query some?}}
+                  (mt/user-http-request :crowberto :put 400 path {:dataset_query {}})))
+          (is (some? (mt/user-http-request :crowberto :put 200 path
+                                           {:dataset_query {:database (mt/id)
+                                                            :type     "native"
+                                                            :native   {:query "UPDATE categories SET name = 'x' WHERE id = 1"}}})))
+          (t2/query-one {:update (t2/table-name :model/QueryAction) :set {:dataset_query "{}"} :where [:= :action_id id]})
+          (is (some? (mt/user-http-request :crowberto :get 200 path)))
+          (is (=? {:name "Renamed"}
+                  (mt/user-http-request :crowberto :put 200 path {:name "Renamed"}))))))))
 
 (defn- table-query
   "A query of the test Table `table-key`."
@@ -858,11 +892,11 @@
                                             "a composite one"       composite-pk-id
                                             "only a sensitive one"  sensitive-pk-id}]
               (testing description
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Bad needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :post 400 "action"
                                              {:name "Bad" :type "implicit" :kind "row/create"
                                               :table_id table-id})))
-                (is (= "An implicit action needs a table with exactly one primary key."
+                (is (= "The action Good needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :put 400 (str "action/" action-id)
                                              {:table_id table-id})))))))))))
 
@@ -887,23 +921,135 @@
                (mt/user-http-request :crowberto :post 404 "action"
                                      (assoc (model-less-query-action nil) :model_id Integer/MAX_VALUE))))))))
 
-(deftest action-model-cannot-change-test
-  (testing "an action's model is set on create and can't be changed, added or removed"
+(deftest action-model-changes-test
+  (testing "an action's model can be added and removed"
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-model-cleanup [:model/Action]
         (mt/with-actions [{model-id :id}      {:type :model :dataset_query (table-query :categories)}
                           {:keys [action-id]} {:type :query}]
           (let [model-less (str "action/" (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil))))
                 of-model   (str "action/" action-id)]
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 model-less {:model_id model-id})))
-            (is (= "An action's model can't be changed."
-                   (mt/user-http-request :crowberto :put 400 of-model {:model_id nil})))
-            (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 model-less)))
-            (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 of-model)))
-            (testing "sending the model it already has is fine"
-              (is (=? {:name "Same model"}
-                      (mt/user-http-request :crowberto :put 200 of-model {:name "Same model" :model_id model-id}))))))))))
+            (is (=? {:model_id model-id}
+                    (mt/user-http-request :crowberto :put 200 model-less {:model_id model-id})))
+            (is (=? {:model_id nil}
+                    (mt/user-http-request :crowberto :put 200 of-model {:model_id nil})))
+            (is (=? {:model_id model-id} (mt/user-http-request :crowberto :get 200 model-less)))
+            (is (=? {:model_id nil} (mt/user-http-request :crowberto :get 200 of-model)))))))))
+
+(defn- convert!
+  "Converts the Action `action-id` into the data actions Collection `collection-id` as `user`, expecting `status`."
+  [user status action-id collection-id]
+  (mt/user-http-request user :post status (str "action/" action-id "/convert") {:collection_id collection-id}))
+
+(deftest convert-action-test
+  (testing "converting an action takes it out of its model into the data actions namespace"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {model-coll-id :id} {}
+                       :model/Collection {actions-coll-id :id} {:namespace "data-actions"}]
+          (mt/with-actions [_                          {:type          :model
+                                                        :collection_id model-coll-id
+                                                        :dataset_query (table-query :categories)}
+                            {query-id :action-id}      {:type :query}
+                            {root-query-id :action-id} {:type :query}
+                            {implicit-id :action-id}   {:type :implicit :kind "row/update"}]
+            (testing "a non-admin can't convert an action"
+              (is (= "You don't have permissions to do that."
+                     (convert! :rasta 403 query-id actions-coll-id))))
+            (testing "an action can't go to a collection outside the data actions namespace"
+              (is (=? {:errors {:collection_id "An action without a model can only go in a data actions or data app collection."}}
+                      (convert! :crowberto 400 query-id model-coll-id))))
+            (testing "a query action goes into a data actions collection"
+              (is (=? {:model_id nil :collection_id actions-coll-id}
+                      (convert! :crowberto 200 query-id actions-coll-id))))
+            (testing "a query action goes into the data actions root"
+              (is (=? {:model_id nil :collection_id nil}
+                      (convert! :crowberto 200 root-query-id nil))))
+            (testing "an implicit action gets its model's table"
+              (is (=? {:model_id nil :collection_id actions-coll-id :table_id (mt/id :categories)}
+                      (convert! :crowberto 200 implicit-id actions-coll-id))))
+            (testing "an action without a model can't be converted"
+              (is (= "Only an action of a model can be converted."
+                     (convert! :crowberto 400 query-id actions-coll-id))))))))))
+
+(deftest convert-action-updates-dashcards-test
+  (testing "the dashboard cards of a converted action lose its model and keep only the mappings of its parameters"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-temp [:model/Collection {actions-coll-id :id} {:namespace "data-actions"}]
+          (mt/with-actions [{model-id :id}         {:type :model :dataset_query (table-query :categories)}
+                            {action-id :action-id} {:type :implicit :kind "row/update"}]
+            (let [mapping (fn [parameter-id]
+                            {:parameter_id parameter-id
+                             :target       [:variable [:template-tag parameter-id]]})]
+              (mt/with-temp [:model/Dashboard {dash-id :id} {}
+                             :model/DashboardCard {dashcard-id :id} {:dashboard_id       dash-id
+                                                                     :action_id          action-id
+                                                                     :card_id            model-id
+                                                                     :parameter_mappings [(mapping "name")
+                                                                                          (mapping "gone")]}]
+                (let [dashcard (fn []
+                                 (->> (mt/user-http-request :crowberto :get 200 (str "dashboard/" dash-id))
+                                      :dashcards
+                                      (filter #(= dashcard-id (:id %)))
+                                      first))]
+                  (convert! :crowberto 200 action-id actions-coll-id)
+                  (is (=? {:card_id            nil
+                           :action             {:id action-id}
+                           :parameter_mappings [{:parameter_id "name"}]}
+                          (dashcard)))
+                  (testing "the button stays after the old model is deleted"
+                    (mt/user-http-request :crowberto :delete 204 (str "card/" model-id))
+                    (is (=? {:action {:id action-id}} (dashcard)))))))))))))
+
+(deftest convert-query-action-keeps-dashcard-mappings-test
+  (testing "the dashboard cards of a converted query action keep the mappings to its parameters, whose ids are not the
+            names of their template tags"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-model-cleanup [:model/Action]
+        (mt/with-actions [{model-id :id}         {:type :model :dataset_query (table-query :categories)}
+                          {action-id :action-id} {:type       :query
+                                                  :parameters [{:id     "8f7c2b1e-uuid"
+                                                                :slug   "id"
+                                                                :type   "number"
+                                                                :target [:variable [:template-tag "id"]]}]}]
+          (mt/with-temp [:model/Dashboard     {dash-id :id}     {}
+                         :model/DashboardCard {dashcard-id :id} {:dashboard_id       dash-id
+                                                                 :action_id          action-id
+                                                                 :card_id            model-id
+                                                                 :parameter_mappings [{:parameter_id "dash-id"
+                                                                                       :target       [:variable [:template-tag "id"]]}
+                                                                                      {:parameter_id "dash-gone"
+                                                                                       :target       [:variable [:template-tag "gone"]]}]}]
+            (convert! :crowberto 200 action-id nil)
+            (is (=? [{:parameter_id "dash-id"}]
+                    (t2/select-one-fn :parameter_mappings :model/DashboardCard :id dashcard-id)))))))))
+
+(deftest list-actions-model-and-collection-test
+  (testing "GET /api/action returns each action with its model and its collection, or the root of its namespace"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-temp [:model/Collection {model-coll-id :id} {:name "Model collection"}
+                     :model/Collection {data-coll-id :id}  {:name "Data actions folder" :namespace "data-actions"}]
+        (mt/with-model-cleanup [:model/Action]
+          (mt/with-actions [{model-id :id}   {:type          :model
+                                              :name          "Listed model"
+                                              :collection_id model-coll-id
+                                              :dataset_query (table-query :categories)}
+                            {of-model :action-id} {:type :query}]
+            (mt/with-actions [_ {:type :model :dataset_query (table-query :categories)}
+                              {of-root-model :action-id} {:type :query}]
+              (let [in-folder (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action data-coll-id)))
+                    at-root   (:id (mt/user-http-request :crowberto :post 200 "action" (model-less-query-action nil)))
+                    by-id     (m/index-by :id (mt/user-http-request :crowberto :get 200 "action"))]
+                (is (=? {:model      {:id model-id :name "Listed model"}
+                         :collection {:id model-coll-id :name "Model collection"}}
+                        (get by-id of-model)))
+                (is (=? {:model nil :collection {:id data-coll-id :name "Data actions folder"}}
+                        (get by-id in-folder)))
+                (is (=? {:model {:collection_id nil} :collection {:id "root" :name "Our analytics"}}
+                        (get by-id of-root-model)))
+                (is (=? {:model nil :collection {:id "root" :name "Data actions" :namespace "data-actions"}}
+                        (get by-id at-root)))))))))))
 
 (deftest archiving-directly-test
   (testing "archiving an action through the API marks it as archived directly, and unarchiving clears that"
@@ -953,53 +1099,6 @@
                                             {:visualization_settings {:successMessage "Done"}})))
               (mt/user-http-request :crowberto :put 200 path {:archived true})
               (is (true? (t2/select-one-fn :archived :model/Action :id (:id created)))))))))))
-
-(deftest remap-parameter-keys-test
-  (testing "remap-parameter-keys translates incoming parameter keys to the destination parameter's :id"
-    (let [action {:parameters [{:id "d800e41d-edde-49cb-b63b-2386aba34334"
-                                :slug "id"
-                                :name "ID"}
-                               {:id "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b"
-                                :slug "discount"
-                                :name "Discount"}]}]
-      (testing "slug-keyed input is remapped to :id"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "discount" 0.1}))))
-      (testing "already-:id-keyed input is passed through unchanged"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}))))
-      (testing "display-name keys (`:name`) are NOT accepted — they pass through unchanged"
-        (is (= {"ID" 1 "Discount" 0.1}
-               (#'api.action/remap-parameter-keys action
-                                                  {"ID" 1 "Discount" 0.1}))))
-      (testing "unknown keys pass through unchanged so downstream validation still fires"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "bogus" 42}
-               (#'api.action/remap-parameter-keys action
-                                                  {"id" 1 "bogus" 42}))))
-      (testing "a mix of :id and :slug keys resolve together"
-        (is (= {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                "58c9e1ca-2f3a-4e57-96d9-2507c21a9a4b" 0.1}
-               (#'api.action/remap-parameter-keys
-                action
-                {"d800e41d-edde-49cb-b63b-2386aba34334" 1
-                 "discount" 0.1}))))
-      (testing "empty parameters map → empty result"
-        (is (= {}
-               (#'api.action/remap-parameter-keys action {}))))
-      (testing "implicit-action style (no :slug) — :id-keyed input still passes through"
-        (let [implicit-action {:parameters [{:id "name" :name "Name"}
-                                            {:id "email" :name "Email"}]}]
-          (is (= {"name" "Foo" "email" "foo@bar.com"}
-                 (#'api.action/remap-parameter-keys
-                  implicit-action
-                  {"name" "Foo" "email" "foo@bar.com"}))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                            PUBLIC SHARING ENDPOINTS                                            |
@@ -1166,6 +1265,28 @@
       (testing "nothing is saved"
         (is (= action-count (t2/count :model/Action)))))))
 
+(deftest execute-adhoc-action-form-settings-test
+  (mt/with-actions-test-data-tables #{"users"}
+    (mt/with-actions-test-data-and-actions-enabled
+      (let [action (fn [fields]
+                     {:name                   "Update"
+                      :type                   "implicit"
+                      :kind                   "row/update"
+                      :table_id               (mt/id :users)
+                      :visualization_settings {:fields fields}})]
+        (testing "an ad-hoc action refuses a value for a field its form settings hide"
+          (is (re-find #"^No destination parameter found for #\{\"name\"\}"
+                       (:message (mt/user-http-request :crowberto :post 400 "action/execute"
+                                                       {:action     (action {"name" {:id "name" :hidden true}})
+                                                        :parameters {:id 1 :name "Darth Vader"}})))))
+        (testing "an ad-hoc action writes the default its form settings give a field the request leaves out"
+          (mt/user-http-request :crowberto :post 200 "action/execute"
+                                {:action     (action {"last_login" {:id           "last_login"
+                                                                    :defaultValue "2023-04-01T00:00:00Z"}})
+                                 :parameters {:id 1 :name "Darth Vader"}})
+          (is (= ["Darth Vader" "2023-04-01T00:00:00Z"]
+                 (first (mt/rows (mt/run-mbql-query users {:breakout [$name $last_login] :filter [:= $id 1]}))))))))))
+
 (deftest execute-action-test-3
   (mt/with-actions-test-data-and-actions-enabled
     (mt/with-actions [{:keys [action-id]} unshared-action-opts]
@@ -1184,7 +1305,7 @@
                                        (format "action/%s/execute" action-id)
                                        {:parameters {:id 1 :name "European"}}))))))))
 
-(deftest execute-action-permission-test
+(deftest ^:mb/driver-tests execute-action-permission-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-test-data-and-actions-enabled
       (mt/with-actions [_ {:type :model :dataset_query (mt/mbql-query categories)
@@ -1262,7 +1383,7 @@
                          (:message (mt/user-http-request :crowberto :post 400 (format "action/%s/execute" action-id)
                                                          {:parameters {:name "Darth Vader"}}))))))))))
 
-(deftest implicit-update-timestamp-round-trip-test
+(deftest ^:mb/driver-tests implicit-update-timestamp-round-trip-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-test-data-tables #{"users"}
       (mt/with-actions-test-data-and-actions-enabled
@@ -1279,7 +1400,7 @@
                                     {:parameters (assoc fetched :last_login local-value)})
               (is (= last_login (:last_login (fetch!)))))))))))
 
-(deftest fetch-implicit-action-default-values-test
+(deftest ^:mb/driver-tests fetch-implicit-action-default-values-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-enabled
       (mt/with-actions [_                             {:type :model :dataset_query (mt/mbql-query venues {:fields [$id $name]})
@@ -1313,7 +1434,7 @@
 
 ;; This is just to test the flow, a comprehensive tests for error type ares in
 ;; [[metabase.driver.sql-jdbc.actions-test/action-error-handling-test]]
-(deftest action-error-handling-test
+(deftest ^:mb/driver-tests action-error-handling-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-enabled
       (mt/with-current-user (mt/user->id :crowberto)
@@ -1333,3 +1454,21 @@
         (is (contains? (:specific-errors (mt/user-http-request :crowberto :post 400 "action"
                                                                {:name "HTTP" :type "http" :model_id model-id}))
                        :type))))))
+
+(deftest action-entity-id-test
+  (mt/with-actions-test-data-and-actions-enabled
+    (mt/with-actions [{:keys [action-id]} unshared-action-opts]
+      (let [entity-id (t2/select-one-fn :entity_id :model/Action :id action-id)]
+        (testing "GET /api/action/:action-id accepts an entity id"
+          (is (=? {:id action-id}
+                  (mt/user-http-request :crowberto :get 200 (str "action/" entity-id)))))
+        (testing "PUT /api/action/:id accepts an entity id"
+          (is (=? {:id action-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "action/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "action/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE /api/action/:action-id accepts an entity id"
+          (mt/user-http-request :crowberto :delete 204 (str "action/" entity-id))
+          (is (not (t2/exists? :model/Action :id action-id))))))))

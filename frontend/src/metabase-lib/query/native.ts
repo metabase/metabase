@@ -2,7 +2,12 @@
 import * as ML from "cljs/metabase.lib.js";
 import type { DatabaseId, TemplateTag } from "metabase-types/api";
 
-import type { MetadataProvider, Query, ValidationError } from "./types";
+import type {
+  MetadataProvider,
+  Query,
+  TableMetadata,
+  ValidationError,
+} from "./types";
 
 export const variableTemplateTags = new Set([
   "boolean",
@@ -27,6 +32,15 @@ export function nativeQuery(
   innerQuery: string,
 ): Query {
   return ML.native_query(databaseId, metadata, innerQuery);
+}
+
+/**
+ * Whether the query is a single native stage and nothing else. Unlike
+ * `queryDisplayInfo(query).isNative`, this is false when MBQL stages follow a
+ * native first stage.
+ */
+export function isNativeOnlyQuery(query: Query): boolean {
+  return ML.native_only_query_QMARK_(query);
 }
 
 export function rawNativeQuery(query: Query): string {
@@ -70,6 +84,10 @@ type NativeExtras = {
  */
 export function nativeExtras(query: Query): NativeExtras | null {
   return ML.native_extras(query);
+}
+
+export function nativeCollectionTable(query: Query): TableMetadata | null {
+  return ML.native_collection_table(query);
 }
 
 /**

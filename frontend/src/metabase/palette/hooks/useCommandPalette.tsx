@@ -5,6 +5,7 @@ import { useDebounce } from "react-use";
 import { jt, t } from "ttag";
 
 import { useListRecentsQuery, useSearchQuery } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils/errors";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { getCollection } from "metabase/common/collections/utils";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
@@ -17,7 +18,6 @@ import {
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { useSelector } from "metabase/redux";
 import { queryToSearch } from "metabase/router";
-import { getDocsUrl } from "metabase/selectors/settings";
 import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
 import { getSettings, useSetting } from "metabase/settings";
 import { Icon, Text } from "metabase/ui";
@@ -27,14 +27,14 @@ import type { SearchQuery } from "metabase/utils/browser";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { getName } from "metabase/utils/name";
 import {
-  type RecentCollectionItem,
+  type BaseRecentCollectionItem,
   type RecentItem,
   isRecentTableItem,
 } from "metabase-types/api";
 
-import { METABASE_DOCS_LABELS, getAdminSettingsSections } from "../constants";
+import { getAdminSettingsSections } from "../constants";
 import type { PaletteAction } from "../types";
-import { filterRecentItems } from "../utils";
+import { filterRecentItems, getApiDocsUrl } from "../utils";
 
 export const useCommandPalette = ({
   disabled = false,
@@ -44,13 +44,13 @@ export const useCommandPalette = ({
   locationQuery: SearchQuery;
 }) => {
   const getIcon = useGetIcon();
-  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
   const { isVisible } = useKBar((s) => ({
     isVisible: s.visualState !== VisualState.hidden,
   }));
 
   const isAdmin = useSelector(getUserIsAdmin);
   const canUserAccessSettings = useSelector(canAccessSettings);
+  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
 
   const isSearchTypeaheadEnabled = useSetting("search-typeahead-enabled");
 
@@ -72,19 +72,6 @@ export const useCommandPalette = ({
   );
 
   const hasQuery = searchQuery.length > 0;
-
-  const docsUrl = useSelector((state) => getDocsUrl(state, {}));
-  const docsSearchUrl = useSelector((state) =>
-    debouncedSearchText
-      ? getDocsUrl(state, {
-          searchQuery: debouncedSearchText,
-          utm: {
-            utm_medium: "command-palette",
-            utm_campaign: "docs-search",
-          },
-        })
-      : null,
-  );
 
   const {
     currentData: searchResults,
@@ -115,33 +102,6 @@ export const useCommandPalette = ({
   }, [isVisible, refetchRecents, disabled]);
 
   const settingValues = useSelector(getSettings);
-
-  const docsAction = useMemo<PaletteAction[]>(() => {
-    const link = debouncedSearchText ? docsSearchUrl : docsUrl;
-    const ret: PaletteAction[] = [
-      {
-        id: "search_docs",
-        name: debouncedSearchText
-          ? METABASE_DOCS_LABELS.searchLabel(debouncedSearchText)
-          : METABASE_DOCS_LABELS.viewLabel,
-        section: "docs",
-        // Include search query in keywords so kbar always shows it
-        keywords: trimmedQuery,
-        icon: "document",
-        extra: {
-          href: link,
-        },
-      },
-    ];
-    return ret;
-  }, [debouncedSearchText, docsSearchUrl, docsUrl, trimmedQuery]);
-
-  const showDocsAction = showMetabaseLinks && hasQuery && !disabled;
-
-  useRegisterActions(showDocsAction ? docsAction : [], [
-    docsAction,
-    showDocsAction,
-  ]);
 
   const searchResultActions = useMemo<PaletteAction[]>(() => {
     if (disabled) {
@@ -183,7 +143,10 @@ export const useCommandPalette = ({
       return [
         {
           id: "search-error",
-          name: t`Could not load search results`,
+          name: getErrorMessage(searchError, t`Could not load search results`),
+          // Like the items around it, it matches whatever was typed, or the
+          // palette would filter it out.
+          keywords: trimmedQuery,
           section: "search",
           disabled: true,
         },
@@ -316,6 +279,32 @@ export const useCommandPalette = ({
     hasQuery,
   ]);
 
+  const apiDocsActions = useMemo<PaletteAction[]>(() => {
+    // The page it opens has Metabase branding.
+    if (disabled || !showMetabaseLinks) {
+      return [];
+    }
+
+    return [
+      {
+        id: "navigate-api-docs",
+        name: t`API documentation`,
+        keywords: "api, openapi, rest, endpoint",
+        icon: "reference",
+        perform: () => {},
+        section: "basic",
+        extra: {
+          href: getApiDocsUrl(),
+        },
+      },
+    ];
+  }, [disabled, showMetabaseLinks]);
+
+  useRegisterActions(hasQuery ? apiDocsActions : [], [
+    apiDocsActions,
+    hasQuery,
+  ]);
+
   return {
     searchRequestId,
     searchResults,
@@ -423,5 +412,5 @@ const SubtitleText = ({ children }: PropsWithChildren) => (
 
 const isRecentCollectionItem = (
   item: OmniPickerItem,
-): item is RecentCollectionItem =>
+): item is BaseRecentCollectionItem =>
   ["collection", "dashboard", "card", "dataset", "metric"].includes(item.model);

@@ -2,6 +2,7 @@ import _ from "underscore";
 
 import type {
   ActionExecutionResult,
+  ConvertActionRequest,
   CreateActionRequest,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
@@ -25,6 +26,7 @@ import {
   provideActionListTags,
   provideActionTags,
 } from "./tags";
+import { handleLoadedByEntityId } from "./utils/lifecycle";
 
 export const actionApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -42,6 +44,18 @@ export const actionApi = Api.injectEndpoints({
         url: `/api/action/${id}`,
       }),
       providesTags: (action) => (action ? provideActionTags(action) : []),
+      onQueryStarted: ({ id, ...params }, { dispatch, queryFulfilled }) =>
+        handleLoadedByEntityId(id, queryFulfilled, (action) =>
+          dispatch(
+            actionApi.util.upsertQueryEntries([
+              {
+                endpointName: "getAction",
+                arg: { ...params, id: action.id },
+                value: action,
+              },
+            ]),
+          ),
+        ),
     }),
     createAction: builder.mutation<WritebackAction, CreateActionRequest>({
       query: (body) => ({
@@ -93,6 +107,15 @@ export const actionApi = Api.injectEndpoints({
           patchResult.undo();
         }
       },
+    }),
+    convertAction: builder.mutation<void, ConvertActionRequest>({
+      query: ({ id, collection_id }) => ({
+        method: "POST",
+        url: `/api/action/${id}/convert`,
+        body: { collection_id },
+      }),
+      invalidatesTags: (_, error, { id }) =>
+        invalidateTags(error, [listTag("action"), idTag("action", id)]),
     }),
     deleteAction: builder.mutation<WritebackAction, WritebackActionId>({
       query: (id) => ({
@@ -201,10 +224,12 @@ export const actionApi = Api.injectEndpoints({
 
 export const {
   useGetActionQuery,
+  useLazyGetActionQuery,
   useListActionsQuery,
   useListPublicActionsQuery,
   useCreateActionMutation,
   useUpdateActionMutation,
+  useConvertActionMutation,
   useDeleteActionMutation,
   useCreateActionPublicLinkMutation,
   useDeleteActionPublicLinkMutation,

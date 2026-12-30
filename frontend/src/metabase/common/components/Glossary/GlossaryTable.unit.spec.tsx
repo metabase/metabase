@@ -28,12 +28,14 @@ function makeItem(overrides: Partial<GlossaryItem> = {}): GlossaryItem {
 type SetupOpts = {
   glossary?: GlossaryItem[];
   readOnly?: boolean;
+  isLoading?: boolean;
   createResult?: Promise<boolean>;
 };
 
 function setup({
   glossary = [],
   readOnly = false,
+  isLoading = false,
   createResult = Promise.resolve(true),
 }: SetupOpts = {}) {
   const onCreate = jest
@@ -48,6 +50,7 @@ function setup({
       <GlossaryTable
         glossary={glossary}
         readOnly={readOnly}
+        isLoading={isLoading}
         onCreate={onCreate}
         onEdit={onEdit}
         onDelete={onDelete}
@@ -87,6 +90,9 @@ function getTermValues() {
   return getDataRows().map((row) => getValue(getFields(row).term));
 }
 
+// An empty glossary offers the button in its empty state too; the first one is the toolbar's
+const clickNewTerm = () =>
+  userEvent.click(screen.getAllByRole("button", { name: /new term/i })[0]);
 const getNewTermField = () => screen.getByPlaceholderText("Boat");
 const getNewDefinitionField = () =>
   screen.getByPlaceholderText(/a small vessel/i);
@@ -94,10 +100,70 @@ const queryDuplicateWarning = () =>
   screen.queryByText("This term already exists in the Glossary");
 
 describe("GlossaryTable", () => {
-  it("shows empty state", () => {
-    setup();
+  describe("empty state", () => {
+    it("replaces the table when there are no terms", () => {
+      setup();
 
-    expect(screen.getByText(/No terms yet/i)).toBeInTheDocument();
+      const emptyState = screen.getByTestId("entity-empty-state");
+      expect(within(emptyState).getByText("No terms yet")).toBeInTheDocument();
+      expect(
+        within(emptyState).getByText(
+          "Define terms to help your team and Metabot understand your data.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+
+    it("opens the new term row from its button and comes back when the row is discarded", async () => {
+      setup();
+
+      await userEvent.click(
+        within(screen.getByTestId("entity-empty-state")).getByRole("button", {
+          name: "New term",
+        }),
+      );
+
+      expect(getNewTermField()).toHaveFocus();
+      expect(
+        screen.getByRole("columnheader", { name: /^term$/i }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId("entity-empty-state"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.keyboard("{Escape}");
+
+      expect(screen.getByTestId("entity-empty-state")).toBeInTheDocument();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+
+    it("does not offer to create a term when read-only", () => {
+      setup({ readOnly: true });
+
+      expect(screen.getByText("No terms yet")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /new term/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("is not shown while the terms load", () => {
+      setup({ isLoading: true });
+
+      expect(
+        screen.queryByTestId("entity-empty-state"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/No results/)).not.toBeInTheDocument();
+      expect(screen.getByRole("table")).toBeInTheDocument();
+    });
+
+    it("is not shown when there are terms", () => {
+      setup({ glossary: [makeItem()] });
+
+      expect(
+        screen.queryByTestId("entity-empty-state"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("table")).toBeInTheDocument();
+    });
   });
 
   describe("search", () => {
@@ -134,7 +200,7 @@ describe("GlossaryTable", () => {
       setup({ glossary });
 
       await userEvent.type(screen.getByPlaceholderText("Search..."), "zebra");
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
 
       expect(getNewTermField()).toBeInTheDocument();
     });
@@ -144,7 +210,7 @@ describe("GlossaryTable", () => {
     it("moves to the definition on Enter and saves trimmed values on the second Enter", async () => {
       const { onCreate } = setup({ glossary: [makeItem()] });
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       expect(getNewTermField()).toHaveFocus();
 
       await userEvent.type(getNewTermField(), "  Bird  {Enter}");
@@ -167,7 +233,7 @@ describe("GlossaryTable", () => {
     it("saves when focus leaves a completed row", async () => {
       const { onCreate } = setup();
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.type(getNewTermField(), "Bird");
       await userEvent.click(getNewDefinitionField());
       expect(onCreate).not.toHaveBeenCalled();
@@ -185,7 +251,7 @@ describe("GlossaryTable", () => {
     it("keeps an incomplete row open when focus leaves it", async () => {
       const { onCreate } = setup();
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.type(getNewTermField(), "Bird");
       await userEvent.click(screen.getByRole("button", { name: "Outside" }));
 
@@ -196,7 +262,7 @@ describe("GlossaryTable", () => {
     it("discards an empty row when focus leaves it", async () => {
       setup();
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.click(screen.getByRole("button", { name: "Outside" }));
 
       expect(screen.queryByPlaceholderText("Boat")).not.toBeInTheDocument();
@@ -205,7 +271,7 @@ describe("GlossaryTable", () => {
     it("discards the row on Escape without saving", async () => {
       const { onCreate } = setup();
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.type(getNewTermField(), "Bird");
       await userEvent.type(getNewDefinitionField(), "Flies{Escape}");
 
@@ -217,7 +283,7 @@ describe("GlossaryTable", () => {
       const createResult = defer<boolean>();
       const { onCreate } = setup({ createResult: createResult.promise });
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.type(getNewTermField(), "Bird");
       await userEvent.type(getNewDefinitionField(), "Flies{Enter}");
 
@@ -235,7 +301,7 @@ describe("GlossaryTable", () => {
       const createResult = defer<boolean>();
       const { onCreate } = setup({ createResult: createResult.promise });
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.type(getNewTermField(), "Bird");
       await userEvent.type(getNewDefinitionField(), "Flies{Enter}");
       createResult.resolve(false);
@@ -260,7 +326,7 @@ describe("GlossaryTable", () => {
       const createResult = defer<boolean>();
       const { onCreate } = setup({ createResult: createResult.promise });
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.type(getNewTermField(), "Bird");
       await userEvent.type(getNewDefinitionField(), "Flies{Enter}");
       createResult.resolve(false);
@@ -279,7 +345,7 @@ describe("GlossaryTable", () => {
     it("blocks saving a term that already exists, case-insensitively", async () => {
       const { onCreate } = setup({ glossary: [makeItem({ term: "Alpha" })] });
 
-      await userEvent.click(screen.getByRole("button", { name: /new term/i }));
+      await clickNewTerm();
       await userEvent.type(getNewTermField(), "ALPHA");
       expect(queryDuplicateWarning()).toBeInTheDocument();
 

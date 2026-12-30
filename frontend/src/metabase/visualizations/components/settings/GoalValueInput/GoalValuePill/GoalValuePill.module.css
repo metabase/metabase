@@ -1,0 +1,23 @@
+.root .input {
+  display: flex;
+  align-items: center;
+  cursor: default;
+}
+
+.root:hover .trigger,
+.root:focus-within .trigger,
+.trigger[data-open="true"] {
+  visibility: visible;
+}
+
+.trigger {
+  visibility: hidden;
+}
+
+.pill:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+.pillLabel {
+  gap: var(--mantine-spacing-xxs);
+}

@@ -4,7 +4,8 @@
    [malli.core :as mc]
    [metabase.metabot.self.features :as features]
    [metabase.metabot.self.schema :as schema]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -133,3 +134,18 @@
         (is (contains? inner-keys :name))
         (is (contains? inner-keys :visible))
         (is (not (contains? inner-keys :secret)))))))
+
+(deftest ^:parallel unpublished-entry-is-not-published-test
+  (let [params [:map {:closed true}
+                [:a :int]
+                [:b {:optional true :metabot/unpublished true} :string]
+                [:nested {:optional true} [:map [:c {:optional true :metabot/unpublished true} :string]]]]
+        tool   {:tool-name "toy", :doc "A toy tool.", :schema [:=> [:cat params] :any]}]
+    (testing "an entry marked :metabot/unpublished is left out of the published parameters, also when nested"
+      (is (= {:a      {:type "integer"}
+              :nested {:type "object", :properties {}}}
+             (:properties (:parameters (schema/tool-function tool))))))
+    (testing "Malli still accepts the entry"
+      (is (mr/validate params {:a 1 :b "x" :nested {:c "y"}})))
+    (testing "Malli still checks the type of the entry"
+      (is (not (mr/validate params {:a 1 :b 2}))))))

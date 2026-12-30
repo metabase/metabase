@@ -10,9 +10,7 @@
    [metabase.driver.mysql :as mysql]
    [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
-   [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
@@ -1155,10 +1153,9 @@
                              (mt/metadata-provider)
                              mt/id)]
       (qp.store/with-metadata-provider metadata-provider
-        (let [legacy-query (lib.convert/->legacy-MBQL
-                            (lib.tu.mocks-31769/query metadata-provider))]
-          (mt/with-native-query-testing-context legacy-query
-            (let [results (qp/process-query legacy-query)]
+        (let [query (lib.tu.mocks-31769/query metadata-provider)]
+          (mt/with-native-query-testing-context query
+            (let [results (qp/process-query query)]
               (is (= [["Products → Category"                     "Products__CATEGORY"]
                       ["Count"                                   "count"]
                       ["Card 2 - Products → Category → Category" "Card 2 - Products → Category__CATEGORY"]]
@@ -1169,36 +1166,37 @@
                      (mt/rows results))))))))))
 
 (deftest ^:parallel test-13000
-  (testing "Should join MBQL Saved Questions (#13000, #13649, #13744)"
-    (let [metadata-provider (lib.tu/metadata-provider-with-cards-for-queries
-                             (mt/metadata-provider)
-                             [(mt/mbql-query orders
-                                {:breakout    [$product_id]
-                                 :aggregation [[:sum $total]]
-                                 :order-by    [[:asc [:aggregation 0]]]})
-                              (mt/mbql-query products
-                                {:breakout    [$id]
-                                 :aggregation [[:sum $rating]]})])
-          query             (lib/query metadata-provider
-                                       (mt/mbql-query nil
-                                         {:source-table "card__1"
-                                          :joins        [{:source-table "card__2"
-                                                          :alias        "Q2 - Product"
-                                                          :condition    [:=
-                                                                         [:field "PRODUCT_ID" {:base-type :type/Integer}]
-                                                                         [:field "ID" {:base-type :type/BigInteger, :join-alias "Q2 - Product"}]]
-                                                          :fields       [[:field "sum" {:base-type :type/Float, :join-alias "Q2 - Product"}]]}]
-                                          :expressions  {"Sum Divide" [:/
-                                                                       [:field "sum" {:base-type :type/Float, :join-alias "Q2 - Product"}]
-                                                                       [:field "sum" {:base-type :type/Float}]]}
-                                          :filter       [:=
-                                                         [:field %products.id {:base-type :type/BigInteger, :join-alias "Q2 - Product"}]
-                                                         12]}))]
-      #_["PRODUCT_ID" "sum" "Sum Divide" "sum_2"]
-      (is (= [[12 8887.4 0.0005 4.4]]
-             (mt/formatted-rows
-              [int 1.0 4.0 1.0]
-              (qp/process-query query)))))))
+  (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries :left-join :expressions)
+    (testing "Should join MBQL Saved Questions (#13000, #13649, #13744)"
+      (let [metadata-provider (lib.tu/metadata-provider-with-cards-for-queries
+                               (mt/metadata-provider)
+                               [(mt/mbql-query orders
+                                  {:breakout    [$product_id]
+                                   :aggregation [[:sum $total]]
+                                   :order-by    [[:asc [:aggregation 0]]]})
+                                (mt/mbql-query products
+                                  {:breakout    [$id]
+                                   :aggregation [[:sum $rating]]})])
+            query             (lib/query metadata-provider
+                                         (mt/mbql-query nil
+                                           {:source-table "card__1"
+                                            :joins        [{:source-table "card__2"
+                                                            :alias        "Q2 - Product"
+                                                            :condition    [:=
+                                                                           [:field (mt/format-name "product_id") {:base-type :type/Integer}]
+                                                                           [:field (mt/format-name "id") {:base-type :type/BigInteger, :join-alias "Q2 - Product"}]]
+                                                            :fields       [[:field "sum" {:base-type :type/Float, :join-alias "Q2 - Product"}]]}]
+                                            :expressions  {"Sum Divide" [:/
+                                                                         [:field "sum" {:base-type :type/Float, :join-alias "Q2 - Product"}]
+                                                                         [:field "sum" {:base-type :type/Float}]]}
+                                            :filter       [:=
+                                                           [:field %products.id {:base-type :type/BigInteger, :join-alias "Q2 - Product"}]
+                                                           12]}))]
+        #_["PRODUCT_ID" "sum" "Sum Divide" "sum_2"]
+        (is (= [[12 8887.4 0.0005 4.4]]
+               (mt/formatted-rows
+                [int 1.0 4.0 1.0]
+                (qp/process-query query))))))))
 
 (def ^:private venues+categories-expected-rows-for-fk=pk-join-condition
   [[1 "Red Medicine" "Asian"]
@@ -1388,9 +1386,7 @@
 (defn- check-venues+categories-with-value-wrapped-args
   [[op & args] expected-rows]
   (check-venues+categories-on-condition
-   (into [op] (map (comp lib.convert/->legacy-MBQL
-                         lib.expression/value))
-         args)
+   (into [op] (map (fn [arg] [:value arg {:base_type :type/Integer}])) args)
    expected-rows))
 
 (deftest ^:parallel join-expressions-operator-<-always-true-condition-test
@@ -1542,7 +1538,7 @@
                                [:asc &o.orders.id]]
                  :limit       3})))))))
 
-(deftest datetime-diff-with-card-join-test
+(deftest ^:mb/report-timezone-parallel datetime-diff-with-card-join-test
   (testing "datetime-diff between a table field and a joined card field should produce correct results (#71551)"
     (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions :datetime-diff)
       (mt/with-report-timezone-id! "US/Pacific"

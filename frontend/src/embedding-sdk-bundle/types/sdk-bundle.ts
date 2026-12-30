@@ -21,6 +21,7 @@ import type {
   ExecuteActionParams,
   ExecuteActionResult,
 } from "embedding-sdk-bundle/lib/execute-action";
+import type { ExportToPdfParams } from "embedding-sdk-bundle/lib/export-to-pdf";
 import type {
   formatDate,
   formatDateRange,
@@ -106,6 +107,9 @@ type ReduxStoreUtilityFunctionExports = {
   >;
   executeAction: ReduxStoreUtilityFunction<
     (params: ExecuteActionParams) => Promise<ExecuteActionResult>
+  >;
+  exportToPdf: ReduxStoreUtilityFunction<
+    (params: ExportToPdfParams) => Promise<void>
   >;
 };
 

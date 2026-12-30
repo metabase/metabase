@@ -1,7 +1,7 @@
 (ns metabase.util.malli.humanize-test
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
-   [clojure.test :refer [deftest are]]
+   [clojure.test :refer [are deftest is testing]]
    [malli.core :as mc]
    [malli.error :as me]
    [metabase.legacy-mbql.schema :as mbql.s]
@@ -180,3 +180,9 @@
       mu.humanize/humanize
       {:stages [{:joins [{:stages ["Invalid stage :lib/type: expected :mbql.stage/native or :mbql.stage/mbql"]
                           :alias  "missing required key"}]}]})))
+
+(deftest ^:parallel many-errors-test
+  (testing "thousands of errors at one path don't overflow the stack"
+    (let [n      5000
+          schema (into [:or] (map (fn [i] [:= i])) (range n))]
+      (is (= n (count (mu.humanize/humanize (mr/explain schema -1))))))))

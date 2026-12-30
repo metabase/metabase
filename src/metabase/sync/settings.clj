@@ -27,16 +27,16 @@
   :database-local :only
   :visibility     :internal
   :default        []
-  :export?        true
+  :export?        false
   :encryption     :no)
 
 (defsetting auto-cruft-tables
-  "A list of pattern strings that get converted into additional regexes that match Tables that should automatically be
-  marked as `:cruft`."
+  "A list of pattern strings that get converted into additional regexes that match Tables that sync should
+  automatically hide."
   :type           :json
   :database-local :only
   :visibility     :internal
-  :export?        true
+  :export?        false
   :default        []
   :encryption     :no)
 
@@ -45,7 +45,7 @@
   are skipped when scanning field values -- scanning that many fields would load them all into memory and, on non-SQL
   drivers like MongoDB, issue a warehouse request per field."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    10000)
 
@@ -54,7 +54,7 @@
   skipped during fingerprinting analysis -- loading that many fields into memory at once can exhaust the heap (this has
   OOM'd instances syncing document databases like MongoDB with very large or dynamic schemas)."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    10000)
 
@@ -65,7 +65,7 @@
   `scan-max-fields-per-table` and `fingerprint-max-fields-per-table` the skipped fields are not abandoned -- they stay
   NULL and so are picked up by the following sync, which is why this can be set far higher than those two."
   :visibility :internal
-  :export?    true
+  :export?    false
   :type       :integer
   :default    100000)
 
@@ -80,3 +80,12 @@
   :export?    false
   :doc        "Scans run with the scheduled analyze pass and with Sync database schema now on a database's admin
   page. Fields that already carry a label, including PUBLIC, are not rescanned.")
+
+(defsetting fingerprint-driver-timeout-seconds
+  "The time limit, in seconds, of a driver call that sync's fingerprint step can do without, such as the catalog
+  statistics of a table or a sample better than its first rows. When the call takes longer, the step goes on without the answer, and does not make that call
+  for the tables of that database for the rest of the run."
+  :visibility :internal
+  :export?    false
+  :type       :integer
+  :default    60)

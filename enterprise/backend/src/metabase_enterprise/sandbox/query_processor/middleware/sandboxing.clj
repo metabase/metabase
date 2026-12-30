@@ -3,10 +3,9 @@
   appropriate [[metabase-enterprise.sandbox.models.sandbox]]s (Sandboxes). See dox
   for [[metabase.permissions.models.permissions]] for a high-level overview of the Metabase permissions system."
   (:require
-   [better-cond.core :as b]
+   [clojure.string :as str]
    [medley.core :as m]
    [metabase-enterprise.sandbox.api.util :as sandbox.api.util]
-   [metabase-enterprise.sandbox.db :as sandbox.db]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.api.common :as api :refer [*current-user* *current-user-id*]]
@@ -25,6 +24,7 @@
    [metabase.lib.schema.util :as lib.schema.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
+   [metabase.queries.models.card :as queries.card]
    [metabase.query-processor :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.pipeline :as qp.pipeline]
@@ -37,7 +37,9 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.match :as match]))
+   [metabase.util.match :as match])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -69,11 +71,12 @@
           :when                (> (count sandboxes) 1)]
     (throw (ex-info (tru "Found more than one group table access policy for user ''{0}''"
                          (:email @*current-user*))
-                    {:type      qp.error-type/client
-                     :table-id  table-id
-                     :sandboxes sandboxes
-                     :user      *current-user-id*
-                     :group-ids (map :group_id sandboxes)}))))
+                    {:type                 qp.error-type/client
+                     :access-policy-error? true
+                     :table-id             table-id
+                     :sandboxes            sandboxes
+                     :user                 *current-user-id*
+                     :group-ids            (map :group_id sandboxes)}))))
 
 (mu/defn- tables->sandboxes :- [:maybe [:sequential ::sandbox]]
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
@@ -129,19 +132,28 @@
 (defn- attr-remapping->parameter [metadata-providerable login-attributes [attr-name target]]
   (let [attr-value      (get login-attributes attr-name)
         field-base-type (target-field->base-type metadata-providerable target)]
-    (when (not attr-value)
+    (when (or (not attr-value)
+              (and (coll? attr-value) (empty? attr-value))
+              (and (string? attr-value) (str/blank? attr-value)))
       (throw (ex-info (tru "Query requires user attribute `{0}`" (name attr-name))
-                      {:type qp.error-type/missing-required-parameter})))
+                      {:type                  qp.error-type/missing-required-parameter
+                       :access-policy-error? true})))
+    (when (coll? attr-value)
+      (throw (ex-info (tru "User attribute `{0}` must be a single value" (name attr-name))
+                      {:type                  qp.error-type/invalid-parameter
+                       :access-policy-error? true
+                       :attribute-name        attr-name})))
     (let [param-value (attr-value->param-value field-base-type attr-value)]
       (when (nil? param-value)
         ;; Without this a nil `param-value` propagates as `[nil]`, which
         ;; `parameters.mbql/expand` treats as "no value" and filter is dropped. (#81821)
         (throw (ex-info (tru "User attribute `{0}` value `{1}` cannot be coerced to column type {2}"
                              (name attr-name) attr-value field-base-type)
-                        {:type            qp.error-type/invalid-parameter
-                         :attribute-name  attr-name
-                         :attribute-value attr-value
-                         :field-base-type field-base-type})))
+                        {:type                  qp.error-type/invalid-parameter
+                         :access-policy-error? true
+                         :attribute-name        attr-name
+                         :attribute-value       attr-value
+                         :field-base-type       field-base-type})))
       {:type   (if (and field-base-type (isa? field-base-type :type/Number))
                  :number/=
                  :string/=)
@@ -240,20 +252,44 @@
                 ;; `cols` come from running the Card's own query, not from the caller, so this is a server-side write
                 ;; and must not trip the guard that refuses non-admin edits to a sandbox's result metadata.
                 (request/as-admin
-                  (sandbox.db/set-card-result-metadata! card-id cols)))
+                  (queries.card/update-cards! [{:id card-id :result_metadata cols}] {:writer :sync})))
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
+
+(defn- database-error?
+  "Whether `e` or one of its causes comes from a database."
+  [e]
+  (some #(instance? SQLException %) (u/full-exception-chain e)))
+
+(defn- do-marking-access-policy-errors
+  "Call `thunk`, and add `:access-policy-error?` to the data of an exception that does not come from a database."
+  [thunk]
+  (try
+    (thunk)
+    (catch clojure.lang.ExceptionInfo e
+      (throw (if (database-error? e)
+               e
+               (ex-info (ex-message e) (assoc (ex-data e) :access-policy-error? true) e))))))
 
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
    {card-id :card_id, :as sandbox} :- ::sandbox]
-  (-> ((if card-id
-         card-sandbox->query
-         table-sandbox->query) metadata-providerable sandbox)
-      (ensure-native-queries-have-metadata card-id)
-      (assoc-in [:middleware :disable-remaps?] true)
-      preprocess-query))
+  (let [query      (do-marking-access-policy-errors
+                    #((if card-id
+                        card-sandbox->query
+                        table-sandbox->query) metadata-providerable sandbox))
+        preprocess (fn [query]
+                     (do-marking-access-policy-errors
+                      #(preprocess-query (assoc-in query [:middleware :disable-remaps?] true))))]
+    (preprocess
+     (try
+       (ensure-native-queries-have-metadata query card-id)
+       (catch clojure.lang.ExceptionInfo e
+         ;; This ran the sandbox's query, and not every driver reports a lost connection as an SQLException.
+         ;; Preprocessing does not run it, so an error there is in the sandbox itself, and takes the place of `e`.
+         (preprocess query)
+         (throw e))))))
 
 (defn- project-only-columns-from-original-table
   "A sandbox query is only allowed to return columns returned by the original table. If the sandbox query returns
@@ -262,7 +298,7 @@
 
   We probably should have had this error from day 1 but now there are sandboxes in the wild that do this so I guess we
   just have to work around them going forward."
-  [metadata-providerable sandbox-query original-table-id]
+  [metadata-providerable sandbox-query {original-table-id :table_id, sandbox-id :id, card-id :card_id}]
   (let [sandbox-cols       (lib/returned-columns sandbox-query)
         table-cols         (lib.metadata/fields metadata-providerable original-table-id)
         ;; `dissoc nil` guards against the rare case of a table-col without `:id` shadowing the name lookup for
@@ -279,38 +315,56 @@
                              (or (get table-by-id col-id)
                                  (get table-by-name col-name)
                                  (get table-by-flat-name col-name)))
+        hidden-col?        (fn [{col-id :id, col-name :name}]
+                             (some (fn [table-col]
+                                     (and (= :sensitive (:visibility-type table-col))
+                                          (or (and col-id (= col-id (:id table-col)))
+                                              (= col-name (:name table-col))
+                                              (= col-name (lib.field.util/parent-qualified-name
+                                                           metadata-providerable table-col)))))
+                                   (lib.metadata/active-fields metadata-providerable original-table-id
+                                                               {:include-sensitive? true})))
         fixed-cols         (remove (fn [{:keys [table-id], :as sandbox-col}]
-                                     (b/cond
-                                       (and table-id
-                                            (not= table-id original-table-id))
+                                     (if (and table-id
+                                              (not= table-id original-table-id))
                                        (do
-                                         (log/errorf (str "Sandboxes can only include columns from the original Table (%d),"
-                                                          " query included column %s from Table %d. This is unsupported and may not"
-                                                          " work in the future.")
-                                                     original-table-id
-                                                     (:id sandbox-col)
-                                                     table-id)
+                                         (log/warnf (str "Sandbox %s (Card %s) of Table %d returns column %s from Table %d."
+                                                         " Sandboxes can only include columns from the original Table, so the"
+                                                         " column is left out.")
+                                                    sandbox-id
+                                                    card-id
+                                                    original-table-id
+                                                    (pr-str (:name sandbox-col))
+                                                    table-id)
                                          true)
-
-                                       :let [matching-table-col (find-table-col sandbox-col)]
-                                       (not matching-table-col)
-                                       (do
-                                         (log/errorf (str "Sandboxes can only include columns from the original Table,"
-                                                          " but query included column %s. This is unsupported and may not work in"
-                                                          " the future.")
-                                                     (:id sandbox-col))
-                                         true)
-
-                                       :else
-                                       (do
-                                         ;; this will throw an exception if types don't match up
-                                         (sandbox/check-column-types-match sandbox-col matching-table-col)
-                                         false)))
+                                       (if-let [matching-table-col (find-table-col sandbox-col)]
+                                         (do
+                                           ;; this will throw an exception if types don't match up
+                                           (sandbox/check-column-types-match sandbox-col matching-table-col)
+                                           false)
+                                         (do
+                                           (if (hidden-col? sandbox-col)
+                                             (log/debugf (str "Sandbox %s (Card %s) of Table %d returns column %s, which is hidden"
+                                                              " (\"Do not include\") in the Table metadata, so the column is left out.")
+                                                         sandbox-id
+                                                         card-id
+                                                         original-table-id
+                                                         (pr-str (:name sandbox-col)))
+                                             (log/warnf (str "Sandbox %s (Card %s) of Table %d returns column %s, which that Table"
+                                                             " does not have (it may have been removed from the database), so the"
+                                                             " column is left out. To fix this, select only columns of the Table in"
+                                                             " Card %s, or re-save it.")
+                                                        sandbox-id
+                                                        card-id
+                                                        original-table-id
+                                                        (pr-str (:name sandbox-col))
+                                                        card-id))
+                                           true))))
                                    sandbox-cols)]
     (if (= fixed-cols sandbox-cols)
       sandbox-query
       (do
-        (log/warn "Adding additional stage to query to work around bad sandbox with extra columns")
+        (log/debug "Adding additional stage to query to work around bad sandbox with extra columns")
         (-> sandbox-query
             lib/append-stage
             (lib/with-fields (map lib/update-keys-for-col-from-previous-stage fixed-cols)))))))
@@ -370,7 +424,7 @@
    {:keys [source-table] :as stage} :- ::lib.schema/stage
    sandbox                          :- ::sandbox]
   (let [sandbox-query      (sandbox->query query sandbox)
-        sandbox-query      (project-only-columns-from-original-table query sandbox-query source-table)
+        sandbox-query      (project-only-columns-from-original-table query sandbox-query sandbox)
         new-source-stages  (mapv (fn [stage]
                                    (-> stage
                                        (assoc :query-permissions/sandboxed-table source-table)

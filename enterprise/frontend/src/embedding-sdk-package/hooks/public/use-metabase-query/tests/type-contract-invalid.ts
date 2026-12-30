@@ -1,13 +1,12 @@
 import type { MetabaseCard } from "metabase/embedding-sdk/types/question";
 
-import type { MetabaseQueryOptions, UseMetabaseQueryObjectResult } from "..";
+import type { MetabaseQueryDefinition, UseMetabaseQueryObjectResult } from "..";
 import {
   aggregations,
   breakout,
   count,
   filter,
   orderBy,
-  sum,
   useMetabaseQuery,
   useMetabaseQueryObject,
 } from "..";
@@ -16,80 +15,77 @@ import { useAction, useDataAppAction } from "../../use-action";
 
 import { TEST_SCHEMA } from "./fixtures";
 
-type OrdersTable = (typeof TEST_SCHEMA)["tables"]["orders"];
-
-const queryWithInvalidQuestionEntityId = {
-  source: { type: "card", entityId: 54 },
+const ORDERS_COLUMNS = {
+  ID: { type: "column", name: "ID", jsType: "number" },
+  STATUS: { type: "column", name: "STATUS", jsType: "string" },
+  AMOUNT: { type: "column", name: "AMOUNT", jsType: "number" },
+  CREATED_AT: { type: "column", name: "CREATED_AT", jsType: "Date" },
 } as const;
 
-// @ts-expect-error saved-question entity IDs are strings
-defineQuery(queryWithInvalidQuestionEntityId);
+// @ts-expect-error a question's entity ID is a string
+defineQuery({ entityId: 54, columns: ORDERS_COLUMNS });
 
-const questionQueryWithStaticLimit = {
-  source: {
-    type: "card",
-    entityId: "ordersQuestionEntity1",
-    columns: TEST_SCHEMA.questions.ordersQuestion.columns,
-  },
-  limit: 10,
-} as const;
+// @ts-expect-error query definitions need the entity ID of the question they run
+defineQuery({ columns: ORDERS_COLUMNS });
 
-// @ts-expect-error a card query's static clauses are the question's own
-defineQuery(questionQueryWithStaticLimit);
+// @ts-expect-error query definitions list the columns of the question
+defineQuery({ entityId: "ordersQuestionEntity1" });
 
-// @ts-expect-error query definitions with breakouts require aggregations
+// @ts-expect-error a definition's columns are keyed by name
+defineQuery({
+  entityId: "ordersQuestionEntity1",
+  columns: [ORDERS_COLUMNS.ID],
+});
+
+// @ts-expect-error an older app's table query groups only with an aggregation
 defineQuery({
   source: TEST_SCHEMA.tables.orders,
-  breakouts: [breakout(TEST_SCHEMA.tables.orders.fields.createdAt)],
+  breakouts: [TEST_SCHEMA.tables.orders.fields.status],
+});
+
+defineQuery({
+  entityId: "ordersQuestionEntity1",
+  columns: ORDERS_COLUMNS,
+  // @ts-expect-error the question holds the clauses; pass them as the dynamic query
+  filters: [filter(ORDERS_COLUMNS.STATUS, "=", "paid")],
 });
 
 const actionWithInvalidEntityId = {
   entityId: true,
   kind: "row/create",
-  table: TEST_SCHEMA.tables.orders,
+  parameters: {},
 } as const;
 
 // @ts-expect-error an action's entity ID is a string
 defineAction(actionWithInvalidEntityId);
 
-// @ts-expect-error action definitions name a table from the app's schema
-defineAction({ entityId: "ordersEntity", kind: "row/create", table: 1 });
+// @ts-expect-error action definitions list the parameters of the action
+defineAction({ entityId: "ordersEntity", kind: "row/create" });
 
 // @ts-expect-error action definitions need the entity ID of the action a production build runs
-defineAction({ kind: "row/create", table: TEST_SCHEMA.tables.orders });
+defineAction({ kind: "row/create", parameters: {} });
 
 defineAction({
   entityId: "ordersEntity",
   // @ts-expect-error an implicit action creates, updates or deletes a row
   kind: "row/upsert",
-  table: TEST_SCHEMA.tables.orders,
+  parameters: {},
+});
+
+defineAction({
+  entityId: "ordersEntity",
+  kind: "row/create",
+  // @ts-expect-error a parameter's type is one of the JavaScript types of a column
+  parameters: { status: { jsType: "text" } },
 });
 
 const CreateOrder = defineAction({
   entityId: "createOrderEntity",
   kind: "row/create",
-  table: TEST_SCHEMA.tables.orders,
-});
-
-const REVIEWS_TABLE = {
-  type: "table",
-  id: 3,
-  fields: {
-    reviewId: {
-      type: "column",
-      fieldId: 300,
-      tableId: 3,
-      name: "Review ID",
-      slug: "review_id",
-      jsType: "number",
-    },
+  parameters: {
+    status: { jsType: "string", required: true },
+    amount: { jsType: "number", required: false },
   },
-} as const;
-
-const CreateReview = defineAction({
-  entityId: "createReviewEntity",
-  kind: "row/create",
-  table: REVIEWS_TABLE,
 });
 
 // --------
@@ -99,30 +95,6 @@ const CreateReview = defineAction({
 // These fixtures never run.
 // --------
 
-const _invalidCrossTableSegmentQuery = {
-  source: TEST_SCHEMA.tables.orders,
-  filters: [
-    // @ts-expect-error segments must belong to the source table
-    TEST_SCHEMA.tables.products.segments.active,
-  ],
-} satisfies MetabaseQueryOptions<OrdersTable>;
-
-const _invalidCrossTableMeasureQuery = {
-  source: TEST_SCHEMA.tables.orders,
-  aggregations: [
-    // @ts-expect-error measures must belong to the source table
-    TEST_SCHEMA.tables.products.measures.price,
-  ],
-} satisfies MetabaseQueryOptions<OrdersTable>;
-
-const _invalidCrossTableFieldQuery = {
-  source: TEST_SCHEMA.tables.orders,
-  fields: [
-    // @ts-expect-error fields must belong to the source table
-    TEST_SCHEMA.tables.products.fields.price,
-  ],
-} satisfies MetabaseQueryOptions<OrdersTable>;
-
 // Only this value's type is used to reject passing the entire hook result to a card.
 const hookResult = {} as UseMetabaseQueryObjectResult;
 const _invalidHookResultCard = {
@@ -130,130 +102,48 @@ const _invalidHookResultCard = {
   query: hookResult,
 } satisfies MetabaseCard;
 
-const _invalidCrossTableMetricAggregationQuery = {
-  source: TEST_SCHEMA.tables.orders,
-  aggregations: [
-    // @ts-expect-error metric aggregations must belong to the source table
-    TEST_SCHEMA.metrics.productRevenue,
-  ],
-} satisfies MetabaseQueryOptions<OrdersTable>;
-
-const _invalidIdOnlyMetricAggregationQuery = {
-  source: TEST_SCHEMA.tables.orders,
-  aggregations: [
-    // @ts-expect-error metric aggregations must include source table metadata
-    { type: "metric", id: 31 },
-  ],
-} satisfies MetabaseQueryOptions<OrdersTable>;
-
-const _invalidSourceCardMetricAggregationQuery = {
-  source: TEST_SCHEMA.tables.orders,
-  aggregations: [
-    // @ts-expect-error source-card metric aggregations need a saved question source
-    TEST_SCHEMA.metrics.questionRevenue,
-  ],
-} satisfies MetabaseQueryOptions<OrdersTable>;
-
-const _invalidMetricSourceQuery = {
-  // @ts-expect-error Metrics must be used in aggregations, not as query sources
-  source: TEST_SCHEMA.metrics.revenue,
-} satisfies MetabaseQueryOptions;
-
 // @ts-expect-error a time interval takes an amount and a unit
-filter(TEST_SCHEMA.tables.orders.fields.createdAt, "time-interval", -24);
+filter(ORDERS_COLUMNS.CREATED_AT, "time-interval", -24);
 
 // @ts-expect-error only a date dimension takes a time interval
-filter(TEST_SCHEMA.tables.orders.fields.status, "time-interval", [
-  -24,
-  "month",
-]);
+filter(ORDERS_COLUMNS.STATUS, "time-interval", [-24, "month"]);
 
 // @ts-expect-error `unit` buckets a date, so only a date dimension offers it
-breakout(TEST_SCHEMA.tables.orders.fields.status, { unit: "month" });
+breakout(ORDERS_COLUMNS.STATUS, { unit: "month" });
 
 // @ts-expect-error A bucketed orderBy takes the bucketed breakout instead of options
-orderBy(TEST_SCHEMA.tables.orders.fields.createdAt, "desc", { unit: "month" });
+orderBy(ORDERS_COLUMNS.CREATED_AT, "desc", { unit: "month" });
 
-const groupedOrders = TEST_SCHEMA.tables.orders;
-const groupedCreatedMonth = breakout(groupedOrders.fields.createdAt, {
-  unit: "month",
-  name: "created_month",
-});
-const groupedTotal = aggregations.sum(groupedOrders.fields.amount, {
-  name: "total",
-});
-const groupedQuery = {
-  source: groupedOrders,
-  aggregations: [
-    count(),
-    groupedTotal,
-    aggregations.max(groupedOrders.fields.amount),
-  ],
-  breakouts: [groupedCreatedMonth, groupedOrders.fields.status],
-} as const;
-
-defineQuery({
-  ...groupedQuery,
-  orderBys: [
-    // @ts-expect-error a grouped stage orders only by its breakout and aggregation names
-    { type: "column", name: "AMOUNT" },
-    // @ts-expect-error a named breakout's column takes its name, not its field's
-    { type: "column", name: "CREATED_AT" },
-    // @ts-expect-error a named aggregation's column takes its name, not its operator's
-    { type: "column", name: "sum" },
-  ],
-});
-
-defineQuery({
-  source: groupedOrders,
-  aggregations: [
-    {
-      type: "operator",
-      operator: "sum",
-      args: [groupedOrders.fields.amount],
-      name: "total",
-    },
-  ],
-  // @ts-expect-error a named aggregation's column takes its name, not its operator's
-  orderBys: [{ type: "column", name: "sum" }],
-});
-
-const plainOrdersQuery = defineQuery({ source: groupedOrders });
-const pickedOrdersQuery = defineQuery({
-  source: groupedOrders,
-  fields: [groupedOrders.fields.id, groupedOrders.fields.createdAt],
-});
-const aggregatedOrdersQuery = defineQuery({
-  source: groupedOrders,
-  aggregations: [count(), groupedTotal],
+const ordersQuery = defineQuery({
+  entityId: "ordersQuestionEntity1",
+  columns: ORDERS_COLUMNS,
 });
 
 function InvalidTypeFixtures() {
-  const staticQuery = defineQuery({
-    source: TEST_SCHEMA.tables.orders,
-  });
+  const ordersResult = useMetabaseQuery(ordersQuery);
+  // @ts-expect-error a query's rows hold only the columns of its definition
+  const _missing = ordersResult.data?.rows[0]?.MISSING;
 
-  const questionQuery = defineQuery({
-    source: {
-      type: "card",
-      entityId: "ordersQuestionEntity1",
-      columns: TEST_SCHEMA.questions.ordersQuestion.columns,
-    },
-  });
-
-  const questionResult = useMetabaseQuery(questionQuery);
-  // @ts-expect-error a card query's rows hold only the card's result columns
-  const _missing = questionResult.data?.rows[0]?.MISSING;
+  // @ts-expect-error a "Date" column holds an ISO string, not a Date
+  const _createdAt: Date | null | undefined =
+    ordersResult.data?.rows[0]?.CREATED_AT;
 
   // @ts-expect-error a query is a `defineQuery` definition, never an inline object
-  useMetabaseQuery({ source: TEST_SCHEMA.tables.orders });
+  useMetabaseQuery({
+    entityId: "ordersQuestionEntity1",
+    columns: ORDERS_COLUMNS,
+  });
 
   // @ts-expect-error a query is a `defineQuery` definition, never an inline object
-  useMetabaseQueryObject({ source: TEST_SCHEMA.tables.orders });
+  useMetabaseQueryObject({
+    entityId: "ordersQuestionEntity1",
+    columns: ORDERS_COLUMNS,
+  });
 
   const plainQuery = {
-    source: TEST_SCHEMA.tables.orders,
-  } satisfies MetabaseQueryOptions<OrdersTable>;
+    entityId: "ordersQuestionEntity1",
+    columns: ORDERS_COLUMNS,
+  } satisfies MetabaseQueryDefinition;
 
   // @ts-expect-error a typed query object is still not a `defineQuery` export
   useMetabaseQuery(plainQuery);
@@ -262,16 +152,16 @@ function InvalidTypeFixtures() {
   useMetabaseQueryObject(plainQuery);
 
   // @ts-expect-error a copy of a definition is not the definition
-  useMetabaseQuery({ ...staticQuery, limit: 10 });
+  useMetabaseQuery({ ...ordersQuery });
 
   // @ts-expect-error a copy of a definition is not the definition
-  useMetabaseQueryObject({ ...staticQuery, limit: 10 });
+  useMetabaseQueryObject({ ...ordersQuery });
 
   // @ts-expect-error a data app's action is a `defineAction` definition, never an inline object
   useDataAppAction({
     entityId: "createOrderEntity",
     kind: "row/create",
-    table: TEST_SCHEMA.tables.orders,
+    parameters: {},
   });
 
   // @ts-expect-error a copy of a definition is not the definition
@@ -286,176 +176,116 @@ function InvalidTypeFixtures() {
   // @ts-expect-error the SDK hook takes a definition object or an id, not a table
   useAction(TEST_SCHEMA.tables.orders);
 
-  // @ts-expect-error the definition's parameter slugs are the only keys
-  useAction(CreateOrder).execute({ stauts: "shipped" });
+  // @ts-expect-error the definition's parameter names are the only keys
+  useAction(CreateOrder).execute({ status: "shipped", stauts: "shipped" });
 
   // @ts-expect-error a parameter value is typed by its `jsType`
   useAction(CreateOrder).execute({ status: 1 });
 
-  // @ts-expect-error a parameter is keyed by its column's slug, not its lowercased name
-  useAction(CreateReview).execute({ "review id": 1 });
+  // @ts-expect-error a required parameter can't be left out
+  useAction(CreateOrder).execute({ amount: 10 });
+
+  // @ts-expect-error a required parameter takes a value, not null
+  useAction(CreateOrder).execute({ status: null });
+
+  // @ts-expect-error an optional parameter is left out, never null: the server ignores a null
+  useAction(CreateOrder).execute({ status: "shipped", amount: null });
 
   // @ts-expect-error `result` is discriminated by the action's kind
   void useAction(CreateOrder).result?.["rows-updated"];
 
-  const scalarAggregationResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [sum(TEST_SCHEMA.tables.orders.fields.amount)],
-    }),
-  );
-
-  // @ts-expect-error aggregation result rows should not include source fields
-  void scalarAggregationResult.data?.rows[0]?.amount;
-
-  const namedAggregationResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [
-        sum(TEST_SCHEMA.tables.orders.fields.amount, { name: "total amount" }),
-      ],
-    }),
-  );
-
-  // @ts-expect-error a named aggregation's column takes its name, not `sum`
-  void namedAggregationResult.data?.rows[0]?.sum;
-
-  const metricResult = useMetabaseQuery(
-    defineQuery({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [TEST_SCHEMA.metrics.revenue],
-    }),
-  );
-
-  // @ts-expect-error aggregation result rows should not include source fields
-  void metricResult.data?.rows[0]?.status;
-
-  const groupedMetricResult = useMetabaseQuery(
-    defineQuery<OrdersTable>({
-      source: TEST_SCHEMA.tables.orders,
-      aggregations: [TEST_SCHEMA.metrics.revenue],
-      breakouts: [
-        breakout(TEST_SCHEMA.metrics.revenue.dimensions.orders.createdAt, {
-          unit: "month",
-        }),
-      ],
-    }),
-  );
-
-  // @ts-expect-error result row keys use returned column names, not schema object keys
-  void groupedMetricResult.data?.rows[0]?.createdAt;
-
-  useMetabaseQuery(staticQuery, {
-    // @ts-expect-error Segments belong to a table source, so the dynamic stage
-    // cannot resolve one. Filter the static query with it instead.
+  useMetabaseQuery(ordersQuery, {
+    // @ts-expect-error Segments belong to a table, so the dynamic stage
+    // cannot resolve one. Filter the question with it instead.
     filters: [TEST_SCHEMA.tables.orders.segments.completed],
   });
 
-  useMetabaseQuery(staticQuery, {
+  useMetabaseQuery(ordersQuery, {
     aggregations: [
-      // @ts-expect-error Measures belong to a table source, so the dynamic stage
-      // cannot resolve one. Aggregate the static query with it instead.
+      // @ts-expect-error Measures belong to a table, so the dynamic stage
+      // cannot resolve one. Aggregate the question with it instead.
       TEST_SCHEMA.tables.orders.measures.revenue,
     ],
   });
+
   // @ts-expect-error grouped dynamic clauses must include an explicit aggregation
-  useMetabaseQuery(staticQuery, {
-    breakouts: [TEST_SCHEMA.tables.orders.fields.status],
+  useMetabaseQuery(ordersQuery, {
+    breakouts: [ORDERS_COLUMNS.STATUS],
   });
 
-  const groupedDynamicResult = useMetabaseQuery(staticQuery, {
+  const groupedResult = useMetabaseQuery(ordersQuery, {
     aggregations: [count()],
-    breakouts: [TEST_SCHEMA.tables.orders.fields.status],
+    breakouts: [ORDERS_COLUMNS.STATUS],
   });
 
-  // @ts-expect-error grouping in the dynamic stage drops the source columns
-  void groupedDynamicResult.data?.rows[0]?.AMOUNT;
+  // @ts-expect-error grouping in the dynamic stage drops the other columns
+  void groupedResult.data?.rows[0]?.AMOUNT;
 
-  const groupedStaticQuery = defineQuery(groupedQuery);
+  const namedResult = useMetabaseQuery(ordersQuery, {
+    aggregations: [aggregations.sum(ORDERS_COLUMNS.AMOUNT, { name: "total" })],
+  });
 
-  useMetabaseQuery(groupedStaticQuery, {
-    // @ts-expect-error a dynamic stage orders by the static query's result columns
+  // @ts-expect-error a named aggregation's column takes its name, not `sum`
+  void namedResult.data?.rows[0]?.sum;
+
+  useMetabaseQuery(ordersQuery, {
+    aggregations: [count()],
+    breakouts: [ORDERS_COLUMNS.STATUS],
+    // @ts-expect-error a grouping dynamic stage orders by its own breakouts and aggregations
     orderBys: [{ type: "column", name: "AMOUNT" }],
   });
 
-  useMetabaseQuery(groupedStaticQuery, {
-    aggregations: [count()],
-    breakouts: [{ ...groupedOrders.fields.status }],
-    // @ts-expect-error a grouping dynamic stage orders by its own breakouts and aggregations
-    orderBys: [{ type: "column", name: "total" }],
-  });
-
-  useMetabaseQueryObject(plainOrdersQuery, {
-    // @ts-expect-error the static query returns no column of that name
+  useMetabaseQueryObject(ordersQuery, {
+    // @ts-expect-error the question returns no column of that name
     filters: [filter({ type: "column", name: "NOPE" }, "not-null")],
   });
 
-  useMetabaseQueryObject(groupedStaticQuery, {
-    // @ts-expect-error a grouped static query returns no source column
-    orderBys: [{ type: "column", name: "AMOUNT" }],
+  useMetabaseQueryObject(ordersQuery, {
+    // @ts-expect-error the question returns no column of that name
+    orderBys: [{ type: "column", name: "NOPE" }],
   });
 
-  useMetabaseQuery(plainOrdersQuery, {
+  useMetabaseQuery(ordersQuery, {
     // @ts-expect-error a string column takes no numeric comparison
     filters: [filter({ type: "column", name: "STATUS" }, ">", 1)],
   });
 
-  useMetabaseQuery(pickedOrdersQuery, {
-    // @ts-expect-error the static query's fields leave out STATUS
-    filters: [filter({ type: "column", name: "STATUS" }, "not-null")],
-  });
-
-  useMetabaseQuery(aggregatedOrdersQuery, {
+  useMetabaseQuery(ordersQuery, {
     // @ts-expect-error a number column takes no string operator
-    filters: [filter({ type: "column", name: "total" }, "contains", "x")],
+    filters: [filter({ type: "column", name: "AMOUNT" }, "contains", "x")],
   });
 
-  useMetabaseQuery(groupedStaticQuery, {
-    // @ts-expect-error a named breakout's column takes its name, not its field's
-    filters: [filter({ type: "column", name: "CREATED_AT" }, "not-null")],
-  });
-
-  useMetabaseQuery(groupedStaticQuery, {
+  useMetabaseQuery(ordersQuery, {
     // @ts-expect-error a date column takes no string operator
-    filters: [
-      filter({ type: "column", name: "created_month" }, "contains", "x"),
-    ],
+    filters: [filter({ type: "column", name: "CREATED_AT" }, "contains", "x")],
   });
 
   // @ts-expect-error `unit` buckets a date, so a string column doesn't take it
-  useMetabaseQuery(groupedStaticQuery, {
+  useMetabaseQuery(ordersQuery, {
     aggregations: [count()],
     breakouts: [breakout({ type: "column", name: "STATUS" }, { unit: "year" })],
   });
 
-  useMetabaseQuery(groupedStaticQuery, {
+  useMetabaseQuery(ordersQuery, {
     aggregations: [
       // @ts-expect-error a sum takes a number column
       aggregations.sum({ type: "column", name: "STATUS" }),
     ],
   });
 
-  const regroupedResult = useMetabaseQuery(groupedStaticQuery, {
-    aggregations: [count()],
-    breakouts: [{ type: "column", name: "created_month" }],
-  });
-
-  // @ts-expect-error grouping in the dynamic stage drops the other static columns
-  void regroupedResult.data?.rows[0]?.STATUS;
-
   return null;
 }
 
 void InvalidTypeFixtures;
 
-breakout(TEST_SCHEMA.tables.orders.fields.amount, {
+breakout(ORDERS_COLUMNS.AMOUNT, {
   // @ts-expect-error Bin counts must be 10, 50, or 100.
   binning: { strategy: "num-bins", numBins: 20 },
 });
 
 const customBinCount: number = 20;
 
-breakout(TEST_SCHEMA.tables.orders.fields.amount, {
+breakout(ORDERS_COLUMNS.AMOUNT, {
   // @ts-expect-error An arbitrary number is not a preset bin count.
   binning: { strategy: "num-bins", numBins: customBinCount },
 });

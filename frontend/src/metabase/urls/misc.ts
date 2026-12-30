@@ -1,3 +1,7 @@
+export function home() {
+  return "/";
+}
+
 export function accountSettings() {
   return "/account/profile";
 }
@@ -12,6 +16,10 @@ export function accountLoginHistory() {
 
 export function accountNotifications() {
   return "/account/notifications";
+}
+
+export function gettingStarted() {
+  return "/getting-started";
 }
 
 export function unauthorized() {

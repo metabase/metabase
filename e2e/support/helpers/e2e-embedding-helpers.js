@@ -188,8 +188,22 @@ function getIframeUrl() {
   return cy.document().then((doc) => {
     const iframe = doc.querySelector("iframe");
 
-    return iframe.src;
+    return convertPreviewUrlToSignedEmbedUrl(iframe.src);
   });
+}
+
+// The wizard preview URL has an unsigned token. We sign it with the test secret,
+// so the test can open it as a public embed.
+async function convertPreviewUrlToSignedEmbedUrl(previewUrl) {
+  const url = new URL(previewUrl);
+  const token = url.pathname.split("/").pop();
+  const signedToken = await new jose.SignJWT(jose.decodeJwt(token))
+    .setProtectedHeader({ alg: "HS256" })
+    .setExpirationTime("10m")
+    .sign(new TextEncoder().encode(METABASE_SECRET_KEY));
+
+  url.pathname = url.pathname.replace(token, signedToken);
+  return url.toString();
 }
 
 /**
@@ -392,6 +406,7 @@ function visitPublicDocumentById(documentId) {
  * @param {Function} [options.onBeforeLoad]
  */
 export const visitFullAppEmbeddingUrl = ({ url, qs, onBeforeLoad }) => {
+  mockFullAppEmbedding();
   cy.visit({
     url,
     qs,
@@ -401,6 +416,16 @@ export const visitFullAppEmbeddingUrl = ({ url, qs, onBeforeLoad }) => {
       window.Cypress = undefined;
       onBeforeLoad?.(window);
     },
+  });
+};
+
+/**
+ * Makes every page loaded later in the test run as full-app embedding.
+ * Unlike `visitFullAppEmbeddingUrl`, it works with the helpers that visit a page on their own.
+ */
+export const mockFullAppEmbedding = () => {
+  cy.on("window:before:load", (window) => {
+    window.overrideIsWithinIframe = true;
   });
 };
 

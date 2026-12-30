@@ -5,7 +5,7 @@ import { createMockUser } from "metabase-types/api/mocks";
 
 import { LockedTransformsHoverCard } from "./LockedTransformsHoverCard";
 
-function setup({
+async function setup({
   isAdmin = false,
   isStoreUser = false,
 }: {
@@ -41,7 +41,7 @@ function setup({
   );
 
   fireEvent.mouseEnter(screen.getByRole("button", { name: "Run transform" }));
-  act(() => jest.runAllTimers());
+  await act(async () => jest.runAllTimers());
 }
 
 describe("LockedTransformsHoverCard", () => {
@@ -50,24 +50,24 @@ describe("LockedTransformsHoverCard", () => {
     jest.useRealTimers();
   });
 
-  it("shows the paid subscription link when the user is an admin", () => {
-    setup({ isAdmin: true, isStoreUser: false });
+  it("shows the paid subscription link when the user is an admin", async () => {
+    await setup({ isAdmin: true, isStoreUser: false });
 
     expect(
       screen.getByRole("link", { name: "Start paid subscription" }),
     ).toBeInTheDocument();
   });
 
-  it("shows the paid subscription link when the user is a store user", () => {
-    setup({ isAdmin: false, isStoreUser: true });
+  it("shows the paid subscription link when the user is a store user", async () => {
+    await setup({ isAdmin: false, isStoreUser: true });
 
     expect(
       screen.getByRole("link", { name: "Start paid subscription" }),
     ).toBeInTheDocument();
   });
 
-  it("shows the Store Admin message when the user is not an admin or store user", () => {
-    setup({ isAdmin: false, isStoreUser: false });
+  it("shows the Store Admin message when the user is not an admin or store user", async () => {
+    await setup({ isAdmin: false, isStoreUser: false });
 
     expect(
       screen.getByText(

@@ -25,6 +25,11 @@
     [_driver _feature _database]
     false))
 
+;; Python transforms swap in a new table with a drop and then a rename, since this driver doesn't support
+;; `:atomic-renames`.
+(defmethod driver/database-supports? [:mongo :test/python-transforms-without-atomic-renames]
+  [_driver _feature _database] true)
+
 (defn ssl-required?
   "Returns if the mongo server requires an SSL connection."
   []
@@ -97,7 +102,7 @@
     (str "_" table-or-field-name)
     table-or-field-name))
 
-(deftest json-raw-test
+(deftest ^:parallel json-raw-test
   (testing "Make sure the `raw-json-generator` util fn actually works the way we expect it to"
     (is (= "{\"x\":{{param}}}"
            (json/encode {:x (json/raw-json-generator "{{param}}")})))))

@@ -54,14 +54,14 @@ export function SettingsNav() {
         <PLUGIN_REMOTE_SYNC.SettingsNavItem />
       ) : !isPro ? (
         <SettingsNavItem
-          path="remote-sync"
+          path="git-sync"
           label={
             <Flex gap="sm" align="center">
-              <span>{t`Remote sync`}</span>
+              <span>{t`Git integration`}</span>
               <UpsellGem />
             </Flex>
           }
-          icon="sync"
+          icon="git_branch"
         />
       ) : null}
       <NavDivider />

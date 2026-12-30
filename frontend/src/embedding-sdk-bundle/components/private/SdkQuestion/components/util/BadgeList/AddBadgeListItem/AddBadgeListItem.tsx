@@ -20,7 +20,7 @@ const _AddBadgeListItem = (
     }}
     bg="background_page-secondary"
     tt="capitalize"
-    size="sm"
+    size="lg"
     variant="transparent"
     color="brand"
     pr="sm"

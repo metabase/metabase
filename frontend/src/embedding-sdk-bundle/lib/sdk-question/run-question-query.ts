@@ -1,11 +1,13 @@
 import { getGuestEmbedFilteredParameters } from "embedding-sdk-bundle/lib/get-guest-embed-filtered-parameters";
 import type { SdkQuestionState } from "embedding-sdk-bundle/types/question";
+import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import type { Dispatch } from "metabase/redux/store";
 import { getSensibleDisplays, visualizations } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type {
+  Dataset,
   DatasetData,
   ParameterValuesMap,
   QueryVisualizationDisplayType,
@@ -22,6 +24,10 @@ interface RunQuestionQueryParams {
   dispatch: Dispatch;
   initialVisualization?: QueryVisualizationDisplayType;
   ignoreCache?: boolean;
+  /** Called just before the query request starts. Not called when the question runs no query. */
+  onQueryStart?: () => void;
+  /** Called with the result when the query request resolves, unless it was cancelled. It does not wait for the custom visualizations. */
+  onQueryEnd?: (result: Dataset) => void;
 }
 
 export async function runQuestionQuerySdk(
@@ -37,6 +43,8 @@ export async function runQuestionQuerySdk(
     dispatch,
     initialVisualization,
     ignoreCache = false,
+    onQueryStart,
+    onQueryEnd,
   } = params;
 
   if (question.isSaved()) {
@@ -54,6 +62,8 @@ export async function runQuestionQuerySdk(
   let queryResults;
 
   if (shouldRunCardQuery({ question, isGuestEmbed })) {
+    onQueryStart?.();
+
     const filteredParameters = getGuestEmbedFilteredParameters(
       question,
       parameterValues,
@@ -102,6 +112,11 @@ export async function runQuestionQuerySdk(
             parameters: JSON.stringify(filteredParameters),
           },
         }),
+      }).then((results) => {
+        if (!signal?.aborted) {
+          onQueryEnd?.(results[0]);
+        }
+        return results;
       }),
       loadCustomDisplays(),
     ]);
@@ -139,6 +154,29 @@ export async function runQuestionQuerySdk(
   }
 
   return { question, queryResults };
+}
+
+interface ComponentQuestionState extends SdkQuestionState {
+  queryResults?: (Dataset | { error: unknown })[];
+}
+
+/**
+ * Runs the query for the SDK question components. A failed query resolves with
+ * the error as its result, so the component keeps the question and shows the
+ * error, as the query builder does. Only a cancelled query rejects.
+ */
+export async function runQuestionQueryForComponent(
+  params: RunQuestionQueryParams,
+): Promise<ComponentQuestionState> {
+  try {
+    return await runQuestionQuerySdk(params);
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error;
+    }
+
+    return { question: params.question, queryResults: [{ error }] };
+  }
 }
 
 export function shouldRunCardQuery({

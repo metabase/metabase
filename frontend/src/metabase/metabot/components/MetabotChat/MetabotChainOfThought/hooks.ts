@@ -1,14 +1,7 @@
 import { useDisclosure } from "@mantine/hooks";
 import { useEffect, useRef, useState } from "react";
-import { useInterval } from "react-use";
 
-import { NOW_TICK_MS, PREVIEW_MIN_MS } from "./constants";
-
-export const useNow = (active: boolean) => {
-  const [now, setNow] = useState(() => Date.now());
-  useInterval(() => setNow(Date.now()), active ? NOW_TICK_MS : null);
-  return now;
-};
+import { PREVIEW_MIN_MS } from "./constants";
 
 export const useAutoCollapseOnSettle = (isStreaming: boolean) => {
   const [open, { toggle, close }] = useDisclosure(false);

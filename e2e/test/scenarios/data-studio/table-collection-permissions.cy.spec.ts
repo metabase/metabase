@@ -84,10 +84,11 @@ describe("scenarios > data studio > table collection permissions", () => {
       H.popover().within(() => {
         cy.findByText("Product").should("exist");
         cy.findByText("User").should("not.exist");
-        cy.findByText("Product").click();
-        cy.findByText("Category").click();
-        cy.findByText("Gadget").click();
-        cy.button("Add filter").click();
+      });
+      H.addFilterBarFilter({
+        column: "Category",
+        operator: "is",
+        options: ["Gadget"],
       });
       H.getNotebookStep("filter").button("Summarize").click();
       H.popover().findByText("Count of rows").click();
@@ -357,19 +358,6 @@ describe("scenarios > data studio > table collection permissions", () => {
       });
       H.assertQueryBuilderRowCount(93);
     });
-
-    it("should show a permission error when accessing a published table when some columns are remapped to unpublished tables", () => {
-      H.publishTables({ table_ids: [ORDERS_ID] });
-      cy.request("POST", `/api/field/${ORDERS.PRODUCT_ID}/dimension`, {
-        name: "Product ID",
-        type: "external",
-        human_readable_field_id: PRODUCTS.TITLE,
-      });
-
-      cy.signIn("nodata");
-      H.visitQuestionAdhoc(ordersQuestionDetails);
-      assertQueryPermissionError();
-    });
   });
 
   describe("sandboxing", () => {
@@ -389,9 +377,7 @@ describe("scenarios > data studio > table collection permissions", () => {
         cy.findByText("Widget").click();
         cy.button("Add filter").click();
       });
-      H.queryBuilderFiltersPanel()
-        .findByText("Category is Widget")
-        .should("be.visible");
+      H.filterPill("Category is Widget").should("be.visible");
       H.assertQueryBuilderRowCount(54);
     });
 
@@ -414,9 +400,7 @@ describe("scenarios > data studio > table collection permissions", () => {
         cy.findByText("Widget").click();
         cy.button("Add filter").click();
       });
-      H.queryBuilderFiltersPanel()
-        .findByText("Category is Widget")
-        .should("be.visible");
+      H.filterPill("Category is Widget").should("be.visible");
       H.assertQueryBuilderRowCount(54);
     });
   });

@@ -104,7 +104,8 @@ the fact changes, one copy gets updated and the rest quietly rot. This
 holds even within code you own — a namespace docstring that
 re-summarizes its own multimethods, three sibling functions carrying the
 same paragraph about retry behavior. Give the fact one home, and have
-the other places name it rather than restate it.
+the other places name it rather than restate it. An inline comment gives
+the local reason in a line or two; the full rule lives in that one home.
 
 Multi-line docstrings are not banned — a genuinely non-obvious constraint
 the code had to deal with can be worth explaining. But be prudent; the

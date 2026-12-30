@@ -1,0 +1,1 @@
+export { MainCollectionList } from "./MainCollectionList";

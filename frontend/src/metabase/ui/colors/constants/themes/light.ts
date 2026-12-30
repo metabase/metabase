@@ -204,8 +204,8 @@ export const getLightTheme = (
     "icon-secondary-inverse": baseColors.orionAlphaInverse[60], // Matches text-secondary-inverse
     "illustration-secondary-brand": brand[10],
     "illustration-tertiary-brand": brand[5],
-    "input-background": baseColors.orionAlpha[5],
-    "input-focus": baseColors.blue[20],
+    "input-background": baseColors.white, // Matches background_surface-primary
+    "input-focus": brand[60],
     "modal-border": baseColors.transparent,
     "modal-overlay": baseColors.blackAlpha[10],
     "navbar-admin": baseColors.octopus[60],
@@ -215,6 +215,8 @@ export const getLightTheme = (
     "segmented_control-pressed": baseColors.orionAlpha[20],
     "segmented_control-selected": baseColors.white,
     "shadow-default": baseColors.orionAlpha[20],
+    "stats-fill": baseColors.palm[20],
+    "stats-fill-hover": baseColors.palm[30],
     "switch-checked": brand[60],
     "switch-disabled": baseColors.orionAlpha[20],
     "switch-unchecked": baseColors.orionAlpha[30],

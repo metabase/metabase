@@ -10,6 +10,7 @@ import type {
   Table,
 } from "metabase-types/api";
 
+import { DEPENDENT_TYPES } from "./constants";
 import type { EntityItem } from "./types";
 
 export function getEntityItem(
@@ -55,7 +56,9 @@ export function getCardRequest(entry: SourceReplacementEntry | undefined) {
 export function getDependentsRequest(
   entry: SourceReplacementEntry | undefined,
 ) {
-  return entry != null ? { id: entry.id, type: entry.type } : skipToken;
+  return entry != null
+    ? { id: entry.id, type: entry.type, "dependent-types": DEPENDENT_TYPES }
+    : skipToken;
 }
 
 export function getCheckReplaceSourceRequest(

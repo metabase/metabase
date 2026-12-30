@@ -6,7 +6,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
-   [metabase.lib.schema.visualization-settings :as lib.schema.visualization-settings]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util.malli.registry :as mr]))
 
 (mr/def ::context
@@ -27,6 +27,8 @@
    :pulse
    :dashboard-subscription
    :dashboard
+   ;; a dynamic goal's source query, run alongside the chart that shows the goal
+   :dynamic-goal
    :question
    :csv-download
    :xlsx-download
@@ -46,7 +48,8 @@
    :table-rows-sample
    :transform-inspector
    :slackbot
-   :exploration])
+   :exploration
+   :filter-stats])
 
 (mr/def ::hash
   #?(:clj bytes?
@@ -77,7 +80,14 @@
    [:lens-params             {:optional true} [:maybe [:map {:closed true}
                                                        [:join_step {:optional true} [:maybe :int]]]]]
    [:pulse-id                {:optional true} [:maybe ::lib.schema.id/pulse]]
-   [:visualization-settings  {:optional true} [:maybe [:ref ::lib.schema.visualization-settings/visualization-settings]]]
+   ;; What a query that Metabot ran belongs to: the id of the conversation, the id of the assistant MetabotMessage of
+   ;; the turn, and the LLM provider's id of the tool call, which is model output. Only server code sets them.
+   [:metabot-conversation-id {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
+   [:metabot-message-id      {:optional true} [:maybe pos-int?]]
+   [:metabot-tool-call-id    {:optional true} [:maybe :string]]
+   ;; For a query that draws a chart of a Metabot reply: whether this is a later run of the chart, not its first.
+   [:metabot-rerun?          {:optional true} [:maybe :boolean]]
+   [:visualization-settings  {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
    ;; Metadata for datasets when querying the dataset. This ensures that user edits to dataset metadata are blended in
    ;; with runtime computed metadata so that edits are saved.
    ;;
@@ -93,6 +103,9 @@
    ;; [[metabase.query-processor.middleware.process-userland-query]] records the whole pivot's running time under the
    ;; hash that the cache strategy's `:avg-execution-ms` lookup uses.
    [:pivot/query-hash        {:optional true} [:maybe [:ref ::hash]]]
+   ;; Added by [[metabase.query-processor.pivot]] to every subquery but the first, so that
+   ;; [[metabase.query-processor.middleware.count-successes]] does not count them as separate queries.
+   [:pivot/subquery?         {:optional true} [:maybe :boolean]]
    ;; Pivot QP runs multiple queries, and in the dataset api, we need to have access to the original query
    ;; so that we can pass it to the pivot.qp for downloads on unsaved questions
    ;; this gets added by [[metabase.query-processor.pivot]] for pivot queries; it's merged in to other metadata

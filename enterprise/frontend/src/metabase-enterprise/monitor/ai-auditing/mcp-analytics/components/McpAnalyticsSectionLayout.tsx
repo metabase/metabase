@@ -10,17 +10,15 @@ import * as Urls from "metabase/urls";
 import { AiAnalyticsSectionLayout } from "metabase-enterprise/monitor/ai-auditing/components/AiAnalyticsSectionLayout";
 import { NewQuestionButton } from "metabase-enterprise/monitor/ai-auditing/components/NewQuestionButton";
 import { useAuditRowCount } from "metabase-enterprise/monitor/ai-auditing/hooks/useAuditRowCount";
-import {
-  VIEW_GROUP_MEMBERS,
-  VIEW_MCP_TOOL_CALLS,
-} from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/constants";
+import { VIEW_MCP_TOOL_CALLS } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/constants";
 import { useMcpHasData } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/hooks/useMcpHasData";
 import { mcpUrlStateConfig } from "metabase-enterprise/monitor/ai-auditing/mcp-analytics/url-state";
 import {
-  ConversationFilters as McpToolCallsFilter,
+  MonitorFilters,
   useFilterOptions,
-} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters";
-import { useAuditTable } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAuditTable";
+} from "metabase-enterprise/monitor/components/MonitorFilters";
+import { VIEW_GROUP_MEMBERS } from "metabase-enterprise/monitor/constants";
+import { useAuditTable } from "metabase-enterprise/monitor/hooks/useAuditTable";
 
 import {
   McpAnalyticsContextProvider,
@@ -132,7 +130,7 @@ export function McpAnalyticsSectionLayout() {
       tabs={tabs}
       filtersAction={<NewQuestionButton viewName={VIEW_MCP_TOOL_CALLS} />}
       filters={
-        <McpToolCallsFilter
+        <MonitorFilters
           date={date}
           onDateChange={(val) => patchUrlState({ date: val, page: 0 })}
           userFilter={{

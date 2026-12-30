@@ -73,32 +73,30 @@ export const TEST_SEGMENT = createMockSegment({
   name: "High Value Orders",
   description: "Orders with total > 100",
   table_id: TEST_TABLE.id,
-  definition: Lib.toLegacyQuery(
-    Lib.createTestQuery(TEST_PROVIDER, {
-      stages: [
-        {
-          source: { type: "table", id: TEST_TABLE.id },
-          filters: [
-            {
-              type: "operator",
-              operator: ">",
-              args: [
-                { type: "column", fieldId: 2 },
-                { type: "literal", value: 100 },
-              ],
-            },
-          ],
-        },
-      ],
-    }),
-  ),
+  definition: Lib.createTestJsQuery(TEST_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: TEST_TABLE.id },
+        filters: [
+          {
+            type: "operator",
+            operator: ">",
+            args: [
+              { type: "column", fieldId: 2 },
+              { type: "literal", value: 100 },
+            ],
+          },
+        ],
+      },
+    ],
+  }),
 });
 
 type SetupOpts = {
   segment?: Segment;
   table?: Table;
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
   tokenFeatures?: Partial<TokenFeatures>;
 };
@@ -125,8 +123,8 @@ export function setup({
   const onRemove = jest.fn().mockResolvedValue(undefined);
 
   const settings = mockSettings({
-    "remote-sync-type": remoteSyncType,
-    "remote-sync-enabled": !!remoteSyncType,
+    "git-sync-type": remoteSyncType,
+    "git-sync-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({

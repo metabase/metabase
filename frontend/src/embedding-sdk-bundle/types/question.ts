@@ -92,7 +92,8 @@ export type SdkQuestionEntityPublicProps =
       token?: never;
       card?: never;
       /**
-       * A table-backed ad hoc query created with `useMetabaseQueryObject`.
+       * A query of a data app's question, created with `useMetabaseQueryObject`
+       * from a `defineQuery` definition. Only data apps create such queries.
        */
       query: MetabaseQueryObject | null;
     };

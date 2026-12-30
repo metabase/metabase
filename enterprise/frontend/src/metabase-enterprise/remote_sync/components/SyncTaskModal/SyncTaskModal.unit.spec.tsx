@@ -1,7 +1,11 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupRemoteSyncEndpoints } from "__support__/server-mocks";
+import {
+  setupRemoteSyncCancelTaskEndpoint,
+  setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncCurrentTaskEndpointError,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import type { RemoteSyncTask } from "metabase-types/api";
 import {
@@ -12,13 +16,25 @@ import {
 import { SyncTaskModal } from "./SyncTaskModal";
 
 type SetupOpts = {
-  task: RemoteSyncTask;
+  task?: RemoteSyncTask;
   taskId?: number;
+  hasTaskError?: boolean;
+  taskDelay?: number;
 };
 
-function setup({ task, taskId = 1 }: SetupOpts) {
+function setup({
+  task = createMockRemoteSyncTask({ id: 1 }),
+  taskId = 1,
+  hasTaskError = false,
+  taskDelay,
+}: SetupOpts = {}) {
   const onClose = jest.fn<void, []>();
-  setupRemoteSyncEndpoints({ currentTask: task });
+  if (hasTaskError) {
+    setupRemoteSyncCurrentTaskEndpointError();
+  } else {
+    setupRemoteSyncCurrentTaskEndpoint(task, { delay: taskDelay });
+  }
+  setupRemoteSyncCancelTaskEndpoint();
   renderWithProviders(
     <SyncTaskModal title="Pulling changes" taskId={taskId} onClose={onClose} />,
   );
@@ -26,6 +42,23 @@ function setup({ task, taskId = 1 }: SetupOpts) {
 }
 
 describe("SyncTaskModal", () => {
+  it("shows loader until task loads", async () => {
+    setup({ taskDelay: 1000 });
+
+    expect(await screen.findByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+
+    expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
+
+  it("shows error when task can't be loaded", async () => {
+    setup({ hasTaskError: true });
+
+    expect(await screen.findByText("An error occurred")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
   it("shows progress of running tasks, which can be cancelled", async () => {
     const { onClose } = setup({
       task: createMockRemoteSyncTask({ id: 1, progress: 0.5 }),

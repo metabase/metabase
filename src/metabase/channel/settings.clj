@@ -1,5 +1,6 @@
 (ns metabase.channel.settings
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase.config.core :as config]
@@ -8,6 +9,7 @@
    [metabase.startup.core :as startup]
    [metabase.util.http :as u.http]
    [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.string :as u.str]))
@@ -80,6 +82,8 @@
 (defsetting slack-files-channel
   (deferred-tru "The name of the channel to which Metabase files should be initially uploaded")
   :deprecated "0.54.0"
+  :doc        (str "Since 0.54.0, Metabase doesn't use a files channel for Slack, so you can remove this variable, "
+                   "and no other variable replaces it.")
   :default "metabase_files"
   :encryption :when-encryption-key-set
   :visibility :settings-manager
@@ -177,6 +181,53 @@
                 (if (validate-reply-to-addresses new-value)
                   (setting/set-value-of-type! :json :email-reply-to new-value)
                   (throw (ex-info "Invalid reply-to address" {:value new-value})))))
+
+(def smtp-setting-keys
+  "Site-wide SMTP settings and their corresponding connection fields."
+  {:email-smtp-host     :host
+   :email-smtp-username :user
+   :email-smtp-password :pass
+   :email-smtp-port     :port
+   :email-smtp-security :security})
+
+(def smtp-override-setting-keys
+  "Cloud custom SMTP settings and their corresponding connection fields."
+  {:email-smtp-host-override     :host
+   :email-smtp-username-override :user
+   :email-smtp-password-override :pass
+   :email-smtp-port-override     :port
+   :email-smtp-security-override :security})
+
+(mu/defn- smtp-destination-changed? :- :boolean
+  [settings :- :map, fields :- :map]
+  (boolean
+   (some (fn [[k field]]
+           (when (and (not= field :pass) (contains? settings k))
+             (let [value (get settings k)]
+               (not= (setting/get k)
+                     (case field
+                       :security (keyword value)
+                       :port     (if (string? value) (parse-long value) value)
+                       :user     (when-not (= value "") value)
+                       value)))))
+         fields)))
+
+(mu/defn check-smtp-settings :- :nil
+  "A change of SMTP destination must replace or clear the effective password."
+  [settings :- :map]
+  (doseq [fields [smtp-setting-keys smtp-override-setting-keys]
+          :when (smtp-destination-changed? settings fields)
+          :let [k        (:pass (set/map-invert fields))
+                password (get settings k)
+                managed? (some? (setting/env-var-value k))]
+          ;; The settings writer ignores masks, and environment variables take precedence over database writes.
+          :when (or managed?
+                    (and (not (contains? settings k)) (setting/get k))
+                    (and (string? password) (setting/obfuscated-value? password)))]
+    (throw (ex-info (if managed?
+                      (tru "The SMTP password is set by an environment variable. Update the connection in your deployment.")
+                      (tru "Enter the SMTP password again when changing the server, port, security or username."))
+                    {:status-code 400 :error-code :smtp-destination-changed}))))
 
 (defsetting email-smtp-host
   (deferred-tru "The address of the SMTP server that handles your emails.")
@@ -336,7 +387,9 @@
   :deprecated-name :http-channel-host-strategy
   :setter     :none
   :doc        (str "Set this when a notification webhook must reach a host on your private network "
-                   "(`allow-private`) or on this machine (`allow-all`). Default is `external-only`")
+                   "(`allow-private`) or on this machine (`allow-all`). Default is `external-only`. Before Metabase "
+                   "64, this variable was called `MB_HTTP_CHANNEL_HOST_STRATEGY`. Metabase still reads the old name "
+                   "and logs a warning at startup, so rename it to `MB_HTTP_CHANNEL_ALLOWED_NETWORKS`.")
   :getter     (fn []
                 (let [[env-var-name raw-value] (setting/env-var-source :http-channel-allowed-networks)]
                   (or (u.http/env-network-policy env-var-name raw-value)

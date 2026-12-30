@@ -28,7 +28,7 @@ export function MissingTablesSection({ tables }: MissingTablesSectionProps) {
   return (
     <Stack role="region" aria-label={t`Missing tables`}>
       <Group gap="sm" wrap="nowrap">
-        <Badge color="negative" size="sm">
+        <Badge color="negative" size="lg">
           {tables.length}
         </Badge>
         <Title order={5}>{t`Missing tables`}</Title>

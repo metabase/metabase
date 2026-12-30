@@ -1,0 +1,5 @@
+name: Collection without type
+entity_id: collection_0000000009
+slug: collection_without_type
+serdes/meta:
+- model: Collection

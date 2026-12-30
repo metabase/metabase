@@ -1,10 +1,17 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
+import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
+import {
+  setupNotificationChannelsEndpoints,
+  setupSubscriptionsEndpoint,
+} from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
+import { DashboardSidebars } from "metabase/dashboard/components/DashboardSidebars";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { getIsSharing } from "metabase/dashboard/selectors";
 import { Route } from "metabase/router";
@@ -30,6 +37,7 @@ const setup = ({
   canManageSubscriptions,
   isEnterprise = false,
   dashboard: dashboardOverrides = {},
+  withSidebars = false,
 }: {
   isAdmin?: boolean;
   hasEmailSetup?: boolean;
@@ -37,6 +45,7 @@ const setup = ({
   canManageSubscriptions?: boolean;
   isEnterprise?: boolean;
   dashboard?: Partial<ReturnType<typeof createMockDashboard>>;
+  withSidebars?: boolean;
 } = {}) => {
   const dashboard = createMockDashboard({
     dashcards: [DASHCARD],
@@ -51,6 +60,8 @@ const setup = ({
     is_superuser: isAdmin,
   });
 
+  setupSubscriptionsEndpoint([]);
+  setupUserRecipientsEndpoint({ users: [] });
   setupNotificationChannelsEndpoints({
     email: { configured: hasEmailSetup },
     slack: { configured: hasSlackSetup },
@@ -68,6 +79,7 @@ const setup = ({
           parameterQueryParams={{}}
         >
           <DashboardSubscriptionsButton />
+          {withSidebars && <DashboardSidebars />}
         </MockDashboardContext>
       }
     />,
@@ -99,13 +111,12 @@ const setup = ({
               dashcards: dashboard.dashcards.map((c) => c.id),
             },
           },
-          dashcards: {
-            [DASHCARD.id]: {
-              ...DASHCARD,
-              isDirty: false,
-              isRemoved: false,
-            },
-          },
+          dashcards: Object.fromEntries(
+            dashboard.dashcards.map((dashcard) => [
+              dashcard.id,
+              { ...dashcard, isDirty: false, isRemoved: false },
+            ]),
+          ),
         }),
       },
     },
@@ -148,6 +159,44 @@ describe("DashboardSubscriptionsButton", () => {
       expect(getIsSharing(store.getState())).toBe(false);
     });
 
+    it("should open a sidebar that links to the email and Slack settings, and close it on a second click", async () => {
+      setup({
+        isAdmin: true,
+        hasEmailSetup: false,
+        hasSlackSetup: false,
+        withSidebars: true,
+      });
+
+      await userEvent.click(
+        await screen.findByTestId("dashboard-subscriptions-button"),
+      );
+
+      expect(
+        await screen.findByRole("link", { name: /set up email/i }),
+      ).toHaveAttribute("href", "/admin/settings/email");
+      expect(
+        screen.getByRole("link", { name: /configure slack/i }),
+      ).toHaveAttribute("href", "/admin/settings/slack");
+
+      await userEvent.click(getButton());
+
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("link", { name: /set up email/i }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(
+        screen.queryByRole("link", { name: /configure slack/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should not render for a dashboard without cards (metabase#15077)", () => {
+      setup({ isAdmin: true, dashboard: { dashcards: [] } });
+      expect(
+        screen.queryByTestId("dashboard-subscriptions-button"),
+      ).not.toBeInTheDocument();
+    });
+
     it("should not render if there are no data cards", () => {
       setup({
         isAdmin: true,
@@ -159,6 +208,25 @@ describe("DashboardSubscriptionsButton", () => {
           ],
         },
       });
+      expect(
+        screen.queryByTestId("dashboard-subscriptions-button"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("cards without read access", () => {
+    it("should not render when some question card cannot be read (metabase#87692)", () => {
+      const unreadableDashcard = createMockDashboardCard({
+        id: 2,
+        card_id: 2,
+        card: createMockCard({ id: 2 }),
+      });
+      Reflect.deleteProperty(unreadableDashcard.card, "dataset_query");
+      setup({
+        isAdmin: true,
+        dashboard: { dashcards: [DASHCARD, unreadableDashcard] },
+      });
+
       expect(
         screen.queryByTestId("dashboard-subscriptions-button"),
       ).not.toBeInTheDocument();
@@ -234,13 +302,20 @@ describe("DashboardSubscriptionsButton", () => {
       });
     });
 
-    it("should not render for non-admins without subscription permissions", () => {
+    it("should not render for non-admins without subscription permissions", async () => {
       setup({
         canManageSubscriptions: false,
         hasEmailSetup: true,
         isEnterprise: true,
         isAdmin: false,
       });
+
+      // With the permission, the button appears once the channel setup loads.
+      // Without it, the channel setup is never requested.
+      await waitForRequestsToSettle();
+      expect(fetchMock.callHistory.called("path:/api/pulse/form_input")).toBe(
+        false,
+      );
       expect(
         screen.queryByTestId("dashboard-subscriptions-button"),
       ).not.toBeInTheDocument();

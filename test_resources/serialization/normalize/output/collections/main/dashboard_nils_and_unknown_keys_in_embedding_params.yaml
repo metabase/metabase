@@ -1,0 +1,10 @@
+name: Dashboard every key
+entity_id: denormalized_00000002
+creator_id: user@example.com
+embedding_params: {}
+parameters: []
+serdes/meta:
+- model: Dashboard
+dashcards: []
+tabs: []
+width: fixed

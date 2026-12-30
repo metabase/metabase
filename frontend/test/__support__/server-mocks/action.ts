@@ -23,6 +23,20 @@ export function setupActionEndpoints(action: WritebackAction) {
   fetchMock.delete(`path:/api/action/${action.id}`, action);
 }
 
+export function setupConvertActionEndpoint(action: WritebackAction) {
+  fetchMock.post(`path:/api/action/${action.id}/convert`, action, {
+    name: `action-${action.id}-convert`,
+  });
+}
+
+export function setupGetActionEndpointError(
+  actionId: WritebackActionId,
+  status: number,
+  body: string,
+) {
+  fetchMock.get(`path:/api/action/${actionId}`, { status, body });
+}
+
 function setupActionPostEndpoint() {
   fetchMock.post(
     "path:/api/action",
@@ -40,8 +54,12 @@ function setupActionPostEndpoint() {
   );
 }
 
+export function setupActionByEntityIdEndpoint(action: WritebackAction) {
+  fetchMock.get(`path:/api/action/${action.entity_id}`, action);
+}
+
 export function setupActionsEndpoints(actions: WritebackAction[]) {
-  fetchMock.get("path:/api/action", actions);
+  fetchMock.get("path:/api/action", actions, { name: "actions-list" });
 
   setupActionPostEndpoint();
 

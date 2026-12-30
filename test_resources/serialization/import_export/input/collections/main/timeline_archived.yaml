@@ -1,0 +1,10 @@
+archived: true
+archived_directly: true
+creator_id: user@example.com
+default: true
+entity_id: timeline_000000000002
+events: []
+icon: cake
+name: Timeline archived
+serdes/meta:
+- model: Timeline

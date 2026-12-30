@@ -71,24 +71,23 @@
 
 (deftest known-rankers-test
   (testing "overridable rankers span every profile, not just :default"
-    ;; :library lives in :default; :data-layer only in :metabot
-    (is (contains? search.config/known-rankers :library))
+    ;; :official-collection lives in :default; :data-layer only in :metabot
+    (is (contains? search.config/known-rankers :official-collection))
     (is (contains? search.config/known-rankers :data-layer))))
 
 (deftest weight-tuning-test
   (testing "an exact name match outranks a single curation tier"
     (is (> (search.config/weight {:context :global} :exact)
            (search.config/weight {:context :global} :verified))))
-  (testing "the library boost is opt-in: off by default, a curation-tier boost for the data picker"
-    (is (= 0 (search.config/weight {:context :global} :library)))
-    (is (= 80 (search.config/weight {:context :data-picker} :library))))
-  (testing "in the data picker, an exact name match can overpower the library boost"
+  (testing "the library tier is opt-in: off by default, a curation-tier boost for the data picker"
+    (is (= 0 (search.config/scorer-param {:context :global} :official-collection :library)))
+    (is (= 80 (search.config/scorer-param {:context :data-picker} :official-collection :library))))
+  (testing "in the data picker, an exact name match can overpower the library tier"
     (is (> (search.config/weight {:context :data-picker} :exact)
-           (search.config/weight {:context :data-picker} :library))))
-  (testing "curation badges are tie-breakers by default; the data picker boosts them, but the library boost
-            outweighs both badges combined"
+           (search.config/scorer-param {:context :data-picker} :official-collection :library))))
+  (testing "curation badges are tie-breakers by default; the data picker boosts them, and the library tier outweighs
+            the official tier, which Library content gets in its place"
     (is (= 1 (search.config/weight {:context :global} :official-collection)))
     (is (= 1 (search.config/weight {:context :global} :verified)))
-    (is (> (search.config/weight {:context :data-picker} :library)
-           (+ (search.config/weight {:context :data-picker} :official-collection)
-              (search.config/weight {:context :data-picker} :verified))))))
+    (is (> (search.config/scorer-param {:context :data-picker} :official-collection :library)
+           (search.config/scorer-param {:context :data-picker} :official-collection :official)))))

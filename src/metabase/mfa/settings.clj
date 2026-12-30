@@ -15,7 +15,7 @@
 
 (defsetting mfa-enforcement
   (deferred-tru "Controls whether two-factor authentication is available to users. :off disables it entirely; :optional allows users to enroll voluntarily, :required mandates users enroll.")
-  :visibility :public
+  :visibility :admin-write-authed-read
   :type       :keyword
   :default    :off
   :export?    false

@@ -11,3 +11,12 @@
 .root {
   font-weight: inherit;
 }
+
+/*
+ * Default color. :where() gives it zero specificity, so any class that sets
+ * a color on Text (Anchor, utility classes) wins, whatever the stylesheet
+ * order.
+ */
+:where(.root) {
+  color: var(--mb-color-text-primary);
+}

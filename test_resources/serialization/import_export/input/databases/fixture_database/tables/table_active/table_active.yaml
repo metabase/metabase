@@ -1,0 +1,14 @@
+name: TABLE_ACTIVE
+display_name: Table Active
+db_id: Fixture Database
+active: true
+is_upload: true
+field_order: alphabetical
+show_in_getting_started: true
+serdes/meta:
+- model: Table
+data_authority: computed
+data_layer: final
+data_source: ingested
+database_require_filter: true
+is_writable: true

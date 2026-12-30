@@ -352,7 +352,7 @@
 (deftest ^:synchronized complexity-endpoint-force-recalculation-allows-active-scheduled-claim-test
   (testing "manual API recalculation does not share the cron/boot scoring claim"
     (let [active-claim (pr-str {:fingerprint "older-fingerprint"
-                                :claimed-at  (System/currentTimeMillis)
+                                :claimed-at  (m.util/now-epoch-ms)
                                 :owner       "scheduled-owner"})
           scoring-ran? (atom false)]
       (mt/with-temporary-setting-values [data-complexity-scoring-claim active-claim]

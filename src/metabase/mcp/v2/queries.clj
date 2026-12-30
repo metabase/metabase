@@ -5,11 +5,11 @@
    fresh-query guards re-run on every read). Landed with its first consumer (`metric_write`);
    the execute tools (query PR) add the minting call sites."
   (:require
-   [metabase.agent-api.query-guards :as query-guards]
-   [metabase.agent-api.settings :as agent-api.settings]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.lib.core :as lib]
+   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.session :as mcp.session]
+   [metabase.mcp.settings :as mcp.settings]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.recovery-hints :as v2.recovery-hints]
@@ -42,18 +42,22 @@
                               e))
     e))
 
+(def ^:private server-text-errors
+  "The agent errors whose message is server text, with any other text in it already quoted."
+  #{:query-preprocessing-failed :query-not-permitted :query-access-rules-failed
+    :query-source-unavailable})
+
 (defn- with-recovery-hint
   "`e` rewrapped by [[common/message-ex-info]] with v2's recovery message for its `ex-data` on a line after its
    message, keeping its data and with `e` as the cause, or unchanged when there is none.
 
-   `e`'s message is quoted, except for a preprocessing rejection. The pipeline writes that message from server text
-   and quotes the query processor's text in it."
+   `e`'s message is quoted, except for one of the [[server-text-errors]]."
   [^clojure.lang.ExceptionInfo e]
   (if-let [hint (v2.recovery-hints/recovery-hint (ex-data e))]
     (common/message-ex-info (if-let [text (common/exception-message e)]
                               (message/msg ["%s" "%s"]
                                            (cond-> text
-                                             (= :query-preprocessing-failed (:error (ex-data e))) message/raw)
+                                             (server-text-errors (:error (ex-data e))) message/raw)
                                            hint)
                               hint)
                             (ex-data e)
@@ -75,6 +79,15 @@
        (catch clojure.lang.ExceptionInfo e
          (throw (cond-> (with-schema-detail e)
                   (:agent-error? (ex-data e)) with-recovery-hint)))))))
+
+(defn check-query-runnable!
+  "[[metabot.construct/check-query-runnable!]] with v2 recovery advice on its agent errors ([[with-recovery-hint]])."
+  [query]
+  (try
+    (metabot.construct/check-query-runnable! query)
+    (catch clojure.lang.ExceptionInfo e
+      (throw (cond-> e
+               (:agent-error? (ex-data e)) with-recovery-hint)))))
 
 ;;; ------------------------------------------------ Portable queries ----------------------------------------------
 
@@ -141,6 +154,12 @@
       (common/throw-teaching-error (message/msg [(str "Query handle contents are invalid — run "
                                                       "the query again to get a fresh handle.")])))))
 
+(defn check-encoded-query-runnable!
+  "[[check-query-runnable!]] for the base64 `encoded-query` of a stored handle, whatever its shape (MBQL 5, native SQL
+   or the SDK's legacy `dataset_query`)."
+  [encoded-query]
+  (check-query-runnable! (decode-stored-query encoded-query)))
+
 (defn resolve-query-handle!
   "Resolve `handle` for `user-id` and re-run the fresh-query guards on the stored query, so a
    handle can never smuggle native SQL past the MBQL-scoped tools or grant access the caller has
@@ -157,7 +176,7 @@
                                                             "have expired; run the query again.")])))
         query (decode-stored-query encoded_query)]
     (query-guards/reject-native-query! query)
-    (query-guards/validate-serialized-query! query)
+    (query-guards/validate-serialized-query! query {:allow-zero-limit? true})
     (query-guards/check-token-query-permissions! query)
     {:query query :prompt prompt}))
 
@@ -183,7 +202,7 @@
             (common/throw-teaching-error (message/msg [(str "Query handle not found — it may "
                                                             "have expired; run the query again.")])))
         query (decode-stored-query encoded_query)]
-    (query-guards/validate-serialized-query! query)
+    (query-guards/validate-serialized-query! query {:allow-zero-limit? true})
     (query-guards/check-token-query-permissions! query)
     (when (seq (:parameters query))
       (common/throw-teaching-error
@@ -211,7 +230,7 @@
    guards those. Turning the switch off removes the agent's ability to write SQL, not the
    instance's ability to run questions it already has."
   [subject]
-  (when-not (agent-api.settings/mcp-execute-sql-enabled)
+  (when-not (mcp.settings/mcp-execute-sql-enabled)
     (common/throw-teaching-error
      (message/msg [(str "%s is disabled on this instance — an admin can "
                         "re-enable it with the mcp-execute-sql-enabled setting.")]

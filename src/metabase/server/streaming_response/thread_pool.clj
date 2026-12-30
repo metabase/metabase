@@ -1,9 +1,9 @@
 (ns metabase.server.streaming-response.thread-pool
   (:require
-   [metabase.config.core :as config])
+   [metabase.config.core :as config]
+   [metabase.util :as u])
   (:import
-   (java.util.concurrent Executors ThreadPoolExecutor)
-   (org.apache.commons.lang3.concurrent BasicThreadFactory)))
+   (java.util.concurrent Executors ThreadPoolExecutor)))
 
 (set! *warn-on-reflection* true)
 
@@ -14,12 +14,7 @@
 
 (defonce ^:private thread-pool*
   (delay
-    (Executors/newFixedThreadPool thread-pool-max-size
-                                  (.build
-                                   (doto (BasicThreadFactory/builder)
-                                     (.namingPattern "streaming-response-thread-pool-%d")
-                                     ;; Daemon threads do not block shutdown of the JVM
-                                     (.daemon true))))))
+    (Executors/newFixedThreadPool thread-pool-max-size (u/thread-factory "streaming-response-thread-pool-%d"))))
 
 (defn thread-pool
   "Thread pool for asynchronously running streaming responses."

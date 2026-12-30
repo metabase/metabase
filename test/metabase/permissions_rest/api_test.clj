@@ -9,8 +9,9 @@
    [metabase.permissions-rest.api-test-util :as perm-test-util]
    [metabase.permissions-rest.data-permissions.graph :as data-perms.graph]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.models.data-permissions :as data-perms]
+   [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -75,7 +76,7 @@
   "Add `user-id` to the Data Analysts group, temporarily enabling `advanced-permissions` to get past the addition gate."
   [user-id]
   (mt/with-premium-features #{:advanced-permissions}
-    (perms/add-user-to-group! user-id (data-analyst-group-id))))
+    (perms-group-membership/add-users-to-groups! [{:user user-id :group (data-analyst-group-id)}])))
 
 (defn- data-analyst-group-listed? []
   (contains? (set (map :id (fetch-groups))) (data-analyst-group-id)))
@@ -109,7 +110,7 @@
        (add-to-data-analyst-group-with-feature! user-id)
        (mt/with-premium-features #{}
          (is (data-analyst-group-listed?))
-         (perms/remove-user-from-group! user-id (data-analyst-group-id))
+         (perms-group-membership/remove-users-from-groups! [user-id] [(data-analyst-group-id)])
          (is (not (data-analyst-group-listed?))))))))
 
 (mt/when-ee-evailable
@@ -246,13 +247,20 @@
                     (is (some #(= (:id external-users-group) (:id %)) external-groups))))))))))
     (testing "when tenants feature is disabled"
       (mt/with-temporary-setting-values [use-tenants false]
-        (mt/with-temp [:model/PermissionsGroup regular-group {:name "Regular Group" :is_tenant_group false}]
+        (mt/with-temp [:model/PermissionsGroup regular-group {:name "Regular Group" :is_tenant_group false}
+                       :model/PermissionsGroup tenant-group {:name "Tenant Group" :is_tenant_group true}]
           (let [all-groups (fetch-groups)
                 internal-groups (fetch-groups :tenancy "internal")
                 external-groups (fetch-groups :tenancy "external")
-                regular-id (:id regular-group)]
+                regular-id (:id regular-group)
+                tenant-id (:id tenant-group)
+                all-external-users-id (:id (perms-group/all-external-users))]
             (testing "default behavior excludes tenant groups when tenants disabled"
-              (is (some #(= regular-id (:id %)) all-groups)))
+              (is (some #(= regular-id (:id %)) all-groups))
+              (is (not (some #(= tenant-id (:id %)) all-groups)))
+              (is (not (some #(= all-external-users-id (:id %)) all-groups))))
+            (testing "tenancy=internal also excludes tenant groups"
+              (is (not (some #(= tenant-id (:id %)) internal-groups))))
             (testing "tenancy=internal still works when tenants disabled"
               (is (some #(= regular-id (:id %)) internal-groups)))
             (testing "tenancy=external returns empty when tenants disabled"
@@ -434,7 +442,7 @@
 (deftest delete-group-audit-test
   (mt/with-premium-features #{:audit-app}
     (testing "permissions group delete is audited"
-      (let [{group-id :id} (t2/insert-returning-instance! :model/PermissionsGroup {:name "Delete Me"})
+      (let [[{group-id :id}] (perms-group/create-permissions-groups! [{:name "Delete Me"}])
             before-delete-count (t2/count :model/AuditLog)]
         (mt/user-http-request :crowberto :delete 204 (format "permissions/group/%d" group-id))
         (is (= (inc before-delete-count) (t2/count :model/AuditLog)))
@@ -609,7 +617,7 @@
         (mt/user-http-request
          :crowberto :put 200 "permissions/graph"
          (assoc-in (data-perms.graph/api-graph) [:groups gid db-id :create-queries] :query-builder-and-native))
-        (is (= :unrestricted (data-perms/table-permission-for-groups #{gid} :perms/view-data db-id nil)))))))
+        (is (= :unrestricted (get (data-perms/table-permissions-for-groups #{gid} :perms/view-data {0 db-id}) 0)))))))
 
 (deftest update-graph-response-echoes-only-modified-groups-test
   (testing "PUT /api/permissions/graph response :groups map contains only the request's modified group ids"
@@ -674,7 +682,7 @@
                      :model/Database         {db-id :id}  {}
                      :model/Table            {table-id :id} {:db_id db-id, :schema "PUBLIC"}]
         (mt/with-no-data-perms-for-all-users!
-          (perms/add-user-to-group! (mt/user->id :rasta) group)
+          (perms-group-membership/add-users-to-groups! [{:user (mt/user->id :rasta) :group group}])
           ;; First set both permissions to unrestricted/full
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
@@ -685,15 +693,9 @@
                          {"PUBLIC" {table-id :full}})))
           ;; Verify initial state
           (is (= :unrestricted
-                 (data-perms/table-permission-for-user (mt/user->id :rasta)
-                                                       :perms/view-data
-                                                       db-id
-                                                       table-id)))
+                 (get (data-perms/table-permissions-for-user (data-perms/user-info (mt/user->id :rasta)) :perms/view-data {table-id db-id}) table-id)))
           (is (= :one-million-rows
-                 (data-perms/table-permission-for-user (mt/user->id :rasta)
-                                                       :perms/download-results
-                                                       db-id
-                                                       table-id)))
+                 (get (data-perms/table-permissions-for-user (data-perms/user-info (mt/user->id :rasta)) :perms/download-results {table-id db-id}) table-id)))
           ;; Now try to set view-data to blocked while keeping download-results as full
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
@@ -704,15 +706,9 @@
                          {"PUBLIC" {table-id :full}})))
           ;; Verify that download-results was automatically set to no
           (is (= :blocked
-                 (data-perms/table-permission-for-user (mt/user->id :rasta)
-                                                       :perms/view-data
-                                                       db-id
-                                                       table-id)))
+                 (get (data-perms/table-permissions-for-user (data-perms/user-info (mt/user->id :rasta)) :perms/view-data {table-id db-id}) table-id)))
           (is (= :no
-                 (data-perms/table-permission-for-user (mt/user->id :rasta)
-                                                       :perms/download-results
-                                                       db-id
-                                                       table-id))))))))
+                 (get (data-perms/table-permissions-for-user (data-perms/user-info (mt/user->id :rasta)) :perms/download-results {table-id db-id}) table-id))))))))
 
 (deftest get-group-membership-test
   (testing "GET /api/permissions/membership"
@@ -915,9 +911,8 @@
                                                       :active     true
                                                       :created_at now
                                                       :updated_at now}))
-              group-ids  (t2/insert-returning-pks! :model/PermissionsGroup
-                                                   (for [i (range num-groups)]
-                                                     {:name (str "perf-test-group-" i "-" (random-uuid))}))]
+              group-ids  (vec (for [i (range num-groups)]
+                                (:id (first (perms-group/create-permissions-groups! [{:name (str "perf-test-group-" i "-" (random-uuid))}])))))]
           (try
             (let [base-graph    (data-perms.graph/api-graph {:group-ids group-ids})
                   view-perms    {"PUBLIC" (zipmap table-ids (repeat :unrestricted))}
@@ -970,7 +965,7 @@
      (let [group-id (u/the-id (perms-group/data-analyst))]
        (mt/with-temp [:model/User {user-id :id} {}]
          (mt/with-premium-features #{:advanced-permissions}
-           (perms/add-user-to-group! user-id group-id))
+           (perms-group-membership/add-users-to-groups! [{:user user-id :group group-id}]))
          (mt/with-premium-features #{}
            (mt/user-http-request :crowberto :put 204 (format "permissions/membership/%d/clear" group-id))
            (is (not (t2/exists? :model/PermissionsGroupMembership :user_id user-id :group_id group-id)))

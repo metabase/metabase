@@ -1,6 +1,55 @@
-import type { NotificationChannel } from "metabase-types/api";
+import { msgid, ngettext, t } from "ttag";
+
+import type {
+  NotificationChannel,
+  NotificationChannelUsageInfo,
+} from "metabase-types/api";
 
 import type { WebhookFormProps } from "./WebhookForm";
+
+/**
+ * The message of the confirmation before a webhook is deleted: which alerts lose it, which of them stop, and how many
+ * dashboard subscriptions send to it.
+ */
+export const getDeleteWebhookMessage = (
+  usageInfo: NotificationChannelUsageInfo,
+): string => {
+  const cannotUndo = t`You can't undo this.`;
+
+  const {
+    notifications,
+    notifications_with_no_other_destination: stoppingNotifications,
+    dashboard_subscriptions: dashboardSubscriptions,
+  } = usageInfo;
+
+  if (notifications === 0 && dashboardSubscriptions === 0) {
+    return `${t`No alerts or dashboard subscriptions send to this webhook.`} ${cannotUndo}`;
+  }
+
+  const sentences = [
+    notifications > 0 &&
+      ngettext(
+        msgid`This webhook will be removed from ${notifications} alert.`,
+        `This webhook will be removed from ${notifications} alerts.`,
+        notifications,
+      ),
+    stoppingNotifications > 0 &&
+      ngettext(
+        msgid`${stoppingNotifications} alert has no other destination and will stop.`,
+        `${stoppingNotifications} alerts have no other destination and will stop.`,
+        stoppingNotifications,
+      ),
+    dashboardSubscriptions > 0 &&
+      ngettext(
+        msgid`${dashboardSubscriptions} dashboard subscription sends to this webhook. It will stop if it has no other destination.`,
+        `${dashboardSubscriptions} dashboard subscriptions send to this webhook. Those with no other destination will stop.`,
+        dashboardSubscriptions,
+      ),
+    cannotUndo,
+  ];
+
+  return sentences.filter(Boolean).join(" ");
+};
 
 export const buildAuthInfo = (
   form: WebhookFormProps,

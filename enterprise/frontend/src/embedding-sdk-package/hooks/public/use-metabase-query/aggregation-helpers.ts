@@ -3,7 +3,7 @@ import {
   getAggregationResultColumnJavaScriptType,
 } from "embedding-sdk-shared/lib/create-metabase-query/result-columns";
 
-import type { SchemaColumn, SchemaJavaScriptType } from "../data-schema";
+import type { SchemaJavaScriptType } from "../data-schema";
 
 import type {
   AggregationColumn,
@@ -15,6 +15,8 @@ import type {
   NamedSavedAggregation,
   NumericAggregationDimension,
   OrderableAggregationDimension,
+  PercentileAggregationSchema,
+  SavedAggregation,
 } from "./types";
 
 type AggregationOptions<TName extends string> = {
@@ -101,6 +103,28 @@ export function median(
   return fieldAggregation("median", "Median", dimension, options);
 }
 
+/** The value of `dimension` at a percentile between 0 and 1: `percentile(duration, 0.95, { name: "p95" })` */
+export function percentile<const TDimension, const TName extends string>(
+  dimension: NumericAggregationDimension<TDimension>,
+  value: number,
+  options: AggregationOptions<TName>,
+): PercentileAggregationSchema<NumericAggregationDimension<TDimension>, TName>;
+export function percentile(
+  dimension: AggregationDimension,
+  value: number,
+  options: AggregationOptions<string>,
+): PercentileAggregationSchema<AggregationDimension, string> {
+  return {
+    type: "operator",
+    operator: "percentile",
+    args: [dimension, { type: "literal", value }],
+    name: options.name,
+    columns: [
+      { name: options.name, displayName: "Percentile", jsType: "number" },
+    ],
+  };
+}
+
 export function distinct<const TDimension>(
   dimension: TDimension,
 ): FieldAggregationSchema<"distinct", TDimension>;
@@ -175,11 +199,6 @@ function fieldAggregation(
   };
 }
 
-type SavedAggregation<TType extends "measure" | "metric"> = {
-  type: TType;
-  columns?: readonly SchemaColumn[];
-};
-
 function namedSavedAggregation<TType extends "measure" | "metric">(
   aggregation: SavedAggregation<TType>,
   name: string,
@@ -191,9 +210,19 @@ function namedSavedAggregation<TType extends "measure" | "metric">(
   };
 }
 
+/**
+ * @deprecated Names a Measure that the query of an app built for Metabase 65
+ * or 66 aggregates. A question aggregates by a Measure in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function measure<const TMeasure extends SavedAggregation<"measure">>(
   measure: TMeasure,
 ): TMeasure;
+/**
+ * @deprecated Names a Measure that the query of an app built for Metabase 65
+ * or 66 aggregates. A question aggregates by a Measure in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function measure<
   const TMeasure extends SavedAggregation<"measure">,
   const TName extends string,
@@ -208,9 +237,19 @@ export function measure(
   return options ? namedSavedAggregation(measure, options.name) : measure;
 }
 
+/**
+ * @deprecated Names a Metric that the query of an app built for Metabase 65 or
+ * 66 aggregates. A question aggregates by a Metric in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function metric<const TMetric extends SavedAggregation<"metric">>(
   metric: TMetric,
 ): TMetric;
+/**
+ * @deprecated Names a Metric that the query of an app built for Metabase 65 or
+ * 66 aggregates. A question aggregates by a Metric in its YAML file, and a
+ * dynamic query cannot.
+ */
 export function metric<
   const TMetric extends SavedAggregation<"metric">,
   const TName extends string,
@@ -234,5 +273,6 @@ export const aggregations = {
   measure,
   metric,
   min,
+  percentile,
   sum,
 } as const;

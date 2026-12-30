@@ -170,23 +170,21 @@
   [^Font font s]
   (neg? (.canDisplayUpTo font s)))
 
-(def ^:private get-lato
-  (letfn [(get-lato* []
-            (let [lato-names #{"Lato Regular" "Lato-Regular" "lato" "lato-regular"}
-                  env        (GraphicsEnvironment/getLocalGraphicsEnvironment)
-                  fonts      (.getAllFonts env)
-                  font       ^Font (some #(when (lato-names (.getName ^Font %)) %) fonts)]
-              font))]
-    (memoize get-lato*)))
+(def ^:private get-lato-faces
+  (letfn [(get-lato-faces* []
+            (let [lato-names #{"Lato Regular" "Lato-Regular" "lato" "lato-regular" "Lato Bold" "Lato Black"}
+                  env        (GraphicsEnvironment/getLocalGraphicsEnvironment)]
+              (filterv #(lato-names (.getName ^Font %)) (.getAllFonts env))))]
+    (memoize get-lato-faces*)))
 
 (defn- lato-can-render?
   [s]
-  (let [lato (get-lato)]
-    (when lato
-      (font-can-fully-render? lato s))))
+  (let [faces (get-lato-faces)]
+    (and (seq faces)
+         (every? #(font-can-fully-render? % s) faces))))
 
 (defn- wrap-non-lato-chars
-  "Wrap characters not supported by the installed Lato font in a span so that we can explicitly set the font to sans-serif.
+  "Wrap characters not supported by every installed Lato face in a span so that we can explicitly set the font to sans-serif.
   We do this to work around unexpected font-fallback behaviours in CSSBox.
 
   Lato is properly loaded/registered in `metabase.channel.render.style/regiter-fonts!`, which means the

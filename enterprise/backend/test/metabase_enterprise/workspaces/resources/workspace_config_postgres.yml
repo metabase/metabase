@@ -18,10 +18,10 @@ config:
     email: workspace@workspace.local
     password: password1
   settings:
-    remote-sync-url: https://github.com/metabase/stats-remote-sync
-    remote-sync-type: read-write
-    remote-sync-branch: main
-    remote-sync-token: not-real
+    git-sync-url: https://github.com/metabase/stats-remote-sync
+    git-sync-type: read-write
+    git-sync-branch: main
+    git-sync-token: not-real
   workspace:
     name: New workspace
     databases:

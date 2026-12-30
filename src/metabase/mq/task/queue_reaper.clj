@@ -84,7 +84,8 @@
 (task/defjob QueueReaper
   "Drops queue messages no node in the cluster has a listener for (older than the max age)."
   {:saved-class "metabase.mq.task.queue_reaper.QueueReaper"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [ctx]
   (if (< (node-uptime-ms) startup-grace-ms)
     ;; too soon after startup — a recovering cluster may still be draining a backlog of old-but-valid

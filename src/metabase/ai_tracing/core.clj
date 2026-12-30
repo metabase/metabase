@@ -38,7 +38,8 @@
   `metabase.ai-tracing.log`."
   (:require
    [metabase.ai-tracing.log :as ai-tracing.log]
-   [metabase.ai-tracing.settings :as ai-tracing.settings]))
+   [metabase.ai-tracing.settings :as ai-tracing.settings]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -119,8 +120,6 @@
 
 (defn- now-ns ^long [] (System/nanoTime))
 
-(defn- now-epoch-ms ^long [] (System/currentTimeMillis))
-
 (defn- new-node [span-type span-name attrs parent-id]
   ;; :start-ns (monotonic) drives duration; :start-epoch-ms (wall clock) drives the log line.
   (atom {:type           span-type
@@ -131,7 +130,7 @@
          :events         []
          :children       []
          :start-ns       (now-ns)
-         :start-epoch-ms (now-epoch-ms)}))
+         :start-epoch-ms (u/now-epoch-ms)}))
 
 (defn- finish-node [node]
   ;; one deref ⇒ a consistent snapshot (duration, start, and :children all from the same state).

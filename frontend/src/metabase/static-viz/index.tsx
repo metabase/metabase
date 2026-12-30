@@ -9,6 +9,10 @@ import {
 import { StaticVisualization } from "metabase/static-viz/components/StaticVisualization";
 import { LegacyStaticChart } from "metabase/static-viz/containers/LegacyStaticChart";
 import type { LegacyStaticChartType } from "metabase/static-viz/containers/LegacyStaticChart/LegacyStaticChart";
+import {
+  normalizeSettingsColors,
+  normalizeVisualizationColors,
+} from "metabase/static-viz/lib/colors";
 import { createStaticRenderingContext } from "metabase/static-viz/lib/rendering-context";
 import { measureTextEChartsAdapter } from "metabase/static-viz/lib/text";
 import { mutateColors } from "metabase/ui/colors/colors";
@@ -40,6 +44,7 @@ import type {
   VisualizerDataSourceId,
   VisualizerVizDefinition,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 import type {
   CellBackgroundColorsInput,
@@ -120,6 +125,33 @@ function getVisualizerRawSeries(
   ];
 }
 
+function normalizeSeriesColors(rawSeries: RawSeries): RawSeries {
+  return rawSeries.map((series) => ({
+    ...series,
+    card: {
+      ...series.card,
+      visualization_settings: normalizeVisualizationColors(
+        series.card.visualization_settings,
+      ),
+    },
+  }));
+}
+
+function normalizeLegacySettingsColors(settings: unknown): unknown {
+  return isObject(settings) ? normalizeSettingsColors(settings) : settings;
+}
+
+function normalizeLegacyCardColors(card: unknown): unknown {
+  return isObject(card)
+    ? {
+        ...card,
+        visualization_settings: normalizeLegacySettingsColors(
+          card.visualization_settings,
+        ),
+      }
+    : card;
+}
+
 function RenderChart(
   rawSeries: RawSeries<Card>,
   dashcardSettings: RenderChartDashcardSettings,
@@ -175,8 +207,8 @@ function RenderChart(
     seriesForRender,
     dashcardSettings,
   );
-  const rawSeriesWithRemappings = extractRemappings(
-    rawSeriesWithDashcardSettings,
+  const rawSeriesWithRemappings = normalizeSeriesColors(
+    extractRemappings(rawSeriesWithDashcardSettings),
   );
 
   const hasDevWatermark = Boolean(options.tokenFeatures.development_mode);
@@ -226,13 +258,13 @@ export function renderChart(input: RenderChartInput): RenderedChart {
     case "funnel":
       content = LegacyRenderChart("funnel", {
         data: input.data,
-        settings: input.settings,
+        settings: normalizeLegacySettingsColors(input.settings),
         tokenFeatures: input.tokenFeatures,
       });
       break;
     case "gauge":
       content = LegacyRenderChart("gauge", {
-        card: input.card,
+        card: normalizeLegacyCardColors(input.card),
         data: input.data,
         tokenFeatures: input.tokenFeatures,
       });

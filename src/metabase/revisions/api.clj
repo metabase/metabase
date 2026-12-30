@@ -3,18 +3,19 @@
    [clojure.set :as set]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
-   [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.parameters.params :as params]
+   [metabase.premium-features.core :as premium-features]
    [metabase.queries.core :as queries]
    [metabase.query-permissions.core :as query-perms]
    [metabase.revisions.db :as revisions.db]
    [metabase.revisions.models.revision :as revision]
+   [metabase.revisions.schema :as revisions.schema]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
    [metabase.util.regex :as u.regex]
+   [toucan2.core :as t2]
    [toucan2.model :as t2.model]))
 
 (def ^:private entity->model
@@ -25,13 +26,20 @@
            "segment"   :model/Segment
            "transform" :model/Transform}
     config/ee-available? (assoc "transform-test" :model/TransformTest
-                                "card-test"      :model/CardTest)))
+                                "card-test"      :model/CardTest
+                                "action-test"    :model/ActionTest
+                                "segment-test"   :model/SegmentTest
+                                "measure-test"   :model/MeasureTest)))
 
 (def ^:private Entity
   "Schema for a valid revisionable entity name."
   (into
    [:enum {:api/regex (u.regex/re-or (keys entity->model))}]
    (keys entity->model)))
+
+(def ^:private data-test-models
+  "The models of saved data tests, whose own API needs the `:transforms-testing` feature."
+  #{:model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest})
 
 (defn- entity-model
   "The model named by `entity-name`, with its namespace loaded."
@@ -108,9 +116,11 @@
 
 (defn- check-new-revision-card-references
   [model id revision]
-  (doseq [card-id (set/difference (revision-card-references revision)
-                                  (stored-card-references model id))]
-    (api/read-check :model/Card card-id))
+  (let [card-ids (vec (set/difference (revision-card-references revision)
+                                      (stored-card-references model id)))
+        id->card (into {} (map (juxt :id identity)) (t2/hydrate (revisions.db/cards-by-ids card-ids) :can_read))]
+    (doseq [card-id card-ids]
+      (api/read-check (get id->card card-id))))
   (query-perms/check-parameter-field-permissions (revision-parameter-field-ids model revision)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -126,8 +136,6 @@
                                                      [:entity      Entity]
                                                      [:revision_id ms/PositiveInt]]]
   (let [model    (entity-model entity)
-        ;; Before any lookup, so that a refusal does not depend on whether `id` exists.
-        _        (revision/check-revert-available model)
         instance (revisions.db/entity model id)
         _        (api/write-check instance)
         revision (api/check-404 (revisions.db/revision (name model) id revision-id))]
@@ -136,25 +144,22 @@
       ;; TODO -- we should be using something like `api/read-check` for this, but unfortunately the impl for Cards
       ;; doesn't actually check important stuff like this.
       ;; restoring saved content, so a reverted query may keep referencing columns marked "Do not include"
-      (query-perms/check-run-permissions-for-query (dissoc (get-in revision [:object :dataset_query]) :query-permissions/perms)
-                                                   {:allow-sensitive-fields? true}))
-    (when (contains? #{:model/Transform :model/TransformTest :model/CardTest} model)
-      (api/check-403 (mi/can-write? (merge instance (:object revision)))))
-    ;; for Segments and Measures `table_id` is re-derived from `definition` on update, so when the restored definition
-    ;; specifies a source table, check write perms against that table rather than the revision's stored `table_id`
-    (when (contains? #{:model/Segment :model/Measure} model)
-      (let [table-id (some-> (get-in revision [:object :definition])
-                             not-empty
-                             lib-be/normalize-query
-                             lib/primary-source-table-id)]
-        (api/check-403 (mi/can-write? (cond-> (merge instance (:object revision))
-                                        table-id (assoc :table_id table-id))))))
+      (query-perms/check-run-permissions-for-queries [(dissoc (get-in revision [:object :dataset_query]) :query-permissions/perms)]
+                                                     {:allow-sensitive-fields? true}))
+    (when (contains? data-test-models model)
+      (api/check-403 (mi/can-write? (t2/hydrate (merge instance (:object revision)) :can_write))))
+    (when (contains? #{:model/Transform :model/Segment :model/Measure :model/Dashboard :model/Card
+                       :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest :model/MeasureTest} model)
+      (api/update-check instance (:object revision)))
     (when (contains? #{:model/Dashboard :model/Card} model)
-      (collection/check-allowed-to-change-collection instance (:object revision))
       (when (api/column-will-change? (:dashboard_id instance) (get (:object revision) :dashboard_id ::api/not-provided))
-        (doseq [dashboard-id (keep identity [(:dashboard_id instance)
-                                             (:dashboard_id (:object revision))])]
-          (api/write-check :model/Dashboard dashboard-id)))
+        (let [dashboard-ids (vec (keep identity [(:dashboard_id instance)
+                                                 (:dashboard_id (:object revision))]))
+              id->dashboard (into {}
+                                  (map (juxt :id identity))
+                                  (t2/hydrate (revisions.db/dashboards-by-ids dashboard-ids) :can_write))]
+          (doseq [dashboard-id dashboard-ids]
+            (api/write-check (get id->dashboard dashboard-id)))))
       (check-new-revision-card-references model id revision))
     ;; ok, we're g2g
     (revision/revert!
@@ -175,3 +180,25 @@
   (let [model (entity-model entity)]
     (api/read-check model id)
     (revision/revisions+details model id)))
+
+(api.macros/defendpoint :get "/:entity/:id/:revision-id" :- ::revisions.schema/revision-vs-current
+  "Fetch the Revision `revision-id` of an object against the object now: `:revision` holds the Revision's id,
+  timestamp, user and the snapshot it recorded, under `:object`; `:current` holds the snapshot of the object now; and
+  `:diff` goes from the first snapshot to the second, in the shape of the diffs of the object's history.
+
+  404 when the object has no Revision `revision-id`, for example when it was pruned or belongs to another object. 403
+  when the caller may not read the object, or that Revision's snapshot; the history of the object omits such a
+  Revision.
+
+  402 for a data test when the instance lacks `:transforms-testing`, as the test's own API answers."
+  [{:keys [entity id revision-id]} :- [:map {:closed true}
+                                       [:entity      Entity]
+                                       [:id          ms/PositiveInt]
+                                       [:revision-id ms/PositiveInt]]]
+  (let [[model instance] (model-and-instance entity id)
+        _                (when (contains? data-test-models model)
+                           (premium-features/assert-has-feature :transforms-testing (tru "Transforms Testing")))
+        _                (api/read-check instance)
+        revision         (api/check-404 (revisions.db/revision (name model) id revision-id))]
+    (api/check-403 (first (revision/revisions-readable? model [(:object revision)])))
+    (revision/revision-vs-current model instance revision)))

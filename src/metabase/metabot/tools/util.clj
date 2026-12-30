@@ -7,6 +7,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
+   [metabase.metabot.curation :as metabot.curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
@@ -510,7 +511,7 @@
   Only cards visible to the current user are returned, excluding those backed by a destination
   (routed) database (see [[destination-db-ids]])."
   [metabot-id & {:keys [limit]}]
-  (let [cards (metabot.db/metabot-metrics-and-models metabot-id limit)
+  (let [cards (metabot.db/metabot-metrics-and-models metabot-id (metabot.curation/feature-gates) limit)
         destination-ids (destination-db-ids (into #{} (keep :database_id) cards))]
     (if (seq destination-ids)
       (remove #(contains? destination-ids (:database_id %)) cards)
@@ -535,8 +536,8 @@
   [card-ids]
   (when (seq card-ids)
     (into {}
-          (comp (filter mi/can-read?) (u/index-by :id))
-          (metabot.db/card-source-rows card-ids))))
+          (u/index-by :id)
+          (mi/readable (metabot.db/card-source-rows card-ids)))))
 
 (defn card-source-table-id
   "Return the ID of the table that the card with `card-id` reads from, following its source cards.

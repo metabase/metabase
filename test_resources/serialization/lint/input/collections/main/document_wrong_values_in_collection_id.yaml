@@ -1,0 +1,16 @@
+collection_id:
+  unexpected: true
+collection_position:
+  unexpected: true
+content_type:
+  unexpected: true
+creator_id:
+  unexpected: true
+document:
+  unexpected: true
+entity_id:
+  unexpected: true
+name:
+  unexpected: true
+serdes/meta:
+- model: Document

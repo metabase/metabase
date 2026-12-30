@@ -177,6 +177,17 @@
         ;; validation does not coerce — the string survives for the QP to parse at execution time
         (is (= literal (resolve-absolute-datetime literal unit)))))))
 
+(deftest invalid-datetime-without-unit-test
+  (let [parsed {"lib/type" "mbql/query"
+                "database" "Sample"
+                "stages"   [{"lib/type"     "mbql.stage/mbql"
+                             "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                             "filters"      [["=" {}
+                                              ["field" {} ["Sample" "PUBLIC" "ORDERS" "CREATED_AT"]]
+                                              ["absolute-datetime" {} "unknown date"]]]}]}]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid temporal literal .*unknown date"
+                          (repr.resolve/resolve-query mp (repr.repair/repair mp parsed))))))
+
 (deftest validate-absolute-datetime-literals-rejects-invalid-test
   (testing "a structurally-ISO but out-of-range literal fails fast with an agent-facing error"
     (let [ex (try (resolve-absolute-datetime "2024-13-45" "day") nil

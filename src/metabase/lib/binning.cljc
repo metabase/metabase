@@ -1,7 +1,6 @@
 (ns metabase.lib.binning
   (:refer-clojure :exclude [mapv select-keys get-in])
   (:require
-   [clojure.set :as set]
    [clojure.string :as str]
    [metabase.lib.binning.util :as lib.binning.util]
    [metabase.lib.dispatch :as lib.dispatch]
@@ -14,7 +13,6 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.util :as lib.util]
-   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [mapv select-keys get-in]]))
@@ -182,6 +180,20 @@
    column-binning :- [:maybe ::lib.schema.binning/binning.resolved]]
   (binning= (:mbql binning-option) column-binning))
 
+(mu/defn default-bin-bounds :- [:maybe [:map [:min-value number?] [:max-value number?]]]
+  "The min and max of `column` that a `{:strategy :default}` binned breakout in the query stage is binned by, or nil."
+  [query        :- ::lib.schema/query
+   stage-number :- :int
+   column       :- ::lib.schema.metadata/column]
+  (let [field-id-or-name->filters (lib.binning.util/filters->field-map
+                                   (:filters (lib.util/query-stage query stage-number)))
+        ;; key the filter lookup by the ref's own id-or-name, like the middleware does — filters on a
+        ;; card/model-sourced column reference it by *name* even though its metadata still carries an `:id`
+        [_tag _opts id-or-name]   (lib.ref/ref column)]
+    (lib.binning.util/extract-bounds id-or-name
+                                     (:fingerprint column)
+                                     field-id-or-name->filters)))
+
 (mu/defn default-bin-width :- [:maybe ::lib.schema.binning/bin-width]
   "Resolve the bin width the query processor's binning middleware will use for a `{:strategy :default}` binned
   breakout on `column`, taking into account the query stage's own comparison/`:between` filters on the column (which
@@ -194,19 +206,11 @@
   [query        :- ::lib.schema/query
    stage-number :- :int
    column       :- ::lib.schema.metadata/column]
-  (let [field-id-or-name->filters (lib.binning.util/filters->field-map
-                                   (:filters (lib.util/query-stage query stage-number)))
-        ;; key the filter lookup by the ref's own id-or-name, like the middleware does — filters on a
-        ;; card/model-sourced column reference it by *name* even though its metadata still carries an `:id`
-        [_tag _opts id-or-name]   (lib.ref/ref column)]
-    (when-let [{:keys [min-value max-value], :as bounds}
-               (lib.binning.util/extract-bounds id-or-name
-                                                (:fingerprint column)
-                                                field-id-or-name->filters)]
-      (let [[strategy options] (lib.binning.util/resolve-options query :default nil column min-value max-value)
-            options            (merge bounds options)]
-        (:bin-width (or (lib.binning.util/nicer-breakout strategy options)
-                        options))))))
+  (when-let [{:keys [min-value max-value], :as bounds} (default-bin-bounds query stage-number column)]
+    (let [[strategy options] (lib.binning.util/resolve-options query :default nil column min-value max-value)
+          options            (merge bounds options)]
+      (:bin-width (or (lib.binning.util/nicer-breakout strategy options)
+                      options)))))
 
 (mu/defn resolve-bin-width :- [:maybe [:map
                                        [:bin-width ::lib.schema.binning/bin-width]
@@ -256,12 +260,6 @@
            :min-value value
            :max-value (+ value bin-width)})))))
 
-(defn- binning-info->binning-options
-  [binning-info]
-  (-> binning-info
-      u/normalize-map
-      (set/rename-keys {:binning-strategy :strategy})))
-
 (defn ends-with-binning?
   "Decide whether string `s` has binning suffix based on `binning-options`."
   [s binning-options semantic-type]
@@ -275,15 +273,3 @@
           (ends-with-binning? s binning-options semantic-type))
     s
     (lib.util/format "%s: %s" s (binning-display-name binning-options semantic-type))))
-
-;;; TODO (Cam 6/13/25) -- only used outside of Lib; Lib doesn't use `snake_cased` keys. We should reconsider if this
-;;; belongs in Lib in its current shape.
-(defn ensure-binning-in-display-name
-  "Update results column so binning is contained in its display_name."
-  {:deprecated "0.57.0"}
-  [column]
-  (if (:binning_info column)
-    (update column :display_name #(ensure-ends-with-binning %1
-                                                            (binning-info->binning-options (:binning_info column))
-                                                            (:semantic_type column)))
-    column))

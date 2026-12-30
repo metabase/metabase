@@ -8,11 +8,13 @@
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.lib.util :as lib.util]
    [metabase.models.interface :as mi]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [empty?]]))
+   [metabase.util.performance :as perf :refer [empty?]]))
 
 (set! *warn-on-reflection* true)
 
@@ -22,6 +24,10 @@
     :mbql/query      (lib.schema.common/normalize-map-no-kebab-case query)
     (:query :native) (mbql.normalize/normalize query)
     (lib.schema.common/normalize-map-no-kebab-case query)))
+
+(defn- rethrow-interruption! [error]
+  (when-let [interrupted (perf/some #(when (instance? InterruptedException %) %) (u/full-exception-chain error))]
+    (throw interrupted)))
 
 (mu/defn normalize-query :- [:maybe
                              [:multi {:dispatch (comp boolean empty?)}
@@ -80,10 +86,22 @@
     ;; Normalization failed. Degrade to {} so bad stored data can't break callers,
     ;; but in strict mode (saving) rethrow rather than persist a query we couldn't parse.
     (fn [e]
+      (rethrow-interruption! e)
       (when strict?
         (throw e))
       (log/errorf "Error normalizing query: %s" (ex-message e))
       {}))))
+
+(defn query-first-stage
+  "The first stage of `query`, a query in MBQL 5 or legacy form, read without a metadata provider or the app DB; nil for
+  an empty query."
+  [query]
+  (when (and (map? query) (seq query))
+    (let [query (normalize-mbql query)]
+      (-> (cond-> query
+            (= :mbql-version/legacy (lib/normalized-mbql-version query)) lib/->mbql5)
+          :stages
+          first))))
 
 (defn- transform-query-in [query]
   (when-not (map? query)
@@ -107,9 +125,16 @@
              normalize-query
              lib/prepare-after-deserialization)))
      (fn [e]
+       (rethrow-interruption! e)
        (log/errorf "Error deserializing dataset_query from app DB: %s" (ex-message e))
        {}))))
 
 (def transform-query
   "Toucan 2 transform spec for Card `dataset_query` and other columns that store MBQL."
   {:in transform-query-in, :out transform-query-out})
+
+(def transform-visualization-settings
+  "Toucan 2 transform spec for the `visualization_settings` of Cards and DashboardCards, normalized both ways."
+  (let [normalize #(lib/normalize ::lib.schema.visualization/visualization-settings %)]
+    {:in  (comp mi/json-in normalize)
+     :out (comp normalize mi/json-out-without-keywordization)}))

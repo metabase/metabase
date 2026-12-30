@@ -6,8 +6,10 @@ import type {
   OnToggleSelected,
   OnToggleSelectedWithItem,
 } from "metabase/common/collections/types";
-import { isRootTrashCollection } from "metabase/common/collections/utils";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
+import {
+  isLibraryRootOrSubCollection,
+  isRootTrashCollection,
+} from "metabase/common/collections/utils";
 import type { BreakpointName } from "metabase/ui/theme";
 import type { Collection } from "metabase-types/api";
 
@@ -37,7 +39,7 @@ export const canSelectItems = (
   if (typeof onToggleSelected !== "function") {
     return false;
   }
-  if (PLUGIN_LIBRARY.isLibraryCollectionType(collection?.type)) {
+  if (isLibraryRootOrSubCollection({ type: collection?.type })) {
     return false;
   }
   return Boolean(collection?.can_write) || isRootTrashCollection(collection);

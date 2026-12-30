@@ -1,0 +1,29 @@
+caveats: text
+creator_id: user@example.com
+definition:
+  database: Fixture Database
+  stages:
+  - filters:
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - segment
+      - {}
+      - segment_0000000000000
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+description: text
+entity_id: segment_0000000000001
+name: Segment every key
+points_of_interest: text
+serdes/meta:
+- model: Segment

@@ -1,15 +1,17 @@
 (ns metabase.channel.shared
   "Shared functions for channel implementations."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [malli.error :as me]
    [medley.core :as m]
-   [metabase.driver :as driver]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr])
   (:import
+   (java.io File)
    (net.redhogs.cronparser CronExpressionDescriptor Options)))
 
 (set! *warn-on-reflection* true)
@@ -21,6 +23,24 @@
   (when-let [errors (some-> (mr/explain schema value)
                             me/humanize)]
     (throw (ex-info (tru "Invalid channel details") {:errors errors}))))
+
+(defn attachment-dir
+  "A new path in the temp directory for the files of the messages of one send, created by the first
+  [[attachment-file!]]; the owner of the send removes it with [[delete-attachment-dir!]]."
+  ^File []
+  (io/file (System/getProperty "java.io.tmpdir") (str "metabase_attachments_" (random-uuid))))
+
+(defn attachment-file!
+  "Create a new empty file named with `prefix` and `suffix` in `dir`, creating `dir` when it does not exist yet."
+  ^File [^File dir ^String prefix ^String suffix]
+  (.mkdirs dir)
+  (File/createTempFile prefix suffix dir))
+
+(defn delete-attachment-dir!
+  "Delete `dir` and the files in it, when it exists."
+  [^File dir]
+  (run! #(io/delete-file % true) (.listFiles dir))
+  (io/delete-file dir true))
 
 (defn- maybe-deref
   [x]
@@ -52,10 +72,6 @@
           ;; Re-throw other exceptions
           (throw e))))))
 
-(defn- schedule-timezone
-  []
-  (or (driver/report-timezone) "UTC"))
-
 (defn- format-time
   "Format hour and minute into a 12-hour time string with AM/PM."
   [hour minute]
@@ -76,7 +92,7 @@
                                                        (.setZeroBasedDayOfWeek false)))
           s (str (u/lower-case-en (subs s 0 1))
                  (subs s 1))]
-      (format "Run %s %s" s (schedule-timezone)))
+      (format "Run %s %s" s (qp.timezone/schedule-timezone-id)))
     (catch Exception e
       (log/errorf "Failed to parse cron expression %s: %s" cron-string (ex-message e))
       nil)))
@@ -85,7 +101,7 @@
   "Convert a cron string to a human-readable description."
   [cron-string]
   (let [[seconds minutes hours day-of-month month day-of-week year] (str/split cron-string #"\s+")
-        timezone (schedule-timezone)]
+        timezone (qp.timezone/schedule-timezone-id)]
     (cond
       ;; Hourly pattern
       (and

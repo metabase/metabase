@@ -7,12 +7,12 @@ import * as TextInputStories from "./TextInput.stories";
 
 # TextInput
 
-Our themed wrapper around [Mantine TextInput](https://v6.mantine.dev/core/text-input/).
+Our themed wrapper around [Mantine TextInput](https://v9.mantine.dev/core/text-input/).
 
 ## Docs
 
 - [Figma File](https://www.figma.com/file/oIZhYS5OoRA7twd4KqN4Eu/Input-%2F-Text?type=design&node-id=1-96&mode=design&t=yaNljw178EFJeU7k-0)
-- [Mantine TextInput Docs](https://v6.mantine.dev/core/text-input/)
+- [Mantine TextInput Docs](https://v9.mantine.dev/core/text-input/)
 
 ## Examples
 
@@ -53,6 +53,12 @@ Our themed wrapper around [Mantine TextInput](https://v6.mantine.dev/core/text-i
 #### Read only
 
 <Canvas of={TextInputStories.ReadOnlyMd} />
+
+#### Read-only variant
+
+For a value people only copy, like a link or a one-time key, add `variant="read-only"` to `readOnly`. The field turns gray with no border, so it doesn't look editable.
+
+<Canvas of={TextInputStories.ReadOnlyVariantMd} />
 
 ### Size - xs
 

@@ -1,6 +1,7 @@
 (ns metabase.driver.test-util
   (:require
    [mb.hawk.parallel]
+   [metabase.driver :as driver]
    [metabase.driver.events.report-timezone-updated]
    [metabase.test.initialize :as initialize])
   (:import
@@ -15,6 +16,14 @@
   (when (initialize/initialized? :db)
     (initialize/initialize-if-needed! :plugins)
     (#'metabase.driver.events.report-timezone-updated/notify-all-databases-updated)))
+
+(defn session-timezone-driver?
+  "Whether `driver` keeps the report time zone in the state of a pooled JDBC connection. A connection with the time zone
+  of one test can go back to the pool and serve another test, so tests on such a driver must not set different report
+  time zones at the same time."
+  [driver]
+  (and (isa? driver/hierarchy driver :sql-jdbc)
+       (driver/database-supports? driver :set-timezone nil)))
 
 (defmacro wrap-notify-all-databases-updated!
   [& body]

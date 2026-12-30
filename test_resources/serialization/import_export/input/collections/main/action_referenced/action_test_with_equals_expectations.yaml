@@ -1,0 +1,15 @@
+action_id: action_00000000000000
+creator_id: user@example.com
+entity_id: actiontest_0000000003
+expectations:
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  name: text
+  rows: []
+  type: equals
+inputs: []
+name: Action test with equals expectations
+serdes/meta:
+- model: ActionTest

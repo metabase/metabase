@@ -26,7 +26,7 @@ import {
 import {
   canonicalCollectionId,
   isItemCollection,
-  isLibraryCollection,
+  isLibraryRootOrSubCollection,
   isReadOnlyCollection,
   isRootPersonalCollection,
   isRootTrashCollection,
@@ -391,7 +391,7 @@ export function useSetCollection() {
           return () =>
             updateTable({
               id,
-              collection_id: table.collection_id,
+              collection_id: table.collection?.id ?? null,
             });
         })
         .with({ model: "timeline" }, async ({ id }) => {
@@ -455,6 +455,6 @@ export function canMoveItem(item: CollectionItem, collection?: Collection) {
     isMovable(item) &&
     !(isItemCollection(item) && isRootPersonalCollection(item)) &&
     // Unjustified type cast. FIXME
-    !isLibraryCollection(item as Pick<Collection, "type">)
+    !isLibraryRootOrSubCollection(item as Pick<Collection, "type">)
   );
 }

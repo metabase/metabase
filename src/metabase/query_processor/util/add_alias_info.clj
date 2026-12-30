@@ -42,6 +42,7 @@
   this alias. This alias is guaranteed to be unique."
   (:refer-clojure :exclude [mapv select-keys some empty? not-empty get-in])
   (:require
+   [clojure.string :as str]
    [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
@@ -54,16 +55,13 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.walk :as lib.walk]
    [metabase.query-processor.error-type :as qp.error-type]
-   [metabase.query-processor.middleware.annotate.legacy-helper-fns :as annotate.legacy-helper-fns]
-   ;; the legacy QP pipeline still conveys the metadata provider via the ambient store; no MBQL 5 path yet
-   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [mapv select-keys some empty? not-empty get-in]]))
+   [metabase.util.performance :refer [empty? get-in mapv not-empty select-keys some]]))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (mu/defn- ^:dynamic *escape-alias-fn* :- :string
@@ -331,6 +329,18 @@
                         {:stage-path stage-path, :stage stage}
                         e))))))
 
+(defn- missing-join-column-exception
+  "Exception thrown when a join condition refers to a column that the joined source no longer returns."
+  [join column-alias available-aliases]
+  (ex-info
+   (tru "Column {0} in the condition of join {1} does not exist in the joined source. It may have been renamed or removed. Available columns: {2}."
+        (pr-str column-alias)
+        (pr-str (:alias join))
+        (str/join ", " (sort available-aliases)))
+   {:type         qp.error-type/invalid-query
+    :join-alias   (:alias join)
+    :column-alias column-alias}))
+
 (defn- update-ref-from-this-join [query
                                   join-path
                                   join
@@ -366,7 +376,10 @@
                                                    :join join
                                                    :ref  field-ref
                                                    :col  col})))
-        source-alias          (escaped-desired-alias query (lib.walk/join-last-stage-path join-path join) last-stage-alias)
+        _                     (when-let [desired-alias->escaped (::desired-alias->escaped (get-in query join-last-stage-path))]
+                                (when-not (contains? desired-alias->escaped last-stage-alias)
+                                  (throw (missing-join-column-exception join last-stage-alias (keys desired-alias->escaped)))))
+        source-alias          (escaped-desired-alias query join-last-stage-path last-stage-alias)
         source-table          (escaped-join-alias query parent-stage-path (:join-alias opts))]
     ;; don't need to calculate `::desired-alias` because it may not be returned and even if it is it's not getting
     ;; returned in the join conditions
@@ -482,26 +495,9 @@
    (fn [_query _path-type _path stage-or-join]
      (dissoc stage-or-join ::join-alias->escaped ::desired-alias->escaped))))
 
-(mu/defn- add-alias-info* :- ::lib.schema/query
-  [query   :- ::lib.schema/query
-   options :- [:maybe ::options]]
-  (try
-    (-> query
-        (escape-join-aliases options)
-        (assoc ::original query)
-        add-alias-info**
-        clean-up-our-mess
-        (dissoc ::original))
-    (catch Throwable e
-      (throw (ex-info (format "Error adding alias info to query: %s" (ex-message e))
-                      {:query query, :options options}
-                      e)))))
-
-(mu/defn add-alias-info :- :map
+(mu/defn add-alias-info :- ::lib.schema/query
   "Add extra info to `:field` clauses, `:expression` references, and `:aggregation` references in `query`. `query` must
   be fully preprocessed.
-
-  Works on MBQL 5 queries, MBQL 4 (legacy) outer queries, or MBQL 4 inner queries.
 
   Adds some or all of the following keys:
 
@@ -527,32 +523,18 @@
 
   If this is a nested column, the path to the column, e.g. for `grandparent.parent.child` this will be `[\"grandparent\"
   \"child\"]."
-  ([query :- [:or ::lib.schema/query :metabase.legacy-mbql.schema/Query :metabase.legacy-mbql.schema/MBQLInnerQuery]]
+  ([query :- ::lib.schema/query]
    (add-alias-info query nil))
-
-  ([query   :- [:or ::lib.schema/query :metabase.legacy-mbql.schema/Query :metabase.legacy-mbql.schema/MBQLInnerQuery]
+  ([query   :- ::lib.schema/query
     options :- [:maybe ::options]]
-   (cond
-     ;; MBQL 5 query
-     (= (:lib/type query) :mbql/query)
-     (add-alias-info* query options)
-
-     ;; MBQL 4 outer query
-     (:type query)
-     (-> (lib/query (qp.store/metadata-provider) query)
-         (add-alias-info* options)
-         lib/->legacy-MBQL)
-
-     ;; MBQL 4 inner MBQL query
-     ((some-fn :source-table :source-query) query)
+   (try
      (-> query
-         ;; legacy inner-query entry point; the deprecated bridge is the only path to a Lib query here
-         #_{:clj-kondo/ignore [:deprecated-var]}
-         annotate.legacy-helper-fns/legacy-inner-query->mbql5-query
-         (add-alias-info options)
-         lib/->legacy-MBQL
-         :query)
-
-     :else
-     (throw (ex-info "Don't know what type of query this is, cannot add-alias-info!"
-                     {:query query, :type qp.error-type/qp})))))
+         (escape-join-aliases options)
+         (assoc ::original query)
+         add-alias-info**
+         clean-up-our-mess
+         (dissoc ::original))
+     (catch Throwable e
+       (throw (ex-info (format "Error adding alias info to query: %s" (ex-message e))
+                       {:query query, :options options}
+                       e))))))

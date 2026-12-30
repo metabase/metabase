@@ -1,15 +1,15 @@
 import cx from "classnames";
 import { type JSX, useMemo, useState } from "react";
-import { useAsync } from "react-use";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
 import { getPreviewParamsBySlug } from "metabase/embedding/components/EmbedModal/StaticEmbedSetupPane/lib/get-preview-params-by-slug";
 import { getStaticEmbedSetupPublishHandlers } from "metabase/embedding/components/EmbedModal/StaticEmbedSetupPane/lib/get-static-embed-setup-publish-handlers";
+import { EMBEDDING_SECRET_PLACEHOLDER } from "metabase/embedding/constants";
 import { trackStaticEmbedCodeCopied } from "metabase/embedding/lib/analytics";
 import { getEmbedServerCodeExampleOptions } from "metabase/embedding/lib/code";
 import { getIframeQueryWithoutDefaults } from "metabase/embedding/lib/code-templates";
-import { getSignedPreviewUrlWithoutHash } from "metabase/embedding/lib/embed";
+import { getPreviewUrlWithoutHash } from "metabase/embedding/lib/embed";
 import type {
   EmbedResource,
   EmbedResourceParameter,
@@ -21,7 +21,6 @@ import { useSelector } from "metabase/redux";
 import { getCanWhitelabel } from "metabase/selectors/whitelabel";
 import { useSetting } from "metabase/settings";
 import { Paper, Stack, Tabs } from "metabase/ui";
-import { checkNotNull } from "metabase/utils/types";
 import type { EmbeddingParameters } from "metabase-types/api";
 
 import { EmbedModalContentStatusBar } from "./EmbedModalContentStatusBar";
@@ -59,7 +58,6 @@ export const StaticEmbedSetupPane = ({
   const [activePane, setActivePane] = useState<ActivePreviewPane>("code");
 
   const siteUrl = useSetting("site-url");
-  const secretKey = checkNotNull(useSetting("embedding-secret-key"));
   const exampleDashboardId = useSetting("example-dashboard-id");
   const initialEmbeddingParams = getDefaultEmbeddingParams(
     resource,
@@ -98,7 +96,7 @@ export const StaticEmbedSetupPane = ({
 
   const serverCodeOptions = getEmbedServerCodeExampleOptions({
     siteUrl,
-    secretKey,
+    secretKey: EMBEDDING_SECRET_PLACEHOLDER,
     resourceType,
     resourceId: resource.id,
     params: previewParametersBySlug,
@@ -119,14 +117,13 @@ export const StaticEmbedSetupPane = ({
     embeddingParams,
   });
 
-  const { value: iframeUrlWithoutHash = null } = useAsync(
-    async () =>
-      getSignedPreviewUrlWithoutHash(
+  const iframeUrlWithoutHash = useMemo(
+    () =>
+      getPreviewUrlWithoutHash(
         siteUrl,
         resourceType,
         resource.id,
         previewParametersBySlug,
-        secretKey,
         embeddingParams,
       ),
     [
@@ -134,7 +131,6 @@ export const StaticEmbedSetupPane = ({
       resourceType,
       resource.id,
       previewParametersBySlug,
-      secretKey,
       embeddingParams,
     ],
   );
@@ -164,7 +160,7 @@ export const StaticEmbedSetupPane = ({
         resource={resource}
         resourceType={resourceType}
         siteUrl={siteUrl}
-        secretKey={secretKey}
+        secretKey={EMBEDDING_SECRET_PLACEHOLDER}
         params={previewParametersBySlug}
         displayOptions={displayOptions}
         serverCodeOptions={serverCodeOptions}

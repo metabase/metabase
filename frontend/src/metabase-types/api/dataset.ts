@@ -77,6 +77,7 @@ export interface DatasetColumn {
   remapped_to?: string;
   effective_type?: string;
   binning_info?: BinningMetadata | null;
+  converted_timezone?: string;
   settings?: ColumnSettings;
   fingerprint?: FieldFingerprint | null;
 
@@ -272,6 +273,17 @@ export type GetRemappedParameterValueRequest = {
   parameter: Parameter;
   field_ids: FieldId[];
   value: ParameterValueOrArray;
+};
+
+/** A query as a serialized file holds it, with references in place of ids. */
+export type ExternalDatasetQuery = Record<string, unknown>;
+
+export type GetInstanceQueryRequest = {
+  query: ExternalDatasetQuery;
+};
+
+export type GetInstanceQueryResponse = {
+  query: DatasetQuery;
 };
 
 export type Point = [number, number];

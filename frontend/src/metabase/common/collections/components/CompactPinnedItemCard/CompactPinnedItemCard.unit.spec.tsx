@@ -13,16 +13,16 @@ import type { OnToggleSelectedWithItem } from "metabase/common/collections/types
 import { modelIconMap } from "metabase/common/utils/icon";
 import { Route } from "metabase/router";
 import type {
+  BaseRecentCollectionItem,
   Collection,
   CollectionItem,
   CollectionItemModel,
-  RecentCollectionItem,
 } from "metabase-types/api";
 import {
   createMockCollection,
   createMockCollectionItem,
 } from "metabase-types/api/mocks";
-import { createMockRecentCollectionItem } from "metabase-types/api/mocks/activity";
+import { createMockRecentModel } from "metabase-types/api/mocks/activity";
 
 import { CompactPinnedItemCard } from "./CompactPinnedItemCard";
 import { CompactPinnedItemCardSkeleton } from "./CompactPinnedItemCardSkeleton";
@@ -77,7 +77,7 @@ function setup({
   onClick,
   showSelectAffordance,
 }: {
-  item?: CollectionItem | RecentCollectionItem;
+  item?: CollectionItem | BaseRecentCollectionItem;
   collection?: Collection;
   isSelectMode?: boolean;
   isSelected?: boolean;
@@ -348,9 +348,8 @@ describe("CompactPinnedItemCard", () => {
     });
 
     it("should keep recent items as links", () => {
-      const recentItem = createMockRecentCollectionItem({
+      const recentItem = createMockRecentModel({
         id: 7,
-        model: "dataset",
         name: "Recent model",
       });
 
@@ -473,9 +472,8 @@ describe("CompactPinnedItemCard", () => {
   });
 
   describe("recent items", () => {
-    const recentModel = createMockRecentCollectionItem({
+    const recentModel = createMockRecentModel({
       id: 7,
-      model: "dataset",
       name: "Recent model",
       description: "recently viewed",
     });

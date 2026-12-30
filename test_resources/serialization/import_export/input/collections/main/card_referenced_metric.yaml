@@ -1,0 +1,22 @@
+name: Card referenced metric
+entity_id: metric_00000000000000
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - aggregation:
+    - - count
+      - {}
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: metric

@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
+import { setupDashboardCreationEndpoints } from "__support__/server-mocks";
 import { getScrollIntoViewMock, screen, waitFor, within } from "__support__/ui";
 import type { ChecklistItemValue } from "metabase/redux/store";
 
@@ -298,11 +299,9 @@ describe("Onboarding", () => {
       ).toBeInTheDocument();
     });
 
-    // The modal itself is rendered by the app-level host, outside this page.
-    it("'dashboard' item CTA should request the new dashboard modal", async () => {
-      const { store } = setup({ openItem: "dashboard" });
-
-      expect(store.getState().modal.id).toBeNull();
+    it("'dashboard' item CTA opens dashboard creation", async () => {
+      setupDashboardCreationEndpoints();
+      setup({ openItem: "dashboard" });
 
       await userEvent.click(
         within(screen.getByTestId("dashboard-cta")).getByRole("button", {
@@ -310,7 +309,9 @@ describe("Onboarding", () => {
         }),
       );
 
-      expect(store.getState().modal.id).toBe("dashboard");
+      expect(
+        await screen.findByRole("dialog", { name: "New dashboard" }),
+      ).toBeInTheDocument();
     });
 
     it("'dashboard' CTA should not render without collection write access", () => {

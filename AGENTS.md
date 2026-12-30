@@ -10,6 +10,20 @@ or PR description so the writers can follow up.
 Exception: engineers maintain `docs/developers-guide/`. Update it alongside code changes when needed, for
 example the driver changelog for new driver multimethods or the API changelog for breaking API changes.
 
+## Pushing and Pull Requests: Conserve CI resources
+
+Every push to a branch with an open PR starts 100+ CI jobs.
+
+- **Push only when you need CI feedback.** Batch your commits and push them together. Do not push each
+  commit as you make it, and do not push small changes every hour or so.
+- **Use the `ci:skip` label to push without CI.** With the label on the PR, a push starts no new test runs.
+  Use it to share or back up work you don't need CI on yet. Remove the label when you want CI to run.
+- **Keep the PR in draft until it is ready for review.** Human and AI reviewers review a PR once it leaves
+  draft. Mark it ready only when you want their feedback.
+- **Stack PRs with GitHub's native PR stacks, not by hand.** In a native stack, CI runs only on the bottom and
+  top PRs. A self-managed stack, where each branch targets the one below it, runs CI on every PR, and a rebase
+  cascade then pushes every branch and starts thousands of jobs.
+
 # Skills
 
 For detailed guidance on writing and reviewing code and documentation, see the skills in [.claude/skills/](.claude/skills/):
@@ -26,9 +40,15 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 - **clj-nrepl-eval** - This is another good mechanism for running Clojure code on an nrepl server.
 
+### Models
+
+- **[backend-model-rules](.claude/skills/backend-model-rules/SKILL.md)** - Where a rule about a model lives: hooks for what the row alone answers (no statements), bulk write functions in the model file for the rest, `mi/can-*?` for per-user rules
+- **[backend-worktree-rules](.claude/skills/backend-worktree-rules/SKILL.md)** - Remote sync worktrees: which app DB tables get `worktree_id`, their composite foreign keys and per-worktree unique keys, and the `:hook/worktree-id` model trait
+- **[permission-flags](.claude/skills/permission-flags/SKILL.md)** - Hard rule for backend and frontend: entities carry `can_*` flags computed by the function their endpoint checks; the frontend gates create controls on one `canCreate<X>` selector per entity, update and run controls on the entity's flags
+
 ### Application database
 
-- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
+- **[app-db-migrations](.claude/skills/app-db-migrations/SKILL.md)** - Add, rewrite, test, run and roll back application-database (Liquibase) migrations: version-less changesets, lint rules, dev rollback by deployment
 
 ## TypeScript
 
@@ -37,11 +57,12 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 
 ## Documentation
 
-- **[docs-write](.claude/skills/docs-write/SKILL.md)** - Documentation writing with Metabase style guide
-- **[docs-review](.claude/skills/docs-review/SKILL.md)** - Documentation review checklist
+- **[metabase-docs](.claude/skills/metabase-docs/SKILL.md)** - Write, review, and fact-check documentation in Metabase style
+- **[docs-diagram](.claude/skills/docs-diagram/SKILL.md)** - Draw or change a docs diagram, only when asked
 
 ## Serialization
 
+- **[backend-serialization-rules](.claude/skills/backend-serialization-rules/SKILL.md)** - When stored data of an exported model changes: specs, external schemas, files of older releases, the test corpus
 - **[serdes-workflow](.claude/skills/serdes-workflow/SKILL.md)** - Export, validate, and import Metabase content via serdes
 - **[serdes-yaml-edit](.claude/skills/serdes-yaml-edit/SKILL.md)** - Edit exported YAML files with correct portable references
 
@@ -68,6 +89,11 @@ For module-scoped runs — useful when validating a branch's blast radius — pa
 ./bin/test-agent :modules '[sql-parsing query-processor]'
 # Driver tests: --drivers=LIST adds the driver aliases and sets DRIVERS=LIST in one step.
 ./bin/test-agent --drivers=mysql,h2,postgres :module enterprise/workspaces
+# --drivers does not change the app DB. For code that reads the app DB (views, logging), start a
+# container and pass the matching --app-db: postgres, mysql or mariadb mean -latest; or name one,
+# e.g. --app-db=postgres-oldest after ./bin/mage start-db postgres oldest.
+./bin/mage start-db postgres latest
+./bin/test-agent --app-db=postgres :only '[metabase.foo-test]'
 ```
 
 Once again, do not use `clj -X:dev:test` directly — its progress-bar output is hard to parse.
@@ -121,7 +147,33 @@ Opt a module in only if its team can review every change there without becoming 
 for the other teams that touch it.
 
 Hand-written backend lines are for exceptions, such as plugin code or a single file another team reviews
-(`src/metabase/analytics/prometheus.clj`). Put them below the generated block's END marker.
+(`src/metabase/analytics/prometheus/metrics.clj`). Put them below the generated block's END marker.
+
+## Global State: Use the Global System
+
+Don't add new process-wide mutable state, or a running resource, as a `defonce` atom, a `delay` or a dynamic var.
+Leave existing ones alone unless the task is to move them. Store new state as a component of the
+global system (`metabase.global-system.system`) instead. Then tests can bind it per thread, and a component started
+through the system is stopped at shutdown.
+
+- Keep the handle private, and give other namespaces functions over it, so callers don't depend on how the value is
+  held. For example, `metabase.change-log.numbering` exposes only `stay-awake!`.
+- For plain state, give the handle its initial value, as in
+  `(system/mutable-component-handle ::my-thing (constantly {}))`. Deref it to read, and write with `mc/swap!` and
+  `mc/reset!` from `metabase.global-system.mutable-component`.
+- For a running resource, like an executor, pool or client, make the handle with `(constantly nil)` and start it
+  lazily with `(system/ensure-started! handle start-fn stop-fn)`, or with `system/start!` to learn whether this call
+  started it. `halt!` then stops it at shutdown. Don't install a resource with `mc/reset!`, since the halt only stops
+  what the lifecycle started. If it uses another component, add the edge to `system-dependencies` in
+  `metabase.core.core`.
+- In tests, override a component with `(mc/with-bindings {handle value} ...)`, or with `mc/with-bindings*` when you
+  already have a function. Threads that inherit the binding, like a `future`, share the value and its writes. This is
+  safe in `^:parallel` tests. Use `metabase.global-system.test-util/with-root` only when other threads, like Quartz
+  workers or the threads serving `mt/client`, must see the value; it fails a `^:parallel` test.
+- See `metabase.change-log.numbering` (a lazily started resource), `metabase.premium-features.token-check` (explicit
+  start and stop) and `metabase.search.appdb.index` (plain state) for examples.
+
+Immutable values, including a `delay` that computes one once, and per-call local atoms are fine.
 
 ## Moving or Renaming Quartz Jobs
 

@@ -90,16 +90,6 @@
         (*cache-miss-hook* cache-key)
         output))))
 
-(defn with-cache-none*
-  "A dummy cache function that doesn't actually cache anything, but has the same interface as [[with-cache-sticky*]]
-  and friends.
-
-  This is useful for debugging test failures, to see if a particular instance of caching is what's breaking your test.
-
-  It always misses, running the input function every time."
-  [_query _cache-key f]
-  (f))
-
 ;; TODO: Put a macro around this for convenience.
 (defn with-cache-sticky*
   "Implements the [[with-cache]] macro.

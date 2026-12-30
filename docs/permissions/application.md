@@ -30,6 +30,8 @@ Settings access defines which groups can view and edit the settings under the Ad
 
 Embedding settings aren't included. They live in the **Embedding hub**, which only admins can open.
 
+Authentication settings aren't included either. People in groups with Settings access don't see the **Authentication** tab. Only admins can change [API keys](../authentication/api-keys.md), [Google Sign-In](../authentication/google-sign-in.md), [LDAP](../authentication/ldap.md), [SAML](../authentication/saml.md), [JWT](../authentication/jwt.md), [OIDC](../authentication/oidc.md), and [user provisioning](../authentication/user-provisioning.md). These settings control which groups people get added to (for example, through group mappings), so someone who could edit them could give themselves admin access.
+
 ## Monitoring access
 
 People in groups with Monitoring access can view:
@@ -41,6 +43,7 @@ People in groups with Monitoring access can view:
   - [Scheduled jobs](../monitor/scheduled-jobs.md)
   - [Application logs](../monitor/application-logs.md) (read-only)
   - [Model persistence log](../monitor/model-persistence-log.md)
+- [Security center](../security/security-center.md#who-can-see-the-security-center) (read-only)
 - The **Help** tab in Admin, including [diagnostic info](../troubleshooting-guide/index.md#getting-diagnostic-info) for support requests
 
 The following Monitor pages aren't included in Monitoring access:

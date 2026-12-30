@@ -6,7 +6,6 @@ import {
   ORDERS_DASHBOARD_ID,
   ORDERS_QUESTION_ID,
 } from "e2e/support/cypress_sample_instance_data";
-import { createMockParameter } from "metabase-types/api/mocks";
 
 const {
   ORDERS,
@@ -88,9 +87,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
       H.filterWidget().should("contain", "2 selections");
 
       cy.findByTestId("dashcard").findByText(questionDetails.name).click();
-      cy.findByTestId("qb-filters-panel")
-        .findByText("Rating is equal to 2 selections")
-        .should("be.visible");
+      H.filterPill("Rating = 5, 4").should("be.visible");
 
       // Sample review body
       H.queryBuilderMain()
@@ -107,8 +104,8 @@ describe("scenarios > dashboard > dashboard drill", () => {
       H.popover().findByText("Is xavier").click();
 
       cy.findByTestId("qb-filters-panel").within(() => {
-        cy.findByText("Reviewer is xavier").should("be.visible");
-        cy.findByText("Rating is equal to 2 selections").should("be.visible");
+        H.filterPill("Reviewer is xavier").should("be.visible");
+        H.filterPill("Rating = 5, 4").should("be.visible");
       });
 
       // xavier's review
@@ -450,7 +447,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
 
       H.assertQueryBuilderRowCount(2);
 
-      postDrillAssertion("ID is 2 selections");
+      H.filterPill("ID = 1, 2").should("be.visible");
 
       cy.log("Products filter (metabase#11503-2)");
       H.visitDashboard(ORDERS_DASHBOARD_ID);
@@ -468,7 +465,7 @@ describe("scenarios > dashboard > dashboard drill", () => {
 
       H.assertQueryBuilderRowCount(191);
 
-      postDrillAssertion("Product → ID is 2 selections");
+      H.filterPill("Product → ID = 1, 2").should("be.visible");
     });
 
     function setFilterValue(filterName) {
@@ -476,19 +473,6 @@ describe("scenarios > dashboard > dashboard drill", () => {
       cy.findByPlaceholderText("Enter an ID").type("1,2,");
       cy.button("Add filter").click();
       cy.findByText("2 selections");
-    }
-
-    function postDrillAssertion(filterName) {
-      cy.findByTestId("qb-filters-panel").findByText(filterName).click();
-      H.popover({ testId: "filter-picker-dropdown" }).within(() => {
-        // eslint-disable-next-line metabase/no-unsafe-element-filtering
-        cy.findAllByRole("combobox")
-          .last()
-          .parent()
-          .should("contain", "1")
-          .and("contain", "2");
-        cy.button("Update filter").should("be.visible");
-      });
     }
   });
 });
@@ -748,13 +732,12 @@ describe("scenarios > dashboard > title drill", () => {
         cy.get("@title").click();
 
         // make sure the query builder filter is present
-        cy.findByTestId("qb-filters-panel")
-          .findByText("Category is Doohickey")
-          .should("be.visible");
+        H.filterPill("Category is Doohickey").should("be.visible");
 
         // make sure the results match
         H.queryBuilderMain().findByText("42").should("be.visible");
         cy.location("href").should("include", "/question#");
+        cy.title().should("eq", "GUI Question · Metabase");
 
         cy.log("as a user without access to underlying data");
         cy.signIn("nodata");
@@ -906,141 +889,6 @@ describe("scenarios > dashboard > title drill", () => {
     });
   });
 
-  describe("on various charts", () => {
-    beforeEach(() => {
-      H.restore();
-      cy.signInAsAdmin();
-    });
-
-    it("titles become actual HTML anchors on focus and on hover", () => {
-      H.createDashboardWithQuestions({
-        dashboardName: "Dashboard with aggregated Q2",
-        questions: [
-          {
-            name: "Line chart",
-            display: "line",
-            query: {
-              "source-table": ORDERS_ID,
-              aggregation: [["count"]],
-              breakout: [
-                ["field", ORDERS.CREATED_AT, { "temporal-unit": "month" }],
-              ],
-              limit: 5,
-            },
-          },
-          {
-            name: "Row chart",
-            display: "row",
-            query: {
-              "source-table": ORDERS_ID,
-              aggregation: [["count"]],
-              breakout: [
-                ["field", ORDERS.CREATED_AT, { "temporal-unit": "month" }],
-              ],
-              limit: 5,
-            },
-          },
-          {
-            name: "Map chart",
-            display: "map",
-            query: {
-              "source-table": PEOPLE_ID,
-              limit: 5,
-            },
-          },
-          {
-            name: "Funnel chart",
-            display: "funnel",
-            query: {
-              "source-table": PEOPLE_ID,
-              aggregation: [["count"]],
-              breakout: [["field", PEOPLE.SOURCE]],
-              limit: 5,
-            },
-          },
-        ],
-        cards: [
-          { row: 0, col: 0, size_x: 6, size_y: 6 },
-          { row: 0, col: 6, size_x: 6, size_y: 6 },
-          { row: 6, col: 0, size_x: 6, size_y: 6 },
-          { row: 6, col: 6, size_x: 6, size_y: 6 },
-        ],
-      }).then(({ dashboard, questions }) => {
-        // Park the cursor off the grid before the dashcards render: a pointer
-        // resting over a title computes that title's href before it is asserted.
-        cy.get("body").realHover({ position: "topLeft" });
-
-        H.visitDashboard(dashboard.id);
-        H.waitForDashcardsToLoad({ count: 4 });
-
-        H.getDashboardCard(0)
-          .findByRole("link", { name: "Line chart" })
-          .as("line-chart-title");
-        H.getDashboardCard(1)
-          .findByRole("link", { name: "Row chart" })
-          .as("row-chart-title");
-        H.getDashboardCard(2)
-          .findByRole("link", { name: "Map chart" })
-          .as("map-chart-title");
-        H.getDashboardCard(3)
-          .findByRole("link", { name: "Funnel chart" })
-          .as("funnel-chart-title");
-
-        const titles = [
-          {
-            elementAlias: "@line-chart-title",
-            href: `/question/${questions[0].id}-line-chart`,
-            trigger: focusTitle,
-          },
-          {
-            elementAlias: "@row-chart-title",
-            href: `/question/${questions[1].id}-row-chart`,
-            trigger: focusTitle,
-          },
-          {
-            elementAlias: "@map-chart-title",
-            href: `/question/${questions[2].id}-map-chart`,
-            trigger: hoverTitle,
-          },
-          {
-            elementAlias: "@funnel-chart-title",
-            href: `/question/${questions[3].id}-funnel-chart`,
-            trigger: hoverTitle,
-          },
-        ];
-
-        cy.log("every title is an inert placeholder before focus and hover");
-        titles.forEach(({ elementAlias }) => {
-          cy.get(elementAlias).should("have.attr", "href", "#");
-        });
-
-        cy.log("focusing or hovering a title turns it into a question anchor");
-        titles.forEach(assertTitleBecomesQuestionAnchor);
-      });
-    });
-
-    function focusTitle(element) {
-      element.focus();
-    }
-
-    function hoverTitle(element) {
-      const { MouseEvent } = element.ownerDocument.defaultView;
-      element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    }
-
-    /**
-     * The question href is computed lazily on focus/mouseenter, and the anchor
-     * is replaced when it resolves. Re-evaluating the trigger on each retry
-     * keeps the assertion anchored to the node currently in the DOM.
-     */
-    function assertTitleBecomesQuestionAnchor({ elementAlias, href, trigger }) {
-      cy.get(elementAlias).should(($el) => {
-        trigger($el[0]);
-        expect($el).to.have.attr("href", href);
-      });
-    }
-  });
-
   describe("multiple series", () => {
     const question1Details = {
       name: "Q1",
@@ -1126,88 +974,10 @@ describe("scenarios > dashboard > title drill", () => {
 
       cy.log("make sure the parameter mapping for the second series was used");
       H.queryBuilderFiltersPanel().within(() => {
-        cy.findByText("Birth Date is Jan 1, 1970 – Jan 1, 2025").should(
-          "be.visible",
-        );
+        H.filterPill(
+          "Birth Date between January 1, 1970 - January 1, 2025",
+        ).should("be.visible");
         cy.findByText(/Created At/).should("not.exist");
-      });
-    });
-
-    it("should use the card name instead of series names when navigating to the query builder from the dashcard title (metabase#42165)", () => {
-      const peopleSourceFieldRef = [
-        "field",
-        PEOPLE.SOURCE,
-        { "base-type": "type/Text", "source-field": ORDERS.USER_ID },
-      ];
-      const ordersCreatedAtFieldRef = [
-        "field",
-        ORDERS.CREATED_AT,
-        { "base-type": "type/DateTime", "temporal-unit": "month" },
-      ];
-
-      cy.intercept("POST", "/api/dataset").as("dataset");
-
-      H.createDashboardWithQuestions({
-        dashboardDetails: {
-          parameters: [
-            createMockParameter({
-              id: "param-1",
-              name: "Date",
-              slug: "date",
-              type: "date/all-options",
-            }),
-          ],
-        },
-        questions: [
-          {
-            name: "fooBarQuestion",
-            display: "bar",
-            query: {
-              aggregation: [["count"]],
-              breakout: [peopleSourceFieldRef, ordersCreatedAtFieldRef],
-              "source-table": ORDERS_ID,
-            },
-          },
-        ],
-      }).then(({ dashboard: _dashboard }) => {
-        cy.request("GET", `/api/dashboard/${_dashboard.id}`).then(
-          ({ body: dashboard }) => {
-            const [dashcard] = dashboard.dashcards;
-            const [parameter] = dashboard.parameters;
-            cy.request("PUT", `/api/dashboard/${dashboard.id}`, {
-              dashcards: [
-                {
-                  ...dashcard,
-                  parameter_mappings: [
-                    {
-                      card_id: dashcard.card_id,
-                      parameter_id: parameter.id,
-                      target: ["dimension", ordersCreatedAtFieldRef],
-                    },
-                  ],
-                },
-              ],
-            }).then(() => {
-              cy.wrap(_dashboard.id).as("dashboardId");
-            });
-          },
-        );
-      });
-
-      cy.get("@dashboardId").then((dashboardId) => {
-        H.visitDashboard(dashboardId, { params: { date: "2027-01" } });
-        H.filterWidget().should("contain", "2027");
-
-        H.getDashboardCard(0).within(() => {
-          cy.findAllByTestId("legend-item").should("have.length", 5);
-          cy.findAllByTestId("legend-item")
-            .first()
-            .should("contain.text", "Affiliate");
-          cy.findByText("fooBarQuestion").click();
-        });
-
-        cy.wait("@dataset");
-        cy.title().should("eq", "fooBarQuestion · Metabase");
       });
     });
   });

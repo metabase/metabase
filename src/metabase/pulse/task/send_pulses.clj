@@ -66,7 +66,7 @@
                                              (nil? (:channel_id channel)))]
                                 (:id channel)))]
       (log/infof "Deleting %d PulseChannels with id: %s due to having no recipients" (count ids-to-delete) (str/join ", " ids-to-delete))
-      (pulse.db/delete-pulse-channels! ids-to-delete)
+      (models.pulse/remove-pulse-channels! (vec ids-to-delete))
       (set ids-to-delete))))
 
 (defn- send-pulse!*
@@ -83,7 +83,8 @@
 
 (task/defjob SendPulse
   "Triggers that send a pulse to a list of channels at a specific time"
-  {:saved-class "metabase.pulse.task.send_pulses.SendPulse"}
+  {:saved-class "metabase.pulse.task.send_pulses.SendPulse"
+   :worktree-scope :main}
   [context]
   (let [{:strs [pulse-id channel-ids]} (qc/from-job-data context)
         ^JobExecutionContext ctx  context
@@ -115,7 +116,8 @@
   The fact that it runs on every startup is because we have no way to have it run only once.
   Ideally this should be a migration."
   {:saved-class "metabase.pulse.task.send_pulses.InitSendPulseTriggers"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_context]
   (log/info "Initializing SendPulse triggers for dashboard subscriptions")
   (task.send-pulses-trigger/init-dashboard-subscription-triggers!))

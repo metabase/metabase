@@ -7,7 +7,6 @@ import {
   useCombobox,
 } from "@mantine/core";
 import { useWindowEvent } from "@mantine/hooks";
-import { parse } from "csv-parse/browser/esm/sync";
 import {
   type ChangeEvent,
   type ClipboardEvent,
@@ -18,9 +17,13 @@ import {
   useState,
 } from "react";
 
-const DELIMITERS = [",", "\t", "\n"];
-const QUOTE_CHAR = '"';
-const ESCAPE_CHAR = "\\";
+import {
+  DELIMITERS,
+  ESCAPE_CHAR,
+  QUOTE_CHAR,
+  parseCsv,
+} from "metabase/utils/csv";
+
 const QUOTED_CHARS = /["\\,]/;
 const ESCAPED_CHARS = /["\\]/g;
 const FIELD_PLACEHOLDER = null;
@@ -77,7 +80,7 @@ export function useMultiAutocomplete({
   const [fieldMinWidth, setFieldMinWidth] = useState<number>();
   const fieldSelection = _fieldSelection ?? { index: values.length, length: 0 };
   const searchValue = useMemo(() => getSearchValue(fieldValue), [fieldValue]);
-  const options = useMemo(() => getParsedComboboxData(data), [data]);
+  const options = useMemo(() => getParsedComboboxData<string>(data), [data]);
 
   const setFieldState = ({
     fieldValue,
@@ -433,22 +436,6 @@ function getParsedValuesCombinedWithFieldValue(
     ...parsedValues.slice(1, parsedValues.length - 1),
     `${parsedValues[parsedValues.length - 1]}${suffix}`,
   ];
-}
-
-function parseCsv(rawValue: string): string[] {
-  try {
-    return parse(rawValue, {
-      delimiter: DELIMITERS,
-      skip_empty_lines: true,
-      relax_column_count: true,
-      relax_quotes: true,
-      trim: true,
-      quote: QUOTE_CHAR,
-      escape: ESCAPE_CHAR,
-    }).flat();
-  } catch (err) {
-    return [];
-  }
 }
 
 function escapeCsv(value: string): string {

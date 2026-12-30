@@ -14,6 +14,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor :as qp]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.test :as mt]
@@ -796,6 +797,31 @@
         "stages"   [{"lib/type" "mbql.stage/mbql" "filters" [filter-clause]}]})
       (get-in ["stages" 0 "filters"])
       first))
+
+(deftest ^:parallel omitted-absolute-datetime-unit-test
+  (testing "a datetime literal nested in a case condition means the same as an explicit default unit"
+    (let [timestamp "2024-12-01T00:00:00Z"
+          expression (fn [literal]
+                       {"expressions" {"Order period" ["case" {} [[["<" {} created-at literal] "Before"]]
+                                                       "On or after"]}})]
+      (is (= (repair-in-stage (expression (abs-dt timestamp "default")))
+             (repair-in-stage (expression ["absolute-datetime" {} timestamp]))))))
+  (testing "partial dates select the whole period"
+    (doseq [[literal unit start] [["2026-03" "month" "2026-03-01"]
+                                  ["2026"    "year"  "2026-01-01"]]]
+      (is (= ["=" {} (created-at-bucketed unit) start]
+             (repair-filter ["=" {} created-at ["absolute-datetime" {} literal]])))))
+  (testing "invalid strings reach temporal literal validation"
+    (is (= ["=" {} created-at (abs-dt "unknown date" "default")]
+           (repair-filter ["=" {} created-at ["absolute-datetime" {} "unknown date"]])))))
+
+(deftest ^:parallel default-datetime-expression-values-test
+  (let [literal ["absolute-datetime" {} "2026-03-01"]
+        expected (abs-dt "2026-03-01" "default")]
+    (doseq [expression [(fn [v] ["datetime-diff" {} created-at v "day"])
+                        (fn [v] ["case" {} [[["is-null" {} created-at] v]] created-at])]]
+      (is (= [(assoc (expression expected) 1 {"lib/expression-name" "Date"})]
+             (get (repair-in-stage {"expressions" {"Date" (expression literal)}}) "expressions"))))))
 
 (deftest ^:parallel hoist-temporal-bucket-comparison-test
   (testing "a bucketed absolute-datetime literal moves its unit onto the field ref"
@@ -1881,6 +1907,229 @@
       (is (= ["aggregation" {} sum-uuid] (get-in stage ["order-by" 1 2]))
           "second order-by (sum TOTAL) refers to the sum aggregation"))))
 
+(deftest ^:parallel rewrite-order-by-compares-options-test
+  (let [orders      (fn [column opts] ["field" opts ["Sample" "PUBLIC" "ORDERS" column]])
+        distinct-of (fn [unit] ["distinct" {} (orders "CREATED_AT" (if unit {"temporal-unit" unit} {}))])
+        max-via     (fn [fk] ["max" {} ["field"
+                                        (if fk {"source-field" ["Sample" "PUBLIC" "ORDERS" fk]} {})
+                                        ["Sample" "PUBLIC" "PEOPLE" "AGE"]]])
+        ;; the index of the aggregation that the repaired sort refers to, or nil when the sort stays inline
+        sorted-by   (fn [aggs sort-expr]
+                      (let [stage (#'repair/rewrite-order-by-inline-aggs-in-stage
+                                   {"source-table" ["Sample" "PUBLIC" "ORDERS"]
+                                    "aggregation"  aggs
+                                    "order-by"     [["desc" {} sort-expr]]}
+                                   false)
+                            inner (get-in stage ["order-by" 0 2])]
+                        (when (= "aggregation" (first inner))
+                          (first (keep-indexed (fn [i agg] (when (= (peek inner) (get-in agg [1 "lib/uuid"])) i))
+                                               (get stage "aggregation"))))))]
+    (testing "aggregations that differ only in an option are told apart"
+      (is (= 0 (sorted-by [(distinct-of "month") (distinct-of "day-of-week")] (distinct-of "month"))))
+      (is (= 1 (sorted-by [(distinct-of "month") (distinct-of "day-of-week")] (distinct-of "day-of-week"))))
+      (is (= 0 (sorted-by [(max-via "OWNER_ID") (max-via "REVIEWER_ID")] (max-via "OWNER_ID")))))
+    (testing "a sort that no aggregation matches stays inline"
+      (is (nil? (sorted-by [(distinct-of "month")] (distinct-of "day"))))
+      (is (nil? (sorted-by [(max-via "OWNER_ID")] (max-via "REVIEWER_ID")))))
+    (testing "a join named on one side only still matches, unless two aggregations fit"
+      (is (= 0 (sorted-by [(max-via "OWNER_ID")] (max-via nil))))
+      (is (= 0 (sorted-by [(max-via nil)] (max-via "OWNER_ID"))))
+      (is (nil? (sorted-by [(max-via "OWNER_ID") (max-via "REVIEWER_ID")] (max-via nil)))))
+    (testing "a sort that leaves out the unit still matches, unless two aggregations fit"
+      (is (= 0 (sorted-by [(distinct-of "month")] (distinct-of nil))))
+      (is (= 1 (sorted-by [(distinct-of "month") (distinct-of nil)] (distinct-of nil))))
+      (is (nil? (sorted-by [(distinct-of "month") (distinct-of "day-of-week")] (distinct-of nil)))))
+    (testing "a null unit is a unit left out"
+      (is (= 0 (sorted-by [(distinct-of "month")] ["distinct" {} (orders "CREATED_AT" {"temporal-unit" nil})]))))
+    (testing "a sort that leaves out the unit of an aggregation"
+      (let [distinct-opts (fn [table opts] ["distinct" {} ["field" opts ["Sample" "PUBLIC" table "CREATED_AT"]]])
+            via-product   {"source-field" ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]}
+            month         {"temporal-unit" "month"}
+            joined        {"join-alias" "Other orders"}]
+        (testing "matches when it leaves out the join to another table too"
+          (is (= 0 (sorted-by [(distinct-opts "PRODUCTS" (merge via-product month))] (distinct-opts "PRODUCTS" {})))))
+        (testing "prefers an aggregation without a unit"
+          (is (= 0 (sorted-by [(distinct-opts "PRODUCTS" via-product)
+                               (distinct-opts "PRODUCTS" (merge via-product month))]
+                              (distinct-opts "PRODUCTS" {})))))
+        (testing "stays inline when the aggregation is of the other copy of a self-joined table"
+          (is (nil? (sorted-by [(distinct-opts "ORDERS" month)] (distinct-opts "ORDERS" joined))))
+          (is (nil? (sorted-by [(distinct-opts "ORDERS" (merge joined month))] (distinct-opts "ORDERS" {}))))
+          (testing "in a nested field, or when the table of the field is not known"
+            (doseq [column [["Sample" "PUBLIC" "ORDERS" "DATA" "created"] 42]]
+              (is (nil? (sorted-by [["distinct" {} ["field" (merge joined month) column]]]
+                                   ["distinct" {} ["field" {} column]]))))))
+        (testing "stays inline when an aggregation without a unit differs only in its join"
+          (is (nil? (sorted-by [(distinct-opts "ORDERS" {}) (distinct-opts "ORDERS" (merge joined month))]
+                               (distinct-opts "ORDERS" joined)))))
+        (testing "matches when only the sort names the join to another table"
+          (is (= 0 (sorted-by [(distinct-opts "PRODUCTS" month)] (distinct-opts "PRODUCTS" via-product)))))
+        (testing "matches when it aggregates an expression"
+          (is (= 0 (sorted-by [["distinct" {} ["expression" month "Ship Date"]]]
+                              ["distinct" {} ["expression" {} "Ship Date"]]))))))
+    (testing "a sort by a unit that the aggregation does not have stays inline"
+      (is (nil? (sorted-by [(distinct-of nil)] (distinct-of "month")))))
+    (testing "names and types do not count"
+      (is (= 0 (sorted-by [["sum" {"name" "revenue", "display-name" "Revenue"} (orders "TOTAL" {"base-type" "type/Float"})]]
+                          ["sum" {} (orders "TOTAL" {})]))))
+    (testing "of two equal aggregations either will do"
+      (is (some? (sorted-by [["count" {}] ["count" {"name" "again"}]] ["count" {}]))))))
+
+(def ^:private dated-products-metadata
+  {:database {:id 1 :name "Sample"}
+   :tables   [{:id 10 :name "ORDERS"   :schema "PUBLIC" :db-id 1}
+              {:id 20 :name "PRODUCTS" :schema "PUBLIC" :db-id 1}]
+   :fields   [{:id 100 :name "ID"         :table-id 10 :base-type :type/Integer}
+              {:id 101 :name "PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200}
+              {:id 104 :name "CREATED_AT" :table-id 10 :base-type :type/DateTime}
+              {:id 200 :name "ID"         :table-id 20 :base-type :type/Integer}
+              {:id 203 :name "CREATED_AT" :table-id 20 :base-type :type/DateTime}]})
+
+(def ^:private mp-dated-products
+  "ORDERS with one foreign key to PRODUCTS. Both tables have a CREATED_AT."
+  (lib.tu/mock-metadata-provider dated-products-metadata))
+
+(def ^:private mp-dated-products-two-fks
+  "[[mp-dated-products]] with a second foreign key from ORDERS to PRODUCTS.
+  Not composed with it: table lookup treats a composed provider as backed by the app DB, and would find the ORDERS of
+  the test data."
+  (lib.tu/mock-metadata-provider
+   (update dated-products-metadata :fields conj
+           {:id 103 :name "ALT_PRODUCT_ID" :table-id 10 :base-type :type/Integer :fk-target-field-id 200})))
+
+(deftest ^:parallel repair-inline-sort-by-join-test
+  (let [orders      ["Sample" "PUBLIC" "ORDERS"]
+        products    ["Sample" "PUBLIC" "PRODUCTS"]
+        distinct-of (fn [table opts] ["distinct" {} ["field" opts (if (int? table) table (conj table "CREATED_AT"))]])
+        via         (fn [fk] {"source-field" (conj orders fk)})
+        month       {"temporal-unit" "month"}
+        via-month   (merge (via "PRODUCT_ID") month)
+        join        (fn [alias table]
+                      {"alias"      alias
+                       "stages"     [{"lib/type" "mbql.stage/mbql", "source-table" table}]
+                       "conditions" [["=" {}
+                                      ["field" {} (conj orders "PRODUCT_ID")]
+                                      ["field" {"join-alias" alias} (conj table "ID")]]]})
+        ;; the index of the aggregation that the repaired sort refers to, or :inline
+        sorted-by   (fn [mp joins aggs sort-expr]
+                      (let [query  {"lib/type" "mbql/query"
+                                    "stages"   [(cond-> {"lib/type"     "mbql.stage/mbql"
+                                                         "source-table" orders
+                                                         "aggregation"  aggs
+                                                         "breakout"     [["field" {} (conj orders "ID")]]
+                                                         "order-by"     [["desc" {} sort-expr]]}
+                                                  joins (assoc "joins" joins))]}
+                            once   (repair/repair mp query)
+                            stage  (get-in once ["stages" 0])
+                            inner  (get-in stage ["order-by" 0 2])]
+                        (is (= once (repair/repair mp once))
+                            "a second repair changes nothing")
+                        (if (= "aggregation" (first inner))
+                          (first (keep-indexed (fn [i agg] (when (= (peek inner) (get-in agg [1 "lib/uuid"])) i))
+                                               (get stage "aggregation")))
+                          :inline)))]
+    (testing "a sort on one copy of a self-joined table is not tied to an aggregation of the other"
+      (let [joins [(join "Other" orders)]
+            other {"join-alias" "Other"}]
+        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders {})] (distinct-of orders other))))
+        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders other)] (distinct-of orders {}))))
+        (is (= :inline (sorted-by mp-dated-products joins [(distinct-of orders month)] (distinct-of orders other))))
+        (testing "nor through the foreign key of that copy"
+          (is (= :inline (sorted-by mp-dated-products joins [(distinct-of products {})]
+                                    (distinct-of products (assoc (via "PRODUCT_ID") "source-field-join-alias" "Other"))))))))
+    (testing "a sort through an explicit join is not tied to an aggregation through the foreign key"
+      (doseq [opts [{} month]]
+        (is (= :inline (sorted-by mp-dated-products [(join "P" products)]
+                                  [(distinct-of products opts)] (distinct-of products {"join-alias" "P"}))))))
+    (testing "a filled-in join counts before a missing unit"
+      (is (= 0 (sorted-by mp-dated-products nil
+                          [(distinct-of products (via "PRODUCT_ID")) (distinct-of products month)]
+                          (distinct-of products {}))))
+      (is (= 0 (sorted-by mp-dated-products nil [(distinct-of products via-month)] (distinct-of products {})))))
+    (testing "with two foreign keys to the table"
+      (testing "a sort that names neither repeats the only aggregation that fits"
+        (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                            [(distinct-of products (via "PRODUCT_ID"))] (distinct-of products {}))))
+        (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                            [(distinct-of products via-month)] (distinct-of products {})))))
+      (testing "a unit of \"default\" is the same as none"
+        (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                            [(distinct-of products (via "PRODUCT_ID"))
+                             (distinct-of products (assoc (via "PRODUCT_ID") "temporal-unit" "default"))]
+                            (distinct-of products {}))))
+        (is (= :inline (sorted-by mp-dated-products nil
+                                  [(distinct-of products via-month)]
+                                  (distinct-of products {"temporal-unit" "default"})))))
+      (testing "a numeric field id in another kind of aggregation does not matter"
+        (binding [repr.resolve/*numeric-ids-allowed?* true]
+          (is (= 0 (sorted-by mp-dated-products-two-fks nil
+                              [(distinct-of products via-month) ["sum" {} ["field" {} 100]]]
+                              (distinct-of products {}))))))
+      (testing "the agent must choose when two aggregations fit"
+        (is (= :ambiguous-fk
+               (try
+                 (repair/repair mp-dated-products-two-fks
+                                {"lib/type" "mbql/query"
+                                 "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                              "source-table" orders
+                                              "aggregation"  [(distinct-of products (via "PRODUCT_ID"))
+                                                              (distinct-of products (via "ALT_PRODUCT_ID"))]
+                                              "breakout"     [["field" {} (conj orders "ID")]]
+                                              "order-by"     [["desc" {} (distinct-of products {})]]}]})
+                 (catch clojure.lang.ExceptionInfo e
+                   (:error (ex-data e))))))))
+    (testing "a numeric field id matches once its join is filled in"
+      (binding [repr.resolve/*numeric-ids-allowed?* true]
+        (is (= 0 (sorted-by mp-dated-products nil [(distinct-of 203 via-month)] (distinct-of 203 {}))))
+        (is (= 0 (sorted-by mp-dated-products nil
+                            [(distinct-of 203 (via "PRODUCT_ID")) (distinct-of 203 month)]
+                            (distinct-of 203 {}))))
+        (testing "and is not tied to a monthly aggregation when the other one names its foreign key by id"
+          (is (= :inline (sorted-by mp-dated-products nil
+                                    [(distinct-of 203 {"source-field" 101}) (distinct-of 203 month)]
+                                    (distinct-of 203 {})))
+              (is (= :inline (sorted-by mp-dated-products nil
+                                        [(distinct-of 203 (via "PRODUCT_ID")) (distinct-of products month)]
+                                        (distinct-of products {}))))))))))
+
+(deftest ^:parallel repair-inline-sort-through-joined-foreign-key-test
+  (testing "a sort repeats the aggregation without a unit once the foreign key of the joined table is filled in"
+    (let [field   (fn [opts] ["field" opts ["Sample" "PUBLIC" "CATEGORIES" "NAME"]])
+          via-p   {"source-field" ["Sample" "PUBLIC" "PRODUCTS" "CATEGORY_ID"], "source-field-join-alias" "P"}
+          query   (fn [raw-opts]
+                    {"lib/type" "mbql/query"
+                     "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                  "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                                  "joins"        [{"alias"      "P"
+                                                   "stages"     [{"lib/type"     "mbql.stage/mbql"
+                                                                  "source-table" ["Sample" "PUBLIC" "PRODUCTS"]}]
+                                                   "conditions" [["=" {}
+                                                                  ["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]
+                                                                  ["field" {"join-alias" "P"}
+                                                                   ["Sample" "PUBLIC" "PRODUCTS" "ID"]]]]}]
+                                  "aggregation"  [["distinct" {} (field raw-opts)]
+                                                  ["distinct" {} (field {"temporal-unit" "month"})]]
+                                  "breakout"     [["field" {} ["Sample" "PUBLIC" "ORDERS" "ID"]]]
+                                  "order-by"     [["desc" {} ["distinct" {} (field {})]]]}]})]
+      (doseq [raw-opts [via-p (assoc via-p "temporal-unit" "default")]
+              :let     [stage (get-in (repair/repair mp-via-join (query raw-opts)) ["stages" 0])]]
+        (is (= ["aggregation" {} (get-in stage ["aggregation" 0 1 "lib/uuid"])]
+               (get-in stage ["order-by" 0 2])))))))
+
+(deftest ^:parallel rewrite-order-by-compares-literal-types-test
+  (testing "aggregations that compare a field with the same string, read as another type, are told apart"
+    (let [count-of (fn [base-type]
+                     ["count-where" {} ["=" {}
+                                        ["field" {} ["Sample" "PUBLIC" "ORDERS" "REF"]]
+                                        ["value" {"base-type" base-type} "507f1f77bcf86cd799439011"]]])
+          stage    (#'repair/rewrite-order-by-inline-aggs-in-stage
+                    {"aggregation" [(count-of "type/Text") (count-of "type/MongoBSONID")]
+                     "order-by"    [["desc" {} (count-of "type/MongoBSONID")]]}
+                    false)]
+      (is (= ["aggregation" {} (get-in stage ["aggregation" 1 1 "lib/uuid"])]
+             (get-in stage ["order-by" 0 2])))
+      (is (nil? (get-in stage ["aggregation" 0 1 "lib/uuid"]))))))
+
 (deftest ^:parallel rewrite-order-by-reuses-existing-uuid-test
   (testing "if the matching aggregation already has a lib/uuid, reuse it"
     (let [existing-uuid "11111111-2222-3333-4444-555555555555"
@@ -2331,9 +2580,6 @@
                    (select-by-pks [_ _ _ _] (throw (ex-info "boom" {})))
                    (select-by-refs [_ _ _ _] (throw (ex-info "unexpected store call" {})))
                    (select-by-parent-pks [_ _ _ _] (throw (ex-info "unexpected store call" {})))
-                   (insert-rows! [_ _ _] (throw (ex-info "unexpected store call" {})))
-                   (update-row! [_ _ _ _] (throw (ex-info "unexpected store call" {})))
-                   (delete-rows! [_ _ _] (throw (ex-info "unexpected store call" {})))
                    (transact [_ _ f] (f)))
         clause   ["field" {} ["DB" "PUBLIC" "PRODUCTS" "CATEGORY"]]
         run      (fn [strict?]
@@ -4401,7 +4647,7 @@
             m (message q)]
         (is (= [#{:plain? :other-table?}] (advice-flags q)))
         (is (str/includes? m "drop `join-alias`"))
-        (is (str/includes? m "set both `source-field`"))
+        (is (str/includes? m "replace `join-alias` with both `source-field`"))
         (is (not-any? #(str/includes? m %) ["display label" "grouped join" "add a join"]))))
     (testing "a ref to another table in a plain table join's own fields is told to join that table"
       (let [q (plain-join-fields people-id)
@@ -4420,7 +4666,33 @@
                                     "filters" [["not-null" {} (join-ref "First" "nope")]
                                                ["not-null" {} (join-ref "Plain" people-id)]]}))]
         (is (= [#{:named?} #{:plain? :other-table?}] (advice-flags q)))
-        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "set both `source-field`"]))))))
+        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "replace `join-alias` with both `source-field`"]))))))
+
+(deftest ^:parallel join-alias-advice-shape-runs-test
+  (testing "the ref the join-alias error advises runs, and the same ref keeping `join-alias` does not compile"
+    (let [mp     (lib-be/application-database-metadata-provider (mt/id))
+          run    (fn [opts]
+                   (mt/rows
+                    (qp/process-query
+                     (lib/query mp {:lib/type :mbql/query
+                                    :database (mt/id)
+                                    :stages   [{:lib/type     :mbql.stage/mbql
+                                                :source-table (mt/id :orders)
+                                                :joins        [{:lib/type   :mbql/join
+                                                                :alias      "Plain"
+                                                                :stages     [{:lib/type     :mbql.stage/mbql
+                                                                              :source-table (mt/id :orders)}]
+                                                                :conditions [[:= {}
+                                                                              [:field {} (mt/id :orders :id)]
+                                                                              [:field {:join-alias "Plain"} (mt/id :orders :id)]]]
+                                                                :fields     :none}]
+                                                :aggregation  [[:count {}]]
+                                                :breakout     [[:field opts (mt/id :people :source)]]}]}))))
+          via-fk {:source-field (mt/id :orders :user_id)}]
+      (is (= (run via-fk)
+             (run (assoc via-fk :source-field-join-alias "Plain"))))
+      (is (thrown? Exception
+                   (run (assoc via-fk :source-field-join-alias "Plain" :join-alias "Plain")))))))
 
 (deftest ^:parallel join-alias-field-type-idempotent-test
   (let [once (repair* first-order-query)]
@@ -4721,3 +4993,52 @@
                  (first (binning-error! (with-lhs joined (binned (text-users-ref 101))))))))
         (testing "a binned numeric column of the join passes"
           (is (nil? (binning-error! (with-lhs joined (binned (lib/with-join-alias (text-users-ref 201) alias)))))))))))
+
+;;; ============================================================
+;;; `repairs` - the passes that changed the query
+;;; ============================================================
+
+(defn- orders-query
+  "A query on ORDERS that follows the prompt contract, with `filter-clause` as its one filter."
+  [filter-clause]
+  {"lib/type" "mbql/query"
+   "stages"   [{"lib/type"     "mbql.stage/mbql"
+                "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                "filters"      [filter-clause]}]})
+
+(deftest ^:parallel repairs-test
+  (let [field ["field" {} ["Sample" "PUBLIC" "ORDERS" "ID"]]]
+    (testing "a pass that changed the query is named, without the `*` of its function"
+      (is (= ["rewrite-operator-name-aliases"]
+             (repair/repairs (repair/repair trivial-mp (orders-query ["gte" {} field 10]))))))
+    (testing "the names are sorted, and each pass is named once"
+      (is (= ["ensure-clause-options" "rewrite-operator-name-aliases" "swap-between-bounds"]
+             (repair/repairs (repair/repair trivial-mp (orders-query ["or" {}
+                                                                      ["gte" {} field 10]
+                                                                      ["lte" {} field 20]
+                                                                      ["between" field 20 10]]))))))
+    (testing "a query that follows the prompt contract has no repairs"
+      (is (= []
+             (repair/repairs (repair/repair trivial-mp (orders-query [">=" {} field 10]))))))
+    (testing "a structural pass is not reported, though it changed the query"
+      (let [query    (orders-query [">=" {} field 10])
+            repaired (repair/repair trivial-mp query)]
+        (is (not (contains? query "database")))
+        (is (= "Sample" (get repaired "database")))
+        (is (= [] (repair/repairs repaired)))))
+    (testing "a second run on a repaired query has no repairs"
+      (let [repaired (repair/repair trivial-mp (orders-query ["gte" {} field 10]))]
+        (is (= [] (repair/repairs (repair/repair trivial-mp repaired))))))
+    (testing "a value that did not come from `repair` has none"
+      (is (nil? (repair/repairs (orders-query [">=" {} field 10])))))
+    (testing "the recording does not change the returned query or its stage indexes"
+      (let [repaired (repair/repair trivial-mp (orders-query ["gte" {} field 10]))]
+        (is (= (assoc (orders-query [">=" {} field 10]) "database" "Sample")
+               repaired))
+        (is (some? (:metabase.agent-lib.representations/original-stage-indexes (meta repaired))))))))
+
+(deftest ^:parallel structural-passes-are-pass-functions-test
+  (testing "each structural pass names a pass function, so a rename cannot leave a dead name in the set"
+    (doseq [pass-name @#'repair/structural-passes]
+      (is (some? (ns-resolve 'metabase.agent-lib.representations.repair (symbol (str pass-name "*"))))
+          pass-name))))

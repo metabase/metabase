@@ -1,0 +1,17 @@
+action_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+expectations:
+  unexpected: true
+inputs:
+  unexpected: true
+name:
+  unexpected: true
+parameters: unexpected
+serdes/meta:
+- model: ActionTest

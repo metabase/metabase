@@ -147,12 +147,12 @@
    [kixi.stats.math :as math]
    [medley.core :as m]
    [metabase.analyze.core :as analyze]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.permissions.core :as perms]
    [metabase.query-processor.util :as qp.util]
    [metabase.segments.schema :as segments.schema]
    [metabase.types.core :as types]
@@ -199,7 +199,7 @@
    :dashboard-templates-prefix ["table"]})
 
 (mu/defmethod ->root :model/Segment :- ::ads/root
-  [segment :- [:map [:definition [:maybe ::segments.schema/definition]]]]
+  [segment :- [:map [:definition [:maybe ::segments.schema/segment.definition]]]]
   (let [table (->> segment :table_id xrays.db/table)]
     {:entity                     segment
      :full-name                  (tru "{0} in the {1} segment" (:display_name table) (:name segment))
@@ -398,11 +398,11 @@
    If there are multiple FKs pointing to the same table, multiple entries will
    be returned."
   [table]
-  (let [fields (field/with-targets
-                 (xrays.db/active-fk-fields-for-table (u/the-id table)))]
-    (perms/prime-table-perms-cache {:table-ids (into #{} (keep (comp :table_id :target)) fields)})
+  (let [fields   (field/with-targets
+                   (xrays.db/active-fk-fields-for-table (u/the-id table)))
+        readable (into #{} (map :id) (mi/readable (into [] (keep :target) fields)))]
     (for [{:keys [id target]} fields
-          :when (some-> target mi/can-read?)]
+          :when (contains? readable (:id target))]
       (-> target field/table (assoc :link id)))))
 
 (defn- source->db [source]
@@ -423,15 +423,21 @@
                  (group-by :table_id))
             u/the-id)
       (if (table-like? source)
-        (let [source-fields (->> source
-                                 :result_metadata
-                                 (map (fn [field]
-                                        (as-> field field
-                                          (update field :base_type keyword)
-                                          (update field :semantic_type keyword)
-                                          (mi/instance :model/Field field)
-                                          (analyze/run-classifiers field {})
-                                          (assoc field :db db :xrays/database-id (u/the-id db))))))]
+        (let [card-columns  (when (mi/instance-of? :model/Card source)
+                              (lib/->card-metadata-columns (lib-be/application-database-metadata-provider (u/the-id db))
+                                                           (u/the-id source)
+                                                           (:result_metadata source)))
+              source-fields (map (fn [field card-column]
+                                   (as-> field field
+                                     (update field :base_type keyword)
+                                     (update field :semantic_type keyword)
+                                     (mi/instance :model/Field field)
+                                     (analyze/run-classifiers field {})
+                                     (assoc field :db db :xrays/database-id (u/the-id db))
+                                     (cond-> field
+                                       card-column (assoc :xrays/card-column card-column))))
+                                 (:result_metadata source)
+                                 (or card-columns (repeat nil)))]
           (constantly source-fields))
         (constantly [])))))
 
@@ -545,7 +551,7 @@
     (->> available-dimensions
          vals
          (mapcat :matches)
-         (filter mi/can-read?)
+         mi/readable
          filters/interesting-fields
          (map ->related-entity)
          (hash-map :drilldown-fields))))
@@ -753,7 +759,7 @@
   (automagic-dashboard (merge (->root table) opts)))
 
 (mu/defmethod automagic-analysis-method :model/Segment
-  [segment :- [:map [:definition [:maybe ::segments.schema/definition]]]
+  [segment :- [:map [:definition [:maybe ::segments.schema/segment.definition]]]
    opts]
   (automagic-dashboard (merge (->root segment) opts)))
 
@@ -870,9 +876,9 @@
                                     (let [title (tru "A closer look at {0}" (names/cell-title root cell-query))]
                                       {:transient_name title
                                        :name           title})))))]
-    (-> transient-dash
-        (preserve-joins (:entity root))
-        (preserve-expressions (:entity root)))))
+    (cond-> transient-dash
+      (not= (:type entity) :model) (-> (preserve-joins entity)
+                                       (preserve-expressions entity)))))
 
 (mu/defmethod automagic-analysis-method :model/Card
   [card
@@ -937,11 +943,8 @@
   ([database schema]
    (let [dashboard-templates (dashboard-templates/get-dashboard-templates ["table"])
          tables              (load-tables-with-enhanced-table-stats (u/the-id database) schema)]
-     ;; the readable check below runs once per table, so load their permissions in one go
-     (perms/prime-table-perms-cache {:db-ids    (into #{} (keep :db_id) tables)
-                                     :table-ids (into #{} (map :id) tables)})
      (->> tables
-          (filter mi/can-read?)
+          mi/readable
           (map (fn [table]
                  (let [root      (->root table)
                        {:keys [dashboard-template-name]

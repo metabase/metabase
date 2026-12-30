@@ -10,6 +10,7 @@ import type { DatabaseId } from "./database";
 import type { DependencyDiagnosticsUserParams } from "./dependencies";
 import type { ExportFormat, TableExportFormat } from "./export-format";
 import type { PaginationRequest, PaginationResponse } from "./pagination";
+import type { RemoteSyncWorktree } from "./remote-sync";
 import type { SchemaName, TableId } from "./table";
 
 export type UserId = number;
@@ -51,11 +52,13 @@ export interface BaseUser {
   first_login: string;
   updated_at: string;
   tenant_id: number | null;
+  worktree?: RemoteSyncWorktree | null;
 }
 
 export interface UserPermissions {
   can_create_queries?: boolean;
   can_create_native_queries?: boolean;
+  can_create_transforms?: boolean;
 
   // requires advanced_permissions feature
   is_group_manager?: boolean;
@@ -66,7 +69,6 @@ export interface UserPermissions {
   can_access_setting?: boolean;
   can_access_subscription?: boolean;
   can_access_data_studio?: boolean;
-  can_access_transforms?: boolean;
 }
 
 export interface User extends BaseUser {
@@ -166,6 +168,18 @@ export type UpdatePasswordRequest = {
   id: UserId;
   password: string;
   old_password?: string;
+};
+
+export type ForcePasswordResetRequest = (
+  | { user_ids: UserId[]; all?: never }
+  | { all: true; include_self?: boolean; user_ids?: never }
+) & {
+  send_email?: boolean;
+};
+
+export type ForcePasswordResetResponse = {
+  users_reset: number;
+  emails_queued: number;
 };
 
 export type ListUsersRequest = {

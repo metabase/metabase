@@ -2,7 +2,6 @@
   "Shared code for drivers for SQL databases using their respective JDBC drivers under the hood."
   (:refer-clojure :exclude [mapv not-empty select-keys])
   (:require
-   [clojure.core.memoize :as memoize]
    [clojure.java.jdbc :as jdbc]
    [honey.sql :as sql]
    [medley.core :as m]
@@ -58,14 +57,24 @@
 ;; JDBC connection properties that are not needed to connect to a warehouse and are rejected for every SQL-JDBC driver.
 ;; Matched as substrings, so a token here also catches its longer spellings (`socketFactory` covers
 ;; `socketFactoryClass`, `socketfactoryname`, `sslsocketfactoryname`; `hostnameverifier` covers `sslhostnameverifier`).
-;;
-;; These are all properties whose value a JDBC driver loads and instantiates as a Java class -- a no-arg constructor
-;; and/or static initializer runs inside the Metabase process -- which is arbitrary-class-instantiation leading to code
-;; execution when a gadget is on the classpath. None is needed to reach a data warehouse.
 (defmethod driver/disallowed-connection-parameters :sql-jdbc
   [_driver]
-  ["socketFactory" "sslfactory" "hostnameverifier" "sslpasswordcallback" "xmlFactoryFactory" "loggerFile"
-   "queryInterceptors" "dnsResolver"])
+  [;; Instantiates an arbitrary class
+   "socketFactory"
+   ;; Instantiates an arbitrary class
+   "sslfactory"
+   ;; Instantiates an arbitrary class
+   "hostnameverifier"
+   ;; Instantiates an arbitrary class
+   "sslpasswordcallback"
+   ;; Instantiates an arbitrary class
+   "xmlFactoryFactory"
+   ;; Writes the driver log to a chosen local file (older pgjdbc; current versions ignore it)
+   "loggerFile"
+   ;; Instantiates an arbitrary class
+   "queryInterceptors"
+   ;; Instantiates an arbitrary class
+   "dnsResolver"])
 
 (defmethod driver/validate-db-details! :sql-jdbc
   [driver details]
@@ -92,8 +101,13 @@
   [driver _feature _db]
   (boolean (seq (sql-jdbc.execute/set-timezone-sql driver))))
 
-(defmethod driver/database-supports? [:sql-jdbc :jdbc/statements] [_driver _feature _db] true)
-(defmethod driver/database-supports? [:sql-jdbc :jdbc/set-query-timeout] [_driver _feature _db] true)
+(doseq [feature [:jdbc/statements
+                 :jdbc/set-query-timeout
+                 :jdbc/set-max-rows
+                 :mbql-5-native-query-execution]]
+  (defmethod driver/database-supports? [:sql-jdbc feature]
+    [_driver _feature _db]
+    true))
 
 (defmethod driver/db-default-timezone :sql-jdbc
   [driver database]
@@ -110,8 +124,7 @@
 
 (defmethod driver/notify-database-updated :sql-jdbc
   [_ database]
-  (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database))
-  (memoize/memo-clear! driver-api/secret-value-as-file!))
+  (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database)))
 
 (defmethod driver/dbms-version :sql-jdbc
   [driver database]
@@ -318,7 +331,7 @@
 #_{:clj-kondo/ignore [:deprecated-var]}
 (defmethod driver/alter-columns! :sql-jdbc
   [driver db-id table-name column-definitions]
-  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-columns-sql driver table-name column-definitions)))
+  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-table-columns-sql driver table-name column-definitions)))
 
 ;; back-compat: honors driver overrides of the old alter-columns! method until drivers migrate
 #_{:clj-kondo/ignore [:deprecated-var]}
@@ -362,10 +375,8 @@
   :hierarchy #'driver/hierarchy)
 
 (defmethod set-role-statement :default
-  [driver _connection role]
-  ;; fall back to implementations of the deprecated `:sql` driver method
-  #_{:clj-kondo/ignore [:deprecated-var]}
-  (driver.sql/set-role-statement driver role))
+  [_driver _connection _role]
+  nil)
 
 (defmethod driver/set-role! :sql-jdbc
   [driver ^Connection conn role]

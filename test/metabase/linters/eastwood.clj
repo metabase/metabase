@@ -31,14 +31,14 @@
     {;; a spy that calls the real function for its side effect
      metabase-enterprise.search.semantic.migration-test true
      ;; `Class/forName` to load the JDBC driver class
-     metabase.driver.presto-jdbc-test                   true}
+     metabase.driver.presto-jdbc-test                   true
+     ;; `reduce-kv` run for its side effects (validating query map keys), chosen for perf
+     metabase.funnysql.format                           true}
 
     ;; `(is true)` in branches that skip a test, or that follow a call whose only check is that it didn't throw
     :suspicious-test
     {metabase-enterprise.search.entity-retrieval.appdb-mode-test  true
      metabase-enterprise.search.semantic.appdb-pgvector-mode-test true
-     ;; `ts/with-db` wraps its body in `testing`, and Eastwood can't see that its value is used
-     metabase-enterprise.serialization.v2.metric-dimensions-test  true
      metabase.driver.clickhouse-impersonation-test                true
      metabase.driver.mongo-test                                   true}
 
@@ -61,14 +61,32 @@
   {:config-files   ["test_resources/eastwood_config.clj"]
    :ignored-faults ignored-faults})
 
+(defn- driver-source-path?
+  "Whether `f` is a driver's `modules/drivers/<driver>/src` directory."
+  [^File f]
+  (let [drivers-dir (some-> f .getParentFile .getParentFile)]
+    (and (= "src" (.getName f))
+         (= "drivers" (some-> drivers-dir .getName))
+         (= "modules" (some-> drivers-dir .getParentFile .getName)))))
+
+(defn- relative-path
+  "`f` relative to the working directory. `:drivers` puts each driver's `src` on the classpath as an absolute path,
+  and the weekly report links each finding by its file path."
+  [^File f]
+  (let [cwd (.toAbsolutePath (.toPath (File. "")))]
+    (str (.relativize cwd (.toAbsolutePath (.toPath f))))))
+
 (defn eastwood
-  "Entrypoint for running Eastwood from the CLI. Adds some programatically-determined config options. See comments in
-  `deps.edn` for usage instructions."
+  "Entry-point for the :eastwood alias. Lints `src`, `enterprise/backend/src` and every driver's `src` directory on
+  the classpath, which `:drivers` puts there, so a new driver is linted without listing it in deps.edn."
   [options]
   (eastwood/eastwood-from-cmdline
    (merge
     default-options
-    {:source-paths (common/source-paths)}
+    {:source-paths (into ["src" "enterprise/backend/src"]
+                         (comp (filter driver-source-path?)
+                               (map relative-path))
+                         (sort (common/source-paths)))}
     options)))
 
 (defn eastwood-tests

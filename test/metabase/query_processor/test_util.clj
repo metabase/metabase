@@ -11,12 +11,14 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [mb.hawk.init]
+   [mb.hawk.parallel]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.test-util :as driver.tu]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.test-util :as lib.tu]
@@ -53,6 +55,7 @@
   ;; Can't use [[normal-drivers-with-feature]] during test initialization, because it means we end up having to load
   ;; plugins and a bunch of other nonsense.
   (mb.hawk.init/assert-tests-are-not-initializing (pr-str (list* 'normal-drivers-with-feature feature more-features)))
+  (data/validate-selector-features (cons feature more-features))
   (let [features (set (cons feature more-features))]
     (set (for [driver (normal-drivers)
                :let   [driver (tx/the-driver-with-test-extensions driver)]
@@ -92,8 +95,7 @@
           (-> (lib.metadata/field (qp.store/metadata-provider) (data/id table-kw field-kw))
               (select-keys [:lib/type :id :table-id :semantic-type :base-type :effective-type :coercion-strategy :name :display-name :fingerprint])
               ;; QP results :cols are legacy-shaped; convert Lib metadata to legacy for comparison
-              #_{:clj-kondo/ignore [:deprecated-var]}
-              qp.store/->legacy-metadata
+              lib/lib-metadata-column->legacy-metadata-column
               (dissoc :lib/type))
           (t2/select-one [:model/Field :id :table_id :semantic_type :base_type :effective_type
                           :coercion_strategy :name :display_name :fingerprint]
@@ -620,10 +622,15 @@
   "Impl for `with-report-timezone-id!`."
   [timezone-id thunk]
   {:pre [((some-fn nil? string?) timezone-id)]}
-  (driver.tu/wrap-notify-all-databases-updated!
-   (binding [qp.timezone/*report-timezone-id-override* (or timezone-id ::nil)]
-     (testing (format "\nreport timezone id = %s" (pr-str timezone-id))
-       (thunk)))))
+  (let [run (fn []
+              (binding [qp.timezone/*report-timezone-id-override* (or timezone-id ::nil)]
+                (testing (format "\nreport timezone id = %s" (pr-str timezone-id))
+                  (thunk))))]
+    ;; The override is thread-local. The test runner makes a test parallel only when no test driver keeps the time
+    ;; zone on pooled connections, so a parallel test does not need new connections.
+    (if mb.hawk.parallel/*parallel?*
+      (run)
+      (driver.tu/wrap-notify-all-databases-updated! (run)))))
 
 (defmacro with-report-timezone-id!
   "Override the `report-timezone` Setting and execute `body`. Intended primarily for REPL and test usage."

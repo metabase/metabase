@@ -79,12 +79,28 @@
           (driver.u/validate-resolved-addresses! addresses))
         addresses))))
 
+(defn- check-connection-parameters
+  [{:keys [use-conn-uri conn-uri] :as db-details}]
+  (driver.u/validate-connection-parameters! :mongo db-details)
+  ;; `driver.u/validate-connection-parameters!` does not search `:conn-uri`, so we check it here
+  (when use-conn-uri
+    (let [conn-uri (str conn-uri)]
+      ;; only the options, after the first "?": a password or host may contain a disallowed name
+      (when-let [match (some->> (str/index-of conn-uri "?")
+                                inc
+                                (subs conn-uri)
+                                (driver.u/disallowed-connection-parameter :mongo))]
+        (throw (ex-info "Potentially dangerous keys in connection string"
+                        {:status-code 400, :disallowed-key match}))))))
+
 (defn db-details->mongo-client-settings
   "Generate `MongoClientSettings` from `db-details`. `ConnectionString` is generated and applied to
    `MongoClientSettings$Builder` first. Then credentials are set and ssl context is updated in the `builder` object.
    Afterwards, `MongoClientSettings` are built using `.build`."
   ^MongoClientSettings
   [{:keys [authdb user pass use-conn-uri ssl additional-options tunnel-enabled] :as db-details}]
+  ;; covers details never saved, saved before a parameter was disallowed, or saved with a disallowed URI option
+  (check-connection-parameters db-details)
   (let [connection-string (-> db-details
                               db-details->connection-string
                               ConnectionString.)

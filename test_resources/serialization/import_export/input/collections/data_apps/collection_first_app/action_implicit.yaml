@@ -1,0 +1,36 @@
+collection_id: dataapps_000000000000
+creator_id: user@example.com
+description: text
+entity_id: action_00000000000001
+implicit:
+- kind: row/update
+  table_id:
+  - Fixture Database
+  - null
+  - EVENTS
+made_public_by_id: user@example.com
+name: Action implicit
+parameter_mappings:
+- parameter_id: text
+  target:
+  - text-tag
+  - text
+- parameter_id: text
+  target:
+  - variable
+  - - template-tag
+    - text
+parameters:
+- id: text
+  type: number
+- id: text
+  target:
+  - text-tag
+  - text
+  type: number
+query: []
+type: implicit
+visualization_settings:
+  map.region: text
+serdes/meta:
+- model: Action

@@ -1,12 +1,16 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import {
+  setupSearchEndpoints,
+  setupSearchErrorEndpoint,
+} from "__support__/server-mocks";
 import { act, screen, waitFor, within } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import {
   createMockCollection,
   createMockDatabase,
-  createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockRecentTableItem,
   createMockSearchResult,
 } from "metabase-types/api/mocks";
@@ -40,6 +44,10 @@ const ACTIONS_DATABASE = createMockDatabase({
 
 const setup = (props: CommonSetupProps = {}) =>
   commonSetup({ ...props, isEE: false });
+
+// The search section always shows one of these once the request is done.
+const waitForSearchToSettle = () =>
+  screen.findByText(/View and filter|No results for|Could not load/);
 
 describe("PaletteResults", () => {
   beforeEach(() => {
@@ -115,8 +123,7 @@ describe("PaletteResults", () => {
   it("should show recent items with the same name", async () => {
     setup({
       recents: [
-        createMockRecentCollectionItem({
-          model: "dataset",
+        createMockRecentModel({
           name: "My Awesome Data",
         }),
         createMockRecentTableItem({
@@ -133,7 +140,7 @@ describe("PaletteResults", () => {
     ).toHaveLength(2);
   });
 
-  it("should allow you to search entities, and provide a docs link", async () => {
+  it("should allow you to search entities", async () => {
     setup({ query: "Bar" });
 
     await waitFor(() => {
@@ -155,9 +162,31 @@ describe("PaletteResults", () => {
     expect(
       await screen.findByRole("option", { name: "Bar Dashboard" }),
     ).toHaveTextContent("Such Bar. Much Wow.");
+  });
+
+  it("should link a metric search result to its metric page", async () => {
+    setup({
+      query: "Count of orders",
+      searchItems: [
+        createMockSearchResult({
+          id: 1,
+          model: "card",
+          name: "Count of orders by month",
+        }),
+        createMockSearchResult({
+          id: 2,
+          model: "metric",
+          name: "Count of orders",
+        }),
+      ],
+    });
+
+    const option = await screen.findByRole("option", {
+      name: "Count of orders",
+    });
     expect(
-      await screen.findByText('Search Metabase\'s docs for "Bar"'),
-    ).toBeInTheDocument();
+      within(option).getByRole("link", { name: "Count of orders" }),
+    ).toHaveAttribute("href", "/metric/2-count-of-orders");
   });
 
   it("should link a data app search result to its app", async () => {
@@ -178,6 +207,32 @@ describe("PaletteResults", () => {
     ).toHaveAttribute("href", "/apps/link-test");
   });
 
+  it("should link an indexed record search result to the record in its model", async () => {
+    setup({
+      query: "marble shoes",
+      searchItems: [
+        createMockSearchResult({
+          id: 1,
+          model: "indexed-entity",
+          name: "Rustic Paper Wallet",
+          model_id: 3,
+          model_name: "Products Model",
+        }),
+        createMockSearchResult({
+          id: 2,
+          model: "indexed-entity",
+          name: "Small Marble Shoes",
+          model_id: 3,
+          model_name: "Products Model",
+        }),
+      ],
+    });
+
+    expect(
+      await screen.findByRole("link", { name: "Small Marble Shoes" }),
+    ).toHaveAttribute("href", "/model/3-products-model/2");
+  });
+
   it("should label a data app search result as a data app, not by a collection", async () => {
     setup({
       query: "Link",
@@ -195,6 +250,40 @@ describe("PaletteResults", () => {
     const option = await screen.findByRole("option", { name: "Link Test" });
     expect(option).toHaveTextContent("Data app");
     expect(option).not.toHaveTextContent("Shorebirds");
+  });
+
+  it("should label a dashboard question search result with its dashboard, not its collection", async () => {
+    setup({
+      query: "Total",
+      searchItems: [
+        createMockSearchResult({
+          id: 8,
+          model: "card",
+          name: "Total Orders Dashboard Question",
+          collection: createMockCollection({ name: "Shorebirds" }),
+          dashboard: {
+            id: 5,
+            name: "Orders in a dashboard",
+            moderation_status: null,
+          },
+        }),
+      ],
+    });
+
+    const option = await screen.findByRole("option", {
+      name: "Total Orders Dashboard Question",
+    });
+    expect(option).toHaveTextContent("Orders in a dashboard");
+    expect(option).not.toHaveTextContent("Shorebirds");
+
+    const paletteSearchRequests = fetchMock.callHistory
+      .calls("path:/api/search")
+      .map((call) => new URL(call.url).searchParams)
+      .filter((params) => params.get("q") === "Total");
+    expect(paletteSearchRequests.length).toBeGreaterThan(0);
+    paletteSearchRequests.forEach((params) =>
+      expect(params.get("include_dashboard_questions")).toBe("true"),
+    );
   });
 
   it("should display collections that search results are from", async () => {
@@ -233,11 +322,56 @@ describe("PaletteResults", () => {
 
   it("should not provide links to settings pages for non-admins", async () => {
     setup({ query: "setu", isAdmin: false });
-    expect(
-      await screen.findByText(`Search Metabase's docs for "setu"`),
-    ).toBeInTheDocument();
+    await waitForSearchToSettle();
     expect(screen.queryByText("Admin")).not.toBeInTheDocument();
     expect(screen.queryByText("Settings - Setup")).not.toBeInTheDocument();
+  });
+
+  it("should not show a documentation search section", async () => {
+    setup({ query: "kittens" });
+    await waitForSearchToSettle();
+    expect(
+      screen.queryByText("Metabase documentation"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Search Metabase's docs/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("should provide a link to the instance's API documentation", async () => {
+    setup({ query: "api" });
+    const link = await screen.findByRole("link", { name: "API documentation" });
+    expect(link).toHaveAttribute("href", "http://localhost/api/docs/");
+    expect(link).toHaveAttribute("target", "_blank");
+  });
+
+  it("should not show the API documentation link when there is no search query", async () => {
+    setup();
+    expect(await screen.findByText("Recents")).toBeInTheDocument();
+    expect(screen.queryByText("API documentation")).not.toBeInTheDocument();
+  });
+
+  it("should provide a link to MCP settings for admins", async () => {
+    setup({ query: "mcp", isAdmin: true });
+    expect(
+      await screen.findByRole("link", { name: "AI - MCP" }),
+    ).toHaveAttribute("href", "/admin/metabot/mcp");
+  });
+
+  it("should not provide a link to MCP settings when AI features are off", async () => {
+    setup({
+      query: "mcp",
+      isAdmin: true,
+      settings: { "ai-features-enabled?": false },
+    });
+    await waitForSearchToSettle();
+    expect(screen.queryByText("AI - MCP")).not.toBeInTheDocument();
+  });
+
+  it("should not provide a link to MCP settings for non-admins", async () => {
+    setup({ query: "mcp", isAdmin: false });
+    await waitForSearchToSettle();
+    expect(screen.queryByText("AI - MCP")).not.toBeInTheDocument();
   });
 
   it("should provide links to admin pages for admins", async () => {
@@ -248,9 +382,7 @@ describe("PaletteResults", () => {
 
   it("should not provide links to admin pages for non-admins", async () => {
     setup({ query: "permi", isAdmin: false });
-    expect(
-      await screen.findByText(`Search Metabase's docs for "permi"`),
-    ).toBeInTheDocument();
+    await waitForSearchToSettle();
     expect(screen.queryByText("Admin")).not.toBeInTheDocument();
     expect(screen.queryByText("Permissions")).not.toBeInTheDocument();
   });
@@ -265,28 +397,6 @@ describe("PaletteResults", () => {
     expect(fetchMock.callHistory.calls("path:/api/search").length).toBe(1);
   });
 
-  it("should provide a link to docs with the proper url param", async () => {
-    setup({ query: "model" });
-    const docsLink = await screen.findByRole("link", {
-      name: /Search Metabase's docs/,
-    });
-    expect(docsLink).toHaveAttribute(
-      "href",
-      expect.stringContaining("query=model"),
-    );
-    expect(docsLink).toHaveAttribute(
-      "href",
-      expect.stringContaining("utm_medium=command-palette"),
-    );
-    expect(docsLink).toHaveAttribute(
-      "href",
-      expect.stringContaining("utm_campaign=docs-search"),
-    );
-
-    // One call is always made to determine if the instance has models inside useCommandPaletteBasicActions
-    expect(fetchMock.callHistory.calls("path:/api/search").length).toBe(2);
-  });
-
   it("should offer the Download diagnostics action", async () => {
     setup({ query: "issue" });
     expect(await screen.findByText("Download diagnostics")).toBeInTheDocument();
@@ -299,9 +409,7 @@ describe("PaletteResults", () => {
 
   it("should not offer the New embed action to non-admins", async () => {
     setup({ query: "new embed", isAdmin: false });
-    expect(
-      await screen.findByText(`Search Metabase's docs for "new embed"`),
-    ).toBeInTheDocument();
+    await waitForSearchToSettle();
     expect(screen.queryByText("New embed")).not.toBeInTheDocument();
   });
 
@@ -314,15 +422,30 @@ describe("PaletteResults", () => {
     expect(await screen.findByText("New action")).toBeInTheDocument();
   });
 
+  it("should offer the New action action once a failed model check succeeds on reopening the palette", async () => {
+    setup({
+      query: "new action",
+      isAdmin: true,
+      databases: [ACTIONS_DATABASE],
+    });
+    setupSearchErrorEndpoint({ status: 503 });
+    await waitForSearchToSettle();
+    expect(screen.queryByText("New action")).not.toBeInTheDocument();
+
+    setupSearchEndpoints([createMockSearchResult({ model: "dataset" })]);
+    await userEvent.click(screen.getByRole("button", { name: "Hide palette" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show palette" }));
+
+    expect(await screen.findByText("New action")).toBeInTheDocument();
+  });
+
   it("should not offer the New action action to non-admins", async () => {
     setup({
       query: "new action",
       isAdmin: false,
       databases: [ACTIONS_DATABASE],
     });
-    expect(
-      await screen.findByText(`Search Metabase's docs for "new action"`),
-    ).toBeInTheDocument();
+    await waitForSearchToSettle();
     expect(screen.queryByText("New action")).not.toBeInTheDocument();
   });
 
@@ -342,18 +465,21 @@ describe("PaletteResults", () => {
       metabotPermissions: { "metabot-nlq": "no" },
     });
 
-    expect(
-      await screen.findByText(`Search Metabase's docs for "new research"`),
-    ).toBeInTheDocument();
+    await waitForSearchToSettle();
     await act(() => fetchMock.callHistory.flush(true));
     expect(screen.queryByText("New research")).not.toBeInTheDocument();
   });
 
   it("should start a new metric", async () => {
+    const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
     const { router } = setup({ query: "new met" });
 
     await userEvent.click(await screen.findByText("New metric"));
 
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "metric_create_started",
+      triggered_from: "command_palette",
+    });
     await waitFor(() => expect(router?.location.pathname).toBe("/metric/new"));
   });
 
@@ -365,6 +491,39 @@ describe("PaletteResults", () => {
     await waitFor(() =>
       expect(router?.location.pathname).toBe("/document/new"),
     );
+    expect(router?.location.search).toBe("");
+  });
+
+  it("should start a new document in the current collection", async () => {
+    const { router } = setup({
+      query: "new document",
+      collections: [createMockCollection({ id: 5, can_write: true })],
+      initialRoute: "/collection/5-marketing",
+      routePath: "/collection/:slug",
+    });
+
+    await userEvent.click(await screen.findByText("New document"));
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/document/new"),
+    );
+    expect(router?.location.search).toBe("?collectionId=5");
+  });
+
+  it("should not start a new document in a collection the user cannot write to", async () => {
+    const { router } = setup({
+      query: "new document",
+      collections: [createMockCollection({ id: 5, can_write: false })],
+      initialRoute: "/collection/5-marketing",
+      routePath: "/collection/:slug",
+    });
+
+    await userEvent.click(await screen.findByText("New document"));
+
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe("/document/new"),
+    );
+    expect(router?.location.search).toBe("");
   });
 
   it("should not report a keyboard shortcut when an action is clicked", async () => {
@@ -391,20 +550,31 @@ describe("PaletteResults", () => {
   it("should not prompt non-admins to search everything", async () => {
     setup({ query: "zzzz", settings: { "active-users-count": 2 } });
 
-    expect(
-      await screen.findByText(`Search Metabase's docs for "zzzz"`),
-    ).toBeInTheDocument();
+    await waitForSearchToSettle();
     expect(screen.queryByText("Search everything")).not.toBeInTheDocument();
   });
 
+  it("should show why search failed", async () => {
+    setup({ query: "model" });
+    setupSearchErrorEndpoint({
+      status: 503,
+      message: "Search is unavailable in this worktree.",
+    });
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+  });
+
   it("should not allow you to select or click disabled items", async () => {
-    setup({ query: "modelsssss" });
+    setup({ query: "new question" });
     expect(await screen.findByLabelText(/No results/)).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    expect(
-      await screen.findByLabelText(/Search Metabase's docs/),
-    ).toHaveAttribute("aria-disabled", "false");
+    expect(await screen.findByLabelText("New question")).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
   });
 });

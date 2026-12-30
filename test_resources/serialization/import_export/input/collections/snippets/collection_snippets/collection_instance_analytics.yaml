@@ -1,0 +1,11 @@
+name: Collection instance analytics
+description: text
+entity_id: collection_0000000001
+slug: collection_instance_analytics
+type: instance-analytics
+parent_id: snippets_000000000000
+namespace: snippets
+authority_level: official
+serdes/meta:
+- model: Collection
+archived_directly: false

@@ -6,6 +6,7 @@ import * as Urls from "metabase/urls";
 import type Question from "metabase-lib/v1/Question";
 
 import { ModelActionDetails } from "./ModelActionDetails";
+import { ModelActionsAlert } from "./ModelActionsAlert";
 
 interface Props {
   model: Question;
@@ -20,13 +21,20 @@ function ModelActions({ model, shouldShowActionsUI }: Props) {
           {jt`Actions for ${(
             <Group key="group" gap="xxs">
               <Icon name="model" size={24} />
-              <Link variant="brand" to={Urls.model({ id: model.id() })}>
+              <Link
+                variant="brand"
+                to={Urls.model({
+                  id: model.id(),
+                  name: model.displayName() ?? undefined,
+                })}
+              >
                 {model.displayName()}
               </Link>
             </Group>
           )}`}
         </Group>
       </Title>
+      <ModelActionsAlert />
       <Paper p="xl">
         {shouldShowActionsUI ? (
           <ModelActionDetails model={model} />

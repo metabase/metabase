@@ -32,21 +32,21 @@ import {
   useRefreshDataComplexityScoresMutation,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/api";
 import {
-  ConversationFilters,
-  filterUrlStateConfig,
-  useFilterOptions,
-} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters";
-import {
   type UrlState as ConversationsUrlState,
   urlStateConfig as conversationsUrlStateConfig,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationsPage/utils";
 import {
   VIEW_CONVERSATIONS,
-  VIEW_GROUP_MEMBERS,
   VIEW_USAGE_LOG,
 } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/constants";
-import { useAuditTable } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAuditTable";
-import { useHasData } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useHasData";
+import {
+  MonitorFilters,
+  filterUrlStateConfig,
+  useFilterOptions,
+} from "metabase-enterprise/monitor/components/MonitorFilters";
+import { VIEW_GROUP_MEMBERS } from "metabase-enterprise/monitor/constants";
+import { useAuditTable } from "metabase-enterprise/monitor/hooks/useAuditTable";
+import { useHasData } from "metabase-enterprise/monitor/hooks/useHasData";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { BreakoutChart } from "./BreakoutChart";
@@ -355,7 +355,7 @@ function UsageStats({ metric }: UsageStatsProps) {
         </Tabs>
       </Stack>
 
-      <ConversationFilters
+      <MonitorFilters
         date={date}
         onDateChange={(val) => patchUrlState({ date: val })}
         userFilter={{

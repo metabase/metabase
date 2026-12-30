@@ -1,0 +1,13 @@
+ai_context:
+  examples:
+  - field
+  - date
+  instructions: text
+  synonyms:
+  - field
+  - date
+entity_id: any_00000000000000000
+entity_local_id: earlier_0000000000004
+entity_type: card
+serdes/meta:
+- model: OsiAiContext

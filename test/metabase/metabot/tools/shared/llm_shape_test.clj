@@ -5,6 +5,8 @@
    [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.tools.core :as tools]
+   [metabase.metabot.tools.resources :as read-resource]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.test :as mt]
    [metabase.util.json :as json]))
@@ -52,7 +54,7 @@
       (is (str/includes? xml "type=\"integer\""))
       (is (str/includes? xml "database_type=\"INTEGER\""))
       (is (str/includes? xml "## Description"))
-      (is (str/includes? xml "The user identifier"))))
+      (is (str/includes? xml "\"The user identifier\""))))
   (testing "handles missing optional attributes with defaults"
     (let [field {:field_id "f1" :name "test"}
           xml (llm-shape/field->xml field)]
@@ -77,6 +79,13 @@
           xml (llm-shape/field->xml field)]
       (is (not (str/includes? xml "fk_target_fully_qualified_name"))))))
 
+(deftest ^:parallel resource-description-quoting-test
+  (let [entity   {:type :database :id 1 :name "Finance" :description "Revenue & expenses\nAnnual totals"}
+        expected "\"Revenue &amp; expenses\\nAnnual totals\""]
+    (is (str/includes? (llm-shape/metabot-entity->xml entity) expected))
+    (is (str/includes? (llm-shape/metabot-list->xml {:list-type :databases :items [entity] :total 1 :page 1 :pages 1})
+                       expected))))
+
 (deftest ^:parallel collection->xml-test
   (testing "formats collection with name"
     (let [collection {:name "Finance" :description "Finance reports" :authority_level "official"}
@@ -84,7 +93,10 @@
       (is (str/includes? xml "<collection"))
       (is (str/includes? xml "name=\"Finance\""))
       (is (str/includes? xml "authority_level=\"official\""))
-      (is (str/includes? xml "<description>Finance reports</description>"))))
+      (is (str/includes? xml "<description>\"Finance reports\"</description>"))))
+  (testing "quotes multiline descriptions and preserves XML text"
+    (let [xml (llm-shape/collection->xml {:name "Finance" :description "Revenue & expenses\nProfit < budget"})]
+      (is (str/includes? xml "<description>\"Revenue &amp; expenses\\nProfit &lt; budget\"</description>"))))
   (testing "uses default name for nil"
     (let [collection {:name nil}
           xml (llm-shape/collection->xml collection)]
@@ -109,6 +121,9 @@
       (is (str/includes? xml "### Dimensions"))
       (is (str/includes? xml "The following dimensions can be used for filter- or group-by operations"))
       (is (str/includes? xml "metabase://metric/42/dimensions/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical dimension"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/includes? xml "The metric is stored in the following collection"))
       (is (str/includes? xml "Default Time Dimension Field: date"))
       (is (str/ends-with? (str/trim xml) "</metric>"))))
@@ -320,6 +335,9 @@
       (is (str/includes? xml "Foreign key fields from related tables"))
       (is (str/includes? xml "<related-table"))
       (is (str/includes? xml "metabase://table/10/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       (is (str/ends-with? (str/trim xml) "</table>"))))
   (testing "includes measures and segments when present"
     (let [table {:id 10
@@ -368,6 +386,9 @@
       (is (str/includes? xml "### Fields"))
       (is (str/includes? xml "The following fields are available in this model"))
       (is (str/includes? xml "metabase://model/5/fields/{field_id}"))
+      (is (str/includes? xml "Before you filter on a categorical field"))
+      (is (str/includes? xml "{field_id}`. A group-by alone does not need it."))
+      (is (not (str/includes? xml "Before using any field in comparisons")))
       ;; Python closes with </model>
       (is (str/ends-with? (str/trim xml) "</model>")))))
 
@@ -509,7 +530,7 @@
       (is (str/includes? xml "id=\"100\""))
       (is (str/includes? xml "is_verified=\"true\""))
       (is (str/includes? xml "<name>Revenue Report</name>"))
-      (is (str/includes? xml "<description>Monthly revenue breakdown</description>"))
+      (is (str/includes? xml "<description>\"Monthly revenue breakdown\"</description>"))
       (is (str/includes? xml "The question is stored in the following collection"))
       (is (str/ends-with? (str/trim xml) "</metabase_question>"))))
   (testing "includes display_type when present"
@@ -584,7 +605,7 @@
       (is (str/includes? xml "id=\"50\""))
       (is (str/includes? xml "is_verified=\"true\""))
       (is (str/includes? xml "<name>Sales Dashboard</name>"))
-      (is (str/includes? xml "<description>Overview of sales metrics</description>"))
+      (is (str/includes? xml "<description>\"Overview of sales metrics\"</description>"))
       (is (str/includes? xml "The dashboard is stored in the following collection"))
       (is (str/includes? xml "<tabs>"))
       (is (str/includes? xml "<tab id=\"0\">"))
@@ -623,7 +644,12 @@
       (is (= (str (apply str (repeat 500 "x")) "...") (default-attr (apply str (repeat 5000 "x"))))))
     (testing "a list of long values is cut as well as capped"
       (is (= (str (subs (str "[&quot;" (apply str (repeat 600 "y"))) 0 505) "... (+1 more)")
-             (default-attr (repeat 11 (apply str (repeat 600 "y")))))))))
+             (default-attr (repeat 11 (apply str (repeat 600 "y")))))))
+    (testing "a cut list doesn't end in half an escape"
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\\y")])))
+      (is (= (str "[&quot;" (apply str (repeat 497 "x")) "...")
+             (default-attr [(str (apply str (repeat 497 "x")) "\u0001")]))))))
 
 (deftest ^:parallel user->xml-test
   (testing "formats user matching Python"
@@ -657,6 +683,16 @@
       (is (str/includes? xml "Total revenue calculation"))
       (is (str/includes? xml "Collection: Finance"))
       (is (str/ends-with? (str/trim xml) "</metric>")))))
+
+(deftest ^:parallel search-result->xml-library-membership-test
+  (let [result {:id 100, :type :metric, :name "Deliveries"}]
+    (testing "Library membership renders true and false"
+      (are [in-library expected]
+           (str/includes? (llm-shape/search-result->xml (assoc result :in_library in-library)) expected)
+        true  "is_in_library=\"true\""
+        false "is_in_library=\"false\""))
+    (testing "Unknown membership omits the attribute"
+      (is (not (str/includes? (llm-shape/search-result->xml result) "is_in_library="))))))
 
 (deftest ^:parallel metric->xml-source-test
   (testing "a metric's source renders as exactly one of base-table / source-card"
@@ -882,11 +918,18 @@
     (let [metadata {:field_values []}
           xml (llm-shape/field-values-metadata->xml metadata)]
       (is (str/includes? xml "This field hasn't been sampled yet"))))
-  (testing "a pipe or line break in a sample value can't break the table, and other text is kept as written"
-    (let [values ["a|b" "line 1\r\nline 2" "CORP\\jsmith" "Acme  \"Ltd\""]
+  (testing "sample values remain distinct and fit on one table line"
+    (let [values ["a|b" "line 1\r\nline 2" "line 3\u2028line 4" "line 3 line 4" "para 1\u2029para 2" "line 5\u0085line 6"
+                  "CORP\\jsmith" "Acme  \"Ltd\""]
           xml    (llm-shape/field-values-metadata->xml {:field_values values})]
       (is (str/includes? xml "| a\\|b |"))
-      (is (str/includes? xml "| line 1 line 2 |"))
+      (is (str/includes? xml "| \"line 1\\r\\nline 2\" |"))
+      (testing "Unicode line and paragraph separators are preserved without breaking the table"
+        (is (str/includes? xml "| line 3 line 4 |"))
+        (is (str/includes? xml "| \"line 3\\u2028line 4\" |"))
+        (is (str/includes? xml "| \"para 1\\u2029para 2\" |"))
+        (is (str/includes? xml "| \"line 5\\u0085line 6\" |"))
+        (is (not (re-find #"[\u0085\u2028\u2029]" xml))))
       (is (str/includes? xml "| CORP\\jsmith |"))
       (is (str/includes? xml "| Acme  \"Ltd\" |"))))
   (testing "a partial list says how many values the field has, and a complete one doesn't"
@@ -1263,3 +1306,226 @@
         (testing label
           (is (str/includes? xml "Foreign key fields from related tables") "premise: the section renders")
           (is (not (re-find #"(?i)for SQL queries" xml))))))))
+
+(def ^:private state-field {:field_id 71 :name "acct_state" :display_name "Acct State" :type :string})
+(def ^:private city-field {:field_id 72 :name "acct_city" :display_name "Acct City" :type :string})
+
+(defn- linked-table
+  "A linked table entry that the foreign key `fk-name` leads to, with the fields `fields`."
+  [table-id fk-name fields]
+  {:id table-id :type :table :name "accounts" :database_schema "public"
+   :related_by {:id (hash fk-name) :name fk-name} :fields fields})
+
+(defn- entity-with-links
+  "A table that `linked-tables` are linked to."
+  [table-id linked-tables]
+  {:id table-id :type :table :name (str "table_" table-id) :database_id 1 :database_engine "postgres"
+   :related_tables linked-tables})
+
+(defn- linked-field-text
+  "The text that a linked table has for its only field `field`."
+  [field]
+  (->> (llm-shape/table->xml (entity-with-links 1 [(linked-table 9 "account_id" [field])]))
+       (re-find #"(?s)<related-table [^>]*>\n(.*?)\n?</related-table>")
+       second))
+
+(defn- composed-text
+  "The text of one `read_resource` call that reads `entities`."
+  [entities]
+  (:output (tools/compose read-resource/read-resource-tool
+                          (for [{:keys [id type] :as entity} entities]
+                            {:item              {:uri (str "metabase://" (name type) "/" id "/fields")}
+                             :failed?           false
+                             :output            (llm-shape/entity->xml entity)
+                             :structured-output entity})
+                          nil)))
+
+(defn- match-count [re text] (count (re-seq re text)))
+
+(deftest ^:parallel related-table-field-line-test
+  (is (= "52 STATE string: \"The state of the account's address\""
+         (linked-field-text {:field_id 52 :name "STATE" :display_name "State" :type :string :database_type "CHARACTER"
+                             :description "The state of the account's address"})))
+  (testing "without a description"
+    (doseq [description [nil "" " "]]
+      (is (= "52 STATE string"
+             (linked-field-text {:field_id 52 :name "STATE" :type :string :description description}))))))
+
+(deftest ^:parallel related-table-field-line-long-description-test
+  (testing "the description of a linked field is never cut"
+    (let [description (str (str/join (repeat 119 "word ")) "last.")]
+      (is (= 600 (count description)))
+      (is (= (str "52 STATE string: \"" description "\"")
+             (linked-field-text {:field_id 52 :name "STATE" :type :string :description description}))))))
+
+(deftest ^:parallel related-table-field-line-escape-test
+  (testing "text from the database cannot end the line or open an element"
+    (is (= (str "60 \"cust, st&lt;cd\\nx\" unknown -> \"PUB&lt;LIC.PEO\\nPLE.ID\""
+                " display_name=\"Say &quot;hi&quot; &lt;b&gt;\\u000anow\""
+                " database_type=\"my&quot;type&lt;\\u000az\""
+                ": \"a \\\"q\\\" &lt;b&gt;\\nline\"")
+           (linked-field-text {:field_id              60
+                               :name                  "cust, st<cd\nx"
+                               :display_name          "Say \"hi\" <b>\nnow"
+                               :type                  nil
+                               :database_type         "my\"type<\nz"
+                               :fk_target_portable_fk ["db" "PUB<LIC" "PEO\nPLE" "ID"]
+                               :description           "a \"q\" <b>\nline"}))))
+  (testing "every kind of line break"
+    (doseq [line-break ["\n" "\r" "\r\n" "\u000b" "\f" "\u0085" "\u2028" "\u2029"]]
+      (let [text (linked-field-text {:field_id              60
+                                     :name                  (str "a" line-break "b")
+                                     :display_name          (str "c" line-break "d")
+                                     :type                  nil
+                                     :database_type         (str "e" line-break "f")
+                                     :fk_target_portable_fk ["db" "s" (str "t" line-break "u") "id"]
+                                     :description           (str "g" line-break "h")})]
+        (testing (pr-str line-break)
+          (is (str/starts-with? text "60 \"a"))
+          (is (not (re-find #"\R" text))))))))
+
+(deftest ^:parallel related-table-field-line-name-with-line-break-test
+  (testing "a name or a foreign key target with a line break is a JSON string of the real value"
+    (doseq [line-break ["\n" "\r" "\r\n" "\u000b" "\f" "\u0085" "\u2028" "\u2029"]
+            :let       [field-name (str "Net" line-break "\"Amount\"")
+                        table-name (str "PEO" line-break "PLE")
+                        text       (linked-field-text {:field_id 60 :name field-name :type :number
+                                                       :fk_target_portable_fk ["db" "PUBLIC" table-name "ID"]})
+                        [_ shown-name shown-target] (re-matches #"60 (\".*\") number -> (\".*\")" text)]]
+      (testing (pr-str line-break)
+        (is (= field-name (some-> shown-name json/decode)))
+        (is (= (str "PUBLIC." table-name ".ID") (some-> shown-target json/decode))))))
+  (testing "any other name has no quotes around it"
+    (doseq [field-name ["Total number" "say \"hi\"" "back\\slash" "tab\there"]]
+      (is (= (str "60 " field-name " number")
+             (linked-field-text {:field_id 60 :name field-name :type :number}))))))
+
+(deftest ^:parallel related-table-field-line-fk-target-test
+  (are [expected portable-fk] (= expected
+                                 (linked-field-text {:field_id 37 :name "USER_ID" :display_name "User ID" :type :number
+                                                     :fk_target_portable_fk portable-fk}))
+    "37 USER_ID number -> PUBLIC.PEOPLE.ID"     ["db" "PUBLIC" "PEOPLE" "ID"]
+    "37 USER_ID number -> PEOPLE.ID"            ["db" nil "PEOPLE" "ID"]
+    "37 USER_ID number -> PUBLIC.PEOPLE.doc.id" ["db" "PUBLIC" "PEOPLE" "doc" "id"]
+    "37 USER_ID number"                         nil))
+
+(deftest ^:parallel related-table-field-line-display-name-test
+  (testing "a display name that is another spelling of the name is left out"
+    (doseq [[field-name display-name] [["USER_ID" "User ID"]
+                                       ["createdAt" "Created At"]
+                                       ["discount_%" "Discount (%)"]
+                                       ["n_a" "N/A"]
+                                       ["名前" "名前"]
+                                       ["state" nil]
+                                       ["state" ""]]]
+      (is (= (str "1 " field-name " string")
+             (linked-field-text {:field_id 1 :name field-name :display_name display-name :type :string})))))
+  (testing "any other display name is shown"
+    (doseq [[field-name display-name] [["canceled_at" "Cancel At"]
+                                       ["cust_st_cd" "Customer State"]
+                                       ["price" "Price ($)"]
+                                       ["growth" "Growth %"]
+                                       ["order" "Order #"]
+                                       ["名前" "氏名"]
+                                       ;; only the vowel signs differ
+                                       ["की" "कि"]]]
+      (is (= (str "1 " field-name " string display_name=\"" display-name "\"")
+             (linked-field-text {:field_id 1 :name field-name :display_name display-name :type :string}))))))
+
+(deftest ^:parallel related-table-field-line-database-type-test
+  (testing "an empty type"
+    (is (= "88 tags unknown database_type=\"_text\""
+           (linked-field-text {:field_id 88 :name "tags" :type nil :database_type "_text"})))
+    (is (= "88 tags unknown"
+           (linked-field-text {:field_id 88 :name "tags" :type nil :database_type nil}))))
+  (testing "a coercion"
+    (is (= "89 created datetime database_type=\"BIGINT\""
+           (linked-field-text {:field_id 89 :name "created" :type :datetime :database_type "BIGINT"
+                               :coercion_strategy "Coercion/UNIXSeconds->DateTime"}))))
+  (testing "a normal type"
+    (is (= "90 total number"
+           (linked-field-text {:field_id 90 :name "total" :type :number :database_type "DOUBLE"})))))
+
+(deftest ^:parallel related-table-field-line-hidden-database-type-test
+  (testing "the short type hides what the database type says"
+    (are [expected field] (= expected (linked-field-text (merge {:field_id 91 :name "col"} field)))
+      "91 col string database_type=\"uuid\""
+      {:type :string :base_type "type/UUID" :database_type "uuid"}
+
+      "91 col string database_type=\"mood\""
+      {:type :string :base_type "type/PostgresEnum" :database_type "mood"}
+
+      "91 col datetime database_type=\"timestamptz\""
+      {:type :datetime :base_type "type/DateTimeWithLocalTZ" :database_type "timestamptz"}))
+  (testing "an ordinary column stays short"
+    (are [expected field] (= expected (linked-field-text (merge {:field_id 91 :name "col"} field)))
+      "91 col string"   {:type :string :base_type "type/Text" :database_type "varchar"}
+      "91 col string"   {:type :string :base_type nil :database_type "varchar"}
+      "91 col datetime" {:type :datetime :base_type "type/DateTime" :database_type "timestamp"}
+      "91 col date"     {:type :date :base_type "type/Date" :database_type "date"}
+      "91 col number"   {:type :number :base_type "type/Integer" :database_type "int4"})))
+
+(deftest ^:parallel related-table-listed-once-test
+  (let [fields [state-field]
+        entity (entity-with-links 1 [(linked-table 9 "from_account_id" fields)
+                                     (linked-table 9 "to_account_id" fields)])]
+    (doseq [[label xml] {"table" (llm-shape/table->xml entity)
+                         "model" (llm-shape/model->xml (assoc entity :type :model))}]
+      (testing label
+        (is (= 1 (match-count #"acct_state" xml)))
+        (is (re-find #"related_by_field_name=\"from_account_id\"[^>]*>\n71 acct_state string\n</related-table>" xml))
+        (is (re-find #"related_by_field_name=\"to_account_id\"[^>]*>\nfields: see table 9 above</related-table>"
+                     xml))))))
+
+(deftest ^:parallel related-table-reference-needs-equal-fields-test
+  (testing "entries of one table with different fields both keep their fields"
+    (let [xml (llm-shape/table->xml
+               (entity-with-links 1 [(linked-table 9 "from_account_id" [state-field])
+                                     (linked-table 9 "to_account_id" [city-field])]))]
+      (is (= 1 (match-count #"acct_state" xml)))
+      (is (= 1 (match-count #"acct_city" xml)))
+      (is (not (str/includes? xml "see table"))))))
+
+(deftest ^:parallel related-table-without-fields-gets-no-reference-test
+  (testing "an entry without fields has no list to refer to"
+    (let [xml (llm-shape/table->xml
+               (assoc (entity-with-links 1 [(linked-table 9 "from_account_id" [])
+                                            (linked-table 9 "to_account_id" [])
+                                            (linked-table 9 "owner_id" [state-field])])
+                      :related_tables_without_fields [(linked-table 9 "payer_id" [])]))]
+      (doseq [fk-name ["from_account_id" "to_account_id" "owner_id" "payer_id"]]
+        (is (str/includes? xml (format "related_by_field_name=\"%s\"" fk-name))))
+      (is (not (str/includes? xml "see table"))))))
+
+(deftest ^:parallel linked-fields-model-is-no-own-list-test
+  (testing "a model can have the same ID as a linked table, but it is another item"
+    (let [fields [state-field]
+          text   (composed-text [(entity-with-links 1 [(linked-table 9 "account_id" fields)])
+                                 {:id 9 :type :model :name "accounts model" :database_id 1 :fields fields}])]
+      (is (= 2 (match-count #"acct_state" text)))
+      (is (not (str/includes? text "see table"))))))
+
+(deftest ^:parallel linked-fields-own-list-wins-test
+  (testing "the table's own list is the complete one, also when it comes last"
+    (let [fields [state-field]
+          text   (composed-text [(entity-with-links 1 [(linked-table (int 9) "from_account_id" fields)
+                                                       (linked-table (int 9) "to_account_id" fields)])
+                                 (entity-with-links 2 [(linked-table (int 9) "account_id" fields)])
+                                 (assoc (entity-with-links 9 nil) :fields fields)])]
+      (is (= 3 (match-count #"fields: see table 9 below" text)))
+      (is (not (str/includes? text "above")))
+      (is (= 0 (match-count #"Each field line has" text)))
+      (is (= 1 (match-count #"acct_state" text)))
+      (is (str/includes? text "<field id=\"71\" name=\"acct_state\"")))))
+
+(deftest ^:parallel related-tables-legend-test
+  (let [xml    (fn [& linked-tables] (llm-shape/table->xml (entity-with-links 1 linked-tables)))
+        fields [state-field]]
+    (testing "once, when entries have fields"
+      (let [text (xml (linked-table 8 "a_id" fields) (linked-table 9 "b_id" fields))]
+        (is (= 1 (match-count #"Each field line has" text)))
+        (is (str/includes? text (str "Each field line has: ID, name and type (one word). After them, only when they "
+                                     "apply: \"->\" and the target of a foreign key, display_name, database_type, "
+                                     "and the description in quotes.\n<related-table")))))
+    (testing "not there when no entry has fields"
+      (is (= 0 (match-count #"Each field line has" (xml (linked-table 8 "a_id" []) (linked-table 9 "b_id" []))))))))

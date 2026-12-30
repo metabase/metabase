@@ -1,7 +1,7 @@
 import type { MantineThemeOverride } from "@mantine/core";
 import { rem } from "@mantine/core";
 
-import type { ColorSettings } from "metabase-types/api";
+import type { ColorSettings } from "metabase-types/api/color-settings";
 
 import Styles from "./Theme.module.css";
 import { DEFAULT_METABASE_COMPONENT_THEME } from "./component-theme";
@@ -20,6 +20,7 @@ import {
   checkboxOverrides,
   chipOverrides,
   codeOverrides,
+  collapseOverrides,
   comboboxOverrides,
   dateInputOverrides,
   datePickerOverrides,
@@ -62,6 +63,7 @@ import {
   stackOverrides,
   switchOverrides,
   tabsOverrides,
+  tagsInputOverrides,
   textInputOverrides,
   textOverrides,
   textareaOverrides,
@@ -156,6 +158,7 @@ export const getThemeOverrides = ({
   }),
   primaryColor: "core-brand",
   primaryShade: 0,
+  cursorType: "pointer",
   // Store colorScheme in other property for access later
   other: {
     ...DEFAULT_METABASE_COMPONENT_THEME,
@@ -227,6 +230,7 @@ export const getThemeOverrides = ({
     ...chipOverrides,
     ...comboboxOverrides,
     ...codeOverrides,
+    ...collapseOverrides,
     ...dateInputOverrides,
     ...datePickerOverrides,
     ...dateTimePickerOverrides,
@@ -266,6 +270,7 @@ export const getThemeOverrides = ({
     ...sliderOverrides,
     ...switchOverrides,
     ...tabsOverrides,
+    ...tagsInputOverrides,
     ...textareaOverrides,
     ...textInputOverrides,
     ...textOverrides,

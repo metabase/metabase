@@ -91,7 +91,7 @@
            :upload-result {:id 456, :name "Data"}}
           (fn [{:keys [upload-calls download-calls]}]
             (tu/with-slackbot-mocks
-              {:ai-text "Your CSV has been uploaded successfully as a model."}
+              {:ai-text "Your CSV has been uploaded successfully as a question."}
               (fn [{:keys [stop-stream-calls append-text-calls ai-request-calls]}]
                 (let [response (mt/client :post 200 "metabot/slack/events"
                                           (tu/slack-request-options event-body)
@@ -108,11 +108,11 @@
                     (let [call (first @upload-calls)]
                       (is (= (:name tu/slack-csv-file) (:filename call)))))
                   (testing "AI responds with success message"
-                    (is (some #(= "Your CSV has been uploaded successfully as a model." %)
+                    (is (some #(= "Your CSV has been uploaded successfully as a question." %)
                               @append-text-calls)))
                   (testing "AI receives the upload details"
                     (is (some #(= {:role    :assistant
-                                   :content "I uploaded data.csv as the Metabase model Data (ID 456). I can help you query it."}
+                                   :content "I uploaded data.csv as the Metabase question Data (ID 456). I can help you query it."}
                                   %)
                               (:messages (first @ai-request-calls))))))))))))))
 
@@ -137,7 +137,7 @@
                            :done? true?
                            :timeout-ms 5000})
                   (is (empty? @ai-request-calls))
-                  (is (= "I uploaded data.csv as the Metabase model Data (ID 456). I can help you query it."
+                  (is (= "I uploaded data.csv as the Metabase question Data (ID 456). I can help you query it."
                          (:text (first @post-calls)))))))))))))
 
 (deftest ^:synchronized csv-upload-no-text-failure-test
@@ -402,9 +402,9 @@
                                                 (reset! temp-file file)
                                                 (reset! uploaded-file (slurp file))
                                                 {:id 1, :name "test"})]
-        (is (=? {:filename   "test.csv"
-                 :model-id   1
-                 :model-name "test"}
+        (is (=? {:filename  "test.csv"
+                 :card-id   1
+                 :card-name "test"}
                 (#'slackbot.uploads/upload-file!
                  test-client
                  test-target
@@ -481,6 +481,27 @@
                         :table-prefix "slackbot_"}
                        {:name "malformed.csv", :filetype "csv", :url_private "https://example.com/x.csv", :size 100}))))))))))
 
+(deftest upload-reply-describes-created-card-type-test
+  (testing "the reply to a Slack upload does not call the created question a model"
+    (mt/test-driver :h2
+      (mt/with-empty-db
+        (mt/with-discard-model-updates! [:model/Database]
+          (mt/with-model-cleanup [:model/Card]
+            (t2/update! :model/Database :id (mt/id) {:uploads_enabled     true
+                                                     :uploads_schema_name (sql.tx/session-schema :h2)})
+            (mt/with-current-user (mt/user->id :crowberto)
+              (mt/with-dynamic-fn-redefs
+                [slackbot.client/download-file-stream (fn [_client _url]
+                                                        (io/input-stream (.getBytes "name,age\nLuke,57\n")))]
+                (let [[reply :as replies] (slackbot.uploads/handle-file-uploads!
+                                           test-client
+                                           [{:name "people.csv", :filetype "csv", :url_private "https://example.com/x.csv", :size 100}])
+                      cards               (t2/select [:model/Card :id :type] :database_id (mt/id))]
+                  (is (= 1 (count replies)))
+                  (is (= [:question] (map :type cards)))
+                  (is (str/includes? (:content reply) (format "(ID %d)" (:id (first cards)))))
+                  (is (not (re-find #"(?i)\bmodel" (:content reply)))))))))))))
+
 (deftest upload-file-failure-message-test
   (doseq [[description thrown expected]
           [["a deliberate upload error keeps its message, filename attached"
@@ -506,14 +527,14 @@
 
 (deftest build-upload-history-test
   (is (= [{:role    :assistant
-           :content "I uploaded these files as Metabase models: data.csv as Data (ID 1), data.tsv as More Data (ID 2). I can help you query them."}
+           :content "I uploaded these files as Metabase questions: data.csv as Data (ID 1), data.tsv as More Data (ID 2). I can help you query them."}
           {:role    :assistant
            :content "I couldn't upload broken.csv because something went wrong. Ask your Metabase admin to check the server logs."}
           {:role    :assistant
            :content "I can only upload CSV and TSV files, so I skipped the following: notes.txt."}]
          (#'slackbot.uploads/build-upload-history
-          {:results [{:filename "data.csv", :model-id 1, :model-name "Data"}
-                     {:filename "data.tsv", :model-id 2, :model-name "More Data"}
+          {:results [{:filename "data.csv", :card-id 1, :card-name "Data"}
+                     {:filename "data.tsv", :card-id 2, :card-name "More Data"}
                      {:filename "broken.csv", :error "I couldn't upload broken.csv because something went wrong. Ask your Metabase admin to check the server logs."}]
            :skipped ["notes.txt"]}))))
 
@@ -531,6 +552,42 @@
       (is (= [{:role    :assistant
                :content "I can't upload files to the configured database. Ask your Metabase admin to check the upload settings and your permissions."}]
              (slackbot.uploads/handle-file-uploads! test-client [tu/slack-csv-file]))))))
+
+(deftest whitelabeled-upload-messages-name-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [application-name "Betamase"]
+      (testing "a failed upload"
+        (mt/with-dynamic-fn-redefs
+          [slackbot.client/download-file-stream (fn [_client _url]
+                                                  (io/input-stream (.getBytes "col1,col2\nval1,val2")))
+           upload.impl/create-csv-upload!       (fn [_params] (throw (java.sql.SQLException. "Connection refused")))]
+          (is (= {:filename "data.csv"
+                  :error    "I couldn't upload data.csv because something went wrong. Ask your Betamase admin to check the server logs."}
+                 (#'slackbot.uploads/upload-file!
+                  test-client
+                  test-target
+                  {:name "data.csv", :filetype "csv", :url_private "https://example.com/x.csv", :size 100})))))
+      (testing "uploaded files"
+        (is (= [{:role    :assistant
+                 :content "I uploaded data.csv as the Betamase question Data (ID 1). I can help you query it."}]
+               (#'slackbot.uploads/build-upload-history
+                {:results [{:filename "data.csv", :card-id 1, :card-name "Data"}]})))
+        (is (= [{:role    :assistant
+                 :content "I uploaded these files as Betamase questions: data.csv as Data (ID 1), data.tsv as More Data (ID 2). I can help you query them."}]
+               (#'slackbot.uploads/build-upload-history
+                {:results [{:filename "data.csv", :card-id 1, :card-name "Data"}
+                           {:filename "data.tsv", :card-id 2, :card-name "More Data"}]}))))
+      (testing "no database is configured for uploads"
+        (mt/with-dynamic-fn-redefs [upload.db/current-database (constantly nil)]
+          (is (= [{:role    :assistant
+                   :content "Uploads aren't configured yet. Ask your Betamase admin to choose an upload database in Admin > Settings > Uploads."}]
+                 (slackbot.uploads/handle-file-uploads! test-client [tu/slack-csv-file])))))
+      (testing "the configured upload target is unavailable"
+        (mt/with-dynamic-fn-redefs [upload.db/current-database     (constantly {:id 1})
+                                    upload.impl/can-create-upload? (constantly false)]
+          (is (= [{:role    :assistant
+                   :content "I can't upload files to the configured database. Ask your Betamase admin to check the upload settings and your permissions."}]
+                 (slackbot.uploads/handle-file-uploads! test-client [tu/slack-csv-file]))))))))
 
 (deftest ^:parallel supported-file?-test
   (testing "only CSV and TSV files are supported"

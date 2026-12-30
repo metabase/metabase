@@ -263,6 +263,30 @@
                                              :options {}
                                              :args [column week-mode]}))))))))
 
+(deftest ^:parallel discrete-median-expression-parts-round-trip-test
+  (let [query  (lib.tu/venues-query)
+        price  (meta/field-metadata :venues :price)
+        median (lib/update-options (lib/median price) assoc :percentile-type :discrete)]
+    (testing "expression-parts keeps :percentile-type"
+      (is (=? {:lib/type :mbql/expression-parts
+               :operator :median
+               :options  {:percentile-type :discrete}
+               :args     [{:lib/type :metadata/column, :id (meta/id :venues :price)}]}
+              (lib/expression-parts query -1 median))))
+    (let [median-parts {:lib/type :mbql/expression-parts
+                        :operator :median
+                        :options  {:percentile-type :discrete}
+                        :args     [price]}]
+      (testing "expression-clause builds a discrete median from its parts"
+        (is (=? [:median {:percentile-type :discrete} [:field {} (meta/id :venues :price)]]
+                (lib/expression-clause median-parts))))
+      (testing "expression-clause accepts :percentile-type in nested parts"
+        (is (=? [:+ {} [:median {:percentile-type :discrete} [:field {} (meta/id :venues :price)]] 1]
+                (lib/expression-clause {:lib/type :mbql/expression-parts
+                                        :operator :+
+                                        :options  {}
+                                        :args     [median-parts 1]})))))))
+
 (deftest ^:parallel case-or-if-parts-test
   (let [query         (lib/query meta/metadata-provider (meta/table-metadata :venues))
         int-field     (m/filter-vals some? (meta/field-metadata :venues :category-id))

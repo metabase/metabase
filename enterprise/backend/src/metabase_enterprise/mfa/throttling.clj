@@ -13,14 +13,6 @@
 
 (def ^:private throttling-disabled? (config/config-bool :mb-disable-session-throttle))
 
-(defn check
-  "Record an attempt on `throttler` for `throttle-key` and throw when over the limit. Counts every
-  call, success or failure — use only where success itself must be rate-limited (e.g. sends).
-  No-op when `MB_DISABLE_SESSION_THROTTLE` is set."
-  [throttler throttle-key]
-  (when-not throttling-disabled?
-    (throttle/check throttler throttle-key)))
-
 (defn call-with-failure-throttling
   "Run `f` guarded by `pairs` of `[throttler throttle-key]`. Only a thrown exception counts as an
   attempt; successful calls are free. No-op when `MB_DISABLE_SESSION_THROTTLE` is set."

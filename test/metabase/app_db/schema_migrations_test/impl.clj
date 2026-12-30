@@ -20,10 +20,12 @@
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.snapshot-test-util :as snapshot]
+   [metabase.app-db.snapshot-test-util.mysql :as snapshot.mysql]
    [metabase.app-db.test-util :as mdb.test-util]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.test.data.datasets :as datasets]
+   [metabase.test.data.env :as tx.env]
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.interface :as tx]
    [metabase.test.initialize :as initialize]
@@ -44,8 +46,12 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
+(def ^:private temp-db-counter (atom 0))
+
 (defn- random-schema-migrations-test-db-name []
-  (format "schema-migrations-test-db-%05d" (rand-int 100000)))
+  (format "schema-migrations-test-db-%d-%05d"
+          (swap! temp-db-counter inc)
+          (rand-int 100000)))
 
 (defmethod do-with-temp-empty-app-db* :default
   [driver f]
@@ -71,13 +77,15 @@
 
 (defn do-with-app-db-bindings
   "Call `f` with the app DB bound to `data-source`, a DB of type `driver`, and with the bindings migrating a throwaway
-  app DB needs: no work handed to Quartz, and no test dataset prewarmed into it."
+  app DB needs: no work handed to Quartz, no test dataset prewarmed into it, and queries across every worktree, since
+  its tables may not have `worktree_id` yet."
   [driver ^javax.sql.DataSource data-source f]
   ;; Quartz would outlive the throwaway DB, and the DB must hold only what the test loads.
   (binding [custom-migrations.util/*allow-temp-scheduling* false
             data.impl/*skip-dataset-prewarm?*              true]
     (mdb/with-application-db (mdb.connection/application-db driver data-source)
-      (f))))
+      (mdb/with-all-worktrees-scope
+        (f)))))
 
 (defn do-with-temp-empty-app-db
   "The function invoked by [[with-temp-empty-app-db]] to execute function `f` in a temporary, empty app DB. Use the
@@ -166,7 +174,11 @@
                                                 accept?)
                                     (ChangeSetFilterResult. accept? "decision according to range" (class this)))))]]
       (when track-versions?
-        (versions/ensure-version-tracking! conn database))
+        (versions/ensure-version-tracking! conn database)
+        ;; Rewind existing changelog rows (including any legacy-version-tracking marker just written) so back-to-back
+        ;; test runs on MySQL/MariaDB's second-precision DATEEXECUTED always sort strictly after prior deployments.
+        (when (versions/table-exists? changelog-table conn)
+          (mdb.test-util/age-changelog-rows! {:connection conn} changelog-table)))
       (liquibase/with-scope-locked liquibase
         ;; Calling .listUnrunChangeSets has the side effect of creating the Liquibase tables
         ;; and initializing checksums so that they match the ones generated in production.
@@ -181,7 +193,8 @@
 
 (defn- migrate-to-start!
   "Bring an empty app DB up to, but not including, `start-id`, without sample content.
-  It loads the checked-in snapshot first when `start-id` falls after the snapshot's boundary changeset."
+  It loads a pinned snapshot first when `start-id` falls after a snapshot's boundary changeset and the snapshot is
+  available, and migrates from scratch otherwise."
   [^java.sql.Connection conn driver start-id]
   ;; Either way the whole range before `start-id` then runs with `:skip-ran?`, so a changeset that sits before the
   ;; boundary but is missing from the snapshot, such as a backport merged after the snapshot was cut, still runs after
@@ -189,11 +202,41 @@
   ;; is off on both paths because the snapshot is dumped without it, so whether a test gets it cannot depend on where
   ;; its start falls.
   (binding [custom-migrations/*create-sample-content* false]
-    (when (snapshot/usable-for-start? conn driver start-id)
-      (log/debugf "Loading app db snapshot %s before running migrations up to %s..." snapshot/snapshot-version start-id)
-      (snapshot/load-snapshot! conn driver))
+    (when-let [version (snapshot/version-for-start conn driver start-id)]
+      (when (snapshot/loadable? conn driver version)
+        (log/debugf "Loading app db snapshot %s before running migrations up to %s..." version start-id)
+        (snapshot/load-snapshot! conn driver version)))
     (log/debugf "Finding and running migrations before %s..." start-id)
     (run-migrations-in-range! conn ["v00.00-000" start-id] {:inclusive-end? false, :skip-ran? true})))
+
+(def ^:private ^:dynamic *reusable-migration-start* nil)
+
+(defn do-with-reusable-migration-start!
+  "Implementation of [[with-reusable-migration-start!]]."
+  [start-id thunk]
+  (if (and (contains? #{nil :mysql} driver/*driver*)
+           (contains? (tx.env/test-drivers) :mysql))
+    (do
+      (initialize/initialize-if-needed! :db)
+      (do-with-temp-empty-app-db*
+       :mysql
+       (fn [^javax.sql.DataSource source]
+         (if-let [copy! (with-open [conn (.getConnection source)]
+                          (when (= :mysql (snapshot/flavor conn :mysql))
+                            (driver/with-driver :mysql
+                              (do-with-app-db-bindings :mysql source #(migrate-to-start! conn :mysql start-id)))
+                            (snapshot.mysql/fixture-copier conn)))]
+           (binding [*reusable-migration-start* {:start-id start-id, :copy! copy!}]
+             (thunk))
+           (thunk)))))
+    (thunk)))
+
+(defmacro with-reusable-migration-start!
+  "Reuse the state before `start-id` on MySQL (not MariaDB) for repeated [[test-migrations]] calls in `body`.
+  Every call still gets its own database."
+  {:style/indent 1}
+  [start-id & body]
+  `(do-with-reusable-migration-start! ~start-id (fn [] ~@body)))
 
 (defn test-migrations-for-driver! [driver [start-id end-id] f]
   (log/debug (u/format-color 'yellow "Testing migrations for driver %s..." driver))
@@ -203,7 +246,9 @@
       (assert (empty? tables)
               (str "'Empty' application DB is not actually empty. Found tables:\n"
                    (u/pprint-to-str tables))))
-    (migrate-to-start! conn driver start-id)
+    (if (and (= driver :mysql) (= start-id (:start-id *reusable-migration-start*)))
+      ((:copy! *reusable-migration-start*) (mdb/data-source))
+      (migrate-to-start! conn driver start-id))
     (let [restart-id (atom nil)]
       (letfn [(migrate
                 ([]

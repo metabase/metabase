@@ -14,7 +14,6 @@
    [metabase.metabot.self.core :as core]
    [metabase.metabot.self.openai.chat-completions :as chat-completions]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.json :as json]
    [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
@@ -85,12 +84,22 @@
    ;; tool turn worked without it on 2026-10-06.
    ;; Max output: 65,536 tokens (`max_completion_tokens`, https://openrouter.ai/api/v1/models).
    "google/gemini-3.8-flash"         {:display-name "Gemini 3.8 Flash"        :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
+   ;; Classified 2026-12-23 from the catalog: reasoning is `mandatory`, with efforts low, high and max.
+   "mistralai/mistral-5-flash"       {:display-name "Mistral 5 Flash"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
+   ;; Classified 2026-12-23. The catalog lists effort `none`, but Mistral documents that the model always reasons and
+   ;; rejects `none` (https://docs.mistral.ai/inference/conversations/reasoning).
+   "mistralai/mistral-large-4-0"     {:display-name "Mistral Large 4"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
    "mistralai/mistral-medium-3-5"    {:display-name "Mistral Medium 3.5"      :context-window  262144 :reasoning :renderable}
    ;; probed 2026-09-08: OpenRouter honors `reasoning {:enabled false}` for kimi-k3 even though the
    ;; native Moonshot API cannot turn k3's thinking off — a title-shaped forced tool call under the
    ;; disable reports 0 reasoning_tokens in usage and completes within 48 completion tokens, so the
    ;; structured path needs neither a low effort nor the mandatory max_tokens floor
    "moonshotai/kimi-k3"              {:display-name "Kimi K3"                 :context-window 1048576 :reasoning :renderable}
+   ;; classified 2026-11-19 from the catalog: reasoning on by default at medium effort, like gpt-5.6, but
+   ;; `mandatory` with no `none` effort, like gpt-5.5-pro. Metabot runs through OpenRouter then got no 400s, and Sol
+   ;; streamed reasoning summaries without a directive. Astra streamed none, on the direct OpenAI route as well.
+   "openai/gpt-6.2-astra"            {:display-name "GPT-6.2 Astra"           :context-window  922000 :reasoning :renderable-default :reasoning-mandatory? true}
+   "openai/gpt-6.2-sol"              {:display-name "GPT-6.2 Sol"             :context-window  922000 :reasoning :renderable-default :reasoning-mandatory? true}
    "openai/gpt-5.6-sol"              {:display-name "GPT-5.6 Sol"             :context-window  922000 :reasoning :renderable-default}
    "openai/gpt-5.6-terra"            {:display-name "GPT-5.6 Terra"           :context-window  922000 :reasoning :renderable-default}
    "openai/gpt-5.6-luna"             {:display-name "GPT-5.6 Luna"            :context-window  922000 :reasoning :renderable-default}
@@ -190,13 +199,14 @@
   (str/starts-with? (str model) "anthropic/"))
 
 (defn- model-supports-temperature?
-  "Whether an OpenRouter model id accepts an explicit `temperature`. Two families reject it: OpenAI's
-  GPT-5 and o-series, and current-generation Claude ([[claude/model-current-gen?]] once the `anthropic/`
-  prefix is off)."
+  "Whether an OpenRouter model id accepts an explicit `temperature`."
   [model]
   (let [model (str model)]
-    (not (or (str/starts-with? model "openai/gpt-5")
+    (not (or (re-find #"^openai/gpt-[56]" model)
              (re-find #"^openai/o\d" model)
+             ;; "temperature is controlled by reasoning_effort for this model; omit it or use 1.0."
+             ;; https://github.com/langchain-ai/langchain/issues/42541
+             (re-find #"^mistralai/mistral-5" model)
              (and (anthropic-model? model)
                   (claude/model-current-gen? (subs model (count "anthropic/"))))))))
 
@@ -266,19 +276,11 @@
           (reasoning-mandatory? model) body
           :else                        (assoc body :reasoning {:enabled false}))))))
 
-(defn- estimated-prompt-tokens
-  "The estimated prompt tokens of the Chat Completions `body`: its JSON `messages` and `tools` in characters,
-  divided by 4 and rounded up. For example, 700,000 characters of JSON give 175,000.
-
-  OpenRouter's own admission check estimates tokens as characters ÷ 4 (probed in
-  https://github.com/metabase/metabase/pull/82436), and it rejects a request whose prompt plus `max_tokens` exceeds
-  the context length (https://openrouter.ai/docs/api-reference/parameters)."
-  [body]
-  (quot (+ (count (json/encode (select-keys body [:messages :tools]))) 3)
-        4))
-
 (defn- without-unfitting-default-cap
   "Remove the default `:max_tokens` from `body` when it does not fit the context window of `model`.
+
+  OpenRouter rejects a request whose prompt plus `max_tokens` exceeds the context length
+  (https://openrouter.ai/docs/api-reference/parameters).
 
   For example, on Claude Haiku 4.5, a prompt estimated at 175,000 tokens plus the 32,000 default exceeds the
   200,000 window, so the body gets no cap.
@@ -290,16 +292,78 @@
     (cond-> body
       (and (nil? max-tokens)
            window
-           (> (+ (estimated-prompt-tokens body) (:max_tokens body 0)) window))
+           (> (+ (chat-completions/estimated-prompt-tokens body) (:max_tokens body 0)) window))
       ;; With no cap, OpenRouter uses its own per-endpoint default (64000 measured on claude-haiku-4.5).
       (dissoc :max_tokens))))
+
+(defn- string-content->text-block
+  "`message` with its non-blank string `:content` as one text block. Any other message is returned as it is.
+
+    {:role \"user\" :content \"hi\"} ;; => {:role \"user\" :content [{:type \"text\" :text \"hi\"}]}"
+  [{:keys [content] :as message}]
+  ;; Blank content stays a string: Anthropic rejects an empty text block.
+  (if (and (string? content) (not (str/blank? content)))
+    (assoc message :content [{:type "text" :text content}])
+    message))
+
+(defn- mark-last-block-before
+  "`messages`, a vector, with a `cache_control` marker on the last block that can carry one in the message before
+  index `idx`."
+  [messages idx]
+  (let [head (-> {:messages (subvec messages 0 idx) :cache_control {:type "ephemeral"}}
+                 claude/move-cache-control-to-last-block
+                 :messages)]
+    (into (vec head) (subvec messages idx))))
+
+(defn- with-turn-start-cache-breakpoints
+  "`body` with a `cache_control` marker on the last block, before each of its last two user messages, that can carry
+  one. A user message that is the first message after the system message gets no marker before it.
+
+    [system user-1 assistant-1 user-2 assistant-2 user-3] ;; => markers on the last blocks of assistant-1, assistant-2"
+  [{:keys [messages] :as body}]
+  ;; The `<context>` block goes only on the newest user message, and Slack Metabot does not replay it on the next
+  ;; turn. So every marker after it is lost to the next turn, and only the history before it is sent again unchanged.
+  ;; The marker before the newest user message writes that history to the cache, for the next turn to read.
+  ;; The marker before the user message of the previous turn reads the entry that the previous turn wrote there. A
+  ;; later marker can also find it, but Anthropic looks back at most 20 blocks from a marker, and each tool call of
+  ;; the previous turn adds two blocks (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+  ;; With the system marker and the last-block marker, a later turn sends 4 markers, Anthropic's limit.
+  (let [messages  (vec messages)
+        first-idx (or (first (keep-indexed (fn [i m] (when (not= "system" (:role m)) i)) messages))
+                      (count messages))
+        user-idxs (->> messages
+                       (keep-indexed (fn [i m] (when (and (= "user" (:role m)) (> i first-idx)) i)))
+                       (take-last 2))]
+    (assoc body :messages (reduce mark-last-block-before messages user-idxs))))
+
+(defn- with-history-cache-breakpoint
+  "`body` with every message in block form and a `cache_control` marker on the last block of the last message that
+  can carry one (see [[claude/move-cache-control-to-last-block]]). A last message with `nil` or blank content gets no
+  marker. A later turn also gets a marker before each of its last two user messages (see
+  [[with-turn-start-cache-breakpoints]])."
+  [body]
+  ;; Use an explicit block marker, not a top-level `cache_control`. OpenRouter drops the top-level key on Amazon
+  ;; Bedrock. It passed block markers on each route that we probed (live probes, 2026-12-08). The probes covered
+  ;; Haiku 4.5 on Anthropic, Amazon Bedrock, Google Vertex and Azure, and Sonnet 4.5 on Amazon Bedrock.
+  ;; Every message is in block form, not only the marked one. Otherwise the next request sends the same message as a
+  ;; string, and this request is no longer a prefix of the next one (see `metabase.metabot.cache-prefix-test`).
+  ;; The marker moves to the new last block on each call, and the blocks cached before are still read: "Blocks that
+  ;; were marked with `cache_control` on an earlier turn aren't marked again, but a request within 5 minutes still
+  ;; reads them from the cache" (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+  (-> body
+      (update :messages #(mapv string-content->text-block %))
+      with-turn-start-cache-breakpoints
+      (assoc :cache_control {:type "ephemeral"})
+      claude/move-cache-control-to-last-block))
 
 (mu/defn openrouter-request-body
   "Build the Chat Completions request body for an LLM request.
 
-  Delegates to the shared [[chat-completions/request-body]]. Anthropic models get explicit prompt-cache breakpoints
-  [[claude/system->cached-content-blocks]].  OpenRouter doesn't document `cache_control` on tool definitions, so
-  unlike claude.clj we don't put a separate breakpoint there.
+  Delegates to the shared [[chat-completions/request-body]]. Anthropic models get a breakpoint on the system prompt
+  when there is one ([[claude/system->cached-content-blocks]]). They also send each message with non-blank string
+  content as one text block. A breakpoint on the last block of the last message caches the conversation history as
+  it grows (see [[with-history-cache-breakpoint]]). The tools get no marker, because the system breakpoint covers
+  them.
 
   Other models (OpenAI) keep the generic plain string system message: OpenAI prompt caching is automatic server-side
   and takes no request markup.
@@ -319,8 +383,13 @@
   ;; [[with-reasoning-directive]] needs a `:max_tokens` to raise.
   (-> (cond-> (chat-completions/request-body
                (assoc opts :model model :max-tokens (or max-tokens core/chat-max-output-tokens)))
+        ;; No tools marker: Anthropic's prefix order is `tools`, `system`, `messages`, so the system breakpoint
+        ;; covers the tools (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
         (and system (anthropic-model? model))
         (update-in [:messages 0 :content] claude/system->cached-content-blocks)
+
+        (anthropic-model? model)
+        with-history-cache-breakpoint
 
         (not (model-supports-temperature? model))
         (dissoc :temperature)

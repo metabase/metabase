@@ -1,0 +1,9 @@
+name: Metabot every key
+entity_id: denormalized_00000077
+serdes/meta:
+- model: Metabot
+prompts:
+- card_id: card_0000000000000000
+  entity_id: generated_00000000000
+  model: keyword
+  prompt: text

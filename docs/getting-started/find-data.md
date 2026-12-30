@@ -19,7 +19,7 @@ This hands-on tutorial will walk you through all the different ways of finding t
 
 [Collections](../exploration-and-organization/collections.md) in Metabase are a lot like folders: they’re where Metabase keeps all your dashboards and charts. For example, your company might have a "Sales" collection and "Marketing" collection for reports from different teams.
 
-![Collection](./images/collection.png)
+![Collection](https://cdn.metabase.com/docs/ab0b25e332580366dcdbbf5fb5dc80167b33553d464848a51a2b6d1d19c25956/collection.png)
 
 Browsing collections is useful when you want to learn what’s out there in your Metabase and see what your teammates have already created. You can find collections in the left navigation sidebar.
 
@@ -39,7 +39,7 @@ You’ll see some cards with charts that are organized in tabs. You’ll explore
 
 Search will look through names, descriptions, and metadata of your questions and dashboards.
 
-![Advanced search](./images/advanced-search.png)
+![Advanced search](https://cdn.metabase.com/docs/624bae4adf4282d28eab1905240cb52245da39bd8a19991187c976344c184d11/advanced-search.png)
 
 It’s useful when you already have an idea of what you’re looking for, like “I want to see all orders per customer”. Let's find that information in our Metabase.
 
@@ -65,7 +65,7 @@ It’s useful when you already have an idea of what you’re looking for, like �
 
 If you want to kick off your own data exploration directly from the source tables, you can browse all the tables that you have access to.
 
-![Browse data](./images/browse-data.png)
+![Browse data](https://cdn.metabase.com/docs/8c26f035559f867c060a2fc3d3ac6a6d2515c3fb3a18b10b5f26ff5e5870a632/browse-data.png)
 
 ### Browse databases and tables
 

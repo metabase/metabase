@@ -42,7 +42,8 @@
 
 (task/defjob FollowUpEmail
   "Sends out a general 2 week email follow up email"
-  {:saved-class "metabase.product_feedback.task.follow_up_emails.FollowUpEmail"}
+  {:saved-class "metabase.product_feedback.task.follow_up_emails.FollowUpEmail"
+   :worktree-scope :main}
   [_]
   ;; if we've already sent the follow-up email then we are done
   (when-not (product-feedback.settings/follow-up-email-sent)

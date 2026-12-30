@@ -1,0 +1,7 @@
+name: Collection library dashboards
+entity_id: collection_0000000004
+slug: collection_library_dashboards
+type: library-dashboards
+parent_id: library_0000000000000
+serdes/meta:
+- model: Collection

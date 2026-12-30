@@ -6,7 +6,9 @@ import {
   CollectionRowModal,
   type CollectionRowModalState,
 } from "metabase/common/collections/components/CollectionRowModal";
+import { EntityEmptyState } from "metabase/common/components/EntityEmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { canUserCreateNativeQueries } from "metabase/current-user";
 import { LibraryTreePage } from "metabase/data-studio/common/components/LibraryTreePage";
 import { useErrorHandling } from "metabase/data-studio/common/hooks/use-error-handling";
@@ -39,6 +41,9 @@ export function SnippetListPage() {
     useState<CollectionRowModalState>();
   const { tree, rootCollection, isLoading, error } = useBuildSnippetTree();
   useErrorHandling(error);
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
+  const canCreateSnippets =
+    useSelector(canUserCreateNativeQueries) && !isRemoteSyncReadOnly;
 
   const isSearchActive = searchQuery.trim().length > 0;
   const visibleTree = useMemo(
@@ -60,6 +65,18 @@ export function SnippetListPage() {
       isSearchActive={isSearchActive}
       searchQuery={searchQuery}
       emptyMessage={t`No snippets yet`}
+      listEmptyState={
+        !isSearchActive &&
+        tree.length === 0 && (
+          <EntityEmptyState
+            icon="snippet"
+            title={t`No snippets yet`}
+            description={t`Reusable bits of code that save you time`}
+            actionLabel={canCreateSnippets ? t`New snippet` : undefined}
+            actionUrl={Urls.newDataStudioSnippet()}
+          />
+        )
+      }
       createMenu={<SnippetsCreateMenu />}
       pageMenu={{
         label: t`Snippet options`,
@@ -121,7 +138,7 @@ function SnippetsCreateMenu() {
   return (
     <Menu position="bottom-end">
       <Menu.Target>
-        <Button size="lg" leftSection={<Icon name="add" />}>{t`New`}</Button>
+        <Button leftSection={<Icon name="add" />}>{t`New`}</Button>
       </Menu.Target>
       <Menu.Dropdown>
         <Menu.Item

@@ -22,22 +22,23 @@ export function DataAppActionHeader({
   action,
   ...stackProps
 }: DataAppActionHeaderProps) {
-  const fieldsUrl = Urls.dataStudioDataAppActionFields(app.slug, action.id);
+  const fieldsUrl = Urls.dataStudioDataAppActionFields(app.slug, action);
   const tabs: PillTab[] = [
     {
       label: t`Definition`,
-      to: Urls.dataStudioDataAppAction(app.slug, action.id),
+      to: Urls.dataStudioDataAppAction(app.slug, action),
     },
     {
       label: t`Fields`,
       to: fieldsUrl,
-      isSelected: (pathname: string) => pathname.startsWith(fieldsUrl),
+      isSelected: (pathname: string) =>
+        Urls.stripSlugs(pathname).startsWith(Urls.stripSlugs(fieldsUrl)),
     },
     ...(PLUGIN_DEPENDENCIES.isEnabled
       ? [
           {
             label: t`Dependencies`,
-            to: Urls.dataStudioDataAppActionDependencies(app.slug, action.id),
+            to: Urls.dataStudioDataAppActionDependencies(app.slug, action),
           },
         ]
       : []),

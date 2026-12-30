@@ -75,6 +75,16 @@ const dayjsExtendRestriction = {
   message: "Register dayjs plugins in `metabase/dayjs`, not locally.",
 };
 
+// Mantine 9 removes the `color` prop from Text and Anchor (replaced by `c`).
+// Nothing (other than this rule) flags it because any HTML element accepts a
+// `color` attribute. It'd pass the typecheck and end up in the DOM but do nothing.
+const mantineTextColorPropRestriction = {
+  selector:
+    "JSXOpeningElement[name.name=/^(Text|Anchor)$/] > JSXAttribute[name.name='color']",
+  message:
+    "Use `c` instead of `color` on Text/Anchor (Mantine 9 drops `color`).",
+};
+
 const e2eRestrictedConfig = {
   paths: [
     {
@@ -115,15 +125,6 @@ const baseMetabaseRestrictedConfig = {
     {
       name: "@mantine/core",
       message: "Please import from `metabase/ui` instead.",
-    },
-    {
-      name: "@emotion/styled",
-      message: "Please style components using css modules.",
-    },
-    {
-      name: "@emotion/react",
-      message:
-        "Please use components from `metabase/ui` instead and style them using css modules.",
     },
     {
       name: "@storybook/test",
@@ -228,6 +229,7 @@ const configs = [
         "error",
         unchainedTtagContextRestriction,
         dayjsExtendRestriction,
+        mantineTextColorPropRestriction,
       ],
       "no-undef": "error",
       "no-var": "warn",
@@ -627,6 +629,7 @@ const configs = [
         "error",
         unchainedTtagContextRestriction,
         dayjsExtendRestriction,
+        mantineTextColorPropRestriction,
         {
           selector: "Literal[value=/mb-base-color-/]",
           message:
@@ -682,7 +685,11 @@ const configs = [
     files: ["frontend/src/metabase/dayjs/**/*"],
     rules: {
       "no-restricted-imports": "off",
-      "no-restricted-syntax": ["error", unchainedTtagContextRestriction],
+      "no-restricted-syntax": [
+        "error",
+        unchainedTtagContextRestriction,
+        mantineTextColorPropRestriction,
+      ],
     },
   },
   {
@@ -695,6 +702,10 @@ const configs = [
             { group: ["metabase-enterprise"] },
             { group: ["metabase-enterprise/*"] },
             { group: ["cljs/metabase.lib*"] },
+            {
+              group: ["underscore", "underscore/**"],
+              message: "Use native JavaScript in metabase/ui instead.",
+            },
             dayjsRestrictedPattern,
           ],
           paths: [
@@ -703,15 +714,6 @@ const configs = [
               message: "Please import routing from `metabase/router` instead.",
             },
             dayjsRestrictedPath,
-            {
-              name: "@emotion/styled",
-              message: "Please style components using css modules.",
-            },
-            {
-              name: "@emotion/react",
-              message:
-                "Please use components from `metabase/ui` instead and style them using css modules.",
-            },
           ],
         },
       ],
@@ -752,15 +754,6 @@ const configs = [
             {
               name: "@mantine/core",
               message: "Please import from `metabase/ui` instead.",
-            },
-            {
-              name: "@emotion/styled",
-              message: "Please style components using css modules.",
-            },
-            {
-              name: "@emotion/react",
-              message:
-                "Please use components from `metabase/ui` instead and style them using css modules.",
             },
             {
               name: "@storybook/test",

@@ -31,7 +31,7 @@ So anytime you want to do or find anything in Metabase, just hit `cmd/ctrl + k` 
 
 To filter your search results, hit `cmd/ctrl + k` to bring up the command palette and enter your search term. The first result is a link to "Search and filter all X results".
 
-![Search results](./images/search-results.png)
+![Search results](https://cdn.metabase.com/docs/4eb7daa992a2cd0ebd698d3341492f1e20041eddeb8e8d0d80fad583af7376fd/search-results.png)
 
 Searches consider items' titles, descriptions, and other metadata — you can even search the contents of your SQL queries. For example, you can search for things like `SELECT escape_pod FROM mothership` and find that one question you worked on six months ago. The results will display which collection each item is saved in, what kind of object it is, and whether it's pinned. Note that you'll only ever see items that are in collections you have permission to view.
 
@@ -50,7 +50,7 @@ You can search by:
 
 > Whether a group has access to the database browser depends on the group's [Create queries permission](../permissions/data.md#create-queries-permissions).
 
-![Browse databases](./images/browse-data.png)
+![Browse databases](https://cdn.metabase.com/docs/2877232eb68b2112584b976192cece18a11591c3a1455c41a588888bd835616d/browse-data.png)
 
 The left sidebar lists your databases, [models](../data-modeling/models/models.md), and [metrics](../data-modeling/semantic-layer/metrics.md).
 
@@ -64,7 +64,7 @@ To learn more, see the [data reference](./data-model-reference.md).
 
 [Collections][collections] in Metabase are a lot like folders. They're where Metabase keeps all your team's dashboards and charts.
 
-![A collection](./images/collection-detail.png)
+![A collection](https://cdn.metabase.com/docs/12f3acd96ef2926f3bfac7b27de71b81535725e198e8f7ea22e3adebd5ca0647/collection-detail.png)
 
 Your teammates might have pinned some items to the top of your collection.
 
@@ -81,7 +81,7 @@ Collections have a list of any other items that are saved within them, and you c
 
 If you click on a part of a chart, such as a bar in a bar chart, or a dot on a line chart, you'll see the **Action menu**, with actions you can take to dive deeper into that result, branch off from it in a different direction, or see automatic insights to [X-ray](x-rays.md) the data.
 
-![Drill-through menu](images/automatic-insights.png)
+![Drill-through menu](https://cdn.metabase.com/docs/7c49e430fbe9bcd1532b16a61dc7c2f3ea7efd3878eec901b9013563fbfc4ebf/automatic-insights.png)
 
 In this example of orders by product category per month, clicking on a data point on this line chart gives us the ability to:
 
@@ -95,11 +95,11 @@ In this example of orders by product category per month, clicking on a data poin
 
 Clicking on a table cell will often allow you to filter the results using a comparison operator, like =, >, or <. For example, you can click on a table cell, and select the less than operator `<` to filter for values that are less than the selected value.
 
-![Comparison operator filters](images/comparison-operator-filters.png)
+![Comparison operator filters](https://cdn.metabase.com/docs/42c1cc65d3c041481101384ccf3128b601cc54d31d61c2b85220acd817ec1297/comparison-operator-filters.png)
 
 Lastly, clicking on the ID of an item in a table gives you the option to go to a [detail view](#view-details-of-a-record) for that single record. For example, you can click on a customer's ID to see the profile view for that customer.
 
-![Detail view](images/detail-view.png)
+![Detail view](https://cdn.metabase.com/docs/f0412edd785848b1d9ca9b21589243929aa34fdc39b82033018d48c40c168a57/detail-view.png)
 
 When you add questions to a dashboard, you can have even more control over what happens when people click on your chart. In addition to the default drill-through menu, you can add a [custom destination](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/dashboards/custom-destinations) or [update a filter](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/dashboards/cross-filtering). Check out [interactive dashboards](../dashboards/interactive.md).
 

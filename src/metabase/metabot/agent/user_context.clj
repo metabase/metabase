@@ -5,22 +5,29 @@
   recent views, user time formatting, and SQL dialect extraction from context."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.util :as lib.schema.util]
+   [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.query-export :as query-export]
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.resources :as resources-tools]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.metabot.util :as metabot.u]
+   [metabase.models.interface :as mi]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.quoting :as quoting])
+   [metabase.util.quoting :as quoting]
+   [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)
    (java.time.format DateTimeFormatter)))
@@ -115,11 +122,14 @@
     name))
 
 (defn- format-simple-entity
+  "One entity from its name and description, which other users or the warehouse can write.
+  Names are not quoted, since the model copies table and column names into SQL."
   [entity]
   (te/lines
-   (te/field (:type entity) (str (fully-qualified-name entity) " (ID: " (or (:id entity) "-") ")"))
-   (te/field "Description" (:description entity))
-   (te/field "Fields" (some->> (:fields entity) (map :name) (str/join ", ")))))
+   (te/field (:type entity) (str (llm-shape/one-line-content (fully-qualified-name entity))
+                                 " (ID: " (or (:id entity) "-") ")"))
+   (te/field "Description" (llm-shape/quoted-description (:description entity)))
+   (te/field "Fields" (some->> (:fields entity) (keep (comp llm-shape/one-line-content :name)) seq (str/join ", ")))))
 
 (defn- dispatch-format-entity [entity] (effective-context-type entity))
 (defmulti format-entity "Format an entity for LLM representation." {:arglists '([entity])} dispatch-format-entity)
@@ -269,13 +279,42 @@
     (assoc details :open_tab tab)
     details))
 
+(defn- with-current-filter-values
+  "The dashboard `details` with each filter's value on the user's screen as `:current_value`, from `filter-values`,
+  the `{:id :value}` maps the frontend sent.
+  A filter the frontend sent no value for, or sent without a `:value`, keeps no `:current_value`, so its value is
+  unknown.
+  A value for a filter the dashboard doesn't have is dropped."
+  [details filter-values]
+  (let [id->value (into {}
+                        (comp (filter #(contains? % :value))
+                              (map (juxt :id :value)))
+                        filter-values)]
+    (update details :parameters (fn [parameters]
+                                  (for [{:keys [id] :as parameter} parameters]
+                                    (cond-> parameter
+                                      (contains? id->value id) (assoc :current_value (get id->value id))))))))
+
+(defn- dashboard-preamble
+  "The line above a viewed dashboard, saying what its filters' values mean when the frontend sent them."
+  [{filter-values :parameters}]
+  (te/lines "The user is currently looking at the details of a dashboard:"
+            (if (some? filter-values)
+              (str "Each filter's `current_value` is the value applied to the cards on the user's screen, and a filter"
+                   " marked `cleared` has no value applied. A filter with neither has an unknown value on screen."
+                   " A value is the one the filter runs with, which can be an ID where the filter shows the user a"
+                   " name.")
+              "The filter values on the user's screen are unknown.")))
+
 (defmethod format-entity "dashboard"
   [entity]
   (fetch-and-format entity
-                    "The user is currently looking at the details of a dashboard:"
+                    (dashboard-preamble entity)
                     #(update (entity-details/get-dashboard-details {:dashboard-id (:id entity)})
                              :structured-output
-                             (fn [details] (some-> details (with-open-tab (:tab_id entity)))))
+                             (fn [details] (some-> details
+                                                   (with-open-tab (:tab_id entity))
+                                                   (with-current-filter-values (:parameters entity)))))
                     llm-shape/dashboard->xml))
 
 ;;; Viewing Context Formatting
@@ -284,7 +323,7 @@
   "The most columns that the ad-hoc query's column list shows."
   100)
 
-(def ^:private columns-header
+(def columns-header
   "The text before the column list. It tells the LLM how to refer to each column."
   (str "Columns the query can use (name, display name, type, and the portable FK of a table column). "
        "Refer to an `[expression]` column, a custom column of this stage, as `[\"expression\", {}, name]`. "
@@ -340,20 +379,6 @@
       [:join join-alias]
       [:source])))
 
-(defn- fair-shares
-  "How many lines each group keeps, for groups of `sizes` that share `limit` lines.
-
-    (fair-shares [150 150 3] 100) ;=> [49 48 3]
-
-  A group smaller than an equal share keeps all its lines, and its unused lines go to the other groups. The
-  lines that do not divide evenly go to the first groups that are still cut."
-  [sizes limit]
-  (let [used        (fn [level] (reduce + (map #(min % level) sizes)))
-        level       (last (take-while #(<= (used %) limit) (range (inc limit))))
-        spare       (- limit (used level))
-        extra-line? (set (take spare (keep-indexed (fn [i size] (when (> size level) i)) sizes)))]
-    (into [] (map-indexed (fn [i size] (if (extra-line? i) (inc level) (min size level)))) sizes)))
-
 (defn- hidden-count-line
   "The line that counts the `hidden` columns of a cut group.
 
@@ -383,7 +408,7 @@
           one-group? (= 1 (count groups))
           shares     (if (<= (count columns) max-listed-columns)
                        (map count groups)
-                       (fair-shares (map count groups) max-listed-columns))]
+                       (metabot.u/fair-shares (map count groups) max-listed-columns))]
       (te/lines (map (fn [group share]
                        (let [hidden (- (count group) share)]
                          [(map #(column-line query %) (take share group))
@@ -392,48 +417,168 @@
                      groups shares)))))
 
 (defn- permitted-column-list
-  "The column list of the last stage of a cleared `query`, without the columns that the current user cannot see.
+  "The column list of the last stage of a cleared lib `query`, without the columns that the current user cannot see.
 
   Nil when the columns cannot be calculated."
-  [query mp]
+  [query]
   (try
-    (let [query (lib/query mp query)]
-      (column-list query
-                   ;; Implicitly joinable columns are not included, so that foreign-key targets do not
-                   ;; multiply the list.
-                   (->> (lib/visible-columns query -1 {:include-implicitly-joinable?                 false
-                                                       :include-implicitly-joinable-for-source-card? false})
-                        ;; Remove the columns that table permissions or a sandbox hide.
-                        entity-details/permission-filter-columns)))
+    (column-list query
+                 ;; Implicitly joinable columns are not included, so that foreign-key targets do not
+                 ;; multiply the list.
+                 (->> (lib/visible-columns query -1 {:include-implicitly-joinable?                 false
+                                                     :include-implicitly-joinable-for-source-card? false})
+                      ;; Remove the columns that table permissions or a sandbox hide.
+                      entity-details/permission-filter-columns))
     (catch Exception e
       (log/warn e "Omitting the column list of an ad-hoc query")
       nil)))
 
-(defn- exported-query
-  "The client-supplied query rendered for the LLM, with its column list, or nil when the current user may not see the query.
+(defn- resource-card
+  "`card` of a cleared query, or nil when Metabot may not read it as a resource.
 
-  The column list is present only when the permission check cleared the query with a metadata
-  provider."
+  Throws a 404 when the card's database is not addressable as a resource."
+  [{card-id :id card-type :type :as card}]
+  ;; A readable card can clear a query on a database that the user cannot read. Check the database first:
+  ;; a failed `api/read-check` logs an error and publishes an audit event on each LLM call.
+  (when (some-> (:database-id card) metabot.db/database (t2/hydrate :can_read) mi/can-read?)
+    ;; The checks of a `read_resource` call on the card's URI, so the line never points at a read that fails.
+    (resources-tools/check-card-resource-database card-id)
+    (when (or (not (shared/curated-only?))
+              (curation/subject-curated? [(if (= :metric card-type) "metric" "card") card-id]))
+      card)))
+
+(defn- card-uris
+  "The quoted name of `card` and its numeric-id URIs.
+
+    \"Venues\": metabase://model/12 (read its columns at metabase://model/12/fields)"
+  [{card-id :id card-type :type card-name :name}]
+  ;; `read_resource` lists the columns of a metric at `dimensions`, and of any other card at `fields`.
+  (str (quoting/quoted card-name) ": " (llm-shape/metabase-uri card-type card-id)
+       " (read its columns at "
+       (llm-shape/metabase-uri card-type card-id (if (= :metric card-type) "dimensions" "fields")) ")"))
+
+(defn- omitted-on-failure
+  "The result of `(line-fn)`, or nil when it throws. `what` names the omitted line in the log."
+  [what line-fn]
+  (try
+    (line-fn)
+    (catch Exception e
+      (if (= 404 (:status-code (ex-data e)))
+        (log/debugf "Omitting %s of an ad-hoc query: its database is not addressable as a resource" what)
+        (log/warnf e "Omitting %s of an ad-hoc query" what))
+      nil)))
+
+(defn- source-card-line
+  "The line that names the stage-0 source card of a cleared lib `query` by its numeric-id URI, or nil.
+
+    Source model \"Venues\": metabase://model/12 (read its columns at metabase://model/12/fields)"
+  [query]
+  (omitted-on-failure
+   "the source card"
+   #(when-let [card (some->> (lib/primary-source-card-id query) (lib.metadata/card query) resource-card)]
+      (str "Source " (name (:type card)) " " (card-uris card)))))
+
+(defn- metric-ids
+  "The ids of the metrics that a cleared lib `query` aggregates, sorted, without its stage-0 source card."
+  [query]
+  ;; The frontend keeps the base table or model of a metric as the source, and aggregates `[:metric {} id]`.
+  (sort (disj (set (lib/all-metric-ids query)) (lib/primary-source-card-id query))))
+
+(defn- metric-lines
+  "The lines that name each metric that a cleared lib `query` aggregates by its numeric-id URI, or nil.
+
+    Metric \"Revenue\": metabase://metric/7 (read its columns at metabase://metric/7/dimensions)"
+  [query]
+  ;; The permission check of the query already read-checked each metric: it collects the ids of `:metric`
+  ;; clauses as card ids.
+  (not-empty
+   (into []
+         (keep (fn [metric-id]
+                 (omitted-on-failure
+                  "a metric"
+                  #(let [card (lib.metadata/card query metric-id)]
+                     (when (= :metric (:type card))
+                       (some->> (resource-card card) card-uris (str "Metric ")))))))
+         (omitted-on-failure "the metrics" #(metric-ids query)))))
+
+(defn- cleared-lib-query
+  "The lib query of a cleared `query` with its metadata provider `mp`, or nil when it cannot be built."
+  [query mp]
+  (try
+    (lib/query mp query)
+    (catch Exception e
+      (log/warn e "Omitting the source card, the metrics and the column list of an ad-hoc query")
+      nil)))
+
+(defn- exported-query
+  "The client-supplied query rendered for the LLM, or nil when the current user may not see the query.
+
+  The result also holds the source-card line, the metric lines and the column list. They are present only when the
+  permission check cleared the query with a metadata provider."
   [query]
   ;; The database refusal is audited for the same reason that the query's card ids get the audited
   ;; store: the id is the caller's own.
   ;; One check per item: a refusal is not cached, and each check writes an audit entry.
   (when-let [{:keys [mp] :as export} (shared.content-store/query-for-export query true)]
     (when-let [text (query-export/export->text export shared.content-store/audited-store)]
-      {:text    text
-       :columns (when mp
-                  (permitted-column-list (:query export) mp))})))
+      (let [lib-query (when mp
+                        (cleared-lib-query (:query export) mp))]
+        {:text        text
+         :source-card (when lib-query
+                        (source-card-line lib-query))
+         :metrics     (when lib-query
+                        (metric-lines lib-query))
+         :columns     (when lib-query
+                        (permitted-column-list lib-query))}))))
+
+(def ^:private query-noise-keys
+  "The keys that two equal queries can differ in: the browser and the server each add their own."
+  [:lib/uuid :base-type :effective-type :ident])
+
+(defn comparable-query
+  "`query` normalized to MBQL 5, without its metadata provider and without the keys in [[query-noise-keys]], or nil
+  when it cannot be normalized. Two queries are the same query when their comparable forms are equal.
+
+  An aggregation ref names its aggregation by position, not by uuid, because a copy of the query can have new uuids."
+  [query]
+  (try
+    ;; Strict, so that a failure throws here and logs no error. An empty query normalizes to `{}` without a throw.
+    (some->> (some-> (lib-be/normalize-query nil query {:strict? true}) not-empty (dissoc :lib/metadata))
+             ;; Before the uuids go: a stage finds the position of each aggregation from its uuid.
+             (walk/postwalk #(cond-> %
+                               (and (map? %) (= :mbql.stage/mbql (:lib/type %)))
+                               lib.schema.util/indexed-aggregation-refs-for-stage))
+             (walk/postwalk #(if (map? %) (apply dissoc % query-noise-keys) %)))
+    (catch Exception e
+      (log/debug e "Cannot compare a query")
+      nil)))
+
+(defn- built-query-line
+  "The line that names the query and the chart that Metabot built, for an ad-hoc `item` that views that query, or nil.
+  The item says so with a `:built_query` map of `:query-id` and `:chart-id` (see
+  [[metabase.metabot.agent.messages/render-context-block]]). The chart type is the one on screen now."
+  [{:keys [built_query chart_configs]}]
+  (when-let [{:keys [query-id chart-id]} built_query]
+    (let [chart-type (some-> chart_configs first :display_type name not-empty)]
+      (if chart-id
+        (str "This is chart " chart-id (when chart-type (str " (" chart-type ")"))
+             ", which you built in this conversation. The query is the same as query " query-id ".")
+        (str "This query is the same as query " query-id ", which you built in this conversation.")))))
 
 ;; Format adhoc query (notebook editor) viewing context.
 (defmethod format-entity "adhoc"
   [item]
   (if (native-query-item? item)
     (format-native-query item)
-    (let [{:keys [text columns]} (exported-query (:query item))]
+    (let [{:keys [text source-card metrics columns]} (exported-query (:query item))]
       (te/lines "The user is currently in the notebook editor viewing a query."
                 (te/field "Query ID" (:id item))
                 (te/field "Database ID" (get-in item [:query :database]))
-                (te/field "Query" text)
+                source-card
+                metrics
+                ;; Only a query that the permission check cleared for this user gets the line.
+                (or (when text (built-query-line item))
+                    (te/field "Query" text))
                 (when columns
                   (te/lines columns-header columns ""))
                 (when-let [config-ids (format-chart-config-ids item)]
@@ -456,7 +601,9 @@
                  (when-let [{:keys [start end text]} selection]
                    (te/lines
                     (te/field "Selected lines" (str (:line start) "-" (:line end)))
-                    (te/field "Selected text" text))))))))
+                    ;; In a code block, so that nothing in it is read as an item description (see
+                    ;; `metabase.metabot.agent.described-sections`).
+                    (te/field "Selected text" (te/code text (:language source))))))))))
 
 (defn format-viewing-context
   "Format user's current viewing context.
@@ -514,12 +661,22 @@
 
 ;;; Context Enrichment
 
+(defn time-context
+  "The template variables for the date lines of the message-injection template: `:current_time` and
+  `:first_day_of_week`.
+
+  `:current_time` comes from `context`. `:first_day_of_week` comes from the `start-of-week` setting, so that it
+  matches how queries group weeks. A `:first_day_of_week` in `context` has no effect."
+  [context]
+  {:current_time      (format-current-time context)
+   :first_day_of_week (-> (lib-be/start-of-week) (or :sunday) name u/capitalize-en)})
+
 (defn enrich-context-for-template
   "Enrich context with all necessary variables for rendering the message-injection template.
 
   Takes raw context from API and returns map suitable for template rendering:
   - :current_time - Formatted user time string
-  - :first_day_of_week - Calendar week start (default 'Sunday')
+  - :first_day_of_week - Calendar week start, from the `start-of-week` setting
   - :current_user_info - Formatted current user info and glossary
   - :viewing_context - Formatted viewing context
   - :recent_views - Formatted recent views
@@ -528,8 +685,7 @@
   content is contributed separately, via a profile's `:system-prompt-context` hook (see
   `metabase.metabot.agent.messages/build-system-message`)."
   [context]
-  {:current_time (format-current-time context)
-   :first_day_of_week (get context :first_day_of_week "Sunday")
-   :current_user_info (format-current-user-info context)
-   :viewing_context (format-viewing-context context)
-   :recent_views (format-recent-views context)})
+  (merge (time-context context)
+         {:current_user_info (format-current-user-info context)
+          :viewing_context (format-viewing-context context)
+          :recent_views (format-recent-views context)}))

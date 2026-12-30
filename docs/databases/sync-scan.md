@@ -111,7 +111,7 @@ You can use these endpoints by authenticating with a user ID and passing a sessi
 - `/api/notify/db/{id}` to tell Metabase to sync a database, or optionally a specific table.
 - `/api/notify/db/{id}/new-table` to sync a new table, without syncing the whole database. Requires `schema_name` and `table_name`.
 
-To use this endpoint, you must pass a string via the `MB_API_KEY` environment variable. This string is distinct from Metabase's [API keys](../people-and-groups/api-keys.md).
+To use this endpoint, you must pass a string via the [`MB_API_KEY`](../configuring-metabase/environment-variables.md#mb_api_key) environment variable. This string is distinct from Metabase's [API keys](../authentication/api-keys.md).
 
 We created the `notify` endpoint so that people could tell their Metabase to sync after an [ETL operation](https://www.metabase.com/learn/grow-your-data-skills/data-landscape/etl-landscape) finishes.
 
@@ -142,6 +142,18 @@ Here's the kind of data that gets synced and why:
 | Field data types | Querying and type handling                   |
 | Primary keys     | Table display, detailed views, auto-joins    |
 | Foreign keys     | Auto-joins and relationship visualization    |
+| Descriptions     | Context for people and Metabot               |
+
+Metabase sets the [semantic type](../data-modeling/metadata/semantic-types.md) of primary key columns to **Entity Key**. If a primary key column already has a semantic type, Metabase keeps it. To make that column an Entity Key, change its semantic type in [table metadata](../data-modeling/metadata/metadata-editing.md#semantic-type).
+
+### Metabase fills in blank descriptions from your database
+
+If you document your tables and columns in your database, Metabase can sync those descriptions, so you don't have to write them twice. Which descriptions sync depends on your database. For example:
+
+- **BigQuery**: Descriptions of tables and columns, including nested fields.
+- **PostgreSQL**: Comments on tables and columns, including the columns of materialized views.
+
+Metabase only fills in descriptions that are blank in Metabase, so a sync won't overwrite descriptions that people [edit in Metabase](../data-modeling/metadata/metadata-editing.md#field-name-and-description). This also means that if you later change a description in your database, Metabase keeps the description it already has.
 
 ## How database scans work
 
@@ -217,6 +229,24 @@ Here's the kind of data that fingerprinting gets and why:
 | Null value ratio                                                     | Data quality assessment                     |
 | Average/median values                                                | Visualization defaults                      |
 | Text length metrics                                                  | Hide long text fields from UI               |
+
+## Limits for tables with lots of fields
+
+Metabase limits how many fields of each table it syncs, scans, and fingerprints, so that a very wide table, like a MongoDB collection with a large or changing schema, doesn't use up Metabase's memory. Each limit defaults to 10,000 fields per table. To change a limit, set its environment variable:
+
+| Step           | Environment variable                                                                                                          | Fields over the limit                                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Sync           | [`MB_SYNC_MAX_FIELDS_PER_TABLE`](../configuring-metabase/environment-variables.md#mb_sync_max_fields_per_table)               | Metabase doesn't add them. If Metabase synced them before, it marks them inactive, like fields that you deleted from your database. |
+| Scan           | [`MB_SCAN_MAX_FIELDS_PER_TABLE`](../configuring-metabase/environment-variables.md#mb_scan_max_fields_per_table)               | Metabase doesn't scan their values, including during a [manual scan of the table](#manually-scanning-column-values).                |
+| Fingerprinting | [`MB_FINGERPRINT_MAX_FIELDS_PER_TABLE`](../configuring-metabase/environment-variables.md#mb_fingerprint_max_fields_per_table) | Metabase doesn't fingerprint them.                                                                                                  |
+
+When a table has more fields than a limit, Metabase logs a warning with the table's name and the environment variable to raise.
+
+The scan and fingerprinting limits keep the fields that Metabase added to the table first. Which fields the sync limit keeps depends on your database.
+
+The scan limit counts only fields with the [visibility](../data-modeling/metadata/metadata-editing.md#field-visibility) **Everywhere**.
+
+If you raise the scan or fingerprinting limit, Metabase loads more fields into memory at once during that step, and can run out of memory.
 
 ## Further reading
 

@@ -8,7 +8,6 @@
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
@@ -31,15 +30,15 @@
   "Run the dependency job synchronously, processing every changed or outdated entity until there is nothing left to
   process. Use this in tests after writes and before asserting on dependency data."
   []
-  (mt/with-premium-features #{:dependencies}
-    (while (#'task.dependency/update-dependencies!))))
+  (mt/with-additional-premium-features #{:dependencies}
+    (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
   "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one
   took anything."
   []
   (loop [runs 1]
-    (let [took? (some? (#'task.analysis-finding/run-batch!))]
+    (let [took? (some? (#'task.analysis-finding/run-batch! {}))]
       (if (and took? (< runs 20))
         (recur (inc runs))
         took?))))
@@ -109,7 +108,7 @@
   `entity-id` is current."
   [entity-type entity-id]
   (record-status-processed! :model/AnalysisFindingStatus entity-type entity-id
-                            models.analysis-finding/*current-analysis-finding-version*))
+                            (models.analysis-finding/analysis-version entity-type)))
 
 (defn do-with-immediate-hook-writes
   "Run `thunk` with the work the dependency hooks defer until commit done at once, since a test's transaction never
@@ -118,16 +117,21 @@
   (mt/with-dynamic-fn-redefs [mdb/do-after-commit (fn [f] (f))]
     (thunk)))
 
+(defn app-db-sql-args
+  "The statements that `thunk` sends to the app DB, in order, each as its SQL followed by its parameters."
+  [thunk]
+  (let [statements (atom [])
+        run-query  (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
+    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model sql-args opts]
+                                                                  (swap! statements conj (vec sql-args))
+                                                                  (run-query rf init conn model sql-args opts))]
+      (thunk))
+    @statements))
+
 (defn app-db-statements
   "The SQL statements that `thunk` sends to the app DB, in order."
   [thunk]
-  (let [sqls      (atom [])
-        run-query (mt/original-fn #'t2.jdbc.query/reduce-jdbc-query)]
-    (mt/with-dynamic-fn-redefs [t2.jdbc.query/reduce-jdbc-query (fn [rf init conn model [sql :as sql-args] opts]
-                                                                  (swap! sqls conj sql)
-                                                                  (run-query rf init conn model sql-args opts))]
-      (thunk))
-    @sqls))
+  (mapv first (app-db-sql-args thunk)))
 
 (defn data-app-bundle-reads
   "The SQL statements that `thunk` sends to the app DB and that read the `bundle` column of `data_app`: a `SELECT *`,
@@ -146,7 +150,7 @@
                               :type     :native
                               :native   {:query         query
                                          :template-tags (lib/extract-template-tags metadata-provider query)}}
-                             (lib.convert/->legacy-MBQL query))
+                             query)
           :name            (str (gensym))
           :result-metadata (when (not (string? query))
                              (->> (lib/returned-columns query)

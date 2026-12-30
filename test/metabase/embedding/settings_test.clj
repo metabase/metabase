@@ -99,6 +99,31 @@
                    :user-id (str (mt/user->id :crowberto))}]
                  (filter embedding-event? (snowplow-test/pop-event-data-and-user-id!)))))))))
 
+(deftest embedding-secret-key-is-masked-test
+  (let [secret (apply str (repeat 64 "a"))]
+    (mt/with-temporary-setting-values [embedding-secret-key secret]
+      (testing "GET /api/setting returns the masked value"
+        (is (= "**********aa"
+               (->> (mt/user-http-request :crowberto :get 200 "setting")
+                    (some #(when (= "embedding-secret-key" (:key %)) %))
+                    :value))))
+      (testing "GET /api/session/properties does not include it"
+        (is (not (contains? (mt/user-http-request :crowberto :get 200 "session/properties")
+                            :embedding-secret-key)))))))
+
+(deftest masked-embedding-secret-key-is-ignored-test
+  (let [secret (apply str (repeat 64 "a"))
+        mask   "**********aa"]
+    (mt/with-temporary-setting-values [embedding-secret-key secret
+                                       site-name            "Before"]
+      (testing "PUT /api/setting/embedding-secret-key with the masked value keeps the secret"
+        (mt/user-http-request :crowberto :put 204 "setting/embedding-secret-key" {:value mask})
+        (is (= secret (embed.settings/embedding-secret-key))))
+      (testing "PUT /api/setting with the masked value saves the other settings"
+        (mt/user-http-request :crowberto :put 204 "setting" {:site-name "After" :embedding-secret-key mask})
+        (is (= "After" (t2/select-one-fn :value :model/Setting :key "site-name")))
+        (is (= secret (embed.settings/embedding-secret-key)))))))
+
 (defn- legacy-setting
   "Reads a deprecated embedding setting that `enable-embedding-modular` replaces."
   [embedding-method]
@@ -108,19 +133,26 @@
     :simple (embed.settings/enable-embedding-simple)
     :static (embed.settings/enable-embedding-static)))
 
-(deftest enabling-embedding-generates-secret-key-test
-  (testing "Enabling embedding auto-generates embedding-secret-key when blank, and preserves an existing key"
-    (mt/with-test-user :crowberto
-      (mt/with-premium-features #{:embedding}
-        (snowplow-test/with-fake-snowplow-collector
-          (mt/with-temporary-setting-values [enable-embedding-simple false enable-embedding-static false embedding-secret-key nil]
-            (embed.settings/enable-embedding-simple! true)
-            (is (true? (legacy-setting :simple)))
-            (is (not (str/blank? (embed.settings/embedding-secret-key))))
-            (let [generated-key (embed.settings/embedding-secret-key)]
-              (embed.settings/enable-embedding-static! true)
-              (is (= generated-key (embed.settings/embedding-secret-key))
-                  "an existing secret key is preserved, not regenerated"))))))))
+(deftest toggling-embedding-preserves-secret-key-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:embedding :embedding-sdk}
+      (snowplow-test/with-fake-snowplow-collector
+        (doseq [secret-key [nil "" (apply str (repeat 64 "a"))]]
+          (mt/with-temporary-setting-values [enable-embedding             false
+                                             enable-embedding-simple      false
+                                             enable-embedding-static      false
+                                             enable-embedding-modular     false
+                                             enable-embedding-sdk         false
+                                             enable-embedding-interactive false
+                                             embedding-secret-key         secret-key]
+            (let [expected-key (embed.settings/embedding-secret-key)]
+              (doseq [setting-key [:enable-embedding :enable-embedding-simple :enable-embedding-static
+                                   :enable-embedding-modular :enable-embedding-sdk :enable-embedding-interactive]
+                      enabled? [true false]]
+                (testing (str setting-key " = " enabled? " with secret " (pr-str secret-key))
+                  (setting/set! setting-key enabled?)
+                  (is (= enabled? (setting/get setting-key)))
+                  (is (= expected-key (embed.settings/embedding-secret-key))))))))))))
 
 (def ^:private other-ip "1.2.3.4:5555")
 

@@ -333,7 +333,7 @@ function ProviderConnectionRow({
       ))}
 
       {hasUsageDetails && (
-        <Collapse id={detailsId} in={isShowingDetails}>
+        <Collapse id={detailsId} expanded={isShowingDetails}>
           <Box pl={PROVIDER_DETAILS_INDENT} pb="lg">
             <MetabaseAIProviderSetup isConnected />
           </Box>

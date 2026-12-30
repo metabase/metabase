@@ -5,8 +5,6 @@ summary: Add a parameter to a SQL question that lets people switch between group
 
 # Time grouping parameter
 
-You can add a parameter to SQL questions to change how results are grouped by time: by day, week, month, and so on.
-
 To add a time grouping parameter, you'll need:
 
 - An aggregation (like `COUNT`).
@@ -56,3 +54,10 @@ Just like with field filters, if you alias a table, then map a time grouping par
 ## Connecting to a dashboard filter
 
 See [dashboard filters and parameters](../../dashboards/filters.md).
+
+## Further reading
+
+- [SQL parameters](./sql-parameters.md)
+- [Field filters](./field-filters.md)
+- [Filter widgets for SQL questions](./filter-widgets.md)
+- [Dashboard filters](../../dashboards/filters.md)

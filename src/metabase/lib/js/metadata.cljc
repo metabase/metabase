@@ -214,7 +214,7 @@
       :entity-type         (keyword v)
       :field-order         (keyword v)
       :initial-sync-status (keyword v)
-      :visibility-type     (keyword v)
+      :data-layer          (keyword v)
       v)))
 
 (defn- use-schema-name
@@ -359,6 +359,10 @@
       ::dimension                       (parse-dimension v)
       :settings                         #?(:cljs (js->clj v :keywordize-keys true)
                                            :clj  (perf/keywordize-keys v))
+      ;; Like `:field-ref`, this can be a frozen JS array, which must not stay in the column: see the story there.
+      ;; This one becomes a vector. See #90629.
+      :nfc-path                         #?(:cljs (js->clj v)
+                                           :clj  v)
       v)))
 
 (defmethod parse-object-fn* :field

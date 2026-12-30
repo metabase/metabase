@@ -53,16 +53,6 @@
     {:body (json/decode (:body response) true)
      :headers (:headers response)}))
 
-(defn- slack-post-form
-  "POST form to slack."
-  [client endpoint payload]
-  (-> (http/post (str "https://slack.com/api" endpoint)
-                 {:headers     {"Authorization" (str "Bearer " (:token client))}
-                  :content-type "application/x-www-form-urlencoded; charset=utf-8"
-                  :form-params  payload})
-      :body
-      (json/decode true)))
-
 (def ^:private slack-token-error-codes
   "Error codes from Slack that indicate an invalid or revoked token."
   #{"invalid_auth" "account_inactive" "token_revoked" "token_expired" "not_authed"})
@@ -106,11 +96,6 @@
                       :ts (or (:thread_ts message) (:ts message))
                       :limit limit}))))
 
-(defn- get-upload-url
-  "Get a URL we can upload to"
-  [client args]
-  (slack-post-form client "/files.getUploadURLExternal" args))
-
 (defn set-status
   "Set the status for a Slack assistant thread."
   [client {:keys [status channel-id thread-ts loading-messages]}]
@@ -135,34 +120,6 @@
   "Send a Slack ephemeral message (visible only to the specified user)"
   [client message]
   (:body (slack-post-json client "/chat.postEphemeral" message)))
-
-(defn post-image
-  "Upload a PNG image and send in a message.
-   Optional initial-comment adds context text alongside the image."
-  [client image-bytes filename channel thread-ts & {:keys [initial-comment]}]
-  (let [{:keys [ok upload_url file_id] :as res} (get-upload-url client {:filename filename
-                                                                        :length (alength ^bytes image-bytes)})]
-    (when ok
-      (http/post upload_url
-                 {:headers {"Content-Type" "image/png"}
-                  :body    image-bytes})
-      (:body (slack-post-json client "/files.completeUploadExternal"
-                              (cond-> {:files      [{:id file_id
-                                                     :title filename}]
-                                       :channel_id channel
-                                       :thread_ts  thread-ts}
-                                initial-comment (assoc :initial_comment initial-comment))))
-      res)))
-
-(defn fetch-message
-  "Fetch a single Slack message by channel and timestamp."
-  [client channel ts]
-  (let [{:keys [messages]} (:body (slack-get client "/conversations.history"
-                                             {:channel   channel
-                                              :latest    ts
-                                              :limit     1
-                                              :inclusive true}))]
-    (first messages)))
 
 (defn get-permalink
   "Fetch a stable Slack permalink for a message."

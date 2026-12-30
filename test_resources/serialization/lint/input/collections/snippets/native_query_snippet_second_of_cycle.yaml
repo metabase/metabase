@@ -1,0 +1,14 @@
+name: Cycle 2
+entity_id: cyclenati_00000000002
+content: '{{snippet: other}}'
+creator_id: user@example.com
+template_tags:
+  'snippet: other':
+    display-name: Other
+    id: 00000000-0000-4000-8000-000000000001
+    name: 'snippet: other'
+    snippet-id: cyclenati_00000000001
+    snippet-name: other
+    type: snippet
+serdes/meta:
+- model: NativeQuerySnippet

@@ -5,7 +5,7 @@ summary: Create documents to combine text and charts for long-form analysis. Add
 
 # Documents
 
-![Document with comment](./images/document-with-comment.png)
+![Document with comment](https://cdn.metabase.com/docs/3a5abaa5c15c04e754e4d15dd9c3f6c5c1f68c3e54a2b4f073670a03183c6e41/document-with-comment.png)
 
 Documents let you tell a story with your data by combining text, charts, and other content.
 
@@ -30,7 +30,7 @@ You can type `@` to mention items from your Metabase (mentions get a fancy littl
 
 ## Add charts to documents
 
-You can add [questions](../questions/start.md) and [models](../data-modeling/models/models.md) to a document. You can either insert existing questions from your collections or create new questions directly in the document.
+You can add [questions](../questions/start.md) and [models](../data-modeling/models/models.md) to a document. You can either insert existing questions from your collections or create new questions directly in the document. You can't add questions that are [saved to a dashboard](../questions/introduction.md#saving-questions-to-dashboards).
 
 ### Creating new questions in documents
 
@@ -72,7 +72,7 @@ Edits only affect the chart in the document. If you added the chart from a colle
 
 ## Arranging charts
 
-![Document layout](./images/document-layout.png)
+![Document layout](https://cdn.metabase.com/docs/148e2ff400db6f60876985b670bd4ba180b390ec0f56c79ab48a25373ca94a07/document-layout.png)
 
 To rearrange charts, simply click and hold on the chart and drag it to where you want it in the document.
 
@@ -84,7 +84,7 @@ After arranging your charts, save your changes!
 
 ## Adding supporting text to charts
 
-![Supporting text next to a chart](./images/supporting-text.png)
+![Supporting text next to a chart](https://cdn.metabase.com/docs/f51e72c211e0ae210dd4bd7632e2b8ef888206a2a104cee3ec84df5eeeb3a1ed/supporting-text.png)
 
 You can add a supporting text block next to charts to provide context.
 
@@ -196,3 +196,53 @@ Dashboards work best for:
 ## Document permissions
 
 Whether someone can view or edit a document and its data depends on that person's collection and data permissions. See [Permissions](../permissions/introduction.md).
+
+## Document representation
+
+{% include plans-blockquote.html feature="Serialization" %}
+
+When you export a document with [serialization](../installation-and-operation/serialization.md) or [Git integration](../data-modeling/semantic-layer/git-integration.md), Metabase writes the document as a YAML file, called a [representation](../installation-and-operation/representations.md). You can review changes to the file in a pull request, or have an [AI agent](../ai/agent-driven-development.md) edit it.
+
+This document has a heading, a sentence with a bold word, and a chart. The example leaves out optional keys that are empty:
+
+```yaml
+name: Monthly orders review
+entity_id: Pf0iV6nCj4GyAl2tSw7Oz
+creator_id: person@example.com
+content_type: application/json+vnd.prose-mirror
+document:
+  type: doc
+  content:
+    - type: heading
+      attrs:
+        level: 2
+      content:
+        - type: text
+          text: How many orders did we get?
+    - type: paragraph
+      content:
+        - type: text
+          text: "Orders are counted by the month they were "
+        - type: text
+          text: created
+          marks:
+            - type: bold
+        - type: text
+          text: .
+    - type: resizeNode
+      content:
+        - type: cardEmbed
+          attrs:
+            id:
+              - model: Card
+                id: Xe9kD3bRu7HqMc1fZv5Tn
+serdes/meta:
+  - model: Document
+```
+
+- **`document`**: The document's content, as a tree of nodes. Headings, paragraphs, and charts are each a node, listed in the order they appear. Formatting like bold goes in `marks`.
+- **`cardEmbed`**: A chart. The `id` holds the entity ID of the chart's question. The `resizeNode` around the chart sets the chart's height.
+
+[Charts live in the document](#adding-a-chart-copies-it-to-the-document), but each chart has its own file. A chart's file looks like a [question's file](../questions/introduction.md#question-representation), plus a `document_id` key with the document's entity ID.
+
+For every key and type of node you can use, see the [full specification](../installation-and-operation/representations.md#full-specification).

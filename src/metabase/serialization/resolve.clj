@@ -8,44 +8,34 @@
   |-------------------|------------------------------------|------------------------------------|
   | `:model/Table`    | `[db schema table]`                | `[db schema table]`                |
   | `:model/Field`    | `[db schema table field & nested]` | `[db schema table field & nested]` |
-  | `:model/Database` | its name, or nil                   | its name                           |
+  | `:model/Database` | its name                           | its name                           |
   | `:model/User`     | its email, or nil                  | its email                          |
   | any other model   | its entity id                      | its entity id                      |"
   (:require
+   [metabase.app-db.core :as mdb]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
+   [metabase.serialization.writes :as serialization.writes]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]))
 
 (set! *warn-on-reflection* true)
 
-(defn target-not-found
-  "The error of the database id or reference `x` of a row of `model` that does not exist."
-  [model x]
-  (ex-info (format "%s %s was not found" (name model) (pr-str x))
-           {:model model
-            :id    x
-            ::type :target-not-found}))
-
-(defn target-not-found?
-  "Whether `e` is a [[target-not-found]] error."
-  [e]
-  (= :target-not-found (::type (ex-data e))))
-
 (defn resolved-value
-  "What `found`, a map from input to result, holds for the input `x` of `model`, or a [[target-not-found]] error when it
-  holds none."
+  "The result of `x`, an input of `model`, in `found`, or a [[serialization.error/missing-entity-error]]."
   [found model x]
   (if (contains? found x)
     (get found x)
-    (throw (target-not-found model x))))
+    (throw (serialization.error/missing-entity-error model x))))
 
 (defn found-or-nil
-  "What `f` returns, or nil when it throws a [[target-not-found]] error."
+  "What `f` returns, or nil when it throws a [[serialization.error/missing-entity-error]]."
   [f]
   (try
     (f)
     (catch clojure.lang.ExceptionInfo e
-      (when-not (target-not-found? e)
+      (when-not (serialization.error/missing-entity-error? e)
         (throw e)))))
 
 (defn- add-input
@@ -53,6 +43,21 @@
   [inputs model x]
   (cond-> inputs
     (some? x) (update model (fnil conj #{}) x)))
+
+(defn- collector
+  "A visitor of [[walk-in-bulk]] that adds each input to `inputs`, a volatile map from model to set of inputs, and
+  returns it unresolved."
+  [inputs opts]
+  (with-meta (fn [model x] (vswap! inputs add-input model x) x)
+             {::collecting true ::options opts}))
+
+(defn walk-inputs
+  "The map from model to the set of every database id or reference of its rows that `walk`, a walk of [[walk-in-bulk]],
+  visits in `form`."
+  [walk form]
+  (let [inputs (volatile! {})]
+    (walk (collector inputs {}) form)
+    @inputs))
 
 (defn walk-in-bulk
   "Each of `forms` rewritten by `walk`, a fn of a visitor and a form that replaces every database id or reference `x`
@@ -65,8 +70,7 @@
    (walk-in-bulk forms {} walk resolve-inputs))
   ([forms opts walk resolve-inputs]
    (let [collected (volatile! {})
-         collect   (with-meta (fn [model x] (vswap! collected add-input model x) x)
-                              {::collecting true ::options opts})
+         collect   (collector collected opts)
          _         (run! #(try (walk collect %) (catch Exception _ nil)) forms)
          resolved  (volatile! (into {} (map (fn [[model xs]] [model (resolve-inputs model xs)])) @collected))
          tried     (volatile! @collected)
@@ -107,9 +111,9 @@
   (into {} (filter val) (column-values store model :entity_id ids)))
 
 (defn database-refs
-  "The map from each of `ids` to the name of its Database, nil for a missing Database."
+  "The map from each of `ids` to the name of its Database, leaving out the ids with no Database."
   [store ids]
-  (merge (zipmap ids (repeat nil)) (column-values store :model/Database :name ids)))
+  (column-values store :model/Database :name ids))
 
 (defn user-refs
   "The map from each of `ids` to the email of its User, nil for a missing User."
@@ -121,7 +125,7 @@
   with no Table."
   [store table-ids]
   (let [tables   (protocol/select-by-pks store :model/Table table-ids [:id :db_id :schema :name])
-        db-names (column-values store :model/Database :name (into #{} (map :db_id) tables))]
+        db-names (database-refs store (into #{} (map :db_id) tables))]
     (into {}
           (map (fn [{:keys [id db_id schema name]}] [id [(db-names db_id) schema name]]))
           tables)))
@@ -159,7 +163,7 @@
 
 (defn row-refs
   "The map from each of `ids` to the reference of its `model` row (see the table of this namespace),
-  leaving out the ids with no row but those of Databases and Users, which resolve to nil."
+  leaving out the ids with no row but those of Users, which resolve to nil."
   [store model ids]
   (case model
     :model/Table    (table-refs store ids)
@@ -174,13 +178,26 @@
   [store forms walk]
   (walk-in-bulk forms walk #(row-refs store %1 %2)))
 
+(defn- insert-stubs!
+  "Insert the stub `rows` of `model`, Users, Databases, Tables or Fields an import does not find, in the main app,
+  which these belong to whatever worktree the import runs in (see [[metabase.serialization.writes/insert-matched!]])."
+  ([model rows]
+   (mdb/with-default-worktree-scope
+     (serialization.writes/insert-matched! model rows)))
+  ([model rows key-fn insert-fn]
+   (mdb/with-default-worktree-scope
+     (serialization.writes/insert-matched! model rows key-fn insert-fn))))
+
 (defn- insert-missing!
-  "The map from each of the set `refs` that `found` lacks to the id of the `model` row inserted into `store` for it by
-  `->row` when `opts` has `:create-missing?`, merged into `found`."
-  [store model found refs opts ->row]
+  "The map from each of the set `refs` that `found` lacks to the id of the `model` row inserted into the app DB for it
+  by `->row` when `opts` has `:create-missing?`, merged into `found`. An inserted row is matched to its ref by its
+  identity columns."
+  [model found refs opts ->row]
   (let [missing (into [] (remove #(contains? found %)) refs)]
     (if (and (:create-missing? opts) (seq missing))
-      (into found (map vector missing (map :id (protocol/insert-rows! store model (mapv ->row missing)))))
+      (into found
+            (keep (fn [[ref instance]] (when instance [ref (:id instance)])))
+            (map vector missing (insert-stubs! model (mapv ->row missing))))
       found)))
 
 (defn- ref-pks
@@ -203,14 +220,22 @@
 (defn user-ids
   "The map from each of `emails` to the id of its User, an inactive one created when `opts` has `:create-missing?`."
   [store emails opts]
-  (insert-missing! store :model/User (ref-pks store :model/User emails) emails opts
-                   (fn [email] {:email email :is_active false})))
+  (let [found   (ref-pks store :model/User emails)
+        missing (into [] (remove #(contains? found %)) emails)]
+    (if (and (:create-missing? opts) (seq missing))
+      (into found
+            (keep (fn [[email user]] (when user [email (:id user)])))
+            (map vector missing (insert-stubs! :model/User
+                                               (mapv (fn [email] {:email email :is_active false}) missing)
+                                               #(some-> (:email %) u/lower-case-en)
+                                               serialization.writes/insert-stub-users!)))
+      found)))
 
 (defn database-ids
   "The map from each of `db-names` to the id of the Database it names, a stub created when `opts` has
   `:create-missing?`."
   [store db-names opts]
-  (insert-missing! store :model/Database (ref-pks store :model/Database db-names) db-names opts
+  (insert-missing! :model/Database (ref-pks store :model/Database db-names) db-names opts
                    (fn [db-name] {:name                db-name
                                   :engine              :postgres
                                   :details             {}
@@ -225,7 +250,7 @@
         missing (into #{} (remove found) refs)]
     (if (and (:create-missing? opts) (seq missing))
       (let [db-ids (database-ids store (into #{} (map first) missing) opts)]
-        (insert-missing! store :model/Table found missing opts
+        (insert-missing! :model/Table found missing opts
                          (fn [[db-name schema table-name]]
                            {:db_id (get db-ids db-name) :schema schema :name table-name :active false})))
       found)))
@@ -248,7 +273,7 @@
         found     (merge (ref-pks store :model/Field (into #{} (remove found) prefixes)) found)]
     (reduce (fn [found depth]
               (let [level (filter #(and (= depth (count %)) (get table-ids (subvec % 0 3))) prefixes)]
-                (insert-missing! store :model/Field found (set level) opts
+                (insert-missing! :model/Field found (set level) opts
                                  (fn [ref]
                                    {:table_id      (get table-ids (subvec ref 0 3))
                                     :parent_id     (when (> depth 4) (get found (pop ref)))

@@ -51,7 +51,7 @@ function CollectionRowMenusWithModal({
 }
 
 interface SetupOptions {
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   collection?: Partial<Collection>;
   otherCollection?: Partial<Collection>;
   isAdmin?: boolean;
@@ -67,8 +67,8 @@ const setup = ({
 }: SetupOptions = {}) => {
   const state = createMockState({
     settings: mockSettings({
-      "remote-sync-type": remoteSyncType,
-      "remote-sync-enabled": !!remoteSyncType,
+      "git-sync-type": remoteSyncType,
+      "git-sync-enabled": !!remoteSyncType,
       "token-features": createMockTokenFeatures({
         library: true,
         remote_sync: true,
@@ -164,6 +164,16 @@ describe("CollectionRowMenu", () => {
     await openMenu();
 
     expect(queryMenuItem(/Change permissions/)).not.toBeInTheDocument();
+  });
+
+  it("never offers Archive for a transforms folder, and Delete only with onDelete", async () => {
+    setup({ collection: { namespace: "transforms" } });
+
+    await openMenu();
+
+    expect(getMenuItem(/Edit collection details/)).toBeInTheDocument();
+    expect(queryMenuItem(/Archive/)).not.toBeInTheDocument();
+    expect(queryMenuItem(/Delete/)).not.toBeInTheDocument();
   });
 
   it("renders the permissions option for data actions folders", async () => {

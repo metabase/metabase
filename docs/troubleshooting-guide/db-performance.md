@@ -15,16 +15,16 @@ To fix problems with your Metabase [application database](../installation-and-op
 
 ## Identifying bottlenecks
 
-1. Optional: use Metabase's [Usage analytics](../usage-and-performance-tools/usage-analytics.md) to look at your Metabase usage stats.\*
+1. Optional: use Metabase's [Usage analytics](../monitor/usage-analytics.md) to look at your Metabase usage stats.\*
 2. Go to your database's server logs and check whether:
    - Your tables are growing in size,
    - More people are using Metabase to access your database,
    - People are accessing your database more often, or
    - A script or application (other than Metabase) is accessing the database frequently.
-3. If specific tables are being queried a lot, try [Optimizing your table schemas](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/making-dashboards-faster#organize-data-to-anticipate-common-questions).
+3. If specific tables are being queried a lot, try [Optimizing your table schemas](../administration/guides/making-dashboards-faster.md#organize-data-to-anticipate-common-questions).
 4. Run a question from Metabase, then [run the same query](../questions/query-builder/editor.md#viewing-the-native-query-that-powers-your-question) directly against your database.
    - If the queries take about the same time, your data or usage might be outgrowing your database. You can give your database more resources, or consider [upgrading your hardware](https://www.metabase.com/learn/grow-your-data-skills/data-landscape/which-data-warehouse).
-   - If the query in Metabase takes longer than a direct query against your database, you might need to adjust the deployment of your Metabase app. Check out some options in [Metabase at scale](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/metabase-at-scale).
+   - If the query in Metabase takes longer than a direct query against your database, you might need to adjust the deployment of your Metabase app. Check out some options in [Metabase at scale](../administration/guides/metabase-at-scale.md).
 5. If a script or third-party application is hitting your database with a lot of queries at a time:
    - Stop your script or application, and [clear any queued queries](#clearing-queued-queries).
    - Recommended: add a timeout to your script, schedule the script or application to run during off-hours, or replicate your database (and point your tools there instead).
@@ -52,6 +52,8 @@ In general, Metabase will try to close hanging connections to your database afte
 **Explanation**
 
 If someone or something creates 100 queries at the same time, this stampede of queries will take up all of the available connections between Metabase and your database, preventing any new queries from running. If other people continue running questions and dashboards while the first 100 queries are still in progress, the queue will grow at a faster rate than your database can keep up with.
+
+To keep the queue from growing without limit, you can make queries fail with an error instead of waiting for a connection. Use [`MB_JDBC_DATA_WAREHOUSE_CONNECTION_POOL_CHECKOUT_TIMEOUT_MS`](../configuring-metabase/environment-variables.md#mb_jdbc_data_warehouse_connection_pool_checkout_timeout_ms) to limit how long each query waits, and [`MB_JDBC_DATA_WAREHOUSE_CONNECTION_POOL_MAX_PENDING_CHECKOUTS`](../configuring-metabase/environment-variables.md#mb_jdbc_data_warehouse_connection_pool_max_pending_checkouts) to limit how many queries can wait at once. By default, neither is limited.
 
 ## Managing resource-intensive queries
 

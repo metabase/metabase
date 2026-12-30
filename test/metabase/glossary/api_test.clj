@@ -121,11 +121,11 @@
           (is (true? (:can_write (mt/user-http-request :crowberto :get 200 "glossary")))))))
     (testing "data analysts can mutate the glossary with advanced-permissions"
       (mt/with-model-cleanup [:model/Glossary]
-        (mt/with-temp [:model/User {analyst-id :id} {:is_data_analyst true}
-                       :model/PermissionsGroupMembership _ {:user_id  analyst-id
-                                                            :group_id (:id (perms-group/data-analyst))}]
+        (mt/with-temp [:model/User {analyst-id :id} {:is_data_analyst true}]
           (mt/when-ee-evailable
            (mt/with-premium-features #{:advanced-permissions}
+             (t2/insert! :model/PermissionsGroupMembership {:user_id  analyst-id
+                                                            :group_id (:id (perms-group/data-analyst))})
              (is (true? (:can_write (mt/user-http-request analyst-id :get 200 "glossary"))))
              (let [{gid :id} (mt/user-http-request analyst-id :post 200 "glossary"
                                                    {:term "Analyst" :definition "Created by analyst"})]
@@ -156,3 +156,19 @@
         "l%s"   #{}
         "a%a%a" #{}
         "literal" #{"g1" "g2"}))))
+
+(deftest glossary-entity-id-test
+  (testing "PUT and DELETE /api/glossary/:id accept an entity id"
+    (mt/with-temp [:model/Glossary {glossary-id :id entity-id :entity_id} {:term       "Entity id term"
+                                                                           :definition "Before"
+                                                                           :creator_id (mt/user->id :crowberto)}]
+      (testing "PUT"
+        (is (=? {:id glossary-id :definition "After"}
+                (mt/user-http-request :crowberto :put 200 (str "glossary/" entity-id)
+                                      {:term "Entity id term" :definition "After"}))))
+      (testing "an unknown entity id is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :delete 404 "glossary/aaaaaaaaaaaaaaaaaaaaa"))))
+      (testing "DELETE"
+        (mt/user-http-request :crowberto :delete 204 (str "glossary/" entity-id))
+        (is (not (t2/exists? :model/Glossary :id glossary-id)))))))

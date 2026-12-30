@@ -12,8 +12,8 @@ import type {
   RowValue,
   SchemaId,
   SchemaName,
+  TableDataLayer,
   TableId,
-  TableVisibilityType,
 } from "metabase-types/api";
 
 import type {
@@ -187,7 +187,7 @@ export type TableDisplayInfo = {
   isQuestion?: boolean;
   isModel?: boolean;
   isMetric?: boolean;
-  visibilityType?: TableVisibilityType;
+  dataLayer?: TableDataLayer;
 };
 
 export type CardDisplayInfo = TableDisplayInfo;
@@ -337,6 +337,7 @@ export type ExpressionParts = {
 export type ExpressionOptions = {
   "case-sensitive"?: boolean;
   "include-current"?: boolean;
+  "percentile-type"?: "continuous" | "discrete";
   "base-type"?: string;
   "effective-type"?: string;
   mode?: DatetimeMode;
@@ -451,6 +452,11 @@ export type JoinStrategyDisplayInfo = {
   displayName: string;
   default?: boolean;
   shortName: string;
+};
+
+export type JoinDisplayInfo = {
+  name: string;
+  displayName: string;
 };
 
 declare const DrillThruSymbol: unique symbol;

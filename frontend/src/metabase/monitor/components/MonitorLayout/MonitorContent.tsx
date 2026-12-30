@@ -7,10 +7,8 @@ import {
 } from "react";
 
 import { AppSwitcher } from "metabase/nav/components/AppSwitcher";
-import {
-  AreaContent,
-  CONTENT_PADDING_X,
-} from "metabase/nav/components/AreaLayout";
+import { AreaLayoutContent } from "metabase/nav/components/AreaLayoutContent";
+import { AREA_LAYOUT_CONTENT_PADDING_X } from "metabase/nav/constants";
 import { Box } from "metabase/ui";
 
 type MonitorContentProps = {
@@ -57,14 +55,14 @@ export function MonitorContent({ children }: MonitorContentProps) {
           <Box
             pos="absolute"
             top="1.5rem"
-            right={CONTENT_PADDING_X}
+            right={AREA_LAYOUT_CONTENT_PADDING_X}
             bg="background_page-secondary"
             bdrs="50%"
             style={{ zIndex: 10 }}
           >
             <AppSwitcher />
           </Box>
-          <AreaContent>{children}</AreaContent>
+          <AreaLayoutContent>{children}</AreaLayoutContent>
         </Box>
         <Box
           data-testid="monitor-sidebar-region"

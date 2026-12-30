@@ -12,12 +12,7 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]))
 
-(def ^:private mb-to-smtp-override-settings
-  {:email-smtp-host-override     :host
-   :email-smtp-username-override :user
-   :email-smtp-password-override :pass
-   :email-smtp-port-override     :port
-   :email-smtp-security-override :security})
+(def ^:private mb-to-smtp-override-settings channel.settings/smtp-override-setting-keys)
 
 (defn- check-features []
   (when (not (premium-features/is-hosted?))
@@ -49,7 +44,7 @@
              (not (#{:tls :ssl :starttls} (keyword (:email-smtp-security-override settings)))))
     (throw (ex-info (tru "Invalid email-smtp-security-override value")
                     {:status-code 400})))
-  (u/prog1 (email/check-and-update-settings settings mb-to-smtp-override-settings (channel.settings/email-smtp-password-override))
+  (u/prog1 (email/check-and-update-settings settings mb-to-smtp-override-settings)
     (when (nil? (:errors (:body <>))) (channel.settings/smtp-override-enabled! true))))
 
 (api.macros/defendpoint :delete "/override" :- ::api/generic-204-no-content

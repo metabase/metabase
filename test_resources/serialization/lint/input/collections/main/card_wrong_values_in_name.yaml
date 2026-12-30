@@ -1,0 +1,12 @@
+name:
+  unexpected: true
+entity_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+display:
+  unexpected: true
+dataset_query:
+  unexpected: true
+serdes/meta:
+- model: Card

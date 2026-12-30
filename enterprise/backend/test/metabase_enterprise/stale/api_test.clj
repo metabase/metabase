@@ -8,8 +8,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.stale-test :as stale.test]
    [metabase.test :as mt]
-   [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -36,7 +35,9 @@
                                              :models "dashboard" :models "card")
                        (dissoc :models)
                        (update :data (fn [results] (map (fn [result] (dissoc result :moderated_status :is_remote_synced :namespace :collection_namespace)) results))))
-                   (update result :data (fn [results] (map (fn [result] (dissoc result :collection :moderated_status :card_schema)) results))))))
+                   (update result :data (fn [results]
+                                          (map (fn [result] (dissoc result :collection :moderated_status))
+                                               results))))))
           (testing "The card and dashboard are in there"
             (is (= #{["card" (u/the-id card)] ["dashboard" (u/the-id dashboard)]}
                    (->> result
@@ -69,7 +70,7 @@
       (with-collection-hierarchy! [{:keys [a b]}]
         (stale.test/with-stale-items [:model/Card card   {:collection_id (:id a)}
                                       :model/Card hidden {:collection_id (:id b)}]
-          (t2/update! :model/Collection :id (:id b) {:archived true})
+          (collection/update-collections! [{:id (:id b) :archived true}] nil)
           (let [result (mt/user-http-request :crowberto :get 200 (stale-url a) :is_recursive true)
                 ids    (->> result :data (map (juxt :model :id)) set)]
             (is (contains? ids ["card" (u/the-id card)]))

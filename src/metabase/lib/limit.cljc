@@ -35,6 +35,13 @@
     stage-number :- :int]
    (:limit (lib.util/query-stage query stage-number))))
 
+(mu/defn with-table-sample :- ::lib.schema/query
+  "Read the source table of the first stage of `query` with the driver's built-in block sample `table-sample`, such as
+  `{:percent 2.5}`. If `table-sample` is `nil`, read the whole table."
+  [query        :- ::lib.schema/query
+   table-sample :- [:maybe [:ref ::lib.schema/stage.table-sample]]]
+  (lib.util/update-query-stage query 0 u/assoc-dissoc :table-sample table-sample))
+
 (defn disable-default-limit
   "Sets the `disable-max-results?` middleware option on `query`, which disables the default limit on
   query results. Used by transforms to allow unlimited result rows."

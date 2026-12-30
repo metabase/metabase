@@ -1,0 +1,7 @@
+# The values of a Field that one context sees, which an import no longer loads.
+field_id: [Fixture Database, PUBLIC, ORDERS, ID]
+type: advanced
+hash_key: '1234567890'
+values: [1]
+serdes/meta:
+- {model: FieldValues}

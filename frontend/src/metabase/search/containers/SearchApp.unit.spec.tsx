@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
   setupTableEndpoints,
   setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
@@ -13,6 +14,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   type TestRouter,
+  act,
   renderWithProviders,
   screen,
   waitFor,
@@ -21,7 +23,7 @@ import {
 } from "__support__/ui";
 import type { SearchFilters } from "metabase/common/search/types";
 import { reinitialize } from "metabase/plugins";
-import { Route } from "metabase/router";
+import { Route, useParams } from "metabase/router";
 import { SearchApp } from "metabase/search/containers/SearchApp";
 import { checkNotNull } from "metabase/utils/types";
 import type {
@@ -157,7 +159,10 @@ const setup = async ({
   const initialRoute = searchParams ? `/search?${searchParams}` : `/search`;
 
   const { router } = renderWithProviders(
-    <Route path="search" element={<SearchApp />} />,
+    <>
+      <Route path="search" element={<SearchApp />} />
+      <Route path="metric/:slug" element={<MetricPage />} />
+    </>,
     {
       withRouter: true,
       initialRoute,
@@ -171,6 +176,11 @@ const setup = async ({
     router: checkNotNull(router),
   };
 };
+
+function MetricPage() {
+  const { slug } = useParams();
+  return <h1>{`Metric page ${slug}`}</h1>;
+}
 
 const getSearchRequestUrls = () =>
   fetchMock.callHistory
@@ -240,6 +250,31 @@ describe("SearchApp", () => {
       expect(screen.queryByLabelText("pagination")).not.toBeInTheDocument();
     });
 
+    it("links to the parent dashboard inside a dashboard question's result row", async () => {
+      await setup({
+        searchText: "Total Orders",
+        searchItems: [
+          createMockSearchResult({
+            model: "card",
+            name: "Total Orders Dashboard Question",
+            dashboard: {
+              id: 5,
+              name: "Orders in a dashboard",
+              moderation_status: null,
+            },
+          }),
+        ],
+      });
+
+      const row = within(screen.getByTestId("search-result-item"));
+      expect(row.getByTestId("search-result-item-name")).toHaveTextContent(
+        "Total Orders Dashboard Question",
+      );
+      expect(
+        row.getByRole("link", { name: "Orders in a dashboard" }),
+      ).toHaveAttribute("href", "/dashboard/5-orders-in-a-dashboard");
+    });
+
     it("renders search results and pagination when there is more than PAGE_SIZE results", async () => {
       await setup({ searchText: "Test" });
       const getPaginationTotal = () => screen.getByTestId("pagination-total");
@@ -272,6 +307,29 @@ describe("SearchApp", () => {
     });
   });
 
+  it("retries a failed search when the same search is opened again", async () => {
+    const { router } = await setup({ searchText: "Test" });
+
+    setupSearchErrorEndpoint({
+      status: 503,
+      message: "Search is unavailable in this worktree.",
+    });
+    act(() => router.navigate("/search?q=Ready"));
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+
+    setupSearchEndpoints([
+      createMockSearchResult({ id: 99, name: "Ready Card", model: "card" }),
+    ]);
+    act(() => router.navigate("/search?q=Ready"));
+
+    expect(await screen.findByText("Ready Card")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Search is unavailable in this worktree."),
+    ).not.toBeInTheDocument();
+  });
+
   describe("accessing full page search with `Enter`", () => {
     it("should only search and open full page search when a text query is entered (search-app request)", async () => {
       await setup({ searchText: "orders" });
@@ -285,6 +343,12 @@ describe("SearchApp", () => {
       const params = new URL(searchRequests[0].url).searchParams;
       expect(params.get("context")).toBe("search-app");
       expect(params.get("q")).toBe("orders");
+    });
+
+    it("should include dashboard questions in the search request", async () => {
+      await setup({ searchText: "orders" });
+
+      expectLastSearchRequestParam("include_dashboard_questions", ["true"]);
     });
   });
 
@@ -508,6 +572,33 @@ describe("SearchApp", () => {
     );
   });
   describe("type filter", () => {
+    it("reuses the page request when no type is selected", async () => {
+      await setup({ searchText: "orders" });
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(1);
+      expectLastSearchRequestParam("include_model_counts", ["true"]);
+    });
+
+    it("removes only the type and paging from the search filters", async () => {
+      await setup({
+        searchText: "e",
+        searchFilters: { type: ["card"], created_at: "past30days" },
+      });
+      expectLastSearchRequestParam("include_model_counts", []);
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(2);
+      expectLastSearchRequestParam("context", ["type-filter"]);
+      expectLastSearchRequestParam("created_at", ["past30days"]);
+      expectLastSearchRequestParam("models", []);
+      expectLastSearchRequestParam("limit", []);
+    });
+
     it("should send the type filter from the URL as `models` and remove it with `X`", async () => {
       const { router } = await setup({
         searchText: "e",
@@ -526,6 +617,55 @@ describe("SearchApp", () => {
       expect(
         getFilter("type").queryByLabelText("close icon"),
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("metrics", () => {
+    it("should filter the results to metrics and open a metric", async () => {
+      const { router } = await setup({
+        searchText: "Count of orders",
+        searchItems: [
+          createMockSearchResult({
+            id: 1,
+            model: "card",
+            name: "Count of orders by month",
+          }),
+          createMockSearchResult({
+            id: 2,
+            model: "metric",
+            name: "Count of orders",
+          }),
+        ],
+      });
+
+      const searchApp = within(screen.getByTestId("search-app"));
+      expect(searchApp.getByText("Count of orders")).toBeInTheDocument();
+      expect(searchApp.getByText("2 results")).toBeInTheDocument();
+
+      await userEvent.click(
+        within(screen.getByTestId("type-search-filter")).getByTestId(
+          "sidebar-filter-dropdown-button",
+        ),
+      );
+      await waitForLoaderToBeRemoved();
+      const popover = within(screen.getByTestId("popover"));
+      await userEvent.click(popover.getByRole("checkbox", { name: "Metric" }));
+      await userEvent.click(popover.getByRole("button", { name: "Apply" }));
+
+      expectLocationParam(router, "type", ["metric"]);
+      await waitFor(() => expectLastSearchRequestParam("models", ["metric"]));
+      expect(await searchApp.findByText("1 result")).toBeInTheDocument();
+      expect(
+        searchApp.queryByText("Count of orders by month"),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(searchApp.getByText("Count of orders"));
+      expect(
+        await screen.findByRole("heading", {
+          name: "Metric page 2-count-of-orders",
+        }),
+      ).toBeInTheDocument();
+      expect(router.location.pathname).toBe("/metric/2-count-of-orders");
     });
   });
 
@@ -602,24 +742,24 @@ describe("SearchApp", () => {
       await waitFor(() => expectLastSearchRequestParam("offset", ["0"]));
     });
   });
-  describe("verified filter", () => {
-    it("should hydrate the verified filter from the URL and turn it off", async () => {
+  describe("curated filter", () => {
+    it("should hydrate curated filter from URL and turn it off", async () => {
       const { router } = await setup({
         searchText: "e",
-        searchFilters: { verified: true },
+        searchFilters: { curated: true },
         hasContentVerification: true,
       });
-      const getVerifiedSwitch = () => getFilter("verified").getByRole("switch");
+      const getCuratedSwitch = () => getFilter("curated").getByRole("switch");
 
-      expect(getVerifiedSwitch()).toBeChecked();
-      expectLastSearchRequestParam("verified", ["true"]);
+      expect(getCuratedSwitch()).toBeChecked();
+      expectLastSearchRequestParam("curated", ["true"]);
       expect(screen.getByText('Results for "e"')).toBeInTheDocument();
 
-      await userEvent.click(getVerifiedSwitch());
+      await userEvent.click(getCuratedSwitch());
 
-      expectLocationParam(router, "verified", []);
-      await waitFor(() => expectLastSearchRequestParam("verified", []));
-      expect(getVerifiedSwitch()).not.toBeChecked();
+      expectLocationParam(router, "curated", []);
+      await waitFor(() => expectLastSearchRequestParam("curated", []));
+      expect(getCuratedSwitch()).not.toBeChecked();
     });
   });
 });

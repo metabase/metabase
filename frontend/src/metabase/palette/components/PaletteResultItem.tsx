@@ -2,7 +2,7 @@ import { EntityIcon } from "metabase/common/components/EntityIcon";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
 import CS from "metabase/css/core/index.css";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { Box, Flex, Group, Stack, Text } from "metabase/ui";
 
 import type { PaletteActionImpl } from "../types";
@@ -58,7 +58,7 @@ export const PaletteResultItem = ({ item, active }: PaletteResultItemProps) => {
             </Text>
 
             {item.extra?.moderatedStatus && (
-              <PLUGIN_MODERATION.ModerationStatusIcon
+              <PLUGIN_CONTENT_VERIFICATION.ModerationStatusIcon
                 status={item.extra.moderatedStatus}
                 filled
                 size={14}

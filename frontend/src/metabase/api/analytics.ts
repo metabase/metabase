@@ -18,6 +18,7 @@ type SearchRequestFilter = Pick<
   | "last_edited_at"
   | "last_edited_by"
   | "verified"
+  | "curated"
   | "search_native_query"
   | "context"
   | "models"
@@ -45,7 +46,7 @@ const trackSearchRequest = (
       creation_date: !!searchRequest.created_at,
       last_edit_date: !!searchRequest.last_edited_at,
       last_editor: !!searchRequest.last_edited_by,
-      verified_items: !!searchRequest.verified,
+      verified_items: !!searchRequest.verified || !!searchRequest.curated,
       search_native_queries: !!searchRequest.search_native_query,
       search_archived: !!searchRequest.archived,
       context: toSnowplowContext(searchRequest.context),
@@ -108,7 +109,8 @@ export const trackFulfilledSearch = (
   duration: number,
   requestId: string,
 ) => {
-  if (!args.q?.trim()) {
+  // Opening a filter does not represent a new search by the user.
+  if (!args.q?.trim() || args.context === "type-filter") {
     return;
   }
 

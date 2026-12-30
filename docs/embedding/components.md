@@ -5,7 +5,7 @@ summary: "A map of the modular embedding docs: dashboards, charts, the query bui
 
 # Modular embedding components
 
-Modular embedding gives you a handful of components you can drop into your app, with either web components or the React SDK. This page maps out the docs for each one.
+Modular embedding gives you a handful of components you can drop into your app, with either web components or the React SDK.
 
 > While you can use attributes and props to show or hide parts of an embedded component, they're _not_ a substitute for [permissions](../permissions/start.md). Even if you hide stuff, people could still grab their token from the frontend and use it to query the Metabase API.
 
@@ -40,6 +40,14 @@ Embed a browsable collection, so people can find and open dashboards and questio
 Embed an AI chat, so people can ask questions of their data in natural language.
 
 - [Embed an AI chat](./ai-chat.md), for the `<metabase-metabot>` attributes, the `MetabotQuestion` props, and the `useMetabot` hook
+
+## Data app
+
+{% include plans-blockquote.html feature="Data app component" convert_pro_link_to_embedding=true %}
+
+Embed a custom app that you build on your Metabase data with an AI coding agent, with its own pages, navigation, and forms.
+
+- [Embed a data app](./data-app.md), for the `<metabase-data-app>` web component and the `DataApp` component
 
 ## Things you can only do with the React SDK
 

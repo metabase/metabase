@@ -1,0 +1,12 @@
+name:
+  unexpected: true
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+serdes/meta:
+- model: Metabot
+collection_id:
+  unexpected: true
+prompts:
+  unexpected: true

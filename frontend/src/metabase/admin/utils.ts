@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 
 import { shouldShowTenantsUpsell } from "metabase/admin/people/selectors";
+import { canAccessSecurityCenter } from "metabase/common/monitor/selectors";
 import { useSelector } from "metabase/redux";
 import type { AdminPathKey } from "metabase/redux/store";
 import { createRedirectGuard } from "metabase/route-guards";
@@ -13,6 +14,11 @@ export const createAdminRouteGuard = (routeKey: AdminPathKey) =>
     (state) => getHasAdminPath(state, routeKey),
     "/unauthorized",
   );
+
+export const CanAccessSecurityCenter = createRedirectGuard(
+  canAccessSecurityCenter,
+  "/unauthorized",
+);
 
 export const RedirectToAllowedSettings = () => {
   const adminItems = useSelector(getAdminPaths);

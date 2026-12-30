@@ -1,6 +1,5 @@
 import { useListGlossaryQuery } from "metabase/api";
 
-import { GlossaryDescription } from "./GlossaryDescription";
 import { GlossaryTable } from "./GlossaryTable";
 import {
   type UseGlossaryMutationsOptions,
@@ -9,23 +8,21 @@ import {
 
 type GlossaryProps = UseGlossaryMutationsOptions;
 
-/** The glossary description and table wired to the API; the callbacks report each saved change. */
+/** The glossary table wired to the API; the callbacks report each saved change. */
 export function Glossary(props: GlossaryProps) {
-  const { data } = useListGlossaryQuery();
+  const { data, isLoading } = useListGlossaryQuery();
   const glossary = data?.data ?? [];
   const canWrite = data?.can_write ?? false;
   const { createTerm, updateTerm, deleteTerm } = useGlossaryMutations(props);
 
   return (
-    <>
-      <GlossaryDescription mb="lg" />
-      <GlossaryTable
-        glossary={glossary}
-        readOnly={!canWrite}
-        onCreate={createTerm}
-        onEdit={updateTerm}
-        onDelete={deleteTerm}
-      />
-    </>
+    <GlossaryTable
+      glossary={glossary}
+      isLoading={isLoading}
+      readOnly={!canWrite}
+      onCreate={createTerm}
+      onEdit={updateTerm}
+      onDelete={deleteTerm}
+    />
   );
 }

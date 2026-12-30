@@ -11,8 +11,6 @@ redirect_from:
 
 # Adding and managing databases
 
-Connect Metabase to your data sources.
-
 ## Adding a database connection
 
 To add a database connection:
@@ -35,6 +33,7 @@ The databases listed below have official drivers maintained by the Metabase team
 - [Druid](./connections/druid.md)
 - [MongoDB](./connections/mongodb.md)
 - [MariaDB](./connections/mariadb.md)
+- [MotherDuck](./connections/motherduck.md)
 - [MySQL](./connections/mysql.md)
 - [Oracle](./connections/oracle.md)
 - [PostgreSQL](./connections/postgresql.md)
@@ -46,6 +45,8 @@ The databases listed below have official drivers maintained by the Metabase team
 - [SQLite](./connections/sqlite.md)
 - [Starburst](./connections/starburst.md)
 - [Vertica](./connections/vertica.md)
+
+To check which Metabase features each of these databases supports, see [Database feature support](./feature-support.md).
 
 If you don't see your database listed here, see [Community drivers](../developers-guide/community-drivers.md).
 
@@ -86,4 +87,4 @@ If you've deleted the Metabase [Sample Database](https://www.metabase.com/glossa
 
 - [Metadata editing](../data-modeling/metadata/metadata-editing.md).
 - [Setting data access permissions](../permissions/data.md).
-- [Metabase at scale](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/metabase-at-scale).
+- [Metabase at scale](../administration/guides/metabase-at-scale.md).

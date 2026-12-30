@@ -1,9 +1,10 @@
 import type { CSSProperties, ReactNode, RefObject } from "react";
 
+import type { ToastVariant } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import type { DashCardId, DashboardTabId, IconName } from "metabase-types/api";
 
-export type UndoVariant = "neutral" | "negative" | "warning";
+export type UndoVariant = ToastVariant;
 
 export interface Undo {
   id: string | number;

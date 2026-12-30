@@ -1,6 +1,7 @@
 (ns metabase.serialization.resolve-test
   (:require
    [clojure.test :refer :all]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol.stub :as protocol.stub]
    [metabase.serialization.resolve :as resolve]))
 
@@ -9,11 +10,11 @@
     (is (= "Card_1" (resolve/resolved-value found :model/Card 1)))
     (testing "resolved nil is nil"
       (is (nil? (resolve/resolved-value found :model/Card 2))))
-    (testing "missing input throws target-not-found error naming its model and input"
+    (testing "missing input throws a missing-entity error naming its model and input"
       (let [e (try (resolve/resolved-value found :model/Table 9)
                    nil
                    (catch clojure.lang.ExceptionInfo e e))]
-        (is (resolve/target-not-found? e))
+        (is (serialization.error/missing-entity-error? e))
         (is (=? {:model :model/Table :id 9} (ex-data e)))))))
 
 (deftest ^:parallel walk-in-bulk-test
@@ -46,7 +47,7 @@
     :field    (fn [id] ["DB" nil "T" (str "F" id)])}))
 
 (deftest ^:parallel row-refs-test
-  (testing "resolves ids to references by model, leaving out missing rows but Users and Databases, which are nil"
+  (testing "resolves ids to references by model, leaving out missing rows but Users, which are nil"
     (let [store (recording-store (atom []))]
       (is (= {1 "Card_1" 2 "Card_2"} (resolve/row-refs store :model/Card #{1 2 404})))
       (is (= {7 "user7@example.com" 404 nil} (resolve/row-refs store :model/User #{7 404})))

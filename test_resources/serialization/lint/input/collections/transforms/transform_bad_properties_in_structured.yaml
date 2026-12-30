@@ -1,0 +1,182 @@
+entity_id: malformed_00000000061
+indexes:
+- index_name: index_00
+  structured:
+    columns:
+    - direction:
+        unexpected: true
+      name: text
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    include:
+    - unexpected: true
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    include:
+    - field
+    - unexpected: true
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    kind:
+      unexpected: true
+- index_name: index_00
+  structured: {}
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name:
+      unexpected: true
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+    unique:
+      unexpected: true
+- index_name: index_01
+  structured:
+    columns:
+    - name: text
+    granularity:
+      unexpected: true
+    kind: skip-index
+    name: text
+    type: minmax
+- index_name: index_01
+  structured:
+    columns:
+    - name: text
+    kind: skip-index
+    name: text
+    type:
+      unexpected: true
+- index_name: index_01
+  structured:
+    columns:
+    - name: text
+    kind: skip-index
+    name: text
+- index_name: index_02
+  structured:
+    columns:
+    - name: text
+    include:
+    - unexpected: true
+    kind: hash
+    name: text
+- index_name: index_00
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+    unexpected: true
+- index_name: index_00
+  structured:
+    columns:
+      unexpected: true
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    include:
+      unexpected: true
+    kind: btree
+    name: text
+- index_name:
+    unexpected: true
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+- structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    unexpected: true
+- index_name: index_05
+  structured:
+    columns:
+    - name: text
+    kind: sortkey
+    style:
+      unexpected: true
+- index_name: index_05
+  structured:
+    columns:
+    - name: text
+    kind: sortkey
+- unexpected: true
+name: Transform every key
+source:
+  query:
+    database:
+      unexpected: true
+    stages:
+      unexpected: true
+    unexpected: true
+    lib/type:
+      unexpected: true
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+      unexpected: true
+    lookback:
+      unexpected: true
+      unit:
+        unexpected: true
+    type: checkpoint
+    unexpected: true
+  type: query
+tags:
+- tag_id: tag_00000000000000000
+- position: 0
+  tag_id:
+    unexpected: true
+- position: 0
+- entity_id:
+    unexpected: true
+  position: 0
+  tag_id: tag_00000000000000000
+- position:
+    unexpected: true
+  tag_id: tag_00000000000000000
+- unexpected: true
+target:
+  name: text
+  schema:
+    unexpected: true
+  target-incremental-strategy:
+    unexpected: true
+  type: table-incremental
+  unexpected: true
+serdes/meta:
+- model: Transform

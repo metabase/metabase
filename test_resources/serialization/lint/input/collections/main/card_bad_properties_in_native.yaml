@@ -1,0 +1,16 @@
+name: Legacy card 1
+entity_id: malformed_00000000018
+creator_id: user@example.com
+display: table
+dataset_query:
+  database: Fixture Database
+  native:
+    params:
+      unexpected: true
+    projections:
+      unexpected: true
+    unexpected: true
+  type: native
+visualization_settings: {}
+serdes/meta:
+- model: Card

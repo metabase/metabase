@@ -1,5 +1,8 @@
 ---
 title: {{title}}
+summary: The {{country_count}} ISO 3166-1 alpha-2 country codes and names Metabase's default world map uses.
+generated: true
+nav: false
 ---
 
 # {{title}}
@@ -9,3 +12,9 @@ This reference lists all country codes and their corresponding country names use
 Use these ISO 3166-1 alpha-2 country codes and country names when working with geographic data in Metabase.
 
 {{countries_table}} 
+
+## Further reading
+
+- [Maps](./map.md)
+- [Custom maps](../../configuring-metabase/custom-maps.md)
+- [Data types and semantic types](../../data-modeling/metadata/semantic-types.md)

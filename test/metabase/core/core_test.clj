@@ -20,7 +20,7 @@
                                                   :details (#'sample-data.impl/try-to-extract-sample-database! :h2)})]
         (sync/sync-database! (:id h2-db))
         (let [before-tables (t2/select-fn-set :id :model/Table :db_id (:id h2-db))]
-          (#'core/reconcile-sample-database!)
+          (#'core/reconcile-sample-database! false)
           (let [after (t2/select-one :model/Database :id (:id h2-db))]
             (testing "the record is migrated to the bundled engine, details and all"
               (is (= :sqlite (:engine after)))
@@ -40,7 +40,7 @@
                                                      :details (#'sample-data.impl/try-to-extract-sample-database! :sqlite)})
             _        (sync/sync-database! (:id db))
             messages (mt/with-log-messages-for-level [messages [metabase.sample-data.impl :error]]
-                       (#'core/reconcile-sample-database!)
+                       (#'core/reconcile-sample-database! false)
                        (messages))]
         (is (= [] (mapv :message messages)))
         (is (= 1 (t2/count :model/Database :is_sample true)))
@@ -51,7 +51,7 @@
     (mt/with-temp-empty-app-db [_conn :h2]
       (mdb/setup-db! :create-sample-content? false)
       (mt/with-dynamic-fn-redefs [config/load-sample-content? (constantly true)]
-        (#'core/reconcile-sample-database!))
+        (#'core/reconcile-sample-database! true))
       (let [sample-db (t2/select-one :model/Database :is_sample true)]
         (is (some? sample-db))
         (is (= :sqlite (:engine sample-db)))))))
@@ -80,3 +80,35 @@
 (deftest system-dependencies-have-no-cycle-test
   (testing "the halt's dependencies form a graph a halt accepts"
     (is (some? (#'global-system/dependency-graph @#'core/system-dependencies)))))
+
+(deftest reconcile-sample-database-keeps-deleted-database-deleted-test
+  (testing "On an existing install with no sample database the bundled one is not added back"
+    (mt/with-temp-empty-app-db [_conn :h2]
+      (mdb/setup-db! :create-sample-content? false)
+      (mt/with-dynamic-fn-redefs [config/load-sample-content? (constantly true)]
+        (#'core/reconcile-sample-database! false))
+      (is (not (t2/exists? :model/Database :is_sample true))))))
+
+(deftest shutdown-steps-follow-their-uses-test
+  (testing "every shutdown step runs before each step it uses, and every step named exists"
+    (let [position (zipmap (map first (#'core/shutdown-steps)) (range))
+          uses     core/shutdown-step-uses]
+      (is (= {:unknown #{}, :out-of-order []}
+             {:unknown      (into #{} (comp (mapcat (fn [[step used]] (cons step used))) (remove position)) uses)
+              :out-of-order (vec (for [[step used] uses
+                                       u           used
+                                       :when       (and (position step) (position u)
+                                                        (> (position step) (position u)))]
+                                   [step u]))})))))
+
+(deftest halt-falls-back-to-no-dependencies-on-a-cycle-test
+  (testing "a cycle in the halt's dependencies makes the halt run with none"
+    (let [halts (atom [])]
+      (mt/with-dynamic-fn-redefs [global-system/halt! (fn [dependencies _opts]
+                                                        (swap! halts conj dependencies)
+                                                        (#'global-system/dependency-graph dependencies)
+                                                        nil)]
+        (with-redefs [core/system-dependencies {::a #{::b}, ::b #{::a}}]
+          (#'core/halt-global-system!)
+          (is (= [{::a #{::b}, ::b #{::a}} {}]
+                 @halts)))))))

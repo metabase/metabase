@@ -4,20 +4,32 @@
    [metabase.remote-sync.db :as remote-sync.db]
    [metabase.remote-sync.spec :as remote-sync.spec]
    [metabase.remote-sync.synced :as remote-sync.synced]
+   [metabase.remote-sync.worktrees :as remote-sync.worktrees]
    [metabase.util.namespaces :as shared.ns]))
 
 (shared.ns/import-fns
  [remote-sync.db
   built-in-filter-clause
+  synced-filter-clause
   synced-fk-clause
   synced-ids-clause]
  [remote-sync.spec
   spec]
  [remote-sync.synced
-  can-write-filter-clause
-  can-write?
-  do-with-read-only-pks-cache
-  read-only?
+  after-pull-synced-opts
+  current-worktree-read-only?
+  exported-models
+  library-synced?
   synced-changes?
+  synced-content-official?
   synced-models
-  synced-name])
+  synced-name
+  transforms-synced?
+  transforms-writable?]
+ [remote-sync.worktrees
+  delete-checkouts!
+  ensure-built-ins!
+  user-worktree-id
+  worktree
+  worktrees
+  worktrees-enabled?])

@@ -39,7 +39,7 @@ describe("TableInfoIcon", () => {
     expect(screen.queryByText(description)).not.toBeInTheDocument();
 
     fireEvent.mouseEnter(icon);
-    act(() => {
+    await act(async () => {
       jest.advanceTimersByTime(1000);
     });
 

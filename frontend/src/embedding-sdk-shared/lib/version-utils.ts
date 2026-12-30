@@ -33,6 +33,27 @@ export const isSdkPackageCompatibleWithSdkBundle = ({
   return sdkBundleVersionComponents?.[1] >= sdkPackageVersionComponents?.[1];
 };
 
+/** Whether the bundle is a release of a Metabase major older than `majorVersion`. */
+export const isSdkBundleOlderThanMajorVersion = ({
+  sdkBundleVersion,
+  majorVersion,
+}: {
+  sdkBundleVersion: string;
+  majorVersion: number;
+}) => {
+  if (isInvalidMetabaseVersion(sdkBundleVersion)) {
+    return false;
+  }
+
+  const sdkBundleVersionComponents =
+    versionToNumericComponents(sdkBundleVersion);
+
+  return (
+    sdkBundleVersionComponents !== null &&
+    sdkBundleVersionComponents[1] < majorVersion
+  );
+};
+
 export const isSdkBundleCompatibleWithMetabaseInstance = ({
   sdkBundleVersion,
   metabaseInstanceVersion,

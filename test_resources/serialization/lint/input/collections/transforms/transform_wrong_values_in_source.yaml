@@ -1,0 +1,20 @@
+entity_id: malformed_00000000072
+name: Transform python
+source:
+  body:
+    unexpected: true
+  source-database:
+    unexpected: true
+  source-incremental-strategy:
+    type: checkpoint
+  source-tables:
+    unexpected: true
+  type: python
+target:
+  name: text
+  target-incremental-strategy:
+    type: merge
+    unique-key: []
+  type: table-incremental
+serdes/meta:
+- model: Transform

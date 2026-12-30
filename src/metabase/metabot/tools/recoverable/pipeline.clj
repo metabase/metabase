@@ -14,16 +14,17 @@
 
   A code with no declaration is not converted and becomes unrecoverable, which is why
   `metabase.metabot.tools.recoverable.pipeline-test` scans the pipeline sources and fails when a
-  code here is missing. Recovery steps start from `metabase.metabot.tools.recovery-hints`, with
-  `tru` removed — these are model-facing, not user-facing. A code whose recovery would be guesswork
+  code here is missing. Recovery steps carry no `tru`: they are model-facing, not user-facing. A code whose recovery would be guesswork
   gets no steps at all: a missing step reads as terse, a wrong one sends the agent at the wrong
   tool."
   (:require
    [clojure.string :as str]
+   [metabase.appearance.core :as appearance]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.error :refer [defrecoverable]]
    [metabase.models.interface :as mi]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -56,7 +57,7 @@
     (when (and (pos-int? id)
                ;; `read_resource` 404s on a destination even when the user can read its router.
                (empty? (metabot.db/destination-database-ids #{id}))
-               (mi/can-read? :model/Database id))
+               (some-> (metabot.db/database id) (t2/hydrate :can_read) mi/can-read?))
       id)))
 
 (def ^:private id-keys
@@ -154,12 +155,14 @@
    :text (str "`source-table:` takes a portable FK `[<db-name>, <schema>, <table>]`; `source-card:` takes an "
               "entity_id string.")})
 
-(def ^:private cross-database-step
+(defn- cross-database-step
   "The recovery step for a query that references a table, card, measure or segment in another database."
+  []
   {:uses #{}
-   :text (str "Don't combine data from two databases in Metabase (two different `database_id`s) in one query, in a "
-              "notebook query or in SQL. If you can't read the results of a query on each database, tell the user "
-              "that you can't combine data from these two databases, and say what you can do instead.")})
+   :text (str "Don't combine data from two databases in " (appearance/application-name) " (two different "
+              "`database_id`s) in one query, in a notebook query or in SQL. If you can't read the results of a query "
+              "on each database, tell the user that you can't combine data from these two databases, and say what you "
+              "can do instead.")})
 
 (def ^:private query-per-database-step
   ;; The text names no row count: the `row_limit` schema of `run_query` gives the model its maximum.
@@ -172,9 +175,10 @@
               "truncated rows, and the count is a lower bound, never the total. Otherwise tell the user that the data "
               "is too large to combine.")})
 
-(def ^:private cross-database-recovery
+(defn- cross-database-recovery
   "The steps for a query that reads two databases. A profile without `run_query` reads only the first."
-  [cross-database-step query-per-database-step])
+  []
+  [(cross-database-step) query-per-database-step])
 
 (defn- card-fields-step
   "Return a recovery step listing `what` from the source card, or nil when `payload` names no card."
@@ -205,6 +209,33 @@
   [{:uses #{"search"}
     :text (str "Call `search` to find curated tables, models, or metrics and build the query on those instead. "
                "A table related to a curated one may be joined, but not used as the query's source.")}])
+
+;;; Permissions
+
+(def ^:private same-data-advice
+  (str "Do not retry with another query on the same data. "
+       "If the query joins other data, a query without it may still run."))
+
+(defpipeline-error query-not-permitted!
+  "The query reads data that the user cannot access, such as the tables under a model that they can open."
+  [{:uses #{}
+    :text (str "Tell the user that they need access to that data. "
+               same-data-advice)}])
+
+(defpipeline-error query-access-rules-failed!
+  "A sandbox, database routing, connection impersonation or usage analytics rule cannot be applied to the user, for
+  example because a user attribute is missing, two groups conflict or a paid feature is unavailable."
+  [{:uses #{}
+    :text (str "Tell the user to ask an admin to check the access rules for this data: "
+               "the user's groups and attributes, the setup of the rule, and the paid plan. "
+               same-data-advice)}])
+
+(defpipeline-error query-source-unavailable!
+  "The query reads an inactive table, a saved question or model while nested queries are disabled, or one whose SQL
+  connection impersonation refuses."
+  [{:uses #{}
+    :text (str "Tell the user why the query cannot run. "
+               same-data-advice)}])
 
 ;;; Table resolution
 
@@ -237,7 +268,7 @@
 
 (defpipeline-error cross-database-table!
   "A portable table FK names a different database than the query's."
-  cross-database-recovery)
+  (cross-database-recovery))
 
 ;;; Database resolution
 
@@ -343,7 +374,7 @@
 
 (defpipeline-error cross-database-card!
   "The referenced card belongs to a different database than the query."
-  cross-database-recovery)
+  (cross-database-recovery))
 
 (defpipeline-error unknown-measure!
   "A measure entity_id matched no measure."
@@ -360,7 +391,7 @@
 
 (defpipeline-error cross-database-measure!
   "The referenced measure belongs to a different database than the query."
-  cross-database-recovery)
+  (cross-database-recovery))
 
 (defpipeline-error unknown-segment!
   "A segment entity_id matched no segment."
@@ -377,7 +408,7 @@
 
 (defpipeline-error cross-database-segment!
   "The referenced segment belongs to a different database than the query."
-  cross-database-recovery)
+  (cross-database-recovery))
 
 (defpipeline-error incompatible-metric!
   "A metric was used with an incompatible stage source."
@@ -400,6 +431,10 @@
 
 (defpipeline-error unknown-stage-key!
   "A stage carried a key the representations format does not define."
+  [])
+
+(defpipeline-error conflicting-stage-keys!
+  "Two keys in a stage resolve to the same name after trimming whitespace."
   [])
 
 (defn- structural-recovery

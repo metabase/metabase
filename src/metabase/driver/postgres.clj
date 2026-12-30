@@ -14,6 +14,7 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
+   [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.postgres.actions :as postgres.actions]
    [metabase.driver.postgres.ddl :as postgres.ddl]
@@ -22,7 +23,7 @@
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
-   [metabase.driver.sql-jdbc.quoting :refer [quote-columns quote-identifier with-quoting]]
+   [metabase.driver.sql-jdbc.quoting :as sql-jdbc.quoting :refer [quote-columns quote-identifier with-quoting]]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
    [metabase.driver.sql.query-processor :as sql.qp]
@@ -38,7 +39,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :refer [mapv not-empty select-keys some]]
+   [metabase.util.performance :as perf :refer [mapv not-empty select-keys some]]
    [next.jdbc :as next.jdbc]
    [taoensso.nippy :as nippy])
   (:import
@@ -72,6 +73,16 @@
   ["assumeMinServerVersion" "hostRecheckSeconds" "loadBalanceHosts" "logServerErrorDetail" "tcpNoDelay"
    "targetServerType" "localSocketAddress" "kerberosServerName" "sslhostnameverifier"])
 
+(defmethod driver/disallowed-connection-parameters :postgres
+  [driver]
+  (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
+        [;; Instantiates an arbitrary class
+         "authenticationPluginClassName"
+         ;; Instantiates an arbitrary class
+         "connectExecutor"
+         ;; `datatype.<type>` loads the class it names, and instantiates it when a column of that type is read
+         "datatype"]))
+
 (defmethod driver/display-name :postgres [_] "PostgreSQL")
 
 ;; Features that are supported by Postgres and all of its child drivers like Redshift
@@ -96,6 +107,7 @@
                               :metadata/table-existence-check true
                               :native-pivot-tables            true
                               :now                            true
+                              :percentile-aggregations/discrete true
                               :persist-models                 true
                               :rename                         true
                               :schemas                        true
@@ -121,7 +133,12 @@
                  :table-privileges
                  ;; Index sync is turned off across the application as it is not used ATM.
                  #_:index-info
-                 :database-replication]]
+                 :database-replication
+                 :stage-ctes/nest-single-row-aggregation
+                 :table-random-sample
+                 :metadata/table-row-count-estimates
+                 ;; so that a child driver, such as Redshift, does not read `pg_stats`
+                 :table-statistics]]
   (defmethod driver/database-supports? [:postgres feature]
     [driver _feat _db]
     (= driver :postgres)))
@@ -166,6 +183,132 @@
         (str (str/capitalize message) \.))
 
       message)))
+
+;;; ------------------------------------------------ Table samples -------------------------------------------------
+
+(defmethod sql.qp/table-sample->honeysql :postgres
+  [_driver table-expr {:keys [percent]}]
+  [:raw [table-expr " TABLESAMPLE SYSTEM (" [:inline percent] ")"]])
+
+;; Only tables, partitioned tables and materialized views can be read with TABLESAMPLE. Sync takes a table's row count
+;; estimate from `pg_stat_user_tables` (see [[describe-syncable-tables]]), which has no rows for views and foreign
+;; tables and a zero count for partitioned parents, so those get no estimate and the block sample declines for them.
+;; Partitions are sampled.
+(defmethod driver/table-random-sample :postgres
+  [_driver table fields rff opts]
+  (table-rows-sample/block-sample table fields rff opts))
+
+;;; ------------------------------------------------ Table statistics -----------------------------------------------
+
+(def ^:private table-statistics-timeout-seconds
+  "The time limit of the catalog query for the statistics of a table."
+  15)
+
+(def ^:private max-statistics-modified-fraction
+  "The most of a table's rows that may have changed since its last `ANALYZE` for its statistics to be used."
+  0.1)
+
+(def ^:private max-partitioned-statistics-age-days
+  "How old the statistics of a partitioned table may be. Autovacuum analyzes its partitions but never the table itself,
+  and an autoanalyze of a partition resets the partition's change counter, so the counters alone do not say whether
+  the table's statistics are still good."
+  7)
+
+(defn- few-changes?
+  "Whether at most [[max-statistics-modified-fraction]] of the `reltuples` rows of a table changed, `modified` by its
+  change counters, since its last `ANALYZE`."
+  [modified reltuples]
+  (<= (or modified 0) (* max-statistics-modified-fraction (max 1.0 (double (or reltuples 0))))))
+
+(mu/defn- fresh-statistics? :- :boolean
+  "Whether the statistics of a table, from its first row of the statistics query, are fresh enough to use: analyzed,
+  with at most [[max-statistics-modified-fraction]] of its rows changed since its last `ANALYZE`; and for a partitioned
+  table, analyzed at most [[max-partitioned-statistics-age-days]] ago, and no partition autoanalyzed since."
+  [{:keys [relkind reltuples modified analyzed-at partitions-autoanalyzed-at]} :- :map]
+  (let [analyzed-at (some-> analyzed-at t/instant)]
+    (boolean
+     (and analyzed-at
+          (few-changes? modified reltuples)
+          (or (not= "p" (str relkind))
+              (and (t/after? analyzed-at (t/minus (t/instant) (t/days max-partitioned-statistics-age-days)))
+                   (not (some-> partitions-autoanalyzed-at t/instant (t/after? analyzed-at)))))))))
+
+(mu/defn- column-distinct-count :- [:maybe :int]
+  "The distinct count of a column from `pg_stats`: `n_distinct` is the count when positive, and minus the count over the
+  rows when negative; 0 means unknown, for example for `json`. `n_distinct` does not count NULL, and a fingerprint
+  does, so a column with NULLs gets one more."
+  [{:keys [n-distinct null-frac]} :- :map
+   row-count                      :- [:maybe :int]]
+  (when (and n-distinct (not (zero? n-distinct)))
+    (when-let [n (if (neg? n-distinct)
+                   (when (some-> row-count pos?) (* (- (double n-distinct)) row-count))
+                   n-distinct)]
+      (+ (Math/round (double n)) (if (some-> null-frac pos?) 1 0)))))
+
+(def ^:private statistics-query
+  "The query of the `pg_stats` rows of a table, by schema and name, with the table's row count, kind, last `ANALYZE`
+  and changes since; for a partitioned table, the changes and last autoanalyze of its partitions."
+  (str "SELECT s.attname, s.null_frac, s.n_distinct, c.reltuples, c.relkind,"
+       " GREATEST(pg_stat_get_last_analyze_time(c.oid), pg_stat_get_last_autoanalyze_time(c.oid)) AS analyzed_at,"
+       ;; the per-table functions, not pg_stat_user_tables, which reads every table on each call
+       " CASE WHEN c.relkind = 'p'"
+       " THEN (SELECT COALESCE(SUM(pg_stat_get_mod_since_analyze(p.relid)), 0)"
+       " FROM pg_partition_tree(c.oid) p WHERE p.isleaf)"
+       " ELSE pg_stat_get_mod_since_analyze(c.oid) END::bigint AS modified,"
+       " CASE WHEN c.relkind = 'p'"
+       " THEN (SELECT MAX(pg_stat_get_last_autoanalyze_time(p.relid)) FROM pg_partition_tree(c.oid) p WHERE p.isleaf)"
+       " END AS partitions_autoanalyzed_at"
+       " FROM pg_catalog.pg_class c"
+       " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+       " JOIN pg_catalog.pg_stats s ON s.schemaname = n.nspname AND s.tablename = c.relname"
+       " AND s.inherited = (c.relkind = 'p')"
+       ;; a table with inheritance children is left out: its change counter does not count the changes of its children
+       " WHERE n.nspname = ? AND c.relname = ? AND (c.relkind = 'p' OR (c.relkind = 'r' AND NOT c.relhassubclass))"))
+
+(defn- statistics-rows
+  "The rows of `pg_stats` of `table`, with the table's row count, kind, last `ANALYZE` and changes since, with
+  kebab-case keys. A partitioned table has statistics only over its partitions (`inherited`). A table with inheritance
+  children, and a table of another kind, such as a foreign table, gets no rows."
+  [database table]
+  (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
+              [statistics-query (:schema table) (:name table)]
+              {:timeout     table-statistics-timeout-seconds
+               :identifiers u/->kebab-case-en}))
+
+(mu/defn- field-statistics :- [:map-of :metabase.lib.schema.id/field ::driver/table-statistics.field]
+  "The answers of [[driver/table-statistics]] by Field id for `fields`, from `rows` of [[statistics-rows]], with
+  `origin` and `row-count`. A nested JSON field has no column of its own, so it gets nothing."
+  [fields    :- [:sequential :map]
+   rows      :- [:sequential :map]
+   origin    :- ::driver/table-statistics.origin
+   row-count :- [:maybe :int]]
+  (let [by-name (u/index-by :attname rows)]
+    (into {}
+          (keep (fn [{:keys [id] field-name :name nfc-path :nfc_path}]
+                  (when-let [stats (and (perf/empty? nfc-path) (by-name field-name))]
+                    (let [distinct-count (column-distinct-count stats row-count)]
+                      [id {:fingerprint {:global (cond-> {:nil% (double (:null-frac stats))}
+                                                   distinct-count (assoc :distinct-count distinct-count))}
+                           :origin      origin}]))))
+          fields)))
+
+(defmethod driver/table-statistics :postgres
+  [_driver database table fields {:keys [want]}]
+  (let [want?     #(or (perf/empty? want) (contains? want %))
+        rows      (when (or (want? :fingerprint) (want? :row-count))
+                    (statistics-rows database table))
+        first-row (first rows)]
+    (if-not (and first-row (fresh-statistics? first-row))
+      {}
+      (let [row-count (some-> (:reltuples first-row) long)
+            row-count (when (some-> row-count (>= 0)) row-count)
+            origin    {:source :catalog :kind :sampled :collected-at (some-> (:analyzed-at first-row) t/instant str)}
+            by-field  (when (want? :fingerprint)
+                        (field-statistics fields rows origin row-count))]
+        (cond-> {}
+          (and row-count (want? :row-count)) (assoc :row-count {:value  row-count
+                                                                :origin (assoc origin :kind :estimate)})
+          (seq by-field)                     (assoc :fields by-field))))))
 
 (defmethod driver/db-default-timezone :postgres
   [driver database]
@@ -311,23 +454,27 @@
   [{driver :engine :as database}]
   (reify clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (sql-jdbc.execute/do-with-connection-with-options
+      (driver/do-with-resilient-connection
        driver
        database
-       nil
-       (fn [^Connection conn]
-         (reduce
-          rf
-          init
-          (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
-            (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
-              (eduction
-               (comp (filter #(have-privilege-fn % :select))
-                     (map (fn [table]
-                            (-> table
-                                (dissoc :type)
-                                (assoc :is_writable (have-privilege-fn table :write))))))
-               (get-tables database syncable-schemas nil))))))))))
+       (fn [driver database]
+         (sql-jdbc.execute/do-with-connection-with-options
+          driver
+          database
+          nil
+          (fn [^Connection conn]
+            (reduce
+             rf
+             init
+             (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
+               (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
+                 (eduction
+                  (comp (filter #(have-privilege-fn % :select))
+                        (map (fn [table]
+                               (-> table
+                                   (dissoc :type)
+                                   (assoc :is_writable (have-privilege-fn table :write))))))
+                  (into [] (get-tables {:engine driver :connection conn} syncable-schemas nil)))))))))))))
 
 (defmethod driver/describe-database* :postgres
   [_driver database]
@@ -546,7 +693,7 @@
 
 (mu/defn- date-trunc
   [unit :- driver-api/schema.temporal-bucketing.unit.date-time.truncate
-   expr :- ::h2x/expr]
+   expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
   ;; Branches are ordered most-specific-first because `database-or-effective-type-isa?` checks `isa?` on the effective
   ;; type fallback: `:type/TimeWithTZ` is a descendant of `:type/Time`, so the timetz branch must run first to avoid a
   ;; nested-source-query `timetz` column being routed to the plain-time path (#75193, #68065).
@@ -618,7 +765,7 @@
 
 (mu/defn- enum-cast
   [database-type :- driver-api/schema.common.non-blank-string
-   raw-value      :- ::h2x/expr]
+   raw-value      :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
   (-> [:cast raw-value (apply h2x/identifier :type-name (enum-type-components database-type))]
       (h2x/with-database-type-info database-type)))
 
@@ -680,8 +827,8 @@
        driver [:value opts raw-value]))))
 
 (defmethod sql.qp/->honeysql [:postgres :median]
-  [driver [_ _opts arg]]
-  (sql.qp/->honeysql driver [:percentile {} arg 0.5]))
+  [driver [_ opts arg]]
+  (sql.qp/->honeysql driver [:percentile opts arg 0.5]))
 
 (defmethod sql.qp/datetime-diff [:postgres :year]
   [_driver _unit x y]
@@ -1155,6 +1302,16 @@
                            :type   driver-api/qp.error-type.invalid-query}))
           (throw e))))))
 
+(defn- standard-conforming-strings-on!
+  "Turns `standard_conforming_strings` on until the current transaction of `conn` ends.
+
+  A data test finds the tables its SQL reads with a parser that reads string literals as Postgres does with the
+  setting on, its default. With it off, a backslash escapes a quote, so a literal can end where the parser did not see
+  it end, and a table named in text the parser took for a literal is read as it is, not replaced by the test's table."
+  [^Connection conn]
+  (with-open [stmt (.createStatement conn)]
+    (.execute stmt "SET LOCAL standard_conforming_strings = on")))
+
 (defmethod driver/do-with-test-connection :postgres
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc)
@@ -1166,11 +1323,24 @@
      ;; the statement fails, so the statements after it run, and the temp tables created before it remain.
      (let [^PgConnection pg-conn (.unwrap conn PgConnection)
            autosave              (.getAutosave pg-conn)]
+       (standard-conforming-strings-on! conn)
        (.setAutosave pg-conn AutoSave/ALWAYS)
        (try
          (f conn)
          (finally
            (.setAutosave pg-conn autosave)))))))
+
+;; The test's own SQL can turn `standard_conforming_strings` off, or end the transaction that `SET LOCAL` lasts for,
+;; so each statement of a data test sets it again.
+(defmethod driver/execute-on-connection! :postgres
+  [driver conn query]
+  (standard-conforming-strings-on! conn)
+  ((get-method driver/execute-on-connection! :sql-jdbc) driver conn query))
+
+(defmethod driver/query-on-connection :postgres
+  [driver conn query opts]
+  (standard-conforming-strings-on! conn)
+  ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts))
 
 (defmulti ^:private type->database-type
   "Internal type->database-type multimethod for Postgres that dispatches on type."
@@ -1225,7 +1395,8 @@
 (defmethod driver/rename-tables!* :postgres
   [driver db-id sorted-rename-map]
   (let [sqls (mapv (fn [[from-table to-table]]
-                     (first (sql/format {:alter-table (keyword from-table)
+                     ;; `dot-qualified`: a plain keyword would rewrite `-` to `_` in the schema.
+                     (first (sql/format {:alter-table (sql-jdbc.quoting/dot-qualified from-table)
                                          :rename-table (keyword (name to-table))}
                                         :quoted true
                                         :dialect (sql.qp/quote-style driver))))
@@ -1339,7 +1510,7 @@
           (.copyIn copy-manager ^String sql tsvs))))))
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :postgres
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; KNOWN LIMITATION: this won't return privileges for foreign tables, calling has_table_privilege on a foreign table
   ;; result in a operation not supported error
   (->> (jdbc/query
@@ -1367,7 +1538,8 @@
           "   and pg_catalog.has_schema_privilege(current_user, t.schemaname, 'usage')"
           ")"
           "select t.*"
-          "from table_privileges t"]))
+          "from table_privileges t"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        (filter #(or (:select %) (:update %) (:delete %) (:insert %)))))
 
 ;;; ------------------------------------------------- User Impersonation --------------------------------------------------
@@ -1674,11 +1846,12 @@
     (raise-missing-grant-option! (current-login conn) schema-name missing)))
 
 (defn unmemberable-owners-in-schema
-  "Return distinct roles owning objects in `schema-name` that the current
-   PostgreSQL user is *not* a member of. `ALTER DEFAULT PRIVILEGES` (without
-   `FOR ROLE`) only affects future objects created by the connection user, so
-   tables created by any of these owner roles won't receive the workspace
-   user's default SELECT — even if the statement runs without error.
+  "Return distinct roles owning objects in `schema-name` whose privileges the
+   current PostgreSQL user does not inherit. Grant issues
+   `ALTER DEFAULT PRIVILEGES FOR ROLE <owner>` for each owner, and Postgres
+   refuses that for a role whose privileges the current user lacks: from
+   Postgres 16 a membership `WITH INHERIT FALSE` is not enough, hence `'USAGE'`
+   rather than `'MEMBER'`.
 
    PostgreSQL-only: the query relies on `pg_has_role`'s implicit overload
    resolution (`name, oid, text`), which Redshift's planner rejects."
@@ -1690,22 +1863,42 @@
          "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
          "WHERE n.nspname = ?::text "
          "  AND c.relkind IN ('r','p','v','m','f') "
-         "  AND NOT pg_catalog.pg_has_role(current_user, c.relowner, 'MEMBER') "
+         "  AND NOT pg_catalog.pg_has_role(current_user, c.relowner, 'USAGE') "
          "ORDER BY owner")
     schema-name]))
+
+(defn- other-owners-in-schema
+  "Distinct roles other than the current user that own a relation in `schema-name`: the owners
+  [[unmemberable-owners-in-schema]] checks."
+  [conn schema-name]
+  (map :owner (jdbc/query
+               conn
+               [(str "SELECT DISTINCT pg_catalog.pg_get_userbyid(c.relowner) AS owner "
+                     "FROM pg_catalog.pg_class c "
+                     "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                     "WHERE n.nspname = ?::text "
+                     "  AND c.relkind IN ('r','p','v','m','f') "
+                     "  AND c.relowner <> (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = current_user) "
+                     "ORDER BY owner")
+                schema-name])))
+
+(defn- server-version-num [conn]
+  (:v (first (jdbc/query conn ["SELECT pg_catalog.current_setting('server_version_num')::int AS v"]))))
 
 (defn raise-unmemberable-default-priv-owners!
   "Throw the standard ex-info for the ALTER-DEFAULT-PRIVILEGES pre-condition,
    naming the owner roles that `login`, the admin connection's login, cannot
    target with `FOR ROLE`. The message names `login` rather than CURRENT_USER,
    which would be whoever runs the fix."
-  [login schema-name owners]
+  [login schema-name owners server-version]
   (let [owner-names   (map :owner owners)
         quoted-schema (quote-schema schema-name)
+        ;; from Postgres 16 a membership may not inherit, and granting it again without the option changes nothing
+        grant-format  (if (<= 160000 server-version) "GRANT %s TO %s WITH INHERIT TRUE;" "GRANT %s TO %s;")
         grants        (str/join " "
-                                (map #(format "GRANT %s TO %s;" (quote-field %) (quote-field login))
+                                (map #(format grant-format (quote-field %) (quote-field login))
                                      owner-names))]
-    (throw (ex-info (format (str "The admin connection's login %s is not a member of %d role(s) owning objects in "
+    (throw (ex-info (format (str "The admin connection's login %s lacks the privileges of %d role(s) owning objects in "
                                  "schema %s: %s. The workspace user would lose access to "
                                  "future tables created by these roles. As a superuser, or a role with ADMIN "
                                  "OPTION on those roles, run `%s` and retry.")
@@ -1715,13 +1908,15 @@
                      :owners      (vec owner-names)}))))
 
 (defn assert-can-alter-default-privileges!
-  "Throws when objects in `schema-name` are owned by roles the current user
-   isn't a member of, since our `ALTER DEFAULT PRIVILEGES IN SCHEMA …` (without
-   `FOR ROLE`) can't extend the workspace user's default SELECT to future
-   objects created by those roles."
+  "Throws when objects in `schema-name` are owned by roles whose privileges the
+   current user does not inherit, since grant's
+   `ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA …` for each owner would
+   fail. Default privileges cover only tables their target role creates, so a
+   role that owns no relation in the schema at grant time, or a member of an
+   owner role creating a table as itself, is not covered."
   [conn schema-name]
   (when-let [missing (seq (unmemberable-owners-in-schema conn schema-name))]
-    (raise-unmemberable-default-priv-owners! (current-login conn) schema-name missing)))
+    (raise-unmemberable-default-priv-owners! (current-login conn) schema-name missing (server-version-num conn))))
 
 (defn- table-creators
   "The roles that own a relation in `schema`, own `schema`, or hold CREATE on it directly. Their database-wide default
@@ -1853,7 +2048,8 @@
   (let [t (driver.u/scrub-exceptions (driver.u/batch-exception t) secrets)]
     (if (= "55P03" (sql-state t))
       (ex-info (str "Another session holds a lock this workspace operation needs, such as a session of a workspace "
-                    "user on one of its tables. Retry once that session ends.")
+                    "user on one of its tables. The operation runs in one transaction, so nothing it ran stays. Retry "
+                    "once that session ends.")
                {:status-code 409} t)
       t)))
 
@@ -1893,9 +2089,6 @@
   (.alterUserPassword ^PGConnection (.unwrap ^Connection (jdbc/db-connection conn) PGConnection)
                       ^String user (char-array password) "scram-sha-256"))
 
-(defn- server-version-num [conn]
-  (:v (first (jdbc/query conn ["SELECT pg_catalog.current_setting('server_version_num')::int AS v"]))))
-
 (defn- grant-membership-statement
   "Makes this login a member of the workspace user, with its privileges: so that teardown can end the user's sessions
   and drop what it owns, wherever it made it. This login gains the workspace user's privileges, never the reverse.
@@ -1913,11 +2106,22 @@
            {:status-code 409, :workspace/cleanup? false, :user user}
            cause))
 
+(defn- schema-exists? [conn schema-name]
+  (boolean (seq (jdbc/query conn ["SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = ?::text" schema-name]))))
+
+(defn- schema-exists-error [user schema-name cause]
+  (ex-info (format (str "The warehouse already has a schema named %s, the name this workspace's output schema would "
+                        "take. Removing a workspace drops its output schema with every table in it, and this schema "
+                        "may hold tables that are not the workspace's, so it was left unchanged.")
+                   (quote-schema schema-name))
+           {:status-code 409, :workspace/cleanup? false, :user user, :schema schema-name}
+           cause))
+
 (defn- concurrent-init-error [user schema-name cause]
   (ex-info (format (str "Another session created a role named %s or a schema named %s at the same time. It may "
                         "belong to another workspace, so it was left unchanged.")
                    (quote-field user) (quote-schema schema-name))
-           {:status-code 409, :workspace/cleanup? false, :user user}
+           {:status-code 409, :workspace/cleanup? false, :user user, :schema schema-name}
            cause))
 
 (defn- connectable-databases
@@ -2125,9 +2329,12 @@
          ;; one, and cleaning up after this init would drop it
          (when (role-exists? conn user)
            (throw (role-exists-error user nil)))
+         ;; a schema of this name may hold tables that are not this workspace's: teardown drops the output schema
+         ;; with everything in it
+         (when (schema-exists? conn schema-name)
+           (throw (schema-exists-error user schema-name nil)))
          (check-admin-login-privileges! conn user)
-         [;; PostgreSQL supports IF NOT EXISTS for schemas
-          (format "CREATE SCHEMA IF NOT EXISTS %s" quoted-schema)
+         [(format "CREATE SCHEMA %s" quoted-schema)
           (format "CREATE USER %s" quoted-user)
           ;; Schema-level grant only (Postgres' two schema privileges):
           ;;   USAGE  - access the schema
@@ -2141,10 +2348,11 @@
          (grant-connect! conn user)
          (vreset! committing? true)))
       (catch java.sql.SQLException e
-        ;; a concurrent init of the same workspace created the role between the check and CREATE USER: a duplicate
-        ;; role, or a duplicate key in pg_authid or pg_namespace when both inserted the role or the schema at once
+        ;; another session created the role or the schema between the check and the CREATE: a duplicate role or
+        ;; schema, or a duplicate key in pg_authid or pg_namespace when both inserted the role or the schema at once
         (case (sql-state e)
           "42710" (throw (role-exists-error user e))
+          "42P06" (throw (schema-exists-error user schema-name e))
           "23505" (throw (concurrent-init-error user schema-name e))
           (throw (init-error e @committing?))))
       (catch Throwable t
@@ -2152,28 +2360,30 @@
 
 (defn- grants-to-role
   "Every privilege `role` holds on a relation, a schema or this database, or through a schema's default privileges, as
-  `{:kind :schema :object :privilege :for_role}` maps, where `:for_role` is the role whose future tables a default
-  privilege covers."
+  `{:kind :schema :object :privilege :for_role :grantor}` maps, where `:for_role` is the role whose future tables a
+  default privilege covers."
   [conn role]
   (jdbc/query
    conn
    [(str "WITH r AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ?::text) "
          "SELECT CASE WHEN c.relkind = 'S' THEN 'sequence' ELSE 'relation' END AS kind, n.nspname AS schema, "
-         "       c.relname AS object, a.privilege_type AS privilege, NULL AS for_role "
+         "       c.relname AS object, a.privilege_type AS privilege, NULL AS for_role, "
+         "       pg_catalog.pg_get_userbyid(a.grantor) AS grantor "
          "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
          "CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) "
          "UNION ALL "
-         "SELECT 'schema', n.nspname, NULL, a.privilege_type, NULL "
+         "SELECT 'schema', n.nspname, NULL, a.privilege_type, NULL, pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL pg_catalog.aclexplode(n.nspacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) "
          "UNION ALL "
-         "SELECT 'default', n.nspname, NULL, a.privilege_type, pg_catalog.pg_get_userbyid(d.defaclrole) "
+         "SELECT 'default', n.nspname, NULL, a.privilege_type, pg_catalog.pg_get_userbyid(d.defaclrole), "
+         "       pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_default_acl d JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace "
          "CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) a "
          "WHERE a.grantee = (SELECT oid FROM r) AND d.defaclobjtype = 'r' "
          "UNION ALL "
-         "SELECT 'database', NULL, d.datname, a.privilege_type, NULL "
+         "SELECT 'database', NULL, d.datname, a.privilege_type, NULL, pg_catalog.pg_get_userbyid(a.grantor) "
          "FROM pg_catalog.pg_database d CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) a "
          "WHERE d.datname = pg_catalog.current_database() AND a.grantee = (SELECT oid FROM r) "
          "ORDER BY 1, 2, 3, 4")
@@ -2183,16 +2393,20 @@
   "The REVOKE undoing one grant from [[grants-to-role]]. It names the privilege granted rather than ALL: Postgres
   picks the grantor of a REVOKE by its best-grantor rule, and `REVOKE ALL` can act as a different role than the GRANT
   did and miss it."
-  [user {:keys [kind schema object privilege for_role]}]
-  (case kind
-    "relation" (format "REVOKE %s ON TABLE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
-                       (quote-field user))
-    "sequence" (format "REVOKE %s ON SEQUENCE %s.%s FROM %s" privilege (quote-schema schema) (quote-table object)
-                       (quote-field user))
-    "database" (format "REVOKE %s ON DATABASE %s FROM %s" privilege (quote-field object) (quote-field user))
-    "schema"   (format "REVOKE %s ON SCHEMA %s FROM %s" privilege (quote-schema schema) (quote-field user))
-    "default"  (format "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE %s ON TABLES FROM %s"
-                       (quote-field for_role) (quote-schema schema) privilege (quote-field user))))
+  [user {:keys [kind schema object column privilege for_role]}]
+  ;; every name in double quotes, `*` included, which [[quote-table]] leaves bare
+  (let [quote-always #(str \" (str/replace % "\"" "\"\"") \")]
+    (case kind
+      "relation" (format "REVOKE %s ON TABLE %s.%s FROM %s" privilege (quote-always schema) (quote-always object)
+                         (quote-always user))
+      "column"   (format "REVOKE %s (%s) ON TABLE %s.%s FROM %s" privilege (quote-always column) (quote-always schema)
+                         (quote-always object) (quote-always user))
+      "sequence" (format "REVOKE %s ON SEQUENCE %s.%s FROM %s" privilege (quote-always schema) (quote-always object)
+                         (quote-always user))
+      "database" (format "REVOKE %s ON DATABASE %s FROM %s" privilege (quote-always object) (quote-always user))
+      "schema"   (format "REVOKE %s ON SCHEMA %s FROM %s" privilege (quote-always schema) (quote-always user))
+      "default"  (format "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s REVOKE %s ON TABLES FROM %s"
+                         (quote-always for_role) (quote-always schema) privilege (quote-always user)))))
 
 (defn- end-sessions!
   "Ends every session of `user` that this login may end: all of them, since it holds the user's privileges."
@@ -2340,20 +2554,25 @@
 
 (defn- grant-workspace-read-access-sqls
   "Build the sequence of SQL statements that grant `username` read access to every
-  table in each schema named in `schemas`. Per source schema we emit three
-  statements: USAGE on the schema, SELECT on all existing tables in the schema,
-  and an ALTER DEFAULT PRIVILEGES covering future tables created by the granting
-  role."
-  [username schemas]
-  (let [quoted-user    (quote-field username)
-        source-schemas (set schemas)]
-    (mapcat (fn [s]
+  table in each schema of `owners-by-schema`, a map of input schema to the roles
+  other than the granting role that own a relation in it. Per schema we emit:
+  USAGE on the schema, SELECT on all existing tables in the schema, and an
+  ALTER DEFAULT PRIVILEGES covering future tables created by the granting role
+  and, with FOR ROLE, by each of those owners. Default privileges apply only to
+  tables their target role creates."
+  [username owners-by-schema]
+  (let [quoted-user (quote-field username)]
+    (mapcat (fn [[s owners]]
               (let [quoted-schema (quote-schema s)]
-                [(format "GRANT USAGE ON SCHEMA %s TO %s" quoted-schema quoted-user)
-                 (format "GRANT SELECT ON ALL TABLES IN SCHEMA %s TO %s" quoted-schema quoted-user)
-                 (format "ALTER DEFAULT PRIVILEGES IN SCHEMA %s GRANT SELECT ON TABLES TO %s"
-                         quoted-schema quoted-user)]))
-            source-schemas)))
+                (concat
+                 [(format "GRANT USAGE ON SCHEMA %s TO %s" quoted-schema quoted-user)
+                  (format "GRANT SELECT ON ALL TABLES IN SCHEMA %s TO %s" quoted-schema quoted-user)
+                  (format "ALTER DEFAULT PRIVILEGES IN SCHEMA %s GRANT SELECT ON TABLES TO %s"
+                          quoted-schema quoted-user)]
+                 (for [owner owners]
+                   (format "ALTER DEFAULT PRIVILEGES FOR ROLE %s IN SCHEMA %s GRANT SELECT ON TABLES TO %s"
+                           (quote-field owner) quoted-schema quoted-user)))))
+            owners-by-schema)))
 
 (defmethod driver/grant-workspace-read-access! :postgres
   [_driver database workspace schemas]
@@ -2369,8 +2588,49 @@
          (assert-has-usage-grant-option!       conn s)
          (assert-has-grant-option!             conn s)
          (assert-can-alter-default-privileges! conn s))
-       (grant-workspace-read-access-sqls username schemas))
+       (grant-workspace-read-access-sqls username (into {} (map (juxt identity #(other-owners-in-schema conn %)))
+                                                        (set schemas))))
      (constantly nil))))
+
+(defn- column-grants-to-role
+  "Every column privilege `role` holds, as `{:kind \"column\" :schema :object :column :privilege :grantor}` maps for
+  [[revoke-statement]]. A REVOKE on a table reaches only the column privileges the same grantor made."
+  [conn role]
+  (jdbc/query
+   conn
+   [(str "SELECT 'column' AS kind, n.nspname AS schema, c.relname AS object, att.attname AS column, "
+         "       a.privilege_type AS privilege, pg_catalog.pg_get_userbyid(a.grantor) AS grantor "
+         "FROM pg_catalog.pg_attribute att "
+         "JOIN pg_catalog.pg_class c ON c.oid = att.attrelid "
+         "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+         "CROSS JOIN LATERAL pg_catalog.aclexplode(att.attacl) a "
+         "WHERE a.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = ?::text) AND NOT att.attisdropped "
+         "ORDER BY 2, 3, 4, 5")
+    role]))
+
+(defmethod driver/revoke-workspace-read-access! :postgres
+  [_driver database workspace schemas]
+  (let [user      (-> workspace :database_details :user)
+        schemas   (set schemas)
+        grants-in (fn [conn]
+                    (for [grant (concat (grants-to-role conn user) (column-grants-to-role conn user))
+                          :when (contains? schemas (:schema grant))]
+                      grant))]
+    ;; revokes only what the user holds, so a schema already revoked or dropped issues nothing
+    (run-workspace-ddl!
+     database []
+     (fn [conn] (map #(revoke-statement user %) (grants-in conn)))
+     ;; a REVOKE of a grant another role made is a warning, not an error, and leaves the grant; roll back rather than
+     ;; report a schema removed that the user can still read
+     (fn [conn]
+       (when-let [left (seq (grants-in conn))]
+         (throw (ex-info (format (str "Workspace user %s holds privileges that other roles granted, and this login cannot "
+                                      "revoke them, so nothing was revoked. Have each grantor run its statement, then "
+                                      "retry: %s")
+                                 (quote-field user)
+                                 (str/join "; " (map #(str "as " (quote-field (:grantor %)) ": " (revoke-statement user %))
+                                                     left)))
+                         {:status-code 412, :user user})))))))
 
 (defmethod driver/llm-sql-dialect-resource :postgres [_]
   "metabot/prompts/dialects/postgresql.md")

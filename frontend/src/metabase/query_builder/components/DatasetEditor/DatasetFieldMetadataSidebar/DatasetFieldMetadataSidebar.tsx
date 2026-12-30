@@ -21,8 +21,9 @@ import {
   FormTextInput,
   FormTextarea,
 } from "metabase/forms";
-import { Box, Radio, Stack, Tabs } from "metabase/ui";
+import { Alert, Box, Icon, Radio, Stack, Tabs } from "metabase/ui";
 import { color } from "metabase/ui/colors";
+import { formatNumber } from "metabase/utils/formatting";
 import {
   ColumnSettings,
   type ColumnSettingsProps,
@@ -94,6 +95,8 @@ const getVisibilityTypeOptions = () =>
   );
 
 const VIEW_AS_FIELDS = ["view_as", "link_text", "link_url"];
+
+const MAX_INDEXED_RECORDS = 25000;
 
 const HIDDEN_COLUMN_FORMATTING_OPTIONS = new Set([
   "column_title",
@@ -306,9 +309,6 @@ function DatasetFieldMetadataSidebarInner({
                         maxWidth: "90%",
                       },
                     },
-                    input: {
-                      fontWeight: "bold",
-                    },
                   }}
                 />
                 <FormTextarea
@@ -321,7 +321,6 @@ function DatasetFieldMetadataSidebarInner({
                 {isNative && (
                   <Box mb="1.5rem">
                     <MappedFieldPicker
-                      className={DatasetFieldMetadataSidebarS.SelectButton}
                       name="id"
                       label={t`Database column this maps to`}
                       tabIndex={EDITOR_TAB_INDEXES.ESSENTIAL_FORM_FIELD}
@@ -332,7 +331,6 @@ function DatasetFieldMetadataSidebarInner({
                 )}
                 <Stack gap="sm" mb="1.5rem">
                   <DatasetFieldMetadataSemanticTypePicker
-                    className={DatasetFieldMetadataSidebarS.SelectButton}
                     field={field}
                     tabIndex={EDITOR_TAB_INDEXES.ESSENTIAL_FORM_FIELD}
                     onChange={handleSemanticTypeChange}
@@ -413,18 +411,26 @@ function DatasetFieldMetadataSidebarInner({
               </Tabs>
 
               {canIndex && (
-                <FormSwitch
-                  name="should_index"
-                  label={t`Surface individual records in search by matching against this column`}
-                  mx="1.5rem"
-                  fw="bold"
-                  maw="300px"
-                  onChange={handleShouldIndexChange}
-                  labelPosition="left"
-                  classNames={{
-                    label: DatasetFieldMetadataSidebarS.IndexSwitchLabel,
-                  }}
-                />
+                <Stack gap="md" mx="1.5rem" maw="300px">
+                  <FormSwitch
+                    name="should_index"
+                    label={t`Surface individual records in search by matching against this column`}
+                    fw="bold"
+                    onChange={handleShouldIndexChange}
+                    labelPosition="left"
+                    classNames={{
+                      label: DatasetFieldMetadataSidebarS.IndexSwitchLabel,
+                    }}
+                  />
+                  <Alert
+                    size="compact"
+                    variant="light"
+                    icon={<Icon name="info" />}
+                    data-testid="model-index-alert"
+                  >
+                    {t`Record search covers at most ${formatNumber(MAX_INDEXED_RECORDS)} records of a model. To find any record, use a question with a dropdown filter: pick a value from the list to see its record.`}
+                  </Alert>
+                </Stack>
               )}
             </Form>
           );

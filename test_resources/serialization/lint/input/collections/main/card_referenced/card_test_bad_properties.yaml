@@ -1,0 +1,16 @@
+card_id: card_0000000000000000
+creator_id: user@example.com
+entity_id: malformed_00000000103
+expectations:
+- format: sql
+  name: text
+  sql:
+    unexpected: true
+  type: equals
+- format: sql
+  name: text
+  type: equals
+inputs: []
+name: Card test empty inputs
+serdes/meta:
+- model: CardTest

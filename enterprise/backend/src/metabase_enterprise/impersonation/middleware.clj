@@ -30,7 +30,8 @@
   (when (and (lib/any-native-stage? query)
              (not (validates-native-queries? driver)))
     (throw (ex-info (tru "Connection impersonation does not support native queries on this database.")
-                    {:type qp.error-type/invalid-query}))))
+                    {:type                 qp.error-type/invalid-query
+                     :impersonation/result :unsupported}))))
 
 (mu/defn- validate-native-stage :- ::lib.schema/stage.native
   "Validate the native `stage` of `query` for `driver` on its own, through the impersonation query cache."
@@ -73,7 +74,8 @@
   (if qp.i/*skip-middleware-because-app-db-access*
     query
     (let [database              (lib.metadata/database (qp.store/metadata-provider))
-          impersonation-enabled? (impersonation.driver/impersonation-enabled-for-db? database)
+          impersonation-enabled? (and (lib/any-native-stage? query)
+                                      (impersonation.driver/impersonation-enabled-for-db? database))
           role                  (impersonation.driver/connection-impersonation-role database)]
       (cond-> query
         ;; Validate for ALL users if impersonation is configured on this DB

@@ -18,7 +18,7 @@ import {
 import { Route, redirect } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { registerVisualizations } from "metabase/visualizations/register";
-import { AUDIT_DB_ID } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/constants";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import type { Database, Dataset, Field } from "metabase-types/api";
 import {
   createMockColumn,
@@ -307,7 +307,7 @@ describe("CliAnalyticsSectionLayout", () => {
       await screen.findByRole("heading", { name: "CLI analytics" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole("tab", { name: "Usage" }),
@@ -435,13 +435,13 @@ describe("CliAnalyticsSectionLayout", () => {
 
     await screen.findByRole("heading", { name: "CLI analytics" });
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
 
     await userEvent.click(await screen.findByRole("tab", { name: "Calls" }));
     await screen.findByRole("treegrid", { name: "Calls" });
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
   });
 
@@ -456,7 +456,7 @@ describe("CliAnalyticsSectionLayout", () => {
     expect(screen.getByRole("tab", { name: "Usage" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Calls" })).toBeInTheDocument();
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
   });
 });

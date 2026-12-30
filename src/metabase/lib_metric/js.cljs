@@ -51,13 +51,13 @@
           x))
 
 (def ^:private display-info-map->js
-  (memoize/lru display-info-map->js* :lru/threshold 256))
+  (memoize/fast-bounded display-info-map->js* :bounded/threshold 256))
 
 (defn- display-info-seq->js* [x]
   (to-array (map display-info->js x)))
 
 (def ^:private display-info-seq->js
-  (memoize/lru display-info-seq->js* :lru/threshold 256))
+  (memoize/fast-bounded display-info-seq->js* :bounded/threshold 256))
 
 (defn- display-info->js
   "Converts CLJS display info results into JS objects for the FE to consume.

@@ -71,6 +71,10 @@
   "Color that matches text-primary used in the frontend"
   "#303D46")
 
+(def ^:const color-text-secondary
+  "Color that matches text-secondary used in the frontend"
+  "#656F76")
+
 (def ^:const color-border
   "Used as color for the border of table, table header, and table body rows for charts with `:table` visualization."
   "#F0F0F0")
@@ -93,11 +97,6 @@
   "Primary color to use in Pulses; normally 'classic' MB blue, but customizable when whitelabeling is enabled."
   []
   (appearance/application-color))
-
-(defn secondary-color
-  "Secondary color to use in Pulse charts; normally red, but customizable when whitelabeling is enabled."
-  []
-  (appearance/secondary-chart-color))
 
 (defn font-style
   "Font family to use in rendered Pulses."

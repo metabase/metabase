@@ -24,7 +24,7 @@ function setup({ withinPortal = true } = {}) {
 
   return {
     onClose,
-    input: screen.getByRole("textbox", { name: "Column" }),
+    input: screen.getByRole("combobox", { name: "Column" }),
     option: screen.getByText("Revenue"),
     backdrop: screen.getByTestId("modal-overlay"),
   };

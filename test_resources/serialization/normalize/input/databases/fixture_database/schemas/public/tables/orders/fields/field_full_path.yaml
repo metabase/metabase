@@ -1,0 +1,24 @@
+name: EARLIER_15
+active: true
+visibility_type: normal
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: INTEGER
+base_type: type/Integer
+database_is_auto_increment: false
+database_required: false
+json_unfolding: false
+preview_display: true
+position: 0
+database_position: 0
+serdes/meta:
+- id: Fixture Database
+  model: Database
+- id: PUBLIC
+  model: Schema
+- id: ORDERS
+  model: Table
+- id: EARLIER_15
+  model: Field

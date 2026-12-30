@@ -1,0 +1,14 @@
+description:
+  unexpected: true
+entity_id:
+  unexpected: true
+job_tags:
+  unexpected: true
+name:
+  unexpected: true
+schedule:
+  unexpected: true
+ui_display_type:
+  unexpected: true
+serdes/meta:
+- model: TransformJob

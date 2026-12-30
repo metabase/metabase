@@ -1,7 +1,7 @@
 import { PLUGIN_LIBRARY } from "metabase/plugins";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
-import { useGetLibraryCollection } from "./hooks/use-get-library-collection";
+import { useGetLibraryQuery } from "./hooks/use-get-library-query";
 
 /**
  * The part of the Library plugin the embedding data pickers read, without
@@ -9,6 +9,6 @@ import { useGetLibraryCollection } from "./hooks/use-get-library-collection";
  */
 export function initializePlugin() {
   if (hasPremiumFeature("library")) {
-    PLUGIN_LIBRARY.useGetLibraryCollection = useGetLibraryCollection;
+    PLUGIN_LIBRARY.useGetLibraryQuery = useGetLibraryQuery;
   }
 }

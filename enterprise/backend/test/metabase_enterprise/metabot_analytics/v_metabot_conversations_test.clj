@@ -473,3 +473,16 @@
                    :total_tokens  210
                    :profile_id    "internal"}
                   (find-row rows convo-2))))))))
+
+(deftest doctor-profile-name-test
+  (testing "the doctor profile is named Help Assistant"
+    (let [convo-id (str (random-uuid))]
+      (mt/with-temp [:model/User {user-id :id} {}
+                     :model/MetabotConversation _ {:id convo-id :user_id user-id}
+                     :model/MetabotMessage      _ {:conversation_id convo-id :role "user"
+                                                   :profile_id "doctor" :total_tokens 0 :data []}
+                     :model/MetabotMessage      _ {:conversation_id convo-id :role "assistant"
+                                                   :profile_id "doctor" :total_tokens 0 :data []}]
+        (is (=? {:profile_id   "doctor"
+                 :profile_name "Help Assistant"}
+                (first (query-view [convo-id]))))))))

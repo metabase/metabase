@@ -9,7 +9,7 @@ redirect_from:
 
 {% include plans-blockquote.html feature="Browser component" convert_pro_link_to_embedding=true%}
 
-![Collection browser embedded with the metabase-browser web component](./images/embedded-collection-browser.png)
+![Collection browser embedded with the metabase-browser web component](https://cdn.metabase.com/docs/9f8bb9dd4a6d6a04669daa3cf4e86519ff3b815d7d24820574bb0e700cb3e0ec/embedded-collection-browser.png)
 
 The collection browser lets people navigate through collections they have permission to view.
 

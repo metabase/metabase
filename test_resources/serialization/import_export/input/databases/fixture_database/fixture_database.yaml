@@ -1,0 +1,4 @@
+name: Fixture Database
+engine: postgres
+serdes/meta:
+- model: Database

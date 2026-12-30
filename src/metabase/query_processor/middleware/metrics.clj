@@ -7,6 +7,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.request.core :as request]
@@ -28,9 +29,9 @@
     :sum-where
     :distinct-where})
 
-(def ^:private nullary-aggregations
-  {:count lib/sum
-   :cum-count lib/cum-sum})
+(def ^:private count-aggregations
+  #{:count
+    :cum-count})
 
 (def ^:private aggregations-expr-1st-arg
   #{:avg
@@ -71,19 +72,14 @@
           adjusted-predicate (and-join-conditions original-predicate condition)]
       (assoc aggregation predicate-arg-index adjusted-predicate))))
 
-(defn- transform-0-arity-aggregation
-  [condition aggregation]
-  (if (or (not (vector? aggregation))
-          (not (contains? nullary-aggregations (first aggregation)))
-          (empty? condition))
-    aggregation
-    (let [operator (first aggregation)
-          opts (lib.options/options aggregation)
-          aggregating-fn (nullary-aggregations operator)]
-      (-> (aggregating-fn (lib/case [[condition 1]] 0))
-          ;; explicit overwrite of new options with options of original clause
-          (lib.options/with-options opts)
-          (with-meta (meta aggregation))))))
+(mu/defn- transform-count-aggregation :- [:or :mbql.clause/count :mbql.clause/cum-count]
+  "Restrict a `:count` or `:cum-count` `aggregation`, with or without an argument, to the rows that pass `condition`."
+  [condition                       :- ::lib.schema.expression/boolean
+   [tag opts expr :as aggregation] :- [:or :mbql.clause/count :mbql.clause/cum-count]]
+  ;; a count of a `case` still skips the NULLs of `expr` (#88988), and is 0, not NULL, for a group in which no row
+  ;; passes, also after another condition wraps the `case` again (#88989)
+  (-> [tag opts (lib/case [[condition (if (some? expr) expr 1)]])]
+      (with-meta (meta aggregation))))
 
 (defn- transform-share-aggregation
   [condition aggregation]
@@ -100,7 +96,7 @@
     (match/replace-all aggregation
       [:share & _] (transform-share-aggregation condition &match)
       [#'aggregations-pred-arg & _] (transform-aggregation-with-predicate condition &match)
-      [#'nullary-aggregations & _] (transform-0-arity-aggregation condition &match)
+      [#'count-aggregations & _] (transform-count-aggregation condition &match)
       [#'aggregations-expr-1st-arg _ arg & _] (assoc &match 2 (lib/case [[condition arg]])))
     aggregation))
 

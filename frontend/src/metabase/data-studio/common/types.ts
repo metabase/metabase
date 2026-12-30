@@ -6,7 +6,7 @@ import type {
   Table,
 } from "metabase-types/api";
 
-export type LibrarySectionType = "data" | "metrics" | "snippets" | "actions";
+export type LibrarySectionType = "data" | "metrics";
 
 export type EmptyStateData = {
   model: "empty-state";

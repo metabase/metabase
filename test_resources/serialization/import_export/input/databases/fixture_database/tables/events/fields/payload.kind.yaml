@@ -1,0 +1,18 @@
+name: KIND
+display_name: Kind
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: INTEGER
+base_type: type/Integer
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

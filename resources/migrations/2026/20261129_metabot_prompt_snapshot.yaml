@@ -1,0 +1,111 @@
+## The texts a Metabot turn sent to the model outside its messages: the system prompt, the tool declarations and
+## the admin's custom instructions. One row per distinct text, found by its kind and the SHA-256 of the text. A
+## metabot_message names its rows by hash: system_prompt_hash (added here), tools_hash and custom_instructions_hash.
+## There is no foreign key: a snapshot that fails to store must not fail the turn.
+
+databaseChangeLog:
+  - changeSet:
+      id: ps4n01
+      author: lbrdnk
+      comment: Add metabot_prompt_snapshot
+      changes:
+        - createTable:
+            tableName: metabot_prompt_snapshot
+            remarks: One row per distinct system prompt, tool declaration set or custom instructions text that a Metabot turn sent
+            columns:
+              - column:
+                  name: id
+                  type: bigint
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+                  remarks: Unique ID
+              - column:
+                  name: kind
+                  type: varchar(32)
+                  constraints:
+                    nullable: false
+                  remarks: "What the row holds: system_prompt, custom_instructions or tools"
+              - column:
+                  name: hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: false
+                  remarks: SHA-256 of the row's plain text, the value a metabot_message names the row by
+              - column:
+                  name: content
+                  type: ${text.type}
+                  remarks: The text of a system_prompt or tools row, in plain text. NULL for custom_instructions.
+              - column:
+                  name: encrypted_content
+                  type: ${text.type}
+                  remarks: The text of a custom_instructions row, encrypted when the instance has an encryption key. NULL for the other kinds.
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+                  remarks: When the row was stored
+
+  - changeSet:
+      id: ps4n02
+      author: lbrdnk
+      comment: One metabot_prompt_snapshot row per kind and hash
+      changes:
+        - addUniqueConstraint:
+            tableName: metabot_prompt_snapshot
+            columnNames: kind, hash
+            constraintName: uq_metabot_prompt_snapshot_kind_hash
+
+  - changeSet:
+      id: ps4n03
+      author: lbrdnk
+      comment: Add system_prompt_hash to metabot_message
+      changes:
+        - addColumn:
+            tableName: metabot_message
+            columns:
+              - column:
+                  name: system_prompt_hash
+                  remarks: "SHA-256 of the system prompt the turn sent, with a placeholder in place of the custom instructions. Names a metabot_prompt_snapshot row of kind system_prompt."
+                  type: varchar(64)
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: ps4n04
+      author: lbrdnk
+      comment: Index on metabot_message.system_prompt_hash for the snapshot trimmer
+      changes:
+        - createIndex:
+            tableName: metabot_message
+            indexName: idx_metabot_message_system_prompt_hash
+            columns:
+              - column:
+                  name: system_prompt_hash
+
+  - changeSet:
+      id: ps4n05
+      author: lbrdnk
+      comment: Index on metabot_message.tools_hash for the snapshot trimmer
+      changes:
+        - createIndex:
+            tableName: metabot_message
+            indexName: idx_metabot_message_tools_hash
+            columns:
+              - column:
+                  name: tools_hash
+
+  - changeSet:
+      id: ps4n06
+      author: lbrdnk
+      comment: Index on metabot_message.custom_instructions_hash for the snapshot trimmer
+      changes:
+        - createIndex:
+            tableName: metabot_message
+            indexName: idx_metabot_message_custom_instructions_hash
+            columns:
+              - column:
+                  name: custom_instructions_hash

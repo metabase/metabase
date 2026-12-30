@@ -1,0 +1,27 @@
+# A query in MBQL 4 and parameters with positions.
+name: Legacy query
+entity_id: older_card_legacy_que
+creator_id: user@example.com
+display: table
+query_type: query
+table_id: [Fixture Database, PUBLIC, ORDERS]
+database_id: Fixture Database
+dataset_query:
+  database: Fixture Database
+  type: query
+  query:
+    source-table: [Fixture Database, PUBLIC, ORDERS]
+    aggregation: [[count]]
+    breakout: [[field, [Fixture Database, PUBLIC, ORDERS, ID], {temporal-unit: day}]]
+    filter: [and, ['=', [field, [Fixture Database, PUBLIC, ORDERS, ID], null], 1], [not-null, [field, ID, {base-type: type/Integer}]]]
+parameters:
+- {id: b, name: B, slug: b, type: category, position: 1}
+- {id: a, name: A, slug: a, type: category, position: 0}
+parameter_mappings: []
+visualization_settings:
+  table.columns:
+  - {name: ID, enabled: true, field_ref: [field, [Fixture Database, PUBLIC, ORDERS, ID], null]}
+serdes/meta:
+- id: older_card_legacy_que
+  label: legacy_query
+  model: Card

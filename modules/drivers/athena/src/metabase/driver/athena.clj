@@ -1,5 +1,5 @@
 (ns metabase.driver.athena
-  (:refer-clojure :exclude [some select-keys mapv empty? not-empty get-in])
+  (:refer-clojure :exclude [some select-keys mapv empty? not-empty])
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
@@ -16,11 +16,14 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.log :as log]
-   [metabase.util.performance :refer [some select-keys mapv empty? not-empty get-in]])
+   [metabase.util.malli :as mu]
+   [metabase.util.performance :refer [some select-keys mapv empty? not-empty]])
   (:import
    (java.sql Connection DatabaseMetaData Date ResultSet Time Types)
    (java.time OffsetDateTime ZonedDateTime)
@@ -42,6 +45,18 @@
   [_driver]
   ["DataZoneDomainId" "DataZoneDomainRegion" "OutputLocation" "PingPartnerSpId" "ProxyEnabledForIdP"
    "ProxyExemptHosts" "ProxyPassword" "ProxyPort" "ProxyUsername"])
+
+(defmethod driver/disallowed-connection-parameters :athena
+  [driver]
+  (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
+        [;; Can escalate privileges on Windows servers
+         "AdfsWiaEnabled"
+         ;; Instantiates an Arbitrary Class
+         "CredentialsProvider"
+         ;; Can pick a profile from the host's AWS config files
+         "ProfileName"
+         ;; Writes the driver log to a chosen local directory
+         "LogPath"]))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          metabase.driver method impls                                          |
@@ -725,25 +740,52 @@
                                                (map inc (range (.getColumnCount table-types-meta))))))))]
           [columns rows])))))
 
+(defn- table-sync-metadata
+  [table schema dbname]
+  (let [remarks (:remarks table)]
+    {:name        (:table_name table)
+     :schema      (when-not (seq dbname) schema)
+     :description (when-not (str/blank? remarks)
+                    remarks)}))
+
+(defn- tables-in-schema
+  [metadata schema catalog dbname]
+  (into #{}
+        (map #(table-sync-metadata % schema dbname))
+        (get-tables metadata schema catalog)))
+
+(defn- list-schemas
+  "The `:table_schem` and `:table_catalog` of each schema in `catalog`, or in every catalog if `catalog` is nil.
+  Throws if the metastore fails."
+  [^DatabaseMetaData metadata catalog]
+  (with-open [rs (if catalog (.getSchemas metadata catalog "%") (.getSchemas metadata))]
+    ;; it seems like `table_catalog` is ALWAYS `AwsDataCatalog`. `table_schem` seems to correspond to the Database name,
+    ;; at least for stuff we create with the test data extensions?? :thinking_face:
+    (set (cond->> (jdbc/metadata-result rs)
+           catalog (filter #(= (:table_catalog %) catalog))))))
+
 (defn- fast-active-tables
   "Required because we're calling our own custom private get-tables method to support Athena."
   [driver ^DatabaseMetaData metadata {:keys [catalog dbname]}]
   ;; TODO: Catch errors here so a single exception doesn't fail the entire schema
   ;; Also we're creating a set here, so even if we set "ProxyAPI", we'll miss dupe database names
-  (with-open [rs (if catalog (.getSchemas metadata catalog "%") (.getSchemas metadata))]
-    ;; it seems like `table_catalog` is ALWAYS `AwsDataCatalog`. `table_schem` seems to correspond to the Database name,
-    ;; at least for stuff we create with the test data extensions?? :thinking_face:
-    (let [all-schemas (set (cond->> (jdbc/metadata-result rs)
-                             catalog (filter #(= (:table_catalog %) catalog))
-                             dbname  (filter #(= (:table_schem %) dbname))))
-          schemas     (set/difference all-schemas (sql-jdbc.sync/excluded-schemas driver))]
-      (set (for [schema schemas
-                 table  (get-tables metadata (:table_schem schema) (:table_catalog schema))]
-             (let [remarks (:remarks table)]
-               {:name        (:table_name table)
-                :schema      (when-not dbname (:table_schem schema))
-                :description (when-not (str/blank? remarks)
-                               remarks)}))))))
+  (cond
+    (empty? dbname)
+    (into #{}
+          (mapcat #(tables-in-schema metadata (:table_schem %) (:table_catalog %) dbname))
+          (set/difference (list-schemas metadata catalog) (sql-jdbc.sync/excluded-schemas driver)))
+
+    (contains? (sql-jdbc.sync/excluded-schemas driver) dbname)
+    #{}
+
+    ;; The connection already names the Glue database. Listing schemas would scan the whole catalog.
+    :else
+    (let [tables (tables-in-schema metadata dbname catalog dbname)]
+      ;; For some metastore failures, `.getTables` returns no rows but `.getSchemas` throws. Without the exception,
+      ;; sync would deactivate every table.
+      (when (empty? tables)
+        (list-schemas metadata catalog))
+      tables)))
 
 (defmethod driver/describe-database* :athena
   [driver database]
@@ -752,17 +794,25 @@
    database
    nil
    (fn [^Connection conn]
-     (let [metadata (.getMetaData conn)]
-       {:tables (fast-active-tables driver metadata (driver.conn/effective-details database))}))))
+     (let [metadata (.getMetaData conn)
+           details  (driver.conn/effective-details database)
+           details  (cond-> details
+                      (and (not (str/blank? (:dbname details)))
+                           (str/blank? (:catalog details)))
+                      (assoc :catalog (.getCatalog conn)))]
+       {:tables (fast-active-tables driver metadata details)}))))
 
 (defmethod sql.qp/format-honeysql :athena
   [driver honeysql-form]
   (binding [driver/*compile-with-inline-parameters* true]
     ((get-method sql.qp/format-honeysql :sql) driver honeysql-form)))
 
-(defmethod driver/execute-reducible-query :athena
-  [driver query context respond]
-  (assert (empty? (get-in query [:native :params]))
+(mu/defmethod driver/execute-reducible-query :athena
+  [driver  :- :keyword
+   query   :- ::lib.schema/native-only-query
+   context :- ::driver/execute-reducible-query.context
+   respond :- ::driver/execute-reducible-query.respond-fn]
+  (assert (empty? (:params (lib/query-stage query 0)))
           "Athena queries should not be parameterized; they should have been compiled with metabase.driver/*compile-with-inline-parameters*")
   ((get-method driver/execute-reducible-query :sql-jdbc) driver query context respond))
 

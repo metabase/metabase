@@ -3,19 +3,23 @@ import { t } from "ttag";
 import { Text } from "metabase/ui";
 
 import { UpsellCard } from "./UpsellCard";
-import { UPGRADE_URL } from "./constants";
+import { PLUGIN_UPSELLS } from "./plugins";
 
 const campaign = "advanced-embeds";
 
 export const UpsellEmbedHomepage = ({ location }: { location: string }) => {
+  const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
+    campaign,
+    location,
+  });
   return (
     <UpsellCard
-      title={t`More advanced embeds`}
+      upsellAction={upsellAction}
       campaign={campaign}
+      location={location}
+      title={t`More advanced embeds`}
       // eslint-disable-next-line metabase/no-literal-metabase-strings -- Upsell for Metabase Pro, only visible to admins
       buttonText={t`Try Metabase Pro`}
-      buttonLink={UPGRADE_URL}
-      location={location}
       style={{
         minWidth: "13.5rem",
         backgroundColor: "transparent",

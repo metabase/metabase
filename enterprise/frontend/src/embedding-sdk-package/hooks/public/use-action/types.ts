@@ -1,12 +1,6 @@
 /**
- * Public types for the `useAction` hook surface.
- *
- * The hook itself is schema-agnostic — the `ActionKind` union and the
- * discriminated `ActionResultForKind` shape it drives describe just the
- * kind / response surface. The `…FromDataAppSchema` helpers below layer on
- * top, deriving the hook's `TParameters` / `TKind` generics from a
- * data app's action definition; the hook never sees the
- * schema directly.
+ * Public types of `useAction`: the kinds, results and errors of an action, and
+ * the parameter and kind types derived from a `defineAction` definition.
  */
 
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
@@ -87,7 +81,7 @@ export type AnyActionResult =
  *     const message = error?.data?.message;
  *
  * `error.data.message` is the actionable diagnostic for end users.
- * `error.data.errors` is a per-field map (`{ <slug>: <message> }`) when the
+ * `error.data.errors` is a per-parameter map (`{ <name>: <message> }`) when the
  * backend reports parameter-level validation failures; it is `{}` for
  * whole-request failures (e.g. a foreign-key constraint:
  * `{ message: "Other rows refer to this row…", errors: {} }`).
@@ -123,11 +117,8 @@ export type ActionResultForKind<TKind extends ActionKind | undefined> =
           : AnyActionResult;
 
 // ============================================================================
-// Data App schema-derived helpers
-// ----------------------------------------------------------------------------
-// These read a single action definition of a data app
-// and derive the hook's `TParameters` / `TKind`. `useAction` applies them to a
-// `defineAction(...)` export, so a Data App writes neither generic.
+// Types derived from an action definition: `useAction` applies them to a
+// `defineAction(...)` export, so a data app writes neither generic.
 // ============================================================================
 
 /**
@@ -138,69 +129,109 @@ export type ActionResultForKind<TKind extends ActionKind | undefined> =
 export type ImplicitActionKind = "row/create" | "row/update" | "row/delete";
 
 /**
- * A data app action that writes a row of a table from the app's schema: the
- * dev preview runs it without saving it, and a production build runs the
- * action `entityId` names.
+ * A parameter of a data app action: the type of its value, and whether
+ * `execute` needs it.
+ *
+ * @category useAction
+ */
+export type ActionParameterDefinition = {
+  jsType?: SchemaJavaScriptType;
+  required?: boolean;
+};
+
+/**
+ * An implicit action of a data app: its `kind`, and its `parameters` by name.
  *
  * @category useAction
  */
 export type ImplicitActionDefinition = {
   entityId: string;
   kind: ImplicitActionKind;
+  parameters: Record<string, ActionParameterDefinition>;
+};
+
+/**
+ * An implicit action of an app built for Metabase 65 or 66, on a table of its
+ * `metabase.schema.ts`. Its parameters are the table's fields, by `slug`.
+ *
+ * @deprecated Use an `ImplicitActionDefinition`, which lists the action's
+ * `parameters`. `mb data-app generate-actions` generates these definitions from
+ * the app's action files.
+ * @category useAction
+ */
+export type TableActionDefinition = {
+  entityId: string;
+  kind: ImplicitActionKind;
   table: TableSchema;
 };
 
 /**
- * What `defineAction` wraps. Its table's fields drive
+ * What `defineAction` wraps. Its `parameters` drive
  * `ActionParametersFromDefinition`, and its `kind` drives
  * `ActionKindFromDefinition`.
  *
  * @category useAction
  */
-export type ActionDefinition = ImplicitActionDefinition;
+export type ActionDefinition = ImplicitActionDefinition | TableActionDefinition;
 
 /** TS value type for a single action parameter, derived from its `jsType`. */
-type ActionParamValue<TParam extends { jsType?: SchemaJavaScriptType }> =
+type ActionParamValue<TParam extends ActionParameterDefinition> =
   TParam["jsType"] extends "string"
-    ? string | null
+    ? string
     : TParam["jsType"] extends "number"
-      ? number | null
+      ? number
       : TParam["jsType"] extends "boolean"
-        ? boolean | null
+        ? boolean
         : TParam["jsType"] extends "Date"
-          ? string | Date | null
-          : RowValue | null;
+          ? string | Date
+          : Exclude<RowValue, null>;
+
+type RequiredParameterNames<TParameters> = {
+  [TName in keyof TParameters]: TParameters[TName] extends { required: true }
+    ? TName
+    : never;
+}[keyof TParameters];
 
 /**
- * An implicit action's parameters: its table's columns, by their `slug`, each
- * typed by its `jsType` and optional, since the database decides what a row
- * needs.
+ * The parameters of an action definition, which type the hook's `execute`:
+ * each typed by its `jsType`, optional unless it is `required`, and never
+ * `null`. The server ignores a `null`, so an action can't clear a column. A
+ * parameter left out takes the default its form settings give, if any: on a
+ * create, that default is written; on an update, a parameter with a default is
+ * required, and one without keeps its column as it is when left out. The
+ * action of an app built for Metabase 65 or 66 takes its table's fields, by
+ * `slug`, each optional, since the database decides what a row needs.
  *
  * @category useAction
  * @notExported ActionParamValue
  */
-export type TableActionParameters<TTable> = TTable extends {
-  fields: infer TFields extends Record<string, TableFieldSchema>;
+export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
+  parameters: infer TParameters extends Record<
+    string,
+    ActionParameterDefinition
+  >;
 }
   ? {
-      [TKey in keyof TFields as TFields[TKey]["slug"]]?: ActionParamValue<
-        TFields[TKey]
+      [TName in RequiredParameterNames<TParameters>]: ActionParamValue<
+        TParameters[TName]
       >;
+    } & {
+      [TName in Exclude<
+        keyof TParameters,
+        RequiredParameterNames<TParameters>
+      >]?: ActionParamValue<TParameters[TName]>;
     }
-  : Record<string, unknown>;
-
-/**
- * The parameters of an action definition, which type the hook's `execute`.
- * Falls back to `Record<string, unknown>` if `TDefinition` is not a
- * definition (e.g. a bare numeric id).
- *
- * @category useAction
- */
-export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
-  table: infer TTable;
-}
-  ? TableActionParameters<TTable>
-  : Record<string, unknown>;
+  : TDefinition extends {
+        table: {
+          fields: infer TFields extends Record<string, TableFieldSchema>;
+        };
+      }
+    ? {
+        [TKey in keyof TFields as TFields[TKey]["slug"]]?: ActionParamValue<
+          TFields[TKey]
+        > | null;
+      }
+    : Record<string, unknown>;
 
 /**
  * Maps an action definition to the flat `ActionKind` union: `row/create`

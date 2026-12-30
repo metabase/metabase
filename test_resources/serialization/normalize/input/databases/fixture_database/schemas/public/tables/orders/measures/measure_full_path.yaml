@@ -1,0 +1,20 @@
+archived: false
+creator_id: user@example.com
+definition:
+  database: Fixture Database
+  stages:
+  - aggregation:
+    - - count
+      - {}
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: earlier_0000000000016
+name: Measure referenced
+serdes/meta:
+- id: earlier_0000000000016
+  label: text
+  model: Measure

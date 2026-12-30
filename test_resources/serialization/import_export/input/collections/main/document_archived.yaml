@@ -1,0 +1,11 @@
+archived: true
+archived_directly: true
+collection_position: 2
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  type: doc
+entity_id: document_000000000002
+name: Document archived
+serdes/meta:
+- model: Document

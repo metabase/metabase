@@ -28,6 +28,8 @@ When a notification creator adds new recipients to an alert or subscription, Met
 
 On Pro and Enterprise plans, people also need the [Subscriptions and alerts](./application.md#subscriptions-and-alerts) application permission to create or edit alerts and subscriptions. People with the [Monitoring](./application.md#monitoring-access) permission can also edit dashboard subscriptions.
 
+To see or set up a dashboard's subscriptions, people also need to be able to view every question on the dashboard. If even one question is saved in a [collection](./collections.md) that they can't view, Metabase hides the dashboard's **Subscriptions** option.
+
 ### Groups with impersonation or row and column security
 
 People in groups with [impersonation](./impersonation.md) or [row and column security](./row-and-column-security.md) permissions cannot create Slack [alerts](../questions/alerts.md) or [dashboard subscriptions](../dashboards/subscriptions.md). They can still set up email alerts and subscriptions.

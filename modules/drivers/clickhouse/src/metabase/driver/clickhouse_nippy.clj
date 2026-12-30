@@ -2,7 +2,7 @@
   (:require
    [taoensso.nippy :as nippy])
   (:import
-   [java.io DataInput DataOutput]))
+   (java.io DataInput DataOutput)))
 
 (set! *warn-on-reflection* false)
 

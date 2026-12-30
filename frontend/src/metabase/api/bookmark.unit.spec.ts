@@ -5,8 +5,11 @@ import { getStore } from "__support__/entities-store";
 import {
   findRequests,
   setupBookmarksEndpoints,
+  setupCardStoreEndpoints,
   setupCreateBookmarkEndpoint,
+  setupDashboardStoreEndpoints,
   setupDeleteBookmarkEndpoint,
+  setupUpdateCollectionEndpoint,
 } from "__support__/server-mocks";
 import type { Bookmark } from "metabase-types/api";
 import {
@@ -42,6 +45,13 @@ const CARD_BOOKMARK = createMockBookmark({
   item_id: 3,
   name: "Orders",
 });
+
+const BOOKMARKED_DASHBOARD = createMockDashboard({
+  id: 2,
+  name: "Orders in a dashboard",
+});
+
+const BOOKMARKED_CARD = createMockCard({ id: 3, name: "Orders" });
 
 let activeStore: ReturnType<typeof getStore> | undefined;
 
@@ -103,8 +113,7 @@ describe("bookmarkApi", () => {
 
   describe("renaming a bookmarked item refetches the bookmark list", () => {
     it("for a collection", async () => {
-      fetchMock.put(
-        "path:/api/collection/1",
+      setupUpdateCollectionEndpoint(
         createMockCollection({ id: 1, name: "First collection 2" }),
       );
       const { store, bookmarkListCalls } = await setup({
@@ -122,10 +131,7 @@ describe("bookmarkApi", () => {
     });
 
     it("for a dashboard", async () => {
-      fetchMock.put(
-        "path:/api/dashboard/2",
-        createMockDashboard({ id: 2, name: "Orders in a dashboard 2" }),
-      );
+      setupDashboardStoreEndpoints(BOOKMARKED_DASHBOARD);
       const { store, bookmarkListCalls } = await setup({
         bookmarks: [DASHBOARD_BOOKMARK],
       });
@@ -141,10 +147,7 @@ describe("bookmarkApi", () => {
     });
 
     it("for a question", async () => {
-      fetchMock.put(
-        "path:/api/card/3",
-        createMockCard({ id: 3, name: "Orders 2" }),
-      );
+      setupCardStoreEndpoints({ cards: [BOOKMARKED_CARD] });
       const { store, bookmarkListCalls } = await setup({
         bookmarks: [CARD_BOOKMARK],
       });
@@ -158,14 +161,8 @@ describe("bookmarkApi", () => {
   });
 
   it("does not refetch the bookmark list when an item that is not bookmarked is renamed", async () => {
-    fetchMock.put(
-      "path:/api/dashboard/2",
-      createMockDashboard({ id: 2, name: "Orders in a dashboard 2" }),
-    );
-    fetchMock.put(
-      "path:/api/card/3",
-      createMockCard({ id: 3, name: "Orders 2" }),
-    );
+    setupDashboardStoreEndpoints(BOOKMARKED_DASHBOARD);
+    setupCardStoreEndpoints({ cards: [BOOKMARKED_CARD] });
     const { store, bookmarkListCalls } = await setup({
       bookmarks: [CARD_BOOKMARK],
     });

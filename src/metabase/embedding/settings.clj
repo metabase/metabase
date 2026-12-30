@@ -11,16 +11,18 @@
    [metabase.util.i18n :as i18n :refer [deferred-tru]]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
-   [metabase.util.random :as u.random]))
+   [metabase.util.malli :as mu]))
 
 (defsetting embedding-secret-key
   (deferred-tru "Secret key used to sign JSON Web Tokens for requests to `/api/embed` endpoints.")
+  :sensitive? true
   :encryption :when-encryption-key-set
   :visibility :admin
   :audit :no-value
   :setter (fn [new-value]
-            (when (seq new-value)
+            ;; By default, sensitive settings ignore a masked value. This setting has a custom
+            ;; setter, so we have to do it here ourselves.
+            (when (and (seq new-value) (not (setting/obfuscated-value? new-value)))
               (assert (u/hexadecimal-string? new-value)
                       (i18n/tru "Invalid embedding-secret-key! Secret key must be a hexadecimal-encoded 256-bit key (i.e., a 64-character string).")))
             (setting/set-value-of-type! :string :embedding-secret-key new-value)))
@@ -101,8 +103,6 @@
       (let [old-value (setting/get-value-of-type :boolean setting-key)]
         (when (not= new-value old-value)
           (setting/set-value-of-type! :boolean setting-key new-value)
-          (when (and new-value (str/blank? (embedding-secret-key)))
-            (embedding-secret-key! (u.random/secure-hex 32)))
           (analytics/track-event! :snowplow/embed_share
                                   {:event                      (keyword (str event-name (if new-value "-enabled" "-disabled")))
                                    :embedding-app-origin-set   (embedding-app-origin-set?)
@@ -118,6 +118,14 @@
   :export?    true
   :audit      :getter
   :deprecated "0.51.0"
+  :doc        (str "Use these variables instead: `MB_ENABLE_EMBEDDING_MODULAR` for modular embedding, guest embeds, "
+                   "and static embeds, `MB_ENABLE_EMBEDDING_SDK` for the modular embedding React SDK, and "
+                   "`MB_ENABLE_EMBEDDING_INTERACTIVE` for full-app embedding. If only `MB_ENABLE_EMBEDDING` is "
+                   "set, Metabase copies its value at every startup to the `enable-embedding-sdk`, "
+                   "`enable-embedding-interactive`, and `enable-embedding-static` settings. If the value is `true`, "
+                   "this also turns on modular embedding, guest embeds, and static embeds, unless you turn modular "
+                   "embedding off in the admin settings. If you set `MB_ENABLE_EMBEDDING` together with any of "
+                   "these variables, Metabase stops at startup with an error.")
   :setter     (make-embedding-toggle-setter :enable-embedding "embedding"))
 
 (defsetting ^:deprecated embedding-app-origin
@@ -126,6 +134,12 @@
   ;; This value is usually gated by [[enable-embedding]]
   :feature    :embedding
   :deprecated "0.51.0"
+  :doc        (str "Use `MB_EMBEDDING_APP_ORIGINS_INTERACTIVE` for the origins that can embed the full Metabase app, "
+                   "and `MB_EMBEDDING_APP_ORIGINS_SDK` for the origins that can use modular embedding and the "
+                   "modular embedding React SDK. If only `MB_EMBEDDING_APP_ORIGIN` is set, Metabase copies its value "
+                   "at every startup to the `embedding-app-origins-interactive` and `embedding-app-origins-sdk` "
+                   "settings, if your plan includes that kind of embedding. If you set `MB_EMBEDDING_APP_ORIGIN` "
+                   "together with either of these variables, Metabase stops at startup with an error.")
   :type       :string
   :export?    false
   :visibility :public
@@ -149,6 +163,10 @@
   :export?    false
   :audit      :getter
   :deprecated "0.65.0"
+  :doc        (str "Use `MB_ENABLE_EMBEDDING_MODULAR` instead, which controls modular embedding, guest embeds, and "
+                   "static embeds. Unless you turn modular embedding on or off in the admin settings, Metabase still "
+                   "reads this variable, and `true` turns on all three. If you set this variable together with "
+                   "`MB_ENABLE_EMBEDDING_MODULAR`, Metabase stops at startup with an error.")
   :setter     (make-embedding-toggle-setter :enable-embedding-simple "simple-embedding"))
 
 (defn- any-legacy-embedding-method-enabled?
@@ -190,8 +208,6 @@
                   (let [old-value (modular-embedding-enabled?)]
                     (setting/set-value-of-type! :boolean :enable-embedding-modular new-value)
                     (when (not= new-value old-value)
-                      (when (and new-value (str/blank? (embedding-secret-key)))
-                        (embedding-secret-key! (u.random/secure-hex 32)))
                       ;; `simple_event` rather than the `embed_share` the legacy toggles use: that schema's `event`
                       ;; is a closed enum, so `modular_embedding_*` would need a new version cut for a tracker being
                       ;; retired for Metaplow. The context the enum-typed event carried moves into `event_detail`,
@@ -220,9 +236,8 @@
   :visibility :authenticated
   :export?    false
   :audit      :getter
-  ;; Only reported, never checked: side-car embedding is a link to Metabase, so there is nothing to turn on, and no
-  ;; secret key to generate like [[make-embedding-toggle-setter]] does. `simple_event` for the same reason as
-  ;; [[enable-embedding-modular]].
+  ;; Only reported, never checked: side-car embedding is a link to Metabase, so there is nothing to turn on.
+  ;; `simple_event` for the same reason as [[enable-embedding-modular]].
   :setter     (fn [new-value]
                 (u/prog1 new-value
                   (let [old-value (setting/get-value-of-type :boolean :enable-embedding-sidecar)]
@@ -249,6 +264,10 @@
   :export?    false
   :audit      :getter
   :deprecated "0.65.0"
+  :doc        (str "Use `MB_ENABLE_EMBEDDING_MODULAR` instead, which controls modular embedding, guest embeds, and "
+                   "static embeds. Unless you turn modular embedding on or off in the admin settings, Metabase still "
+                   "reads this variable, and `true` turns on all three. If you set this variable together with "
+                   "`MB_ENABLE_EMBEDDING_MODULAR`, Metabase stops at startup with an error.")
   :setter     (make-embedding-toggle-setter :enable-embedding-static "static-embedding"))
 
 (mu/defn- ignore-localhost :- :string
@@ -343,7 +362,7 @@
         supported-origins-env-vars-set (select-keys env
                                                     [:mb-embedding-app-origins-sdk :mb-embedding-app-origins-interactive])]
     (when (and deprecated-origin-env-var-set? (seq supported-origins-env-vars-set))
-      (throw (ex-info "Both deprecated and new enable-embedding env vars are set, please remove MB_ENABLE_EMBEDDING."
+      (throw (ex-info "Both deprecated and new embedding app origin env vars are set, please remove MB_EMBEDDING_APP_ORIGIN."
                       {:deprecated-enable-env-vars-set deprecated-origin-env-var-set?
                        :current-enable-env-vars-set    supported-origins-env-vars-set})))))
 
@@ -354,8 +373,8 @@
   (when-let [[_ app-origin-from-env] (find env :mb-embedding-app-origin)]
     (log/warn (str/join "\n"
                         ["Setting MB_EMBEDDING_APP_ORIGIN is deprecated as of Metabase 0.51.0 and will be removed in a future version."
-                         (str "Setting MB_EMBEDDING_APP_ORIGINS_SDK, MB_EMBEDDING_APP_ORIGINS_INTERACTIVE "
-                              " to match MB_ENABLE_EMBEDDING, which is "
+                         (str "Setting MB_EMBEDDING_APP_ORIGINS_SDK and MB_EMBEDDING_APP_ORIGINS_INTERACTIVE "
+                              "to match MB_EMBEDDING_APP_ORIGIN, which is "
                               (pr-str app-origin-from-env) ".")]))
     (when (premium-features/has-feature? :embedding-sdk)
       (embedding-app-origins-sdk! app-origin-from-env))

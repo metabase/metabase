@@ -1,0 +1,20 @@
+## A Metric's dimension list used to be stored in report_card.dimensions and report_card.dimension_mappings, with a
+## copy of table metadata and a field reference for each dimension. This converts every list stored there, on a row
+## of any type, to the curated list in report_card.curated_dimensions, with the same dimensions in the same order and
+## with the same ids. A row that already holds a curated list keeps it. A Metric with a query whose list is stored
+## below card_schema 24 gets the fixes of that upgrade first. A row whose stored JSON cannot be read, or whose
+## conversion fails, is logged with its Card id and gets no curated list.
+##
+## The two old columns keep what they hold, so a release that reads them still finds a list for every Metric that had
+## one. That list is the one from before this upgrade: a downgrade loses the dimension edits made after this upgrade.
+## A rollback of this changeset has nothing to undo.
+
+databaseChangeLog:
+  - changeSet:
+      id: w29onf
+      author: camsaul
+      comment: Convert dimension lists in report_card.dimensions and dimension_mappings to curated_dimensions
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.ConvertMetricDimensionsToCuratedDimensions
+      rollback:

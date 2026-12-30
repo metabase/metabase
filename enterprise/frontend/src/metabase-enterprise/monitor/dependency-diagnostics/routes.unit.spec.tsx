@@ -207,10 +207,24 @@ describe("dependency diagnostics section counts", () => {
         ]),
       ),
     ).toEqual({
-      "breaking-types": ["table", "card"],
-      "breaking-card-types": ["question", "model"],
+      "breaking-types": [
+        "table",
+        "card",
+        "transform",
+        "segment",
+        "measure",
+        "action",
+      ],
+      "breaking-card-types": ["question", "model", "metric"],
       "breaking-include-personal-collections": ["true"],
-      "unreferenced-types": ["table", "card", "segment", "measure", "snippet"],
+      "unreferenced-types": [
+        "table",
+        "card",
+        "segment",
+        "measure",
+        "snippet",
+        "test-fixture",
+      ],
       "unreferenced-card-types": ["question", "model", "metric"],
       "unreferenced-include-personal-collections": ["true"],
     });

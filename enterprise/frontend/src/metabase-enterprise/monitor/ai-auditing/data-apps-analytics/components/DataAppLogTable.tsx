@@ -25,9 +25,11 @@ import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { formatNumber } from "metabase/utils/formatting";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
 import {
+  type AuditTable,
   DATA_APP_LOG_COLUMNS,
   DEFAULT_SORTING,
   type DataAppLogColumn,
+  type DataAppLogColumnOpts,
   type DataAppLogFilters,
   buildDataAppLogRowsQuery,
   dataAppLogColumnKeys,
@@ -88,6 +90,7 @@ const COLUMN_META: Record<
   }),
   error: () => ({ title: t`Error`, grow: true, render: renderLongText }),
   user_id: () => getNamedReferenceMeta(t`User`),
+  tenant_id: () => getNamedReferenceMeta(t`Tenant`),
   // Sorting would order by the action id, which groups the types only incidentally.
   action_id: () => ({
     title: t`Entity type`,
@@ -118,8 +121,8 @@ const getDataAppNameColumn = (): LogColumn => ({
     EMPTY_CELL_PLACEHOLDER,
 });
 
-function getLogColumns(hasPii: boolean): LogColumn[] {
-  return dataAppLogColumnKeys(hasPii).flatMap((key) => {
+function getLogColumns(opts: DataAppLogColumnOpts): LogColumn[] {
+  return dataAppLogColumnKeys(opts).flatMap((key) => {
     const column = { id: key, key, ...COLUMN_META[key]() };
     return key === "embedding_client_identifier"
       ? [column, getDataAppNameColumn()]
@@ -152,9 +155,11 @@ function useDataAppNames(): DataAppNames {
 
 type DataAppLogTableProps = {
   provider: Lib.MetadataProvider | null;
-  table: Lib.TableMetadata | Lib.CardMetadata | null;
+  table: AuditTable | null;
+  groupMembersTable: AuditTable | null;
   filters: DataAppLogFilters;
   hasPii: boolean;
+  hasTenants: boolean;
   page: number;
   total: number;
   onPageChange: (page: number) => void;
@@ -166,25 +171,36 @@ type DataAppLogTableProps = {
 
 type DataAppLogTableInnerProps = DataAppLogTableProps & {
   provider: Lib.MetadataProvider;
-  table: Lib.TableMetadata | Lib.CardMetadata;
+  table: AuditTable;
+  groupMembersTable: AuditTable;
 };
 
 export function DataAppLogTable({
   provider,
   table,
+  groupMembersTable,
   ...rest
 }: DataAppLogTableProps) {
-  if (!provider || !table) {
+  if (!provider || !table || !groupMembersTable) {
     return null;
   }
-  return <DataAppLogTableInner provider={provider} table={table} {...rest} />;
+  return (
+    <DataAppLogTableInner
+      provider={provider}
+      table={table}
+      groupMembersTable={groupMembersTable}
+      {...rest}
+    />
+  );
 }
 
 function DataAppLogTableInner({
   provider,
   table,
+  groupMembersTable,
   filters,
   hasPii,
+  hasTenants,
   page,
   total,
   onPageChange,
@@ -192,7 +208,10 @@ function DataAppLogTableInner({
   onSortingOptionsChange,
 }: DataAppLogTableInnerProps) {
   const dataAppNames = useDataAppNames();
-  const columns = useMemo(() => getLogColumns(hasPii), [hasPii]);
+  const columns = useMemo(
+    () => getLogColumns({ hasPii, hasTenants }),
+    [hasPii, hasTenants],
+  );
 
   const effectiveSorting = useMemo(
     () =>
@@ -207,14 +226,25 @@ function DataAppLogTableInner({
     const query = buildDataAppLogRowsQuery({
       provider,
       table,
+      groupMembersTable,
       ...filters,
       sorting: effectiveSorting,
       hasPii,
+      hasTenants,
     });
     return Lib.toJsQuery(
       Lib.withPage(query, 0, { page: page + 1, items: PAGE_SIZE }),
     );
-  }, [provider, table, filters, effectiveSorting, hasPii, page]);
+  }, [
+    provider,
+    table,
+    groupMembersTable,
+    filters,
+    effectiveSorting,
+    hasPii,
+    hasTenants,
+    page,
+  ]);
 
   const { data, isFetching, error } = useGetAdhocQueryQuery(jsQuery);
 

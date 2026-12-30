@@ -10,6 +10,7 @@ import type {
   TokenFeatures,
 } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockTable,
   createMockTokenFeatures,
   createMockUser,
@@ -19,7 +20,7 @@ import { TableMeasures } from ".";
 
 type SetupOpts = {
   isAdmin?: boolean;
-  remoteSyncType?: EnterpriseSettings["remote-sync-type"];
+  remoteSyncType?: EnterpriseSettings["git-sync-type"];
   table?: Partial<Table>;
 };
 
@@ -28,7 +29,7 @@ const setup = ({ isAdmin = true, remoteSyncType, table }: SetupOpts = {}) => {
     id: 1,
     db_id: 1,
     schema: "PUBLIC",
-    is_published: true,
+    collection: createMockCollection(),
     ...table,
   });
 
@@ -36,8 +37,8 @@ const setup = ({ isAdmin = true, remoteSyncType, table }: SetupOpts = {}) => {
     remote_sync: !!remoteSyncType,
   };
   const settings = mockSettings({
-    "remote-sync-type": remoteSyncType,
-    "remote-sync-enabled": !!remoteSyncType,
+    "git-sync-type": remoteSyncType,
+    "git-sync-enabled": !!remoteSyncType,
     "token-features": createMockTokenFeatures(tokenFeatures),
   });
   const state = createMockState({
@@ -86,7 +87,7 @@ describe("TablesMeasures", () => {
     it("is rendered when remote sync is set to read-only but table is not published", () => {
       setup({
         remoteSyncType: "read-only",
-        table: { is_published: false },
+        table: { collection: null },
       });
 
       expect(

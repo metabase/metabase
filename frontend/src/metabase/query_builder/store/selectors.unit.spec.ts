@@ -20,7 +20,10 @@ import {
 } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type {
+  Card,
+  ColumnNameColumnSplitSetting,
   TableId,
+  TestBreakoutSpec,
   TestNativeQuerySpec,
   TestStageWithSourceSpec,
 } from "metabase-types/api";
@@ -36,10 +39,12 @@ import {
   ORDERS,
   ORDERS_ID,
   PRODUCTS_ID,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import {
+  getCanRedoQuestionChange,
   getEmbeddedParameterVisibilityGetter,
   getIsResultDirty,
   getIsVisualized,
@@ -49,6 +54,7 @@ import {
   getQuestionDetailsTimelineDrawerState,
   getShouldShowUnsavedChangesWarning,
   getSubmittableQuestion,
+  toMetabotCardBaseline,
 } from "./selectors";
 
 registerVisualizations();
@@ -578,6 +584,90 @@ describe("getShouldShowUnsavedChangesWarning", () => {
       });
       expect(getShouldShowUnsavedChangesWarning(state)).toBe(false);
     });
+
+    describe("that Metabot opened", () => {
+      const tagQuery = (type: "text" | "number") =>
+        Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+          query: "SELECT {{x}}",
+          templateTags: { x: { type, name: "x", id: "tag-x" } },
+        });
+      const card = createMockCard({
+        query_type: "native",
+        display: "table",
+        dataset_query: tagQuery("text"),
+        parameters: undefined,
+      });
+      const baselineOf = (card: Card) =>
+        toMetabotCardBaseline(
+          checkNotNull(getQuestion(getBaseState({ card }))),
+        );
+
+      const getState = (
+        changes: Partial<Card>,
+        metabotCardBaselines = [baselineOf(card)],
+      ) =>
+        getBaseState({
+          card: { ...card, ...changes },
+          metabotCardBaselines,
+        });
+
+      it("does not warn while the question is Metabot's", () => {
+        expect(getShouldShowUnsavedChangesWarning(getState({}))).toBe(false);
+      });
+
+      it("does not warn on any question Metabot opened, as after Back", () => {
+        const other = { ...card, display: "bar" as const };
+        const state = getState({}, [baselineOf(card), baselineOf(other)]);
+        expect(getShouldShowUnsavedChangesWarning(state)).toBe(false);
+      });
+
+      it("does not warn once the query builder writes the variable's parameter", () => {
+        const parameters = checkNotNull(
+          getQuestion(getState({}))?.applyTemplateTagParameters().card()
+            .parameters,
+        );
+        expect(parameters).toHaveLength(1);
+        expect(
+          getShouldShowUnsavedChangesWarning(getState({ parameters })),
+        ).toBe(false);
+      });
+
+      it.each<[string, Partial<Card>]>([
+        [
+          "the query",
+          {
+            dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+              query: "SELECT 2",
+            }),
+          },
+        ],
+        ["a variable", { dataset_query: tagQuery("number") }],
+        ["the display", { display: "bar" }],
+        [
+          "the visualization settings",
+          { visualization_settings: { "table.pivot": true } },
+        ],
+        [
+          "where a variable's values come from",
+          {
+            parameters: [
+              {
+                id: "tag-x",
+                name: "x",
+                slug: "x",
+                type: "category",
+                values_source_type: "static-list",
+                values_source_config: { values: ["a"] },
+              },
+            ],
+          },
+        ],
+      ])("warns once the user changes %s", (_name, changes) => {
+        expect(getShouldShowUnsavedChangesWarning(getState(changes))).toBe(
+          true,
+        );
+      });
+    });
   });
 });
 
@@ -628,6 +718,137 @@ describe("getSubmittableQuestion", () => {
     const question = checkNotNull(getQuestion(state));
 
     expect(getSubmittableQuestion(state, question).display()).toBe("table");
+  });
+
+  it("keeps chart axes of native question whose last run failed (metabase#64475)", () => {
+    const card = createMockCard({
+      query_type: "native",
+      display: "bar",
+      displayIsLocked: true,
+      dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+        query:
+          "SELECT CATEGORY, COUNT(*) AS C FROM PRODUCTS WHERE ID > {{id}} GROUP BY CATEGORY",
+        templateTags: { id: { type: "number", name: "id" } },
+      }),
+      visualization_settings: {
+        "graph.dimensions": ["CATEGORY"],
+        "graph.metrics": ["C"],
+      },
+    });
+    const state = getBaseState({
+      card,
+      lastRunCard: card,
+      queryResults: [
+        createMockDataset({
+          status: "failed",
+          error:
+            "You'll need to pick a value for 'Id' before this query can run.",
+          data: { rows: [], cols: [] },
+        }),
+      ],
+    });
+    const question = checkNotNull(getQuestion(state));
+
+    expect(getSubmittableQuestion(state, question).settings()).toMatchObject({
+      "graph.dimensions": ["CATEGORY"],
+      "graph.metrics": ["C"],
+    });
+  });
+
+  describe("column split of a pivot table", () => {
+    const CATEGORY: TestBreakoutSpec = {
+      type: "column",
+      name: "CATEGORY",
+      sourceFieldId: ORDERS.PRODUCT_ID,
+    };
+    const CREATED_AT: TestBreakoutSpec = {
+      type: "column",
+      name: "CREATED_AT",
+      unit: "month",
+    };
+
+    function getPivotCard(
+      breakouts: TestBreakoutSpec[],
+      columnSplit: ColumnNameColumnSplitSetting,
+    ) {
+      return createMockCard({
+        display: "pivot",
+        displayIsLocked: true,
+        dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [{ type: "operator", operator: "count", args: [] }],
+              breakouts,
+            },
+          ],
+        }),
+        visualization_settings: { "pivot_table.column_split": columnSplit },
+      });
+    }
+
+    function getResults(breakoutNames: string[]) {
+      return [
+        createMockDataset({
+          data: createMockDatasetData({
+            cols: [
+              ...breakoutNames.map((name) =>
+                createMockColumn({ name, source: "breakout" }),
+              ),
+              createMockColumn({ name: "count", source: "aggregation" }),
+            ],
+          }),
+        }),
+      ];
+    }
+
+    it("keeps the column split of the question when the results are of an earlier query", () => {
+      const columnSplit = {
+        rows: ["CATEGORY"],
+        columns: ["CREATED_AT"],
+        values: ["count"],
+      };
+      const state = getBaseState({
+        card: getPivotCard([CATEGORY, CREATED_AT], columnSplit),
+        lastRunCard: getPivotCard([CATEGORY], {
+          rows: ["CATEGORY"],
+          columns: [],
+          values: ["count"],
+        }),
+        queryResults: getResults(["CATEGORY"]),
+      });
+      const question = checkNotNull(getQuestion(state));
+
+      expect(
+        getSubmittableQuestion(state, question).setting(
+          "pivot_table.column_split",
+        ),
+      ).toEqual(columnSplit);
+    });
+
+    it("adds a column that the column split doesn't have from the results of the question's query", () => {
+      const card = getPivotCard([CATEGORY, CREATED_AT], {
+        rows: ["CATEGORY"],
+        columns: [],
+        values: ["count"],
+      });
+      const state = getBaseState({
+        card,
+        lastRunCard: card,
+        queryResults: getResults(["CATEGORY", "CREATED_AT"]),
+      });
+      const question = checkNotNull(getQuestion(state));
+
+      expect(
+        getSubmittableQuestion(state, question).setting(
+          "pivot_table.column_split",
+        ),
+      ).toEqual({
+        rows: ["CATEGORY", "CREATED_AT"],
+        columns: [],
+        values: ["count"],
+      });
+    });
   });
 });
 
@@ -715,5 +936,59 @@ describe("getEmbeddedParameterVisibilityGetter", () => {
     expect(getEmbeddedParameterVisibilityGetter(state)("category")).toBe(
       "disabled",
     );
+  });
+});
+
+describe("getCanRedoQuestionChange", () => {
+  const getStateWithRedoStep = ({
+    card,
+    hasDataPermissions = true,
+  }: {
+    card: Card;
+    hasDataPermissions?: boolean;
+  }) => {
+    const snapshot = {
+      card,
+      parameterValues: {},
+      summaryGeneratedExpressions: [],
+    };
+    const entry = { snapshot, source: "query-builder", recordedAt: 0 };
+    return createMockState({
+      entities: createMockEntitiesState({
+        databases: hasDataPermissions ? [createSampleDatabase()] : [],
+      }),
+      qb: createMockQueryBuilderState({
+        card,
+        history: { past: [], present: entry, future: [entry] },
+        uiControls: createMockQueryBuilderUIControlsState({
+          queryBuilderMode: "notebook",
+        }),
+      }),
+    });
+  };
+
+  it("allows redo from a new question without a data source", () => {
+    const card = Question.create({
+      DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+      metadata: createMockMetadata({ databases: [createSampleDatabase()] }),
+    }).card();
+
+    expect(getCanRedoQuestionChange(getStateWithRedoStep({ card }))).toBe(true);
+  });
+
+  it("does not allow redo in a question without data permissions", () => {
+    const card = createMockCard({
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: ORDERS_ID } }],
+        }),
+      ),
+    });
+
+    expect(
+      getCanRedoQuestionChange(
+        getStateWithRedoStep({ card, hasDataPermissions: false }),
+      ),
+    ).toBe(false);
   });
 });

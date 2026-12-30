@@ -1,0 +1,16 @@
+creator_id: user@example.com
+entity_id: transform_00000000006
+indexes: []
+name: Transform without description
+source:
+  body: text
+  source-tables: []
+  type: python
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_6
+  type: table
+serdes/meta:
+- model: Transform

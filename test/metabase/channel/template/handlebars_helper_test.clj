@@ -7,9 +7,8 @@
    [metabase.test :as mt]
    [metabase.util :as u]))
 
-(def custom-hbs
-  (handlebars/registry (handlebars/default-loader)))
-
+;; TODO (Cam 2026-12-11) this is used but Kondo reports zero usages... I can't figure out why tho because the hook
+;; in [[hooks.metabase.channel.template.handlebars-helper]] looks correct. Investigate further.
 (handlebars-helper/defhelper
   format-name
   "Format a name with title and uppercase options."

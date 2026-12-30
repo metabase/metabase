@@ -8,7 +8,7 @@ import type { TransformRun } from "metabase-types/api";
 import S from "./ErrorSection.module.css";
 
 type ErrorSectionProps = {
-  run: TransformRun;
+  run: Pick<TransformRun, "message">;
   showTitle?: boolean;
 };
 

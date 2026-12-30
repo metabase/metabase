@@ -9,7 +9,6 @@
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [honey.sql :as sql]
    [metabase.app-db.connection :as mdb.connection]
@@ -21,9 +20,11 @@
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.setting :as mdb.setting]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
    [metabase.funnysql.core :as funnysql]
    [metabase.util :as u]
+   [metabase.util.connection :as u.connection]
    [metabase.util.encryption :as encryption]
    [metabase.util.honey-sql-2]
    [metabase.util.i18n :refer [trs]]
@@ -37,7 +38,9 @@
    [toucan2.util :as t2.util])
   (:import
    (com.mchange.v2.c3p0 PoolBackedDataSource WrapperConnectionPoolDataSource)
-   (liquibase.exception LockException)))
+   (java.sql Connection Statement)
+   (liquibase.exception LockException)
+   (org.h2.jdbc JdbcConnection)))
 
 (set! *warn-on-reflection* true)
 
@@ -126,9 +129,8 @@
   "Test connection to a `data-source`. Returns truthy on success; throws an exception or returns falsey if unable to
   connect."
   [^javax.sql.DataSource data-source]
-  (let [[first-row] (jdbc/query {:datasource data-source} ["SELECT 1"])
-        [result]    (vals first-row)]
-    (= result 1)))
+  (with-open [conn (.getConnection data-source)]
+    (.isValid conn 0)))
 
 (defn- unpooled-data-source
   "The plain [[javax.sql.DataSource]] a c3p0 pool was built from, or `data-source` unchanged if it isn't a c3p0 pool.
@@ -180,10 +182,10 @@
          (not (pos? (compare ((juxt :major :minor :patch) required-version)
                              [major minor patch]))))))
 
+;; Public for [[metabase.app-db.core/verify-application-db-connection!]], which most callers should use instead.
 (mu/defn verify-db-connection
-  "Test connection to application database with `data-source` and throw an exception if we have any troubles
-  connecting. Public so [[metabase.app-db.core/verify-application-db-connection!]] can call it from outside this
-  namespace; most callers should use that wrapper instead of invoking this directly."
+  "Check the application database connection through `data-source`, and throw if it fails or has an unsupported version.
+  Returns whether the database is MariaDB."
   [db-type     :- :keyword
    data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
   (log/info (u/format-color 'cyan "Verifying %s Database Connection ..." (name db-type)))
@@ -195,10 +197,10 @@
          (catch Throwable e
            (throw (ex-info error-msg {} e)))))
   (with-open [conn (.getConnection ^javax.sql.DataSource data-source)]
-    (let [metadata (.getMetaData conn)
+    (let [metadata   (.getMetaData conn)
           db-version (db-version metadata)
-          db-type (or (when (= "MariaDB" (.getDatabaseProductName metadata)) :mariadb)
-                      db-type)]
+          mariadb?   (= "MariaDB" (.getDatabaseProductName metadata))
+          db-type    (if mariadb? :mariadb db-type)]
       (if (supported-app-db-version? db-type db-version)
         (log/infof "Successfully verified %s %s application database connection. %s"
                    (.getDatabaseProductName metadata) (.getDatabaseProductVersion metadata) (u/emoji "✅"))
@@ -215,7 +217,8 @@
                                                            (:minor required-version)
                                                            (:patch required-version))))
                                             "https://www.metabase.com/docs/latest/installation-and-operation/migrating-from-h2#supported-databases-for-storing-your-metabase-application-data"])
-                        {}))))))
+                        {})))
+      mariadb?)))
 
 (mu/defn- error-if-downgrade-required!
   [data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
@@ -324,10 +327,13 @@
    (u/profile (trs "Database setup")
      (u/with-us-locale
        (binding [config/*disable-setting-cache* true
-                 custom-migrations/*create-sample-content* create-sample-content?]
+                 custom-migrations/*create-sample-content* create-sample-content?
+                 mdb.worktree/*scope* {:type :all}]
          (mdb.connection/with-application-db
            (mdb.connection/application-db db-type data-source :create-pool? false) ; should already be a pool
-           (verify-db-connection db-type data-source)
+           ;; Migrations ask whether this is MariaDB while Liquibase holds a connection. Answering now spares them a
+           ;; second checkout.
+           (mdb.connection/record-mariadb! (verify-db-connection db-type data-source))
            (error-if-downgrade-required! data-source)
            (let [db-state (mdb.encryption/encryption-state)]
              (when manage-encryption-state?
@@ -388,6 +394,36 @@
 (reset! t2.jdbc.options/global-options
         {:read-columns mdb.jdbc-protocols/read-columns
          :label-fn     u/lower-case-en})
+
+(methodical/defmethod t2.pipeline/transduce-execute-with-connection :around [java.sql.Connection :default :default]
+  "Keep query timeouts local to this query even on drivers that implement them as connection state."
+  [rf ^Connection conn query-type model compiled-query]
+  (let [timeout (:timeout t2.jdbc.options/*options*)]
+    (cond
+      (not (pos-int? timeout))
+      (next-method rf conn query-type model compiled-query)
+
+      (.isWrapperFor conn JdbcConnection)
+      (with-open [^Statement statement (.createStatement conn)]
+        ;; H2's Statement.setQueryTimeout changes the connection, including its next checkout from a pool.
+        (let [previous (.getQueryTimeout statement)]
+          (try
+            (next-method rf conn query-type model compiled-query)
+            (finally
+              (.setQueryTimeout statement previous)))))
+
+      (u.connection/server-rejects-query-timeout? conn)
+      (let [options t2.jdbc.options/*options*
+            ;; The reducing function can run queries on other connections, which need the timeout themselves.
+            rf      (fn
+                      ([] (rf))
+                      ([acc] (binding [t2.jdbc.options/*options* options] (rf acc)))
+                      ([acc row] (binding [t2.jdbc.options/*options* options] (rf acc row))))]
+        (binding [t2.jdbc.options/*options* (assoc options :timeout nil)]
+          (mdb.db/do-with-mysql-session-timeouts conn timeout #(next-method rf conn query-type model compiled-query))))
+
+      :else
+      (next-method rf conn query-type model compiled-query))))
 
 (methodical/defmethod t2.pipeline/build :around :default
   "Normally, our Honey SQL 2 `:dialect` is set to `::application-db`; however, Toucan 2 does need to know the actual

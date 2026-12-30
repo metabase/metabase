@@ -287,7 +287,7 @@
     ::expression-leaf
     number?
     [:and
-     vector?
+     [:vector [:maybe [:ref ::lib.schema.common/open-json]]]
      [:fn {:error/message "must be arithmetic expression [op opts expr expr ...] with at least 2 operands"}
       (fn [x]
         (and (>= (count x) 4)
@@ -341,18 +341,33 @@
    [:description      {:optional true} [:maybe :string]]
    [:effective-type   {:optional true} [:maybe ::lib.schema.common/base-type]]
    [:semantic-type    {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
-   [:has-field-values {:optional true} [:maybe [:enum :list :search :none]]]
+   [:has-field-values {:optional true} [:maybe [:enum {:decode/normalize lib.schema.common/normalize-keyword} :list :search :none]]]
    [:status           {:optional true} [:maybe ::dimension-status]]
    [:status-message   {:optional true} [:maybe :string]]
    [:sources          {:optional true} [:maybe [:sequential ::dimension-source]]]
    [:group            {:optional true} [:maybe ::dimension-group]]
-   [:lib/source       {:optional true} [:maybe [:or ::lib.schema.metadata/column.source :string]]]
+   [:lib/source       {:optional true} [:maybe ::lib.schema.metadata/column.source]]
    [:default-temporal-unit {:optional true} ::lib.schema.temporal-bucketing/unit]
    [:default          {:optional true} [:maybe :boolean]]])
 
 (mr/def ::persisted-dimensions
   "Schema for a sequence of persisted dimensions."
   [:sequential ::persisted-dimension])
+
+;;; Curated dimensions: the storage format of a metric's dimension list.
+
+(mr/def ::column-key
+  "The keys that name the column of a curated dimension: `:column`, with `:fk` for a column reached through a foreign
+  key and `:join-alias` for a join in the metric's query."
+  ::lib.schema.metadata/curated-dimension.column-key)
+
+(mr/def ::curated-dimension
+  "One entry of the curated dimension list of a metric, as the app DB stores it."
+  ::lib.schema.metadata/curated-dimension)
+
+(mr/def ::curated-dimensions
+  "The curated dimension list of a metric: the whole dimension set that a user or an import chose, in order."
+  [:sequential ::curated-dimension])
 
 ;;; ------------------------------------------------- MetricDefinition -------------------------------------------------
 
@@ -392,7 +407,7 @@
    [:description      {:optional true} [:maybe :string]]
    [:effective-type   {:optional true} [:maybe ::lib.schema.common/base-type]]
    [:semantic-type    {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
-   [:has-field-values {:optional true} [:maybe [:enum :list :search :none]]]
+   [:has-field-values {:optional true} [:maybe [:enum {:decode/normalize lib.schema.common/normalize-keyword} :list :search :none]]]
    [:status           {:optional true} [:maybe ::dimension-status]]
    [:status-message   {:optional true} [:maybe :string]]
    [:sources          {:optional true} [:maybe [:sequential ::dimension-source]]]
@@ -429,19 +444,21 @@
    [:display-name {:optional true} [:maybe :string]]
    [:effective-type {:optional true} [:maybe :keyword]]
    [:semantic-type {:optional true} [:maybe :keyword]]
-   [:has-field-values {:optional true} [:maybe [:enum :list :search :none]]]
+   [:has-field-values {:optional true} [:maybe [:enum {:decode/normalize lib.schema.common/normalize-keyword} :list :search :none]]]
    [:lib/source {:optional true} [:maybe :keyword]]
    [:sources {:optional true} [:maybe [:sequential ::dimension-source]]]
    [:group {:optional true} [:maybe ::dimension-group]]])
 
 (mr/def ::computed-pair
-  "A computed dimension paired with its mapping (before ID assignment)."
+  "A computed dimension paired with its mapping (before ID assignment), and with the column key that names its column
+  when the pair was computed from a column."
   [:map {:closed true}
    [:dimension ::computed-dimension]
    [:mapping [:map {:closed true}
               [:type ::dimension-mapping.type]
               [:table-id {:optional true} [:maybe ::lib.schema.id/table]]
-              [:target ::dimension-mapping.target]]]])
+              [:target ::dimension-mapping.target]]]
+   [:column-key {:optional true} ::column-key]])
 
 ;;; ------------------------------------------------- Display Info -------------------------------------------------
 

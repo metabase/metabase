@@ -259,7 +259,8 @@
 (task/defjob SemanticIndexCleanup
   "Clean up inactive semantic search index tables"
   {:saved-class "metabase_enterprise.semantic_search.task.index_cleanup.SemanticIndexCleanup"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (cleanup-stale-indexes-and-gate-tombstones!))
 

@@ -19,9 +19,6 @@ dataset_query:
     - - field
       - {base-type: type/Integer, effective-type: type/Integer}
       - [Internal Metabase Database, public, v_view_log, user_id]
-    - - field
-      - {base-type: type/Text, effective-type: type/Text, join-alias: People - Creator}
-      - [Internal Metabase Database, public, v_users, full_name]
     filters:
     - - =
       - {}
@@ -59,21 +56,6 @@ dataset_query:
       - {source-card: lTp-ATFsCUFEr9I0fMEaO, lib/type: mbql.stage/mbql}
       strategy: left-join
       lib/options: {lib/uuid: 9fab8b3c-6eb0-42f3-b501-4223b9bd91d3}
-      lib/type: mbql/join
-    - alias: People - Creator
-      conditions:
-      - - =
-        - {}
-        - - field
-          - {base-type: type/Integer, effective-type: type/Integer}
-          - [Internal Metabase Database, public, v_view_log, user_id]
-        - - field
-          - {base-type: type/Integer, effective-type: type/Integer, join-alias: People - Creator}
-          - [Internal Metabase Database, public, v_users, user_id]
-      stages:
-      - {source-card: 0wVIfjBJWclD0lKeABYYl, lib/type: mbql.stage/mbql}
-      strategy: left-join
-      lib/options: {lib/uuid: 9e6bde88-115c-4f44-b63e-410160774579}
       lib/type: mbql/join
     order-by:
     - - desc
@@ -113,34 +95,6 @@ result_metadata:
   lib/original-name: user_id
   lib/source: source/previous-stage
   lib/source-column-alias: user_id
-- active: true
-  base_type: type/Text
-  database_type: text
-  display_name: People - Creator → Full Name
-  effective_type: type/Text
-  field_ref:
-  - field
-  - [Internal Metabase Database, public, v_users, full_name]
-  - {join-alias: People - Creator}
-  id: [Internal Metabase Database, public, v_users, full_name]
-  name: full_name
-  position: 6
-  semantic_type: type/Name
-  source: breakout
-  table_id: [Internal Metabase Database, public, v_users]
-  visibility_type: normal
-  lib/breakout?: true
-  lib/card-id: 121
-  lib/deduplicated-name: full_name
-  lib/desired-column-alias: People - Creator__full_name
-  lib/from-model?: true
-  lib/join-alias: People - Creator
-  lib/original-display-name: Full Name
-  lib/original-join-alias: People - Creator
-  lib/original-name: full_name
-  lib/source: source/joins
-  lib/source-column-alias: full_name
-  qp/implicit-field?: true
 - base_type: type/Integer
   display_name: Count
   effective_type: type/Integer
@@ -155,7 +109,7 @@ result_metadata:
   lib/source-column-alias: count
 visualization_settings:
   column_settings: null
-  graph.dimensions: [full_name]
+  graph.dimensions: [user_id]
   graph.metrics: [count]
   graph.series_order: null
   graph.series_order_dimension: null

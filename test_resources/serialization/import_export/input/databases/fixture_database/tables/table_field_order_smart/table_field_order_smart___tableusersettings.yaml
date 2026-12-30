@@ -1,0 +1,7 @@
+field_order: smart
+table_id:
+- Fixture Database
+- null
+- TABLE_FIELD_ORDER_SMART
+serdes/meta:
+- model: TableUserSettings

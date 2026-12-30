@@ -1,19 +1,20 @@
-import type { JSX, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
 import type { DetailViewState } from "metabase/redux/store";
-import type { CollectionId, SearchResult, User } from "metabase-types/api";
+import type { CollectionId, SearchResult } from "metabase-types/api";
 
 import S from "./AppBar.module.css";
-import { AppBarLarge } from "./AppBarLarge";
-import { AppBarSmall } from "./AppBarSmall";
+import { AppBarDesktop } from "./AppBarDesktop";
+import { AppBarMobile } from "./AppBarMobile";
 
-export interface AppBarProps {
-  currentUser: User | null;
-  collectionId?: CollectionId;
+type AppBarProps = {
   detailView: DetailViewState | null;
+  collectionId?: CollectionId;
+  collectionBreadcrumbs?: ReactNode;
+  questionLineage?: ReactNode;
   isNavBarOpen?: boolean;
   isNavBarEnabled?: boolean;
   isMetabotVisible?: boolean;
@@ -26,32 +27,88 @@ export interface AppBarProps {
   isCollectionPathVisible?: boolean;
   isQuestionLineageVisible?: boolean;
   isMetricsViewer?: boolean;
-  collectionBreadcrumbs?: ReactNode;
-  questionLineage?: ReactNode;
+  isGitSyncVisible?: boolean;
   onSearchItemSelect?: (result: SearchResult) => void;
   onToggleNavbar: () => void;
   onOpenNavbar: () => void;
   onCloseNavbar: () => void;
-}
+};
 
-export const AppBar = (props: AppBarProps): JSX.Element => {
+export function AppBar({
+  detailView,
+  collectionId,
+  collectionBreadcrumbs,
+  questionLineage,
+  isNavBarOpen,
+  isNavBarEnabled,
+  isMetabotVisible,
+  isDocumentSidebarOpen,
+  isLogoVisible,
+  isSearchVisible,
+  isEmbeddingIframe,
+  isNewButtonVisible,
+  isAppSwitcherVisible,
+  isCollectionPathVisible,
+  isQuestionLineageVisible,
+  isMetricsViewer,
+  isGitSyncVisible,
+  onSearchItemSelect,
+  onToggleNavbar,
+  onOpenNavbar,
+  onCloseNavbar,
+}: AppBarProps) {
   const isSmallScreen = useIsSmallScreen();
-
   return (
     <header
       className={S.appBarRoot}
       data-element-id="app-bar"
       data-testid="app-bar"
-      data-with-border={props.detailView != null}
+      data-with-border={detailView != null}
       aria-label={t`Navigation bar`}
     >
       <ErrorBoundary>
         {isSmallScreen ? (
-          <AppBarSmall {...props} />
+          <AppBarMobile
+            detailView={detailView}
+            collectionBreadcrumbs={collectionBreadcrumbs}
+            questionLineage={questionLineage}
+            isNavBarOpen={isNavBarOpen}
+            isNavBarEnabled={isNavBarEnabled}
+            isLogoVisible={isLogoVisible}
+            isSearchVisible={isSearchVisible}
+            isEmbeddingIframe={isEmbeddingIframe}
+            isAppSwitcherVisible={isAppSwitcherVisible}
+            isCollectionPathVisible={isCollectionPathVisible}
+            isQuestionLineageVisible={isQuestionLineageVisible}
+            onSearchItemSelect={onSearchItemSelect}
+            onToggleNavbar={onToggleNavbar}
+            onCloseNavbar={onCloseNavbar}
+          />
         ) : (
-          <AppBarLarge {...props} />
+          <AppBarDesktop
+            detailView={detailView}
+            collectionId={collectionId}
+            collectionBreadcrumbs={collectionBreadcrumbs}
+            questionLineage={questionLineage}
+            isNavBarOpen={isNavBarOpen}
+            isNavBarEnabled={isNavBarEnabled}
+            isMetabotVisible={isMetabotVisible}
+            isDocumentSidebarOpen={isDocumentSidebarOpen}
+            isLogoVisible={isLogoVisible}
+            isSearchVisible={isSearchVisible}
+            isEmbeddingIframe={isEmbeddingIframe}
+            isNewButtonVisible={isNewButtonVisible}
+            isAppSwitcherVisible={isAppSwitcherVisible}
+            isCollectionPathVisible={isCollectionPathVisible}
+            isQuestionLineageVisible={isQuestionLineageVisible}
+            isMetricsViewer={isMetricsViewer}
+            isGitSyncVisible={isGitSyncVisible}
+            onSearchItemSelect={onSearchItemSelect}
+            onToggleNavbar={onToggleNavbar}
+            onOpenNavbar={onOpenNavbar}
+          />
         )}
       </ErrorBoundary>
     </header>
   );
-};
+}

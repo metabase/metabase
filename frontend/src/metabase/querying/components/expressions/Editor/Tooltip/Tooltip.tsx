@@ -88,7 +88,6 @@ export function Tooltip({
       closeOnEscape
       middlewares={{ shift: false, flip: false, size: true }}
       floatingStrategy="fixed"
-      positionDependencies={[doc, enclosingFn, state.selection.main.head]}
     >
       <Popover.Target>
         <div className={S.target} />

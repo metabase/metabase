@@ -14,7 +14,7 @@ section: Migrate
 
 > This guide outlines migrating _from_ Metabase Cloud to a self-hosted Metabase. If you want to migrate _to_ Metabase Cloud, check out [this guide](https://www.metabase.com/docs/latest/cloud/migrate/guide) instead.
 
-Migration from Metabase Cloud to self-hosted will keep all of your questions, dashboards, people, settings --- everything in your existing Metabase.
+Migration from Metabase Cloud to self-hosted will keep all of your questions, dashboards, people, settings---everything in your existing Metabase.
 
 To migrate, you'll need to [contact our success team](https://www.metabase.com/help-premium) to get a snapshot of your Metabase's [application database](../../installation-and-operation/migrating-from-h2.md#metabases-application-database). This application database contains information about all the settings, questions, dashboards, models, users, etc from your Metabase Cloud instance. The application database is distinct from any of the databases you have connected to your Metabase. You'll need to host your own PostgreSQL database and import your data by restoring from this snapshot of your application database.
 
@@ -32,14 +32,14 @@ A self-hosted Metabase comes with a built-in H2 application database (H2 is a fi
 
 We recommend using PostgreSQL as your application database, but you can use MySQL or MariaDB as well. Before starting the migration from Metabase Cloud, [configure the application database](../../installation-and-operation/configuring-application-database.md) for your self-hosted instance.
 
-For more on why you should use PostgreSQL as your application database, check out [How to run Metabase in production](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/metabase-in-production).
+For more on why you should use PostgreSQL as your application database, check out [How to run Metabase in production](../../administration/guides/metabase-in-production.md).
 
 ### If you're on a Pro plan, you'll need to switch to a self-hosted Pro plan
 
 If you're migrating from a Metabase Cloud Pro plan to a self-hosted Pro plan, you'll need to cancel your Metabase Cloud Pro plan and start a new Pro self-hosted plan in [Metabase Store](https://store.metabase.com). The switch is necessary because:
 
 - The terms and conditions differ between Cloud and self-hosted plans.
-- You'll need a license token to activate your Pro features when self-hosting.
+- You'll need a [license token](../../installation-and-operation/activating-the-enterprise-edition.md#find-your-license-token) to activate your Pro features when self-hosting.
 
 ## How to migrate from Metabase Cloud to a self-hosted instance
 

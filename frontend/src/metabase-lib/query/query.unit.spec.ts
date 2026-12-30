@@ -36,20 +36,43 @@ describe("fromJsQuery", () => {
   });
 });
 
-describe("toLegacyQuery", () => {
-  it("should serialize a query", () => {
-    const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
-    const legacyQuery = Lib.toLegacyQuery(query);
-    const restoredQuery = Lib.fromJsQuery(SAMPLE_PROVIDER, legacyQuery);
-    expect(legacyQuery.database).toBe(SAMPLE_DATABASE.id);
-    expect(Lib.primarySourceTableId(restoredQuery)).toBe(ORDERS_ID);
-  });
-});
-
 describe("suggestedName", () => {
   it("should suggest a query name", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
     expect(Lib.suggestedName(query)).toBe("Orders");
+  });
+});
+
+describe("notebookAllowsStep", () => {
+  it("uses the previous visible stage when an empty stage intervenes", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count" }],
+        },
+        {},
+        { limit: 2 },
+      ],
+    });
+    expect(Lib.notebookAllowsStep(query, 2, "filters")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, -1, "aggregation")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, 2, "limit")).toBe(true);
+    expect(Lib.notebookAllowsStep(query, 0, "filters")).toBe(true);
+  });
+
+  it("applies summary restrictions with negative stage indexes", () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count" }],
+        },
+        {},
+      ],
+    });
+    expect(Lib.notebookAllowsStep(query, -2, "limit")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, -1, "filters")).toBe(false);
   });
 });
 

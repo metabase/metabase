@@ -1,0 +1,95 @@
+## Keep each custom visualization plugin in the remote sync worktree that syncs it, like the other synced content.
+
+databaseChangeLog:
+  - changeSet:
+      id: dfa7gt
+      author: chodorowicz
+      comment: Add worktree_id, the worktree of a row, the default one (1) for the main app, to custom_viz_plugin
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin ADD COLUMN worktree_id INTEGER DEFAULT 1 NOT NULL
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP COLUMN worktree_id
+
+  - changeSet:
+      id: a8fwf8
+      author: chodorowicz
+      comment: Index the rows of each worktree in custom_viz_plugin, which deleting a worktree deletes
+      changes:
+        - sql:
+            sql: >-
+              CREATE INDEX idx_custom_viz_plugin_worktree_id ON custom_viz_plugin (worktree_id)
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              DROP INDEX idx_custom_viz_plugin_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              DROP INDEX idx_custom_viz_plugin_worktree_id ON custom_viz_plugin
+
+  - changeSet:
+      id: iw96fg
+      author: chodorowicz
+      comment: Delete the custom_viz_plugin rows of a worktree with it
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin ADD CONSTRAINT fk_custom_viz_plugin_worktree_id FOREIGN KEY (worktree_id) REFERENCES remote_sync_worktree (id) ON DELETE CASCADE
+      rollback:
+        - sql:
+            dbms: postgresql,h2
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP CONSTRAINT fk_custom_viz_plugin_worktree_id
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP FOREIGN KEY fk_custom_viz_plugin_worktree_id
+
+  - changeSet:
+      id: hw247u
+      author: chodorowicz
+      comment: Make the unique key custom_viz_plugin_identifier_key of custom_viz_plugin unique per worktree, ending it with worktree_id, as uq_custom_viz_plugin_identifier_worktree_id
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP CONSTRAINT custom_viz_plugin_identifier_key, ADD CONSTRAINT uq_custom_viz_plugin_identifier_worktree_id UNIQUE (identifier, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP CONSTRAINT uq_custom_viz_plugin_identifier_worktree_id, ADD CONSTRAINT custom_viz_plugin_identifier_key UNIQUE (identifier)
+
+  - changeSet:
+      id: av98w0
+      author: chodorowicz
+      comment: Make the unique key identifier of custom_viz_plugin unique per worktree, ending it with worktree_id, as uq_custom_viz_plugin_identifier_worktree_id
+      dbms: mysql,mariadb
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP INDEX identifier, ADD CONSTRAINT uq_custom_viz_plugin_identifier_worktree_id UNIQUE (identifier, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP INDEX uq_custom_viz_plugin_identifier_worktree_id, ADD CONSTRAINT identifier UNIQUE (identifier)
+
+  - changeSet:
+      id: k2vq7e
+      author: chodorowicz
+      comment: Make the unique key uq_custom_viz_plugin_identifier of custom_viz_plugin unique per worktree, ending it with worktree_id, as uq_custom_viz_plugin_identifier_worktree_id
+      dbms: h2
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP CONSTRAINT uq_custom_viz_plugin_identifier;
+              ALTER TABLE custom_viz_plugin ADD CONSTRAINT uq_custom_viz_plugin_identifier_worktree_id UNIQUE (identifier, worktree_id)
+      rollback:
+        - sql:
+            sql: >-
+              ALTER TABLE custom_viz_plugin DROP CONSTRAINT uq_custom_viz_plugin_identifier_worktree_id;
+              ALTER TABLE custom_viz_plugin ADD CONSTRAINT uq_custom_viz_plugin_identifier UNIQUE (identifier)

@@ -38,7 +38,7 @@ export function SendTestEmailWidget() {
         <Text
           role="alert"
           aria-label={getTestEmailErrorMessage(sendTestEmailResult.error)}
-          color="feedback-negative"
+          c="feedback-negative"
           mb="1rem"
         >
           {getTestEmailErrorMessage(sendTestEmailResult.error)}

@@ -63,6 +63,10 @@ Every `<metabase-browser>` attribute and the `CollectionBrowser` props.
 
 Embed an AI chat with web components or the React SDK, so people can ask questions of their data in natural language.
 
+### [Embed a data app](./data-app.md)
+
+Embed a data app with web components or the React SDK, and give people access with groups.
+
 ### [Embedding parameters](./parameters.md)
 
 Set, control, hide, and lock dashboard filters and SQL variables in embedded dashboards and charts, with web components or the React SDK.
@@ -86,6 +90,10 @@ Guest embedding is a secure way to embed charts and dashboards. Guest embeds are
 ### [Customize loading, error, and empty states](./sdk/loading-and-errors.md)
 
 Replace the React SDK's default loading screen, error screen, and no-results image with your own.
+
+### [Test components that use the SDK](./sdk/testing.md)
+
+Unit test your React components without connecting to a Metabase.
 
 ### [Custom visualizations in embeds](./custom-visualizations.md)
 

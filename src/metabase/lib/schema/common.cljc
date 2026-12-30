@@ -1,5 +1,5 @@
 (ns metabase.lib.schema.common
-  (:refer-clojure :exclude [mapv update-keys #?@(:clj [some])])
+  (:refer-clojure :exclude [mapv update-keys #?@(:clj [every? some])])
   (:require
    [clojure.string :as str]
    [medley.core :as m]
@@ -124,7 +124,7 @@
 
 (mr/def ::clause-tag-candidate
   "Any value a `:multi` schema dispatches on with [[mbql-clause-tag]], which may or may not be an MBQL clause."
-  [:schema {::mr/deliberately-open true, :description "a value that may be an MBQL clause"} :any])
+  [:maybe :metabase.util.malli/object])
 
 (mu/defn mbql-clause-tag :- [:maybe :keyword]
   "If `x` is a (possibly not-yet-normalized) MBQL clause, return its `tag`."
@@ -160,19 +160,49 @@
 
 (mr/def ::clause-options
   "The options map of any MBQL clause, MBQL 5 or legacy, possibly not yet normalized; its keys depend on the clause."
-  [:map {:closed false, ::mr/deliberately-open true, :description "options map of any MBQL clause"}])
+  [:map {:closed false, :description "options map of any MBQL clause"}])
+
+(mr/def ::open-json.object
+  "A JSON object kept as it arrived, whatever its keys."
+  [:map {:closed false, :description "a JSON object kept as it arrived"}])
+
+(mr/def ::open-json
+  "A JSON value kept as it arrived: a scalar, a sequence of such values, or a map of any keys."
+  [:or
+   :string
+   :boolean
+   :keyword
+   number?
+   [:sequential [:maybe [:ref ::open-json]]]
+   ::open-json.object])
+
+(mr/def ::java-collection
+  "A Java collection or map that is not a Clojure one, such as the documents a driver builds for its native query."
+  [:fn
+   {:error/message "a Java collection", :json-schema {}}
+   #?(:clj  #(and (not (coll? %))
+                  (or (instance? java.util.Collection %) (instance? java.util.Map %)))
+      :cljs (constantly false))])
+
+(mr/def ::driver-native-form
+  "A native query as a driver takes it: JSON-like data, in which a driver may also keep Java collections."
+  [:or
+   :string :boolean :keyword number?
+   ::java-collection
+   [:sequential [:maybe [:ref ::driver-native-form]]]
+   ::open-json.object])
 
 (mr/def ::database-details
-  "Connection details for a Database; the `.cljc` equivalent of [[metabase.util.malli.schema/DatabaseDetails]]."
-  [:map {:closed false, ::mr/deliberately-open true, :description "database connection details"}])
+  "Connection details for a Database; the `.cljc` equivalent of `:metabase.warehouses.schema/database.connection-details`."
+  [:map {:closed false, :description "database connection details"}])
 
 (mr/def ::database-settings
-  "A Database's `:settings`; the `.cljc` equivalent of [[metabase.util.malli.schema/DatabaseSettings]]."
-  [:map {:closed false, ::mr/deliberately-open true, :description "database settings"}])
+  "A Database's `:settings`; the `.cljc` equivalent of `:metabase.warehouses.schema/database.local-settings`."
+  [:map {:closed false, :description "database settings"}])
 
 (mr/def ::exception-data
   "The `ex-data` of an exception; the `.cljc` equivalent of [[metabase.util.malli.schema/ExceptionData]]."
-  [:map {:closed false, ::mr/deliberately-open true, :description "exception data"}])
+  [:map {:closed false, :description "exception data"}])
 
 (mr/def ::field-value
   "One value of a Field; the `.cljc` equivalent of [[metabase.util.malli.schema/FieldValue]]."
@@ -231,25 +261,28 @@
 ;;; only support fixing really broken types like `:type/creationtime` to `:type/CreationTime` in prod... Malli checks
 ;;; will throw in dev. See [[metabase.lib.schema.common-test/normalize-base-type-test]] for more info
 
-(mu/defn- normalize-base-type* :- [:maybe [:ref ::base-type]]
-  [x :- [:or :nil :string :keyword]]
-  (normalize-keyword x))
+(mu/defn- check-base-type :- [:maybe [:ref ::base-type]]
+  [x :- :keyword]
+  x)
+
+(defn- lower-cased-base-type
+  "The base type whose lower-cased name the keyword `k` is, or nil."
+  [k]
+  (when (and (= (namespace k) "type")
+             (not (isa? k :type/*))
+             (= (u/lower-case-en (name k)) (name k)))
+    (m/find-first (fn [base-type]
+                    (= (u/lower-case-en (name base-type)) (name k)))
+                  (descendants :type/*))))
 
 (defn normalize-base-type
   "Normalize `x` to a base type keyword, repairing the lower-cased type names some prod fingerprints were stored
-  under (#63397). Returns `nil` if it isn't keyword-able."
+  under (#63397), which throws where Malli is enforced. Returns anything else as it is, for the schema to reject."
   [x]
-  (when-let [k (normalize-base-type* x)]
-    (or (cond
-          (isa? k :type/*)
-          k
-
-          (and (= (namespace k) "type")
-               (= (u/lower-case-en (name k)) (name k)))
-          (m/find-first (fn [base-type]
-                          (= (u/lower-case-en (name base-type)) (name k)))
-                        (descendants :type/*)))
-        k)))
+  (let [k (normalize-keyword x)]
+    (if-let [base-type (when (keyword? k) (lower-cased-base-type k))]
+      (do (check-base-type k) base-type)
+      k)))
 
 (mr/def ::base-type
   [:and
@@ -274,15 +307,19 @@
                       (str "Not a valid coercion strategy: " (pr-str value)))}
     coercion-strategy?]])
 
+(defn- normalize-external-options-map
+  "[[normalize-options-map]] for the options of an exported clause, which can have no `:lib/uuid`."
+  [m]
+  ;; remove deprecated `:ident` key
+  (dissoc (normalize-map m) :ident))
+
 (defn normalize-options-map
   "Basic normalization behavior for an MBQL clause options map."
   [m]
-  (let [m (normalize-map m)]
-    (-> m
-        ;; add `:lib/uuid` if it's missing
-        (cond-> (not (:lib/uuid m)) (assoc :lib/uuid (str (random-uuid))))
-        ;; remove deprecated `:ident` key
-        (dissoc :ident))))
+  (let [m (normalize-external-options-map m)]
+    ;; add `:lib/uuid` if it's missing
+    (cond-> m
+      (not (:lib/uuid m)) (assoc :lib/uuid (str (random-uuid))))))
 
 (defn- unfussy-sorted-map-compare [x y]
   (cond
@@ -440,10 +477,11 @@
   "[[::options]] as serialization writes them, keeping only the `:lib/uuid`s other clauses refer to."
   (update (mr/schema ::options) 2
           (fn [map-form]
-            (mapv #(if (and (vector? %) (= :lib/uuid (first %)))
-                     [:lib/uuid {:optional true} (peek %)]
-                     %)
-                  map-form))))
+            (-> (mapv #(if (and (vector? %) (= :lib/uuid (first %)))
+                         [:lib/uuid {:optional true} (peek %)]
+                         %)
+                      map-form)
+                (assoc-in [1 :decode/normalize] #'normalize-external-options-map)))))
 
 (mr/def ::external-op
   [:map {:closed true}

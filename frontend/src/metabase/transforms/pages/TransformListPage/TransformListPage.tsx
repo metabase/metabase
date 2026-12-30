@@ -1,6 +1,7 @@
 import type { Row } from "@tanstack/react-table";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { t } from "ttag";
+import { useLatest } from "react-use";
+import { msgid, ngettext, t } from "ttag";
 
 import {
   skipToken,
@@ -8,32 +9,42 @@ import {
   useListCollectionsTreeQuery,
   useListTransformsQuery,
 } from "metabase/api";
-import {
-  CollectionRowModal,
-  type CollectionRowModalState,
-} from "metabase/common/collections/components/CollectionRowModal";
+import { CollectionRowModal } from "metabase/common/collections/components/CollectionRowModal";
 import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { OwnerSummaryCell } from "metabase/common/data-studio/components/OwnerSummaryCell";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { getLatestDate } from "metabase/common/data-studio/utils/get-latest-date";
+import {
+  type OwnerIdentity,
+  countOwners,
+  getNoOwnerLabel,
+} from "metabase/common/data-studio/utils/owners";
 import { useHasTokenFeature } from "metabase/common/hooks";
 import CS from "metabase/css/core/index.css";
-import {
-  PLUGIN_REMOTE_SYNC,
-  PLUGIN_REPLACEMENT,
-  PLUGIN_TRANSFORMS_PYTHON,
-} from "metabase/plugins";
+import { PLUGIN_REPLACEMENT, PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
-import { useSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+  useSetting,
+} from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
-import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
-import { getShouldShowPythonTransformsUpsell } from "metabase/transforms/selectors";
 import {
+  canReadPythonLibraries,
+  canReadTransforms,
+  getShouldShowPythonTransformsUpsell,
+} from "metabase/transforms/selectors";
+import {
+  Box,
   Card,
+  Code,
   Ellipsified,
   EntityNameCell,
   Flex,
@@ -53,30 +64,24 @@ import { getUserName } from "metabase/utils/user";
 
 import { CollectionRowMenu } from "./CollectionRowMenu";
 import { CreateTransformMenu } from "./CreateTransformMenu";
+import { DeleteTransformsFolderModal } from "./DeleteTransformsFolderModal";
 import S from "./TransformListPage.module.css";
-import { type TreeNode, getCollectionNodeId, isCollectionNode } from "./types";
+import {
+  type TransformsFolderModalState,
+  type TreeNode,
+  getCollectionNodeId,
+  isCollectionNode,
+} from "./types";
 import {
   buildTreeData,
   getDefaultExpandedIds,
-  getRemoteSyncChangesTarget,
+  getFolderTransforms,
   useGetTransformWarnings,
 } from "./utils";
 
 const getNodeId = (node: TreeNode) => node.id;
 const getSubRows = (node: TreeNode) => node.children;
 const isFilterable = (node: TreeNode) => node.nodeType === "transform";
-
-const countTransforms = (node: TreeNode): number => {
-  if (!node.children) {
-    return 0;
-  }
-  return node.children.reduce((count, child) => {
-    if (child.nodeType === "transform") {
-      return count + 1;
-    }
-    return count + countTransforms(child);
-  }, 0);
-};
 
 const isRowDisabled = (row: Row<TreeNode>) => {
   return row.original.can_read === false;
@@ -87,7 +92,10 @@ const getRowHref = (row: Row<TreeNode>) => {
     return null;
   }
   if (row.original.nodeType === "transform" && row.original.transformId) {
-    return Urls.transform(row.original.transformId);
+    return Urls.transform({
+      id: row.original.transformId,
+      name: row.original.name,
+    });
   }
   if (row.original.nodeType === "library" && row.original.url) {
     return row.original.url;
@@ -107,6 +115,65 @@ const NODE_ICON_COLORS: Record<TreeNode["nodeType"], ColorName> = {
 };
 
 const getNodeIconColor = (node: TreeNode) => NODE_ICON_COLORS[node.nodeType];
+
+function getOwnerLabel(node: TreeNode): string | null {
+  const owner = node.owner;
+  if (owner?.first_name || owner?.last_name) {
+    return getUserName(owner) ?? null;
+  }
+  return node.owner_email ?? owner?.email ?? null;
+}
+
+function getOwner(node: TreeNode): OwnerIdentity | null {
+  const name = getOwnerLabel(node);
+  if (name == null) {
+    return null;
+  }
+  // Two users can share a name, so tell owners apart by who they are
+  const key = node.owner ? `user:${node.owner.id}` : `email:${name}`;
+  return { key, name };
+}
+
+/** The transforms below a folder row, only those that match the search when there is one. */
+function getTransformNodes(row: Row<TreeNode>): TreeNode[] {
+  return row
+    .getLeafRows()
+    .map((leafRow) => leafRow.original)
+    .filter((node) => node.nodeType === "transform");
+}
+
+function FolderOwnerCell({ row }: { row: Row<TreeNode> }) {
+  const transforms = getTransformNodes(row);
+  if (transforms.length === 0) {
+    return <EmptyCell />;
+  }
+  return <OwnerSummaryCell {...countOwners(transforms, getOwner)} />;
+}
+
+function FolderUpdatedAtCell({ row }: { row: Row<TreeNode> }) {
+  const latestDate = getLatestDate(
+    getTransformNodes(row).map((node) => node.updated_at),
+  );
+  return latestDate ? (
+    <Ellipsified>
+      <DateTime value={latestDate} />
+    </Ellipsified>
+  ) : (
+    <EmptyCell />
+  );
+}
+
+function FolderOutputTableCell({ row }: { row: Row<TreeNode> }) {
+  const count = getTransformNodes(row).filter(
+    (node) => node.target?.name,
+  ).length;
+  return count > 0 ? (
+    <Box>{ngettext(msgid`${count} table`, `${count} tables`, count)}</Box>
+  ) : (
+    <EmptyCell />
+  );
+}
+
 const globalFilterFn = (
   row: { original: TreeNode },
   _columnId: string,
@@ -124,8 +191,8 @@ const globalFilterFn = (
 
 export const TransformListPage = () => {
   const location = useLocation();
-  const { transformsDatabases = [], isLoadingDatabases } =
-    useTransformPermissions();
+  const canRead = useSelector(canReadTransforms);
+  const canReadLibrary = useSelector(canReadPythonLibraries);
   const targetCollectionId =
     Urls.extractEntityId(
       new URLSearchParams(location.search).get("collectionId") ?? undefined,
@@ -133,7 +200,14 @@ export const TransformListPage = () => {
   const hasScrolledRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [collectionModal, setCollectionModal] =
-    useState<CollectionRowModalState>();
+    useState<TransformsFolderModalState>();
+  // A delete that ends after the user cancelled and opened another modal must not close that one.
+  const currentModalRef = useLatest(collectionModal);
+  const closeModal = (modal: TransformsFolderModalState) => {
+    if (currentModalRef.current === modal) {
+      setCollectionModal(undefined);
+    }
+  };
   const hasPythonTransformsFeature = useHasTokenFeature("transforms-python");
   const isMeterLocked = useSetting("transforms-meter-locked");
 
@@ -158,17 +232,21 @@ export const TransformListPage = () => {
     isLoading: isLoadingTransforms,
   } = useListTransformsQuery({});
 
-  const isLoading =
-    isLoadingCollections || isLoadingTransforms || isLoadingDatabases;
+  const isLoading = isLoadingCollections || isLoadingTransforms;
   const error = collectionsError ?? transformsError;
   const shouldShowPythonTransformsUpsell = useSelector(
     getShouldShowPythonTransformsUpsell,
   );
 
   const warningsByTransformId = useGetTransformWarnings(transforms);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
 
   const treeData = useMemo(() => {
-    const data = buildTreeData(collections, transforms);
+    const data = buildTreeData(collections, transforms, {
+      isRemoteSyncEnabled,
+      isRemoteSyncMarkOfficial,
+    });
 
     // It will trigger the upsell modal if the feature isn't enabled.
     const shouldShowPythonLibraryRow =
@@ -183,16 +261,18 @@ export const TransformListPage = () => {
         url: Urls.transformPythonLibrary({
           path: PLUGIN_TRANSFORMS_PYTHON.sharedLibImportPath,
         }),
-        can_read: transformsDatabases.length > 0,
+        can_read: canReadLibrary,
       });
     }
     return data;
   }, [
     collections,
     hasPythonTransformsFeature,
+    isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
     shouldShowPythonTransformsUpsell,
     transforms,
-    transformsDatabases.length,
+    canReadLibrary,
   ]);
 
   const defaultExpanded = useMemo(
@@ -217,61 +297,73 @@ export const TransformListPage = () => {
           }),
       },
       {
-        id: "owner",
-        accessorFn: (node) => {
-          const owner = node.owner;
-          if (owner) {
-            return owner.first_name && owner.last_name
-              ? `${owner.first_name} ${owner.last_name}`
-              : owner.email;
-          }
-          return node.owner_email ?? "";
-        },
-        header: t`Owner`,
-        minWidth: 160,
-        enableSorting: true,
-        cell: ({ row }) => {
-          const owner = row.original.owner;
-          const hasUserName = owner?.first_name || owner?.last_name;
-
-          if (hasUserName) {
-            const displayName = getUserName(owner);
-            return <Ellipsified>{displayName}</Ellipsified>;
-          }
-
-          const ownerEmail = row.original.owner_email ?? owner?.email;
-          if (ownerEmail) {
-            return <Ellipsified>{ownerEmail}</Ellipsified>;
-          }
-
-          return null;
-        },
-      },
-      {
-        id: "updated_at",
-        accessorKey: "updated_at",
-        header: t`Last Modified`,
-        maxWidth: 200,
-        minWidth: "auto",
-        enableSorting: true,
-        sortingFn: "datetime",
-        sortDescFirst: true,
-        cell: ({ row }) =>
-          row.original.updated_at ? (
-            <DateTime value={row.original.updated_at} />
-          ) : null,
-      },
-      {
         id: "output_table",
         accessorFn: (node) => node.target?.name ?? "",
         header: t`Output table`,
         minWidth: 200,
         maxAutoWidth: 800,
         enableSorting: true,
-        cell: ({ row }) =>
-          row.original.target?.name ? (
-            <Ellipsified>{row.original.target.name}</Ellipsified>
-          ) : null,
+        cell: ({ row }) => {
+          if (row.original.nodeType === "folder") {
+            return <FolderOutputTableCell row={row} />;
+          }
+          return row.original.target?.name ? (
+            <Code bg="transparent" p={0} display="block" maw="100%">
+              <Ellipsified ff="inherit" fz="inherit" lh="inherit">
+                {row.original.target.name}
+              </Ellipsified>
+            </Code>
+          ) : (
+            <EmptyCell />
+          );
+        },
+      },
+      {
+        id: "owner",
+        // Sorts by the label the cell shows
+        accessorFn: (node) => getOwnerLabel(node) ?? "",
+        header: t`Owner`,
+        minWidth: 160,
+        enableSorting: true,
+        cell: ({ row }) => {
+          if (row.original.nodeType === "folder") {
+            return <FolderOwnerCell row={row} />;
+          }
+          if (row.original.nodeType === "library") {
+            return <EmptyCell />;
+          }
+          const ownerLabel = getOwnerLabel(row.original);
+          return ownerLabel ? (
+            <Ellipsified>{ownerLabel}</Ellipsified>
+          ) : (
+            <EmptyCell>{getNoOwnerLabel()}</EmptyCell>
+          );
+        },
+      },
+      {
+        id: "updated_at",
+        accessorKey: "updated_at",
+        header: t`Last Modified`,
+        // Sized to the measured dates. A cap narrower than a long date
+        // ("September 28, 2026, 12:45 PM") clipped it in a wide list.
+        width: "auto",
+        enableSorting: true,
+        sortingFn: "datetime",
+        sortDescFirst: true,
+        cell: ({ row }) => {
+          if (row.original.nodeType === "folder") {
+            return <FolderUpdatedAtCell row={row} />;
+          }
+          // Measurement samples some rows, so a longer date further down
+          // truncates rather than overflowing into the next column
+          return row.original.updated_at ? (
+            <Ellipsified>
+              <DateTime value={row.original.updated_at} />
+            </Ellipsified>
+          ) : (
+            <EmptyCell />
+          );
+        },
       },
       {
         id: "actions",
@@ -281,14 +373,14 @@ export const TransformListPage = () => {
         cell: ({ row }) =>
           isCollectionNode(row.original) ? (
             <CollectionRowMenu
-              collection={row.original.collection}
-              transformCount={countTransforms(row.original)}
+              folder={row.original}
+              transforms={getFolderTransforms(row.original, transforms ?? [])}
               onOpenModal={setCollectionModal}
             />
           ) : null,
       },
     ];
-  }, [hasPythonTransformsFeature, warningsByTransformId]);
+  }, [hasPythonTransformsFeature, warningsByTransformId, transforms]);
 
   const treeTableInstance = useTreeTableInstance({
     data: treeData,
@@ -345,7 +437,7 @@ export const TransformListPage = () => {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
-          {transformsDatabases.length > 0 && (
+          {canRead && (
             <>
               <CreateTransformMenu />
               <PLUGIN_REPLACEMENT.TransformToolsMenu />
@@ -355,7 +447,7 @@ export const TransformListPage = () => {
 
         <Card withBorder p={0}>
           {isLoading ? (
-            <TreeTableSkeleton columnWidths={[0.35, 0.15, 0.15, 0.2, 0.05]} />
+            <TreeTableSkeleton columnWidths={[0.35, 0.2, 0.15, 0.15, 0.05]} />
           ) : (
             <TreeTable
               instance={treeTableInstance}
@@ -370,10 +462,17 @@ export const TransformListPage = () => {
           )}
         </Card>
       </Stack>
-      <CollectionRowModal
-        modal={collectionModal}
-        onClose={() => setCollectionModal(undefined)}
-      />
+      {collectionModal?.type === "delete" ? (
+        <DeleteTransformsFolderModal
+          folder={collectionModal.folder}
+          onClose={() => closeModal(collectionModal)}
+        />
+      ) : (
+        <CollectionRowModal
+          modal={collectionModal}
+          onClose={() => setCollectionModal(undefined)}
+        />
+      )}
       <Outlet />
     </PageContainer>
   );
@@ -420,7 +519,6 @@ function getNameCell({
   const iconColor = hasWarning
     ? "feedback-warning"
     : getNodeIconColor(row.original);
-  const changesTarget = getRemoteSyncChangesTarget(row.original);
 
   return (
     <Group gap="sm" wrap="nowrap" miw={0}>
@@ -431,9 +529,6 @@ function getNameCell({
         name={row.original.name}
         ellipsifiedProps={{ ...getTooltipProps(getWarningMessage()) }}
       />
-      {changesTarget && (
-        <PLUGIN_REMOTE_SYNC.ChangesBadge target={changesTarget} />
-      )}
       {isLibraryWithoutFeature && <UpsellGem.New size={14} />}
     </Group>
   );

@@ -54,7 +54,7 @@ export function DependentsSection({ cardId }: DependentsSectionProps) {
     <Stack role="region" aria-label={label}>
       <Group justify="space-between" wrap="nowrap">
         <Group gap="sm" wrap="nowrap">
-          <Badge color="brand" size="sm">
+          <Badge color="brand" size="lg">
             {allDependents.length}
           </Badge>
           <Title order={5}>{label}</Title>
@@ -70,6 +70,7 @@ export function DependentsSection({ cardId }: DependentsSectionProps) {
               filterOptions={filterOptions}
               availableGroupTypes={DEPENDENTS_GROUP_TYPES}
               isCompact
+              compactSize="md"
               hasDefaultFilterOptions={hasDefaultFilterOptions}
               onFilterOptionsChange={setFilterOptions}
             />

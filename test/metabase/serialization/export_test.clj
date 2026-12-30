@@ -37,3 +37,22 @@
           before    (isolation)]
       (is (= java.sql.Connection/TRANSACTION_REPEATABLE_READ (serialization/with-export-transaction (isolation))))
       (is (= before (isolation))))))
+
+(deftest row-keys-test
+  (testing "the key of a row, from its primary key and identity columns alone, is the key of the entity it exports to"
+    (mt/with-temp [:model/Collection        {coll-id :id}  {}
+                   :model/Card              {card-id :id}  {:collection_id coll-id}
+                   :model/Table             {table-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "row_keys_table"}
+                   :model/Field             {field-id :id} {:table_id table-id :name "row_keys_field"}
+                   :model/Field             {nested-id :id} {:table_id table-id :parent_id field-id :name "nested"}
+                   :model/TableUserSettings {tus-id :id}   {:table_id table-id :description "described"}
+                   :model/FieldUserSettings {fus-id :id}   {:field_id nested-id :description "described"}]
+      (doseq [[model id] [[:model/Card card-id]
+                          [:model/TableUserSettings tus-id]
+                          [:model/FieldUserSettings fus-id]
+                          [:model/Field nested-id]]]
+        (testing model
+          (let [pk (first (t2/primary-keys model))]
+            (is (= (mapv serialization/key-of (serialization/export-batch model [(t2/select-one model pk id)]))
+                   (serialization/row-keys model [(t2/select-one (into [model pk] (serialization/identity-columns model))
+                                                                 pk id)])))))))))

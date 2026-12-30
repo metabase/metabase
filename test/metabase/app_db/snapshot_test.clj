@@ -1,10 +1,10 @@
 (ns ^:mb/app-db-migrations-test metabase.app-db.snapshot-test
-  "Guards the checked-in app DB snapshots against drift.
+  "Guards the pinned app DB snapshots against drift.
 
   A snapshot stands in for every changeset up to its boundary, so it is only safe while loading it and migrating the
   rest produces the same DB as migrating the whole changelog from scratch.
   That is what these tests check, and it is what breaks if someone edits a changeset at or below the boundary without
-  regenerating the snapshot.
+  regenerating the snapshot (see [[metabase.app-db.snapshot-test-util.generate]]).
 
   The comparison always runs on H2, where a full replay takes seconds, so drift Liquibase cannot see, such as an edit
   to a custom migration's code, is caught on every backend run.
@@ -17,14 +17,21 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
+   [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.versions :as versions]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.snapshot-test-util :as snapshot]
+   [metabase.app-db.snapshot-test-util.generate :as generate]
+   [metabase.app-db.test-util :as mdb.test-util]
+   [metabase.audit-app.task.partitions :as partitions]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.test :as mt]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -44,6 +51,9 @@
 
 (defn- changelog-table? [table-name]
   (contains? changelog-tables (u/upper-case-en table-name)))
+
+(defn- versions-table? [table-name]
+  (= "DATABASECHANGELOG_VERSION" (u/upper-case-en table-name)))
 
 (defn- table-names
   "The user table names exactly as the DB reports them, not case-folded."
@@ -199,15 +209,17 @@
                                 ["SELECT SETTING_NAME, SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS"]))))
 
 (defn- changelog-fingerprint
-  "Which changesets the DB believes it has run, from `[id author filename]` to `{:md5sum ..., :exectype ...}`."
+  "Which changesets the DB believes it has run, from `[id author filename]` to `{:md5sum ..., :exectype ...}`.
+  Synthetic version-tracking marker rows are left out, since they are not changesets."
   [^java.sql.Connection conn]
   ;; Keyed on all three because that is how Liquibase tells changesets apart, and the changelog has ids that appear in
   ;; more than one file. The execution date, order, deployment and Liquibase version legitimately differ between a
   ;; replay and a snapshot load, so they are left out.
   (into (sorted-map)
-        (map (fn [{:keys [id author filename] :as row}]
-               [[id author filename] (select-keys row [:md5sum :exectype])]))
-        (jdbc/query {:connection conn} ["SELECT id, author, filename, md5sum, exectype FROM DATABASECHANGELOG"])))
+        (comp (remove versions/legacy-version-tracking-marker?)
+              (map (fn [{:keys [id author filename] :as row}]
+                     [[id author filename] (select-keys row [:md5sum :exectype])])))
+        (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id :author :filename :md5sum :exectype] :from [:DATABASECHANGELOG]}))))
 
 (defn- recorded-changesets
   "The `[id author filename]` of every changeset DATABASECHANGELOG records as run.
@@ -216,7 +228,7 @@
   (into #{}
         (comp (remove versions/legacy-version-tracking-marker?)
               (map (juxt :id :author :filename)))
-        (jdbc/query {:connection conn} ["SELECT id, author, filename FROM DATABASECHANGELOG"])))
+        (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id :author :filename] :from [:DATABASECHANGELOG]}))))
 
 ;; If a migration starts seeding randomness into some other column, the drift test fails on that column; add it here.
 (def ^:private generated-columns
@@ -235,13 +247,9 @@
 ;; server tried so far happens to agree on them, which is luck rather than a guarantee. Nothing references either
 ;; table, and their rows are still compared, so a seeded row going missing, appearing twice, or changing what it
 ;; points at still fails.
-;;
-;; The version table is here for a different reason. A loaded snapshot has no version rows, so the first run against
-;; it backfills one for the snapshot's deployment, which the per-major split then replaces. That uses up an id a full
-;; replay never does, and every later row is numbered one higher.
 (def ^:private unstable-id-tables
   "Tables whose auto-generated `id` two migration runs can disagree on, so only that column is dropped."
-  #{"DATABASECHANGELOG_VERSION" "METABOT_PERMISSIONS" "TRANSFORM_JOB_TRANSFORM_TAG"})
+  #{"METABOT_PERMISSIONS" "TRANSFORM_JOB_TRANSFORM_TAG"})
 
 (defn- unstable-columns
   "Upper-cased columns of `table` whose values two separate migration runs cannot be expected to share.
@@ -254,13 +262,81 @@
                   col-name)))
         (columns conn db-type table)))
 
+(defn- versions-fingerprint
+  "Normalized `DATABASECHANGELOG_VERSION` rows:
+  - `:legacy` holds `[deployment_id metabase_version ran_migrations]` for every `mjrNNN` deployment, which must match
+    identically between scratch and snapshot replays.
+  - `:other` holds `[metabase_version ran_migrations]` for every non-`mjrNNN` deployment (including
+    [[snapshot/deployment-id]]), dropping the random `deployment_id` Liquibase assigns per run so both empty and
+    non-empty replay tails match a scratch replay."
+  [^java.sql.Connection conn]
+  (let [rows      (when (versions/versions-table-exists? conn)
+                    (jdbc/query {:connection conn}
+                                (mdb.test-util/format-sql
+                                 {:select [:deployment_id :metabase_version :ran_migrations]
+                                  :from   [(keyword (versions/versions-table-name))]})))
+        normalize (fn [{:keys [deployment_id metabase_version ran_migrations]}]
+                    {:deployment_id    deployment_id
+                     :metabase_version metabase_version
+                     :ran_migrations   (or (true? ran_migrations) (= 1 ran_migrations))})
+        norm-rows (map normalize rows)]
+    {:legacy (into #{}
+                   (comp (filter #(str/starts-with? (str (:deployment_id %)) "mjr"))
+                         (map (juxt :deployment_id :metabase_version :ran_migrations)))
+                   norm-rows)
+     :other  (into #{}
+                   (comp (remove #(str/starts-with? (str (:deployment_id %)) "mjr"))
+                         (map (juxt :metabase_version :ran_migrations)))
+                   norm-rows)}))
+
+(defn- invalid-deployment-versions
+  "Any real deployment in `DATABASECHANGELOG` that does not have exactly one `ran_migrations = true` row in
+  `DATABASECHANGELOG_VERSION`."
+  [^java.sql.Connection conn]
+  (let [changelog-rows (jdbc/query {:connection conn}
+                                   (mdb.test-util/format-sql {:select [:filename :deployment_id]
+                                                              :from   [:DATABASECHANGELOG]}))
+        real-deps      (into #{}
+                             (comp (remove versions/legacy-version-tracking-marker?)
+                                   (keep :deployment_id))
+                             changelog-rows)
+        version-rows   (when (versions/versions-table-exists? conn)
+                         (jdbc/query {:connection conn}
+                                     (mdb.test-util/format-sql
+                                      {:select [:deployment_id :ran_migrations]
+                                       :from   [(keyword (versions/versions-table-name))]})))
+        ran-counts     (frequencies
+                        (keep (fn [{:keys [deployment_id ran_migrations]}]
+                                (when (or (true? ran_migrations) (= 1 ran_migrations))
+                                  deployment_id))
+                              version-rows))]
+    (vec (for [dep (sort real-deps)
+               :let [n (get ran-counts dep 0)]
+               :when (not= 1 n)]
+           {:deployment-id dep, :ran-version-count n}))))
+
+(defn- invalid-marker-deployments
+  "Any `legacy-version-tracking` marker rows whose `deployment_id` owns no real changeset row."
+  [^java.sql.Connection conn]
+  (let [rows      (jdbc/query {:connection conn}
+                              (mdb.test-util/format-sql {:select [:id :filename :deployment_id]
+                                                         :from   [:DATABASECHANGELOG]}))
+        markers   (filter versions/legacy-version-tracking-marker? rows)
+        real-deps (into #{}
+                        (comp (remove versions/legacy-version-tracking-marker?)
+                              (map :deployment_id))
+                        rows)]
+    (vec (remove (comp real-deps :deployment_id) markers))))
+
 (defn- data-fingerprint
   "The rows migrations seeded, from table to the frequencies of its row shapes, without the [[unstable-columns]].
-  Tables with no rows are left out."
+  Tables with no rows, changelog tables, and `DATABASECHANGELOG_VERSION` (compared via [[versions-fingerprint]]) are
+  left out."
   [^java.sql.Connection conn db-type]
   (into (sorted-map)
         (for [table (table-names conn db-type)
-              :when (not (changelog-table? table))
+              :when (not (or (changelog-table? table)
+                             (versions-table? table)))
               :let  [skip (unstable-columns conn db-type table)
                      rows (jdbc/query {:connection conn} [(format "SELECT * FROM %s" table)])]
               ;; a table with no seeded rows tells us nothing, and there are a lot of them
@@ -272,12 +348,26 @@
                                row))
                        rows))])))
 
+;; On Postgres, `v64.2026-07-25T00:39:56` names the first `query_execution` partition after the month after it runs, so
+;; a snapshot dumped in November holds `query_execution_2026_12` while a replay in December creates
+;; `query_execution_2027_01`. Neither is drift.
+(defn- undated-partition-names
+  "Map of each date-named `query_execution` partition in `table-names` to a name holding its position instead."
+  [table-names]
+  (into {}
+        (map-indexed (fn [i table] [table (str "query_execution_partition_" i)]))
+        (sort (filter #(re-matches #"(?i)query_execution_\d{4}_\d{2}" %) table-names))))
+
 (defn- fingerprint [^java.sql.Connection conn db-type]
-  {:schema    (schema-fingerprint conn db-type)
-   :views     (view-fingerprint conn db-type)
-   :database  (database-attributes conn db-type)
-   :changelog (changelog-fingerprint conn)
-   :data      (data-fingerprint conn db-type)})
+  (let [renames (undated-partition-names (table-names conn db-type))]
+    (walk/postwalk
+     #(if (string? %) (get renames % %) %)
+     {:schema    (schema-fingerprint conn db-type)
+      :views     (view-fingerprint conn db-type)
+      :database  (database-attributes conn db-type)
+      :changelog (changelog-fingerprint conn)
+      :versions  (versions-fingerprint conn)
+      :data      (data-fingerprint conn db-type)})))
 
 (defn- timed
   "Run `thunk` and return how many milliseconds it took."
@@ -290,7 +380,7 @@
   "Log what the snapshot buys on this machine: the time to reach a fully migrated app DB by replaying the whole
   changelog, against the time to load the snapshot and replay only what it does not record.
   Neither includes fingerprinting."
-  [db-type full-ms snapshot-ms]
+  [db-type version full-ms snapshot-ms]
   ;; This is the same work [[metabase.test.initialize.db/init!]] does once per test JVM, so the difference is what
   ;; every backend job saves at startup. The log4j test config gives this namespace a console appender of its own, so
   ;; the line lands in the job output; everything else logged at INFO during a test run only reaches the JSON log.
@@ -299,7 +389,7 @@
                     "-- saves %dms (%.1fx)")
                (name db-type)
                full-ms
-               snapshot/snapshot-version
+               version
                snapshot-ms
                saved
                (if (pos? snapshot-ms)
@@ -308,52 +398,78 @@
 
 ;;; --------------------------------------------------- the tests ---------------------------------------------------
 
+(defn- is-pinned
+  "Fail unless SHA256SUMS pins the SQL of `version` and `flavor`. Without a pin, tests cannot fetch the snapshot and
+  would skip it."
+  [version flavor]
+  (is (some? (snapshot/pin version flavor))
+      (format "test_resources/app_db_snapshots/SHA256SUMS should pin %s, since its meta.edn has a :generated-at"
+              (snapshot/sql-path version flavor))))
+
+(deftest every-published-snapshot-is-pinned-test
+  (testing "SHA256SUMS pins every flavor of every published snapshot"
+    (is (seq snapshot/snapshot-versions))
+    (doseq [version snapshot/snapshot-versions
+            flavor  (sort snapshot/flavors)]
+      (is-pinned version flavor))))
+
 (deftest snapshot-loads-cleanly-test
-  (testing "the checked-in snapshot loads into an empty app DB and leaves the changelog where its metadata says"
+  (testing "the pinned snapshot loads into an empty app DB and leaves the changelog where its metadata says"
     (mt/test-drivers #{:h2 :mysql :postgres}
-      (let [driver driver/*driver*]
-        (impl/with-temp-empty-app-db [conn driver]
-          (let [flavor    (snapshot/flavor conn driver)
-                loadable? (snapshot/loadable? conn driver)]
-            (is loadable? (format "a snapshot should be checked in for %s" flavor))
-            (when loadable?
-              (snapshot/load-snapshot! conn driver)
-              (let [changesets (snapshot/changesets conn)
-                    through    (snapshot/through-changeset-id)
-                    boundary   (u/index-of (comp #{through} first) changesets)
-                    recorded   (recorded-changesets conn)]
-                (is (some? boundary)
-                    "the snapshot's boundary changeset should still exist in the changelog")
-                (is (some (comp #{through} first) recorded)
-                    "the snapshot should record its boundary changeset")
-                (is (empty? (remove (set changesets) recorded))
-                    "every changeset the snapshot records should still be in the changelog")
-                (is (= :valid (liquibase/with-liquibase [lb conn]
-                                (.validate lb)
-                                :valid))
-                    "Liquibase should accept the checksums the snapshot records")
-                ;; not a failure: these run after the snapshot loads, so tests stay correct, and they cost the same with
-                ;; or without it. Regenerating would load them too.
-                (when-let [missing (when boundary
-                                     (seq (remove recorded (take (inc boundary) changesets))))]
-                  (log/infof (str "app DB snapshot %s [%s] predates %d changesets before its boundary, "
-                                  "which run after it loads: %s")
-                             snapshot/snapshot-version flavor (count missing)
-                             (str/join ", " (map first missing))))))))))))
+      (doseq [version snapshot/snapshot-versions
+              :let    [driver driver/*driver*]]
+        (testing version
+          (impl/with-temp-empty-app-db [conn driver]
+            (let [flavor (snapshot/flavor conn driver)]
+              (is-pinned version flavor)
+              (when (snapshot/loadable? conn driver version)
+                (snapshot/load-snapshot! conn driver version)
+                (let [changesets (snapshot/changesets conn)
+                      through    (snapshot/through-changeset-id version)
+                      boundary   (u/index-of (comp #{through} first) changesets)
+                      recorded   (recorded-changesets conn)]
+                  (is (some? boundary)
+                      "the snapshot's boundary changeset should still exist in the changelog")
+                  (is (some (comp #{through} first) recorded)
+                      "the snapshot should record its boundary changeset")
+                  (is (empty? (remove (set changesets) recorded))
+                      "every changeset the snapshot records should still be in the changelog")
+                  (is (= :valid (liquibase/with-liquibase [lb conn]
+                                  (.validate lb)
+                                  :valid))
+                      "Liquibase should accept the checksums the snapshot records")
+                  (when (nil? (versions/legacy-major through))
+                    (let [expected-major (parse-long (subs version 1))]
+                      (is (versions/versions-table-exists? conn)
+                          "a version-less snapshot should carry databasechangelog_version")
+                      (is (= expected-major
+                             (liquibase/with-liquibase [lb conn]
+                               (versions/current-schema-major conn (.getDatabase lb))))
+                          "a version-less snapshot should record its own major version")))
+                  ;; not a failure: these run after the snapshot loads, so tests stay correct, and they cost the same
+                  ;; with or without it. Regenerating would load them too.
+                  (when-let [missing (when boundary
+                                       (seq (remove recorded (take (inc boundary) changesets))))]
+                    (log/infof (str "app DB snapshot %s [%s] predates %d changesets before its boundary, "
+                                    "which run after it loads: %s")
+                               version flavor (count missing)
+                               (str/join ", " (map first missing)))))))))))))
 
 (defn- migrate-from-snapshot!
-  "Load the snapshot into the empty DB behind `conn` and migrate the rest of the way.
-  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is checked in for
+  "Load the snapshot of `version` into the empty DB behind `conn` and migrate the rest of the way.
+  Returns `{:flavor _, :ms _, :fingerprint _}`, with `:ms` and `:fingerprint` nil when no snapshot is available for
   the flavor."
-  [^java.sql.Connection conn driver]
+  [^java.sql.Connection conn driver version]
   (merge {:flavor (snapshot/flavor conn driver)}
-         (when (snapshot/loadable? conn driver)
-           {:ms          (timed (fn []
-                                  (snapshot/load-snapshot! conn driver)
-                                  ;; the whole changelog, skipping what the snapshot records, so a changeset the
-                                  ;; snapshot predates runs wherever it sits
-                                  (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})))
-            :fingerprint (fingerprint conn driver)})))
+         (when (snapshot/loadable? conn driver version)
+           {:ms               (timed (fn []
+                                       (snapshot/load-snapshot! conn driver version)
+                                       ;; the whole changelog, skipping what the snapshot records, so a changeset the
+                                       ;; snapshot predates runs wherever it sits
+                                       (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})))
+            :fingerprint      (fingerprint conn driver)
+            :invalid-markers  (invalid-marker-deployments conn)
+            :invalid-versions (invalid-deployment-versions conn)})))
 
 (defn- migrate-from-scratch!
   "Migrate the empty DB behind `conn` through the whole changelog. Returns `{:ms _, :fingerprint _}`."
@@ -371,43 +487,150 @@
           ;; the snapshot is dumped without the sample content, the way `setup-db!` builds a test app DB, so neither
           ;; side gets it
           (binding [custom-migrations/*create-sample-content* false]
-            ;; snapshot side first, so a dialect with no snapshot checked in costs nothing to skip
-            (let [{flavor :flavor, snapshot-ms :ms, from-snapshot :fingerprint}
-                  (impl/with-temp-empty-app-db [conn driver]
-                    (migrate-from-snapshot! conn driver))]
-              (is (some? from-snapshot) (format "a snapshot should be checked in for %s" flavor))
-              (when from-snapshot
-                (let [{full-ms :ms, from-scratch :fingerprint} (impl/with-temp-empty-app-db [conn driver]
-                                                                 (migrate-from-scratch! conn driver))]
-                  (log-timings! flavor full-ms snapshot-ms)
-                  (testing "same tables"
-                    (is (= (set (keys (:schema from-scratch)))
-                           (set (keys (:schema from-snapshot))))))
-                  (doseq [table (sort (set/intersection (set (keys (:schema from-scratch)))
-                                                        (set (keys (:schema from-snapshot)))))]
-                    (testing (format "%s structure" table)
-                      (is (= (get-in from-scratch [:schema table])
-                             (get-in from-snapshot [:schema table])))))
-                  (testing "same views"
-                    (is (= (:views from-scratch)
-                           (:views from-snapshot))))
-                  (testing "same database-level settings"
-                    (is (= (:database from-scratch)
-                           (:database from-snapshot))))
-                  (testing "same changesets recorded as run"
-                    (is (= (:changelog from-scratch)
-                           (:changelog from-snapshot))))
-                  (testing "same seeded rows"
-                    (is (= (:data from-scratch)
-                           (:data from-snapshot)))))))))))))
+            (let [scratch (delay (impl/with-temp-empty-app-db [conn driver]
+                                   (migrate-from-scratch! conn driver)))]
+              (doseq [version snapshot/snapshot-versions
+                      :let    [{flavor :flavor, snapshot-ms :ms, from-snapshot :fingerprint
+                                invalid-markers :invalid-markers, invalid-versions :invalid-versions}
+                               (impl/with-temp-empty-app-db [conn driver]
+                                 (migrate-from-snapshot! conn driver version))]]
+                (testing (format "snapshot %s" version)
+                  (is-pinned version flavor))
+                (when from-snapshot
+                  (let [{full-ms :ms, from-scratch :fingerprint} @scratch]
+                    (log-timings! flavor version full-ms snapshot-ms)
+                    (testing (format "snapshot %s" version)
+                      (testing "same tables"
+                        (is (= (set (keys (:schema from-scratch)))
+                               (set (keys (:schema from-snapshot))))))
+                      (doseq [table (sort (set/intersection (set (keys (:schema from-scratch)))
+                                                            (set (keys (:schema from-snapshot)))))]
+                        (testing (format "%s structure" table)
+                          (is (= (get-in from-scratch [:schema table])
+                                 (get-in from-snapshot [:schema table])))))
+                      (testing "same views"
+                        (is (= (:views from-scratch)
+                               (:views from-snapshot))))
+                      (testing "same database-level settings"
+                        (is (= (:database from-scratch)
+                               (:database from-snapshot))))
+                      (testing "same changesets recorded as run"
+                        (is (= (:changelog from-scratch)
+                               (:changelog from-snapshot))))
+                      (testing "valid legacy-version-tracking marker ownership"
+                        (is (= [] invalid-markers)))
+                      (testing "every real deployment has exactly one ran-version row"
+                        (is (= [] invalid-versions)))
+                      (testing "same normalized version tracking"
+                        (is (= (:versions from-scratch)
+                               (:versions from-snapshot))))
+                      (testing "same seeded rows"
+                        (is (= (:data from-scratch)
+                               (:data from-snapshot)))))))))))))))
 
 (deftest skip-ran-replays-only-what-the-snapshot-does-not-record-test
   (testing "replaying the whole changelog over a loaded snapshot runs none of the changesets it records again"
     (impl/with-temp-empty-app-db [conn :h2]
-      (snapshot/load-snapshot! conn :h2)
-      (let [recorded (recorded-changesets conn)]
-        (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
-        (is (= []
-               (jdbc/query {:connection conn} ["SELECT id FROM DATABASECHANGELOG WHERE exectype = 'RERAN'"])))
-        (is (= (set (snapshot/changesets conn))
-               (set/union recorded (recorded-changesets conn))))))))
+      (when (snapshot/loadable? conn :h2)
+        (snapshot/load-snapshot! conn :h2)
+        (let [recorded (recorded-changesets conn)]
+          (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
+          (is (= []
+                 (jdbc/query {:connection conn} (mdb.test-util/format-sql {:select [:id] :from [:DATABASECHANGELOG] :where [:= :exectype "RERAN"]}))))
+          (is (= (set (snapshot/changesets conn))
+                 (set/union recorded (recorded-changesets conn)))))))))
+
+(deftest snapshot-loaded-db-accepts-query-executions-test
+  (testing "a Postgres test app DB loaded from the snapshot accepts query executions from now until 2099"
+    (mt/test-driver :postgres
+      ;; with an encryption key set, or with no snapshot to fetch, test setup loads none, so there is nothing to check
+      (when (snapshot/matches-environment?)
+        (impl/with-temp-empty-app-db [conn :postgres]
+          (when (snapshot/loadable? conn :postgres)
+            (#'initialize.db/load-snapshot-if-empty!)
+            (doseq [started-at [(t/offset-date-time)
+                                (t/plus (t/offset-date-time) (t/years 50))]]
+              (testing (str "started at " started-at)
+                (is (=? [{:id pos-int?}]
+                        (jdbc/insert! {:connection conn} :query_execution
+                                      {:hash         (.getBytes "hash")
+                                       :started_at   started-at
+                                       :running_time 1
+                                       :result_rows  0
+                                       :native       false
+                                       :context      "ad-hoc"})))))
+            (testing "the partitioning job leaves the partitions as they are"
+              (let [before (set (partitions/current-partitions conn))]
+                (doseq [now [(t/local-date) (t/plus (t/local-date) (t/years 5))]]
+                  (partitions/manage-partitions conn now nil))
+                (is (= before (set (partitions/current-partitions conn))))))))))))
+
+(deftest version-less-snapshot-rejects-legacy-major-test
+  (mt/with-dynamic-fn-redefs [snapshot/through-changeset-id (constantly "ks9hno")]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"first version-less major \(v66\)"
+                          (generate/dump-snapshot! :h2 "v65" (t/offset-date-time "2026-11-28T00:00:00Z"))))))
+
+(deftest version-less-snapshot-generation-and-drift-test
+  (testing "generating a version-less snapshot on H2 preserves version tracking, rollback, and matches a full replay"
+    (let [version (first (filter #(nil? (versions/legacy-major (snapshot/through-changeset-id %)))
+                                 (snapshot/all-versions)))]
+      (is (some? version) "expected at least one version-less snapshot meta.edn")
+      (let [through           (snapshot/through-changeset-id version)
+            {:keys [content]} (generate/dump-snapshot! :h2 version)
+            expected-major    (parse-long (subs version 1))
+            tmp-file          (doto (java.io.File/createTempFile (str "snapshot-" version "-") ".sql")
+                                (.deleteOnExit)
+                                (spit content))]
+        (binding [custom-migrations/*create-sample-content* false]
+          (let [from-scratch (impl/with-temp-empty-app-db [conn :h2]
+                               (:fingerprint (migrate-from-scratch! conn :h2)))]
+            (impl/with-temp-empty-app-db [conn :h2]
+              (mt/with-dynamic-fn-redefs [snapshot/snapshot-file (constantly tmp-file)]
+                (snapshot/load-snapshot! conn :h2 version))
+              (is (versions/versions-table-exists? conn))
+              (testing "the loaded snapshot matches scratch version tracking before backfill"
+                (is (= [] (invalid-deployment-versions conn)))
+                (is (= (:versions from-scratch) (versions-fingerprint conn))))
+              (liquibase/with-liquibase [lb conn]
+                (let [db (.getDatabase lb)]
+                  (is (= :valid (do (.validate lb) :valid)))
+                  (is (= expected-major (versions/current-schema-major conn db)))
+                  (versions/ensure-version-tracking! conn db)
+                  (is (= expected-major (versions/current-schema-major conn db))
+                      "ensure-version-tracking! should preserve the snapshot's recorded major")))
+              (testing "empty replay tail (through boundary) matches scratch version tracking"
+                (impl/run-migrations-in-range! conn ["v00.00-000" through] {:skip-ran? true})
+                (is (= [] (invalid-marker-deployments conn)))
+                (is (= [] (invalid-deployment-versions conn)))
+                (is (= (:versions from-scratch) (versions-fingerprint conn))))
+              (testing "back-to-back replay of remaining changesets preserves version tracking and rollback ordering"
+                (impl/run-migrations-in-range! conn ["v00.00-000" nil] {:skip-ran? true})
+                (is (= [] (invalid-marker-deployments conn))
+                    "legacy-version-tracking markers should stay attached to real deployments")
+                (is (= [] (invalid-deployment-versions conn))
+                    "every real deployment should have exactly one ran-version row")
+                (liquibase/with-liquibase [lb conn]
+                  (let [db (.getDatabase lb)]
+                    (is (= expected-major (versions/current-schema-major conn db))
+                        "replayed post-snapshot migrations should record the expected release major")
+                    (versions/ensure-version-tracking! conn db)
+                    (is (= expected-major (versions/current-schema-major conn db))
+                        "ensure-version-tracking! after replay should not mis-backfill as an earlier major")))
+                (let [from-snapshot (fingerprint conn :h2)]
+                  (is (= (:schema from-scratch) (:schema from-snapshot)))
+                  (is (= (:views from-scratch) (:views from-snapshot)))
+                  (is (= (:database from-scratch) (:database from-snapshot)))
+                  (is (= (:changelog from-scratch) (:changelog from-snapshot)))
+                  (is (= (:versions from-scratch) (:versions from-snapshot)))
+                  (is (= (:data from-scratch) (:data from-snapshot))))
+                (testing "rolling back to the previous major removes both replayed and snapshot version-less migrations"
+                  (let [prev-major (dec expected-major)
+                        last-id    (first (last (snapshot/changesets conn)))]
+                    (mdb/migrate! (mdb/data-source) :down-force prev-major)
+                    (liquibase/with-liquibase [lb conn]
+                      (is (= prev-major (versions/current-schema-major conn (.getDatabase lb)))))
+                    (let [remaining (recorded-changesets conn)]
+                      (is (not (some (comp #{through} first) remaining))
+                          "the version-less snapshot boundary changeset should be rolled back")
+                      (is (not (some (comp #{last-id} first) remaining))
+                          "back-to-back replayed changesets should be rolled back too"))))))))))))

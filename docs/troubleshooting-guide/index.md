@@ -5,8 +5,6 @@ summary: Find the guide for your problem, with likely causes, how to spot them, 
 
 # Troubleshooting guides
 
-Problems, their causes, how to detect them, and how to fix them.
-
 ## Getting diagnostic info
 
 - [Download diagnostic info](./diagnostic-info.md)
@@ -29,6 +27,7 @@ Problems, their causes, how to detect them, and how to fix them.
 
 - [My permissions aren't working][permissions].
 - [Row and column security isn't working][row-and-column].
+- [Someone can't see a question's results](./cant-see-results.md).
 
 ## Databases
 

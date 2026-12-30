@@ -46,3 +46,15 @@
                                         :ns         {:name 'hooks.common-test}}]
     (is (= 'metabase.util.i18n/tru
            (hooks.common/node->qualified-symbol (api/parse-string "i18n/tru"))))))
+
+(deftest ^:parallel node->qualified-symbol-current-time-millis-test
+  (binding [clj-kondo.impl.utils/*ctx* {:namespaces (atom nil)}]
+    (testing "System/currentTimeMillis is not resolved"
+      (is (= [nil nil]
+             (mapv #(hooks.common/node->qualified-symbol (api/parse-string %))
+                   ["System/currentTimeMillis" "java.lang.System/currentTimeMillis"]))))
+    (testing "the guard skips only those two: other qualified symbols come back as written"
+      ;; built from strings: a literal System/setProperty here would trip :parallel/unsafe
+      (is (= [(symbol "java.lang.System" "setProperty") (symbol "example.clock" "currentTimeMillis")]
+             (mapv #(hooks.common/node->qualified-symbol (api/parse-string %))
+                   ["java.lang.System/setProperty" "example.clock/currentTimeMillis"]))))))

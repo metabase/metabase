@@ -162,7 +162,7 @@ export function EditorPanel({
               )}
             </Flex>
 
-            <Collapse in={moreColorsOpen}>
+            <Collapse expanded={moreColorsOpen}>
               <Box
                 mt="sm"
                 style={{

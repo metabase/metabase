@@ -29,9 +29,14 @@ describe("scenarios > embedding > themes > upsell", () => {
         cy.log("CTA is an external upgrade link for non-hosted instances");
         cy.findByRole("link", { name: "Upgrade to Pro" })
           .should("be.visible")
-          .and("have.attr", "href")
-          .and("include", "utm_campaign=embedding-themes")
-          .and("include", "source_plan=oss");
+          .and(($link) => {
+            const href = new URL($link.attr("href") ?? "");
+            expect(href.pathname).to.eq("/upgrade");
+            expect(href.searchParams.get("utm_campaign")).to.eq(
+              "embedding-themes",
+            );
+            expect(href.searchParams.get("source_plan")).to.eq("oss");
+          });
 
         cy.log("theme listing controls are not rendered");
         cy.findByRole("button", { name: /New theme/ }).should("not.exist");

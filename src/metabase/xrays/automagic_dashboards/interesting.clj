@@ -43,8 +43,10 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
@@ -102,11 +104,13 @@
 
  TODO (Cam 10/21/25) -- we wouldn't need to do this at all if we further reworked the X-Ray code to either fetch
  `:metadata/column`s directly or use Metadata Providers."
-  [{fk-target-field-id :fk_target_field_id, base-type :base_type, :keys [id link aggregation], :as field} :- (ms/InstanceOf :model/Field)]
-  (let [col (if fk-target-field-id
-              (-> (xrays.db/metadata-column fk-target-field-id)
-                  (assoc :fk-field-id id, :lib/source :source/implicitly-joinable))
-              (lib-be/instance->metadata (apply dissoc field xray-field-keys) :metadata/column))]
+  [{fk-target-field-id :fk_target_field_id, base-type :base_type, card-column :xrays/card-column, :keys [id link aggregation], :as field}
+   :- (ms/InstanceOf :model/Field)]
+  (let [col (cond
+              fk-target-field-id (-> (xrays.db/metadata-column fk-target-field-id)
+                                     (assoc :fk-field-id id, :lib/source :source/implicitly-joinable))
+              card-column        card-column
+              :else              (lib-be/instance->metadata (apply dissoc field xray-field-keys) :metadata/column))]
     (cond-> col
       link
       (assoc :fk-field-id link, :lib/source :source/implicitly-joinable)
@@ -428,6 +432,17 @@
                         (assoc v :filter f :filter-name fname))))))
        flatten))
 
+(def ^:private aggregation->driver-feature
+  (u/index-by :short :driver-feature lib.schema.aggregation/aggregation-operators))
+
+(mu/defn- metric-template-supported? :- :boolean
+  "Whether the database supports the aggregation of `metric-template`."
+  [database                                  :- (ms/InstanceOf :model/Database)
+   {[ag-type] :metric, :as _metric-template} :- ::ads/normalized-metric-template]
+  (if-let [feature (aggregation->driver-feature (keyword ag-type))]
+    (driver.u/supports? (:engine database) feature database)
+    true))
+
 (mu/defn identify :- ::ads/grounded-values
   "Identify interesting metrics and dimensions of a `thing`. First identifies interesting dimensions, and then
   interesting metrics which are satisfied.
@@ -441,7 +456,9 @@
                               [:filter-specs    [:maybe [:sequential ::ads/filter-template]]]]]
   (let [dims      (->> (find-dimensions context dimension-specs)
                        (add-field-self-reference context))
-        metrics   (-> (normalize-seq-of-maps :metric metric-specs)
+        database  (xrays.db/database (-> context :root :database))
+        metrics   (-> (filterv (partial metric-template-supported? database)
+                               (normalize-seq-of-maps :metric metric-specs))
                       (grounded-metrics dims))
         set-score (fn [score metrics]
                     (map #(assoc % :metric-score score) metrics))]

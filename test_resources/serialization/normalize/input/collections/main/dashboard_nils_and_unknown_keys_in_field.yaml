@@ -1,0 +1,360 @@
+name: Dashboard every key
+description: null
+entity_id: denormalized_00000000
+creator_id: user@example.com
+collection_id: null
+auto_apply_filters: null
+collection_position: null
+position: null
+embedding_params: null
+made_public_by_id: null
+parameters:
+- id: text
+  type: null
+  unexpected: true
+serdes/meta:
+- model: Dashboard
+dashcards:
+- entity_id: null
+  row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  inline_parameters: null
+  parameter_mappings: null
+  unexpected: true
+  visualization_settings:
+    click_behavior:
+      parameterMapping:
+        unexpected: true
+    pivot_table.collapsed_rows:
+      card_id: null
+      database: null
+      field: null
+      source-table: null
+      unexpected: true
+    pivot_table.column_split:
+      columns: null
+      rows: null
+      unexpected: true
+      values: null
+    table.column_formatting: null
+    table.column_widths: null
+    table.columns: null
+    table.pivot: null
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+  visualization_settings:
+    click_behavior:
+      field: null
+      source-table: null
+    link:
+      entity: null
+    pivot_table.collapsed_rows:
+      rows: null
+      value: null
+    pivot_table.column_split:
+      card_id: null
+      database: null
+      field: null
+      source-table: null
+- row: 20
+  col: 0
+  size_x: 1
+  size_y: 1
+  visualization_settings:
+    card_id: null
+    database: null
+    field: null
+    source-table: null
+- card_id: null
+  row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  action_id: null
+  dashboard_tab_id: null
+  parameter_mappings:
+  - card_id: null
+    parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: null
+        binning: null
+        case-sensitive: null
+        database-type: null
+        default: null
+        display-name: null
+        effective-type: null
+        include-current: null
+        inherited-temporal-unit: null
+        join-alias: null
+        name: null
+        original-temporal-unit: null
+        source-field: null
+        source-field-join-alias: null
+        source-field-name: null
+        temporal-unit: null
+        unexpected: true
+        lib/expression-name: null
+        lib/original-binning: null
+        lib/source-name: null
+    unexpected: true
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+      - base-type: null
+        case-sensitive: null
+        database-type: null
+        default: null
+        display-name: null
+        effective-type: null
+        include-current: null
+        inherited-temporal-unit: null
+        join-alias: null
+        name: null
+        source-field: null
+        temporal-unit: null
+        unexpected: true
+        lib/expression-name: null
+        lib/source-name: null
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+      - default:
+        - upper
+        - unexpected: true
+        - text
+  - parameter_id: text
+    target:
+    - dimension
+    - - template-tag
+      - id: text
+        unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - template-tag
+      - id: text
+        unexpected: true
+  series:
+  - card_id: card_0000000000000000
+    position: 0
+    unexpected: true
+  visualization_settings:
+    card.title: null
+    click_behavior:
+      linkTemplate: null
+      parameterMapping:
+        text:
+          source:
+            dimension: null
+            unexpected: true
+          target:
+            dimension: null
+            unexpected: true
+        text_4:
+          source:
+            dimension:
+              card_id: null
+              database: null
+              field: null
+              source-table: null
+        text_5:
+          source:
+            card_id: null
+            database: null
+            field: null
+            source-table: null
+          target:
+            card_id: null
+            database: null
+            field: null
+            source-table: null
+    column_settings:
+      '["name","field"]':
+        click_behavior:
+          unexpected: true
+      '["ref",["field",["Fixture Database","PUBLIC","ORDERS","ID"],null]]':
+        suffix: null
+        time_style: null
+        view_as: null
+    funnel.dimension: null
+    funnel.metric: null
+    funnel.rows:
+    - color: null
+      enabled: null
+      key: null
+      name: null
+      unexpected: true
+    - card_id: null
+      database: null
+      field: null
+      source-table: null
+    link:
+      url: null
+    map.latitude_column: null
+    map.longitude_column: null
+    map.region: null
+    pivot_table.collapsed_rows:
+      rows:
+      - text
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - Field
+        - unexpected: true
+      - - expression
+        - Expression 1
+      - - aggregation
+        - 0
+      - false
+      - true
+      - keyword
+      - 1
+      - 1.5
+      - []
+      - - segment
+        - a/b
+      - unexpected: true
+      - card_id: null
+        database: null
+        field: null
+        source-table: null
+        unexpected: true
+      value:
+      - text
+      - false
+      - true
+      - keyword
+      - 1
+      - 1.5
+      - []
+      - - field
+        - date
+      - unexpected: true
+      - card_id: null
+        database: null
+        field: null
+        source-table: null
+        unexpected: true
+    pivot_table.column_split:
+      columns:
+      - text
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - Field
+        - {}
+      - - expression
+        - Expression 1
+      - - aggregation
+        - 0
+      - false
+      - true
+      - keyword
+      - 1
+      - 1.5
+      - []
+      - - segment
+        - a/b
+      - unexpected: true
+      - unexpected: true
+      values:
+      - text
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - Field
+        - {}
+      - - expression
+        - Expression 1
+      - - aggregation
+        - 0
+      - false
+      - true
+      - keyword
+      - 1
+      - 1.5
+      - []
+      - - segment
+        - a/b
+      - unexpected: true
+      - unexpected: true
+    scalar.field: null
+    scalar.segments:
+    - color: null
+      label: null
+      max: null
+      min: null
+      unexpected: true
+    - card_id: null
+      database: null
+      field: null
+      source-table: null
+    table.cell_column: null
+    table.column_formatting:
+    - color: null
+      colors: null
+      columns: null
+      highlight_row: null
+      max_type: null
+      max_value: null
+      min_type: null
+      min_value: null
+      operator: null
+      type: null
+      unexpected: true
+      value: null
+    - card_id: null
+      database: null
+      field: null
+      source-table: null
+    table.columns:
+    - fieldRef:
+      - field
+      - Field
+      - unexpected: true
+      unexpected: true
+tabs:
+- entity_id: tab_00000000000000100
+  name: Tab 0
+  position: 0
+  unexpected: true

@@ -27,9 +27,10 @@
   (triggers/key "metabase.task.usage-metadata-process.trigger"))
 
 (task/defjob UsageMetadataProcess
-  "Process usage metadata rollups from query execution history."
-  {:saved-class "metabase.usage_metadata.task.process.UsageMetadataProcess"
-   :concurrent? false}
+  "Process usage metadata rollups from query execution history, in the default remote sync worktree."
+  {:saved-class    "metabase.usage_metadata.task.process.UsageMetadataProcess"
+   :concurrent?    false
+   :worktree-scope :main}
   [_]
   (when (usage-metadata.settings/usage-metadata-enabled?)
     (try

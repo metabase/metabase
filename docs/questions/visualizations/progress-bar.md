@@ -9,7 +9,7 @@ redirect_from:
 
 **Progress bars** are for comparing a single number to a goal value that you set.
 
-![Progress bar](../images/progress.png)
+![Progress bar](https://cdn.metabase.com/docs/2169ce180810e27c481b56f1083581adc6b80ef0d71560116cbbd3b1666302aa/progress.png)
 
 ## When to use a progress bar
 
@@ -27,11 +27,11 @@ To create a progress bar you'll need:
   | --------------- | ---------------- | ------------ |
   | 4910            | 17.32            | 173          |
 
-- A goal value. The goal value can be a positive number or a value from another column in the same query, see [Set progress bar goal](#set-goal-for-a-progress-bar).
+- A goal value. The goal value can be a positive number, a value from another column in the same query, or a value from another question. See [Set progress bar goal](#set-goal-for-a-progress-bar).
 
   The goal is set in the [chart options](#progress-bar-options).
 
-  ![Progress bar KPI](../images/progress-bar-elements.png)
+  ![Progress bar KPI](https://cdn.metabase.com/docs/ab5ba9b6520cff24aa23c027050fa5d7842a8e6369d4bbee0e9b6ae5ec2eb719/progress-bar-elements.png)
 
 ## Create a progress bar
 
@@ -46,26 +46,22 @@ Once you've built the query that returns data in the appropriate shape, you can 
 3. To set the bar's goal and metric, click the **gear** icon in the bottom left to open the settings sidebar.
 4. In the "Display" bar in the settings sidebar, choose the column to use as a metric and the column or number to use as a goal. See [Set a goal](#set-goal-for-a-progress-bar).
 
-   If your query only returns one number, you'll only be able to set a constant goal.
+   If your query only returns one number, you can set a constant goal or use a value from another question.
 
 ## Set goal for a progress bar
 
-You can set a constant goal (e.g., 5000) or a custom goal based on another column.
+You can set a constant goal (for example, 5000), or take the goal from another column or from another question.
 
 ### Use a constant goal
 
 To set a constant goal for the progress bar:
 
 1. While viewing the progress bar, click the **Gear** icon in bottom left to open settings.
-2. On the display tab, click the **Goal** dropdown and select **Custom value**.
-
-   If your query result contains only a single column, you won't see the column dropdown, and instead you'll just see a field to enter your constant goal.
-
-3. Enter the goal value.
+2. On the **Display** tab, enter the goal value in the **Goal** field.
 
 ### Use another column as the goal
 
-The custom goal has to come from a column in the same query, so your query has to return the result in the form of:
+To use another column as the goal, your query has to return both columns in one row:
 
 | Value | Goal |
 | ----- | ---- |
@@ -75,40 +71,39 @@ If you're using the query builder, you might need to compute both the metric and
 
 For example, if you want to build a progress bar comparing count of orders this year (the metric) vs count of orders last year (the goal) you can make use of [`CountIf()`](../query-builder/expressions/countif.md) to build a query returning conditional counts based on years:
 
-![Conditional counts as metric and goal](../images/progress-conditional-count.png)
+![Conditional counts as metric and goal](https://cdn.metabase.com/docs/9ea9cb03f11e73804c09765bc4651409d5a1f08c603befa5eff648d86306525d/progress-conditional-count.png)
 
 Note that both columns are computed fields here, one for 2024 and one for the current year.
 
 Once you have a column that you want to use, set it as a goal:
 
 1. While viewing the progress bar visualization, click on the **Gear** icon in bottom left to open settings.
-2. On the display tab, select the columns you want to serve as the value and the goal.
+2. On the **Display** tab, select the column you want to serve as the value.
+3. Hover over the **Goal** field, and click the **hexagon** icon (**Pick a dynamic value**). Then select **Value from this question** and the column you want to serve as the goal.
 
-![Set custom goal for progress bar](../images/progress-set-custom-goal.png)
+![The Display tab of a progress bar's chart settings. The Goal field holds 250000, and a menu under it offers Value from this question and Value from another question](https://cdn.metabase.com/docs/9a3df78728e1cf64ab13c6133a39eb97c99087b0478b9329e1e4ea545710774b/progress-goal-dynamic-menu.png)
 
 ### Use another query's result as the goal
 
-To use the result of another query as the goal value for the progress bar, you'll first need to bring this value into your query as a column, then select that newly added column as the goal value in progress bar settings. In the query builder, you can bring in a result from another question using a join on `1=1`:
+You can use the result of another question, metric, or a measure as a goal. Your question needs to return exactly one row of data, and have at least one numeric column (you'll be able to select which column to use as the goal).
 
-1. Create a separate question returning a single number: your dynamic goal.
-2. Create a new question. This question should return the metric you want to compare to the goal. This is the question you'll visualize as a progress bar.
-3. [Join](../query-builder/join.md) this question to the question containing your dynamic goal from step 1. Join the question using a custom expression `1` for both sides of the join. See [joins with custom expressions](../query-builder/join.md#joins-with-custom-expressions).
 
-   This join should add the dynamic goal as a new column to your query.
+To take the goal from a metric, a measure, or a saved question:
+1. While viewing the progress bar, click the **Gear** icon in bottom left to open settings.
+2. On the **Display** tab, hover over the **Goal** field, and click the **hexagon** icon (**Pick a dynamic value**).
+3. Select **Value from another question**, then pick the source. If the source has more than one numeric column, pick the column that holds the goal.
 
-   ![Dynamic goal in the query builder](../images/progress-bar-dynamic.png)
-
-4. Set the visualization to a [progress bar](#create-a-progress-bar) and [set the dynamic goal column as the goal](#use-another-column-as-the-goal).
+When the result of the source changes, the goal changes with it. The source must return a single row. If Metabase can't get the value, the progress bar shows **Goal: Not set**. For which sources you can use, and how the goal updates, see [Use a value from another question as the goal](./visualization-settings/goal-lines.md#use-a-value-from-another-question-as-the-goal).
 
 ## Progress bar options
 
 To open the chart options, click on the gear icon at the bottom left of the screen.
 
-Format options will apply to both the result of the query and the goal value:
+[Format options](./visualization-settings/formatting.md) will apply to both the result of the query and the goal value:
 
-![Progress bar with format applied](../images/progress-with-format.png)
+![Progress bar with format applied](https://cdn.metabase.com/docs/3751ee98a79532d9577292f108d40d8014ef3cb9701523c0c15b5248d13ccdc5/progress-with-format.png)
 
-Setting **Format** to percent (`123%`) in format options will only change how the result of the query is formatted: for example, `17` will be formatted as `1700%`. If you instead want to display the query result as a percentage of the goal, you'll need to calculate that percentage in your query. For example, to display the count of orders as a percentage of the goal of `20`, use [custom expressions](../query-builder/expressions.md) to return "Count of orders divided by 20", and format the result as a percentage.
+Formatting the result as a percentage doesn't show it as a percentage of the goal. To do that, calculate the percentage in your query first. See [percentage formatting](./visualization-settings/formatting.md#format).
 
 ## Progress bar alerts
 
@@ -118,10 +113,10 @@ You can tell Metabase to send alerts when the progress bar goes above or below t
 
 - Progress bars assume that your objective is to _increase_ a metric. If the objective is to decrease or reduce a metric, consider using the [gauge chart](gauge.md).
 
-- Progress bars don't support breakouts. If you'd like to display progress of a metric towards a goal across a breakout, consider using a [bar or line chart with a goal line](line-bar-and-area-charts.md#goal-lines).
+- Progress bars don't support breakouts. If you'd like to display progress of a metric towards a goal across a breakout, consider using a [bar or line chart with a goal line](./visualization-settings/goal-lines.md).
 
 ## Further reading
 
 - [Gauge charts](./gauge.md)
-- [Goal lines on bar and line charts](./line-bar-and-area-charts.md#goal-lines)
+- [Goal lines](./visualization-settings/goal-lines.md)
 - Tutorial: [Which chart should I use?](https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/visualization/chart-guide)

@@ -12,12 +12,18 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-metadata :as meta]
    [metabase.llm.test-util :as llm.tu]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.links :as links]
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
+   [metabase.metabot.agent.streaming :as streaming]
+   [metabase.metabot.agent.user-context :as user-context]
    [metabase.metabot.api :as metabot.api]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.persistence :as metabot.persistence]
@@ -26,6 +32,7 @@
    [metabase.metabot.self.claude :as claude]
    [metabase.metabot.self.core :as self.core]
    [metabase.metabot.self.features :as features]
+   [metabase.metabot.self.google :as google]
    [metabase.metabot.self.google.stream-generate-content :as gemini]
    [metabase.metabot.self.openai :as openai]
    [metabase.metabot.self.openai.chat-completions :as chat-completions]
@@ -33,9 +40,12 @@
    [metabase.metabot.self.zai :as zai]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.metabot.tools.charts.create :as create-chart-tools]
+   [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.search :as metabot-search]
+   [metabase.metabot.tools.shared :as tools.shared]
    [metabase.metabot.tools.sql.create :as create-sql-query-tools]
    [metabase.metabot.util :as metabot.u]
    [metabase.native-query-snippets.core :as snippets]
@@ -44,6 +54,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -77,6 +88,40 @@
     (is (not (#'agent/has-tool-calls? [{:type :text :text "hello"}])))
     (is (#'agent/has-tool-calls? [{:type :text :text "hi"}
                                   {:type :tool-input :id "t1"}]))))
+
+(deftest step-parts-test
+  (testing "memory keeps each text block as one part, blank text too: the request builder drops the blank text"
+    (let [tool-input {:type :tool-input :id "c1" :function "search" :arguments {}}]
+      (is (= [{:type :text :id "t1" :text "Hello world"} tool-input {:type :text :id "t2" :text "\n\n"}]
+             (#'agent/step-parts [{:type :text :id "t1" :text "Hello"}
+                                  {:type :text :id "t1" :text " "}
+                                  {:type :text :id "t1" :text "world"}
+                                  tool-input
+                                  {:type :text :id "t2" :text "\n"}
+                                  {:type :text :id "t2" :text "\n"}])))))
+  (testing "two text blocks next to each other stay two parts"
+    (let [parts [{:type :text :id "t1" :text "First."}
+                 {:type :text :id "t2" :text "Second."}]]
+      (is (= parts (#'agent/step-parts parts))))))
+
+(deftest collect-text-from-parts-test
+  (testing "the deltas of one text block join with nothing, and two text blocks join as two paragraphs"
+    (is (= "First point.\n\nSecond point."
+           (#'agent/collect-text-from-parts [{:type :text :id "t1" :text "First "}
+                                             {:type :text :id "t1" :text "point."}
+                                             {:type :reasoning :id "r1" :text "Next."}
+                                             {:type :text :id "t2" :text "Second point."}
+                                             {:type :tool-input :id "c1" :function "search" :arguments {}}]))))
+  (testing "a text block that is only whitespace adds no blank line"
+    (is (= "a\n\nb"
+           (#'agent/collect-text-from-parts [{:type :text :id "t1" :text "a"}
+                                             {:type :text :id "t2" :text "\n"}
+                                             {:type :text :id "t3" :text "b"}])))
+    (is (= "Let me check.\n\nDone."
+           (#'agent/collect-text-from-parts [{:type :text :id "t1" :text "Let me check."}
+                                             {:type :text :id "t2" :text "\n\n"}
+                                             {:type :tool-input :id "c1" :function "search" :arguments {}}
+                                             {:type :text :id "t3" :text "Done."}])))))
 
 (deftest should-continue-test
   (let [max-iter 3
@@ -164,6 +209,28 @@
     (testing "finish-reason reports :terminal-tool"
       (is (= :terminal-tool (#'agent/finish-reason 0 20 terminal success))))))
 
+(deftest sql-reference-warning-keeps-turn-open-test
+  (let [terminal #{"create_sql_query"}
+        warned   [{:type :tool-input :id "a" :function "create_sql_query"}
+                  {:type :tool-output :id "a" :result {:output "Created, with warnings" :non-terminal? true}}]]
+    (testing "a successful terminal-tool call whose result is marked :non-terminal? does not end the turn"
+      (is (not (#'agent/terminal-tool-call? terminal warned)))
+      (is (#'agent/should-continue? 0 20 terminal warned)))
+    (testing "another successful terminal call in the same iteration does not end it either"
+      (is (not (#'agent/terminal-tool-call? terminal (into warned [{:type :tool-input :id "b" :function "create_sql_query"}
+                                                                   {:type :tool-output :id "b" :result {:output "ok"}}])))))
+    (testing "nor does a successful clarification question in the same iteration"
+      (is (not (#'agent/terminal-tool-call? (conj terminal "ask_for_sql_clarification")
+                                            (into warned [{:type :tool-input :id "c" :function "ask_for_sql_clarification"}
+                                                          {:type :tool-output :id "c" :result {:output "Asked"}}])))))
+    (testing "on the last step the turn ends as :terminal-tool, because no step is left to act on the warning"
+      (is (not (#'agent/should-continue? 20 20 terminal warned)))
+      (is (= :terminal-tool (#'agent/finish-reason 20 20 terminal warned))))
+    (testing "on the last step a failed terminal-tool call still ends the turn at the step limit"
+      (is (= :max-iterations
+             (#'agent/finish-reason 20 20 terminal
+                                    (assoc-in warned [1 :result :error] {:class :recoverable :code :test/failure})))))))
+
 (defn- tools-registered-for-request!
   ([capabilities] (tools-registered-for-request! :internal capabilities))
   ([profile-id capabilities]
@@ -210,13 +277,14 @@
   (metabot-row metabot.config/internal-metabot-id))
 
 (defn- declares-show-chart?
-  "Whether the turn's `tools` declare `show_chart` on the tool named `tool-name`."
+  "How the turn's `tools` declare `show_chart` on the tool named `tool-name`: `:required`, `:optional`, or false when
+   the model is not told about it."
   [tools tool-name]
-  (-> (get tools tool-name)
-      :declaration
-      deref
-      (get-in [:parameters :properties])
-      (contains? :show_chart)))
+  (let [{:keys [properties required]} (-> (get tools tool-name) :declaration deref :parameters)]
+    (cond
+      (not (contains? properties :show_chart))         false
+      (some #{:show_chart "show_chart"} required)       :required
+      :else                                            :optional)))
 
 (defn- init-agent-as-admin
   "Initializes a turn with every Metabot permission, as the agent loop would for an admin. Returns its tools and
@@ -261,15 +329,20 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "the user's own conversation offers run_query, says results can be read, and declares show_chart"
-            (is (= {:tool? true, :prompt? true, :show-chart? true} (offered own))))
+          (testing "the user's own conversation offers run_query, says results can be read, and requires show_chart"
+            (is (= {:tool? true, :prompt? true, :show-chart? :required} (offered own))))
           (testing "a conversation other people can read does none of them"
             (testing "a Slack thread"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered thread))))
             (testing "a conversation someone else started"
               (is (= {:tool? false, :prompt? false, :show-chart? false} (offered someone)))))
           (testing "no conversation does none of them"
-            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil)))))))))
+            (is (= {:tool? false, :prompt? false, :show-chart? false} (offered nil))))
+          (testing "the dashboard card runner is offered only where run_query is"
+            (is (= [true false false false]
+                   (for [conversation-id [own thread someone nil]]
+                     (contains? (:tools (init-agent-as-admin conversation-id [] (internal-metabot) :internal))
+                                "run_dashboard_card"))))))))))
 
 (deftest run-query-not-offered-to-embedded-metabot-test
   ;; The request names the profile, so an embedded Metabot can ask for one that offers run_query.
@@ -287,6 +360,29 @@
                 (is (=? {:tool? false, :prompt? false}
                         (run-query-offered-at-turn-start own [] embedded profile-id)))))))))))
 
+;; The model is told show_chart is required, but a call that leaves it out must still run, and show its query.
+(deftest required-show-chart-still-accepts-a-call-without-it-test
+  (let [rasta (mt/user->id :rasta)]
+    (mt/with-temp [:model/MetabotConversation {own :id} {:user_id rasta}]
+      (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+        (mt/with-current-user rasta
+          (mt/with-dynamic-fn-redefs [construct/execute-representations-query
+                                      (fn [_ & _]
+                                        {:structured-output {:query-id       "q-1"
+                                                             :query          {:database 1}
+                                                             :result-columns []}})
+                                      create-chart-tools/create-chart
+                                      (fn [_] {:chart-id "c-1", :chart-type :table})]
+            (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal)
+                  construct!      (:fn (get tools "construct_notebook_query"))
+                  result          (construct! {:query       {:lib/type "mbql/query", :stages []}
+                                               :title       "Seat check"
+                                               :description "Total order count."})]
+              (is (= :required (declares-show-chart? tools "construct_notebook_query")))
+              (testing "the call passes validation and shows its query"
+                (is (=? [{:data {:type "card", :id "c-1", :query {:id "q-1"}}}]
+                        (:data-parts result)))))))))))
+
 (deftest sql-tools-declare-show-chart-only-where-sql-results-can-be-read-test
   (let [rasta     (mt/user->id :rasta)
         sql-tools ["create_sql_query" "edit_sql_query" "replace_sql_query"]
@@ -299,9 +395,9 @@
                    :model/MetabotConversation {someone :id} {:user_id (mt/user->id :crowberto)}]
       (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
         (mt/with-current-user rasta
-          (testing "with SQL execution on, the user's own conversation declares show_chart on every SQL tool"
+          (testing "with SQL execution on, the user's own conversation requires show_chart on every SQL tool"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
-              (is (= (all-of true) (declared own)))))
+              (is (= (all-of :required) (declared own)))))
           (testing "with SQL execution off, no SQL tool declares it"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
               (is (= (all-of false) (declared own)))))
@@ -440,11 +536,102 @@
              :context context))
 
 (defn- turn-outcome
-  "The LLM call count, the finish reason and the text the user saw, for a turn that [[run-tool-call-turn!]] ran."
+  "Return the LLM call count, finish reason and user-visible text from a [[run-turn!]] result."
   [{:keys [llm-calls parts]}]
   {:llm-calls     llm-calls
    :finish-reason (:finish-reason (last parts))
    :text          (str/join (keep #(when (= :text (:type %)) (:text %)) parts))})
+
+(deftest repeated-failures-with-coerced-arguments-test
+  (mt/as-admin
+    (doseq [[tool args alternate]
+            [;; The handler sees an integer.
+             ["search" {:limit 15} {:limit "15"}]
+             ;; The schema removes null fields before checking for required arguments.
+             ["write_dashboard"
+              {:ops [{"op" "add_text", "id" -1}]}
+              {:ops [{"op" "add_text", "id" -1, "markdown" nil}]}]
+             ;; The model can double-encode JSON for both known and unknown tools.
+             ["load_skill"  {:ids ["missing"]} {:ids "[\"missing\"]"}]
+             ["unavailable" {:ids ["missing"]} {:ids "[\"missing\"]"}]]]
+      (testing tool
+        (let [inputs    [args alternate args]
+              responses (mapv (fn [n arguments]
+                                [{:type      :tool-input
+                                  :id        (str "t" n)
+                                  :function  tool
+                                  :arguments arguments}])
+                              (range) inputs)
+              turn      (run-turn! :internal "Find a table" responses)]
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error} (turn-outcome turn)))
+          (is (= inputs (keep :arguments (:parts turn)))))))))
+
+(deftest repeated-skill-failure-test
+  (mt/as-admin
+    (let [response (fn [n id]
+                     [(merge {:type :tool-input, :id (str "t" n)}
+                             (if id
+                               {:function "load_skill", :arguments {:ids (if (vector? id) id [id])}}
+                               {:function "ask_for_sql_clarification", :arguments {:question "Which table?"}}))])
+          run      (fn [ids]
+                     (run-turn! :sql "Write a query" (mapv response (range) ids)
+                                :context {:capabilities    ["permission:write_sql_queries"]
+                                          :user_is_viewing sql-editor-viewing}))]
+      (testing "three rejected loads end the turn without another model call (BOT-3019)"
+        (let [turn (run (repeat 4 "create-sql-query"))]
+          (is (=? {:llm-calls 3, :finish-reason :terminal-error, :text #"(?s).*same step failed repeatedly.*"}
+                  (turn-outcome turn)))
+          (is (= 3 (count (filter #(and (= :tool-output (:type %))
+                                        (str/includes? (get-in % [:result :output]) "already in the system prompt"))
+                                  (:parts turn)))))))
+      (testing "the same skills in another order count as the same call"
+        (is (=? {:llm-calls 3, :finish-reason :terminal-error}
+                (turn-outcome (run (take 4 (cycle [["read-resource" "create-sql-query"]
+                                                   ["create-sql-query" "read-resource"]])))))))
+      (testing "changing arguments resets the count and the model can recover"
+        (is (=? {:llm-calls 5, :finish-reason :terminal-tool}
+                (turn-outcome (run ["missing" "missing" "read-resource" "read-resource" nil]))))))))
+
+(defn- failed-call [id tool]
+  [{:type      :tool-input
+    :id        id
+    :function  tool
+    :arguments {}}
+   {:type   :tool-output
+    :id     id
+    :result {:error {:class :recoverable}, :output "Invalid arguments"}}])
+
+(deftest ^:parallel failure-streak-test
+  (let [calls  (into (failed-call "a" "search") (failed-call "b" "read_resource"))
+        streak (#'agent/failure-streak nil calls)]
+    (testing "call IDs and parallel execution order can change between retries"
+      (let [retry (into (failed-call "c" "read_resource") (failed-call "d" "search"))]
+        (is (= 2 (:count (#'agent/failure-streak streak retry))))))
+    (testing "a missing result breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (pop calls)))))
+    (testing "a second identical call in the same step changes the set of retries"
+      (let [retry (into calls (failed-call "c" "search"))]
+        (is (= 1 (:count (#'agent/failure-streak streak retry))))))
+    (testing "a successful call breaks the streak"
+      (is (nil? (#'agent/failure-streak streak (assoc-in calls [3 :result] {:output "ok"})))))))
+
+(deftest provider-failure-on-third-attempt-test
+  (mt/as-admin
+    (doseq [[reason part] [[:error  {:type :error, :error "Provider failed"}]
+                           [:length {:type          :usage
+                                     :model         "m"
+                                     :usage         {:promptTokens 1, :completionTokens 64, :totalTokens 65}
+                                     :finish-reason "length"}]]]
+      (testing (str "the retry limit preserves the provider finish reason " reason)
+        (let [calls (atom 0)
+              reply (fn [& _]
+                      (let [n (swap! calls inc)]
+                        (cond-> (failed-call (str "t" n) "load_skill")
+                          (= 3 n) (conj part))))]
+          (mt/with-dynamic-fn-redefs [self/call-llm reply]
+            (let [{:keys [parts]} (run-turn! :sql "Write a query" [])]
+              (is (= 3 @calls))
+              (is (= reason (:finish-reason (last parts)))))))))))
 
 (deftest missing-sql-editor-ends-a-forced-tool-call-turn-test
   (testing "the SQL profile ends the turn when no SQL editor is open, and tells the user why"
@@ -504,9 +691,11 @@
                 "one call, not the profile's 20 iterations")
             (is (= :terminal-error (:finish-reason (last parts))))
             (is (some #(and (= :text (:type %))
+                            (= :agent-loop (:origin %))
                             (str/includes? (:text %) "do not have permission"))
                       parts)
-                "the refusal is emitted as assistant text — a tool result is not rendered to the user")
+                (str "the refusal is emitted as assistant text that the agent loop wrote — a tool result is not "
+                     "rendered to the user"))
             (is (some #(= :data (:type %)) parts)
                 "state data part still closes the turn")))
         (testing (str ":internal has the notebook builder, so the agent is told to build the question "
@@ -573,6 +762,68 @@
                         (outcome call))
                     function)))))))))
 
+(deftest sql-reference-warning-gets-one-more-iteration-test
+  (testing (str "in the :sql profile, SQL with a reference warning keeps the turn open, the model reads the warning, "
+                "and the same SQL again ends the turn")
+    (mt/test-drivers #{:postgres}
+      (mt/with-current-user (mt/user->id :crowberto)
+        ;; The BOT-1154 shape: a bare name of a table that exists only in another schema. The query does not run, so
+        ;; the warehouse needs no `core.account` table.
+        (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :schema "core" :name "account" :active true}
+                       :model/Field _              {:table_id      table-id
+                                                    :name          "customer_name"
+                                                    :base_type     :type/Text
+                                                    :database_type "text"}]
+          (let [call                               (fn [id]
+                                                     [{:type      :tool-input
+                                                       :id        id
+                                                       :function  "create_sql_query"
+                                                       :arguments {:database_id (mt/id)
+                                                                   :sql_query   "SELECT a.customer_name FROM account a"
+                                                                   :title       "Results"}}])
+                {:keys [llm-calls requests parts]} (run-turn! :sql "Fix this SQL query" [(call "t1") (call "t2")]
+                                                              :context {:capabilities    ["permission:write_sql_queries"]
+                                                                        :user_is_viewing sql-editor-viewing})
+                outputs                            (filter #(= :tool-output (:type %)) parts)
+                ;; Only the tool result holds this text: the tool arguments hold the table and column names too.
+                holds-warning?                     (fn [request]
+                                                     (some #(and (string? %)
+                                                                 (str/includes? % "checking its table references"))
+                                                           (tree-seq coll? seq (:input request))))]
+            (is (= 2 llm-calls))
+            (is (= [true nil] (map #(get-in % [:result :non-terminal?]) outputs)))
+            (testing "the second LLM request holds the warning, and the first does not"
+              (is (not (holds-warning? (first requests))))
+              (is (holds-warning? (second requests))))
+            (is (= :terminal-tool (:finish-reason (last parts))))))))))
+
+(deftest sql-reference-warning-on-the-last-step-ends-the-turn-test
+  (testing "in the :sql profile, SQL with a reference warning on the last step ends the turn with no step-limit call"
+    (mt/test-drivers #{:postgres}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :schema "core" :name "account" :active true}
+                       :model/Field _              {:table_id      table-id
+                                                    :name          "customer_name"
+                                                    :base_type     :type/Text
+                                                    :database_type "text"}]
+          (let [get-profile                        (mt/original-fn #'profiles/get-profile)
+                {:keys [llm-calls requests parts]} (mt/with-dynamic-fn-redefs [profiles/get-profile
+                                                                               (comp #(assoc % :max-iterations 1) get-profile)]
+                                                     (run-turn! :sql "Fix this SQL query"
+                                                                [[{:type      :tool-input
+                                                                   :id        "t1"
+                                                                   :function  "create_sql_query"
+                                                                   :arguments {:database_id (mt/id)
+                                                                               :sql_query   "SELECT a.customer_name FROM account a"
+                                                                               :title       "Results"}}]]
+                                                                :context {:capabilities    ["permission:write_sql_queries"]
+                                                                          :user_is_viewing sql-editor-viewing}))]
+            (is (= 1 llm-calls))
+            (is (not-any? #(= "none" (:tool_choice %)) requests))
+            (is (=? [{:result {:non-terminal? true}}] (filter #(= :tool-output (:type %)) parts)))
+            (is (not-any? #(and (= :text (:type %)) (str/includes? (:text %) "step limit")) parts))
+            (is (= :terminal-tool (:finish-reason (last parts))))))))))
+
 (deftest a-turn-survives-one-undeclared-failure-test
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-dynamic-fn-redefs [create-sql-query-tools/create-sql-query
@@ -591,6 +842,52 @@
               (is (= (count calls) llm-calls))
               (is (= :terminal-error (:finish-reason (last parts))))
               (is (some #(= "Something went wrong." (:text %)) parts)))))))))
+
+(deftest replayed-failures-end-no-turn-and-send-no-event-test
+  (testing (str "failures that history replays with their class and code end no later turn and are not reported "
+                "again, even in a profile that requires a tool call")
+    (let [requests (atom [])
+          history  [{:role :user :content "Which snippets can I use?"}
+                    {:role :assistant :tool_calls [{:id "old-1" :name "list_snippets" :arguments "{}"}]}
+                    {:role :tool :tool_call_id "old-1" :content "This call failed with an unexpected error."
+                     :is_error true :error {:class :unrecoverable :code :internal}}
+                    {:role :assistant :tool_calls [{:id "old-2" :name "list_snippets" :arguments "{}"}]}
+                    {:role :tool :tool_call_id "old-2" :content "The change may have been saved."
+                     :is_error true :error {:class :unrecoverable :code :unconfirmed-write}}
+                    {:role :user :content "And now?"}]]
+      (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                         llm-metabot-provider test-provider]
+        (mt/with-dynamic-fn-redefs [openrouter/openrouter
+                                    (fn [request]
+                                      (mut/mock-llm-response
+                                       (if (= 1 (count (swap! requests conj request)))
+                                         [{:type :start :id "msg-1"}
+                                          {:type :tool-input :id "new-1" :function "list_snippets" :arguments {}}]
+                                         [{:type :start :id "msg-2"}
+                                          {:type :text :text "There are no snippets."}])))]
+          (mt/with-current-user (mt/user->id :rasta)
+            (snowplow-test/with-fake-snowplow-collector
+              (let [parts       (mt/as-admin
+                                  (into [] (run-agent-loop {:messages      history
+                                                            :state         {}
+                                                            :context       {}
+                                                            :profile-id    :sql
+                                                            :tracking-opts {:session-id
+                                                                            "00000000-0000-0000-0000-000000000001"}})))
+                    tool-events (filter #(= "agent_used_tool" (get-in % [:data "event"]))
+                                        (snowplow-test/pop-event-data-and-user-id!))]
+                (testing "the history reaches the model with the class and the code of both failures"
+                  (is (=? [{:result {:error {:class :unrecoverable :code :internal}}}
+                           {:result {:error {:class :unrecoverable :code :unconfirmed-write}}}]
+                          (filter #(= :tool-output (:type %)) (:input (first @requests))))))
+                (testing "the turn makes its new call and answers"
+                  (is (= 2 (count @requests)))
+                  (is (not= :terminal-error (:finish-reason (last parts)))))
+                (testing "only the new call is reported"
+                  (is (=? [{:data {"event"         "agent_used_tool"
+                                   "result"        "success"
+                                   "event_details" {"tool_name" "list_snippets"}}}]
+                          tool-events)))))))))))
 
 (deftest a-jvm-error-or-an-interrupt-ends-the-turn-at-once-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -631,6 +928,19 @@
               (is (= finish-reason (:finish-reason (last parts))))
               (is (= text (apply str (keep #(when (= :text (:type %)) (:text %)) parts)))
                   "what the user reads"))))))))
+
+(deftest run-agent-loop-binds-metabot-while-building-prompt-test
+  (testing "the viewing context is built with the turn's Metabot and profile bound, as a tool call binds them"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [format-viewing-context (mt/original-fn #'user-context/format-viewing-context)
+            seen                   (atom [])]
+        (mt/with-dynamic-fn-redefs [user-context/format-viewing-context
+                                    (fn [context]
+                                      (swap! seen conj [(:id tools.shared/*metabot*) tools.shared/*profile-id*])
+                                      (format-viewing-context context))]
+          (run-turn! :internal "Hello" []))
+        (is (seq @seen))
+        (is (every? #{[(:id (internal-metabot)) :internal]} @seen))))))
 
 (deftest the-turn-stops-when-the-client-leaves-during-a-tool-call-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -692,6 +1002,39 @@
               (is (nil? (:structured-output blank-result)))
               (is (= "SELECT 3" (metabot.u/extract-sql-content (get-in final-state [:queries "q1"]))))
               (is (= (if (= profile :sql) :terminal-tool :stop) (:finish-reason (last replaced)))))))))))
+
+(deftest created-sql-query-state-test
+  (testing "create_sql_query stores an MBQL 5 native query, which the frontend can open after a JSON round trip"
+    ;; A real user, not `mt/as-admin`: the SQL tools refuse a caller without a user id.
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [sql             "SELECT * FROM VENUES WHERE NAME = {{name}}"
+            {:keys [parts]} (run-turn! :internal "Query that database"
+                                       [[{:type      :tool-input
+                                          :id        "create"
+                                          :function  "create_sql_query"
+                                          :arguments {:database_id (mt/id) :sql_query sql :title "Results"}}]]
+                                       :context {:capabilities ["permission:write_sql_queries"]})
+            created         (some #(when (and (= :tool-output (:type %)) (= "create" (:id %)))
+                                     (:result %))
+                                  parts)
+            query-id        (get-in created [:structured-output :query-id])
+            state           (some #(when (= "state" (:data-type %)) (:data %)) parts)
+            stored          (get-in state [:queries query-id])
+            shape           {:lib/type :mbql/query
+                             :database (mt/id)
+                             :stages   [{:lib/type      :mbql.stage/native
+                                         :native        sql
+                                         :template-tags [{:type :text :name "name"}]}]}]
+        (is (nil? (:error created)) (:output created))
+        (testing "the state holds the query as MBQL 5, native-only, with its SQL and its template tag"
+          (is (=? shape stored))
+          (is (lib/native-only-query? stored)))
+        (testing "the query read back from JSON goes to the frontend as a valid MBQL 5 native query"
+          (let [frontend-query (links/->frontend-query (json/decode+kw (json/encode stored)))]
+            (is (=? shape frontend-query))
+            (is (lib/native-only-query? frontend-query))
+            (is (not (contains? frontend-query :lib/metadata)))
+            (is (mr/validate ::lib.schema/query frontend-query))))))))
 
 (defn- edit-viewed-sql!
   "Run an agent turn in which the mocked LLM edits the query on screen with `edit_sql_query`.
@@ -925,8 +1268,8 @@
 (defn- step-limit-turn!
   "Run a turn of `profile-id` whose model reads until a step limit of 2, each call reporting 100 prompt and 20
   completion tokens, and answers any later call with the stream `(last-response)` returns, which may throw. Return
-  the requests that the model got and the turn's parts."
-  [profile-id last-response & {:keys [request-canceled-chan]}]
+  the requests that the model got and the turn's parts, which go through `xf` when given."
+  [profile-id last-response & {:keys [request-canceled-chan xf] :or {xf identity}}]
   (let [get-profile          (mt/original-fn #'profiles/get-profile)
         [function arguments] (read-calls profile-id)
         requests             (atom [])]
@@ -947,11 +1290,11 @@
                                                                 {:type  :usage
                                                                  :usage {:promptTokens 100 :completionTokens 20}}])
                                                               (last-response))))]
-        {:parts    (into [] (run-agent-loop
-                             (cond-> {:messages   [{:role :user :content "Chart revenue by month"}]
-                                      :profile-id profile-id
-                                      :context    (if (= :slackbot profile-id) {:slack_channel_id "D0123"} {})}
-                               request-canceled-chan (assoc :request-canceled-chan request-canceled-chan))))
+        {:parts    (into [] xf (run-agent-loop
+                                (cond-> {:messages   [{:role :user :content "Chart revenue by month"}]
+                                         :profile-id profile-id
+                                         :context    (if (= :slackbot profile-id) {:slack_channel_id "D0123"} {})}
+                                  request-canceled-chan (assoc :request-canceled-chan request-canceled-chan))))
          :requests @requests}))))
 
 (deftest step-limit-reply-test
@@ -968,6 +1311,8 @@
             (is (=? {:tool_choice "none" :tools seq} last-request))
             (is (=? {:role :user :content #(str/includes? % "step limit")} (last (:input last-request))))
             (is (= reply (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))
+            (is (not-any? #(contains? % :origin) (filter #(= :text (:type %)) parts))
+                "the reply from the LLM has no `:origin`")
             (is (=? [{:type :text}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
@@ -983,6 +1328,66 @@
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))))))))
 
+(defn- thinking-response
+  "A last response that thinks for three empty deltas, then replies. `on-chunk` is called with the index of each chunk
+  before it is sent."
+  [on-chunk]
+  (let [chunks (concat [{:type :start :messageId "m3"}
+                        {:type :reasoning-start :id "r1"}]
+                       (repeat 3 {:type :reasoning-delta :id "r1" :delta ""})
+                       [{:type :reasoning-end :id "r1"}
+                        {:type :text-start :id "x1"}
+                        {:type :text-delta :id "x1" :delta "I couldn't finish."}
+                        {:type :text-end :id "x1"}])]
+    (eduction (map-indexed (fn [i chunk] (on-chunk i) chunk)) chunks)))
+
+(def ^:private empty-reasoning?
+  (every-pred #(= :reasoning (:type %)) #(= "" (:text %))))
+
+(deftest step-limit-reply-keepalive-test
+  (mt/as-admin
+    (testing "while the last call thinks, the consumer gets empty reasoning parts, so a proxy sees traffic"
+      (let [received (atom 0)
+            at-chunk (atom {})
+            {:keys [parts]} (step-limit-turn! :sql
+                                              #(thinking-response (fn [i] (swap! at-chunk assoc i @received)))
+                                              :xf (map (fn [part]
+                                                         (when (empty-reasoning? part)
+                                                           (swap! received inc))
+                                                         part)))]
+        (is (< (@at-chunk 2) (@at-chunk 3) (@at-chunk 4) (@at-chunk 5)))
+        (is (= "I couldn't finish." (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))))
+    (testing "the last call stops when the consumer stops"
+      (let [chunks-sent (atom 0)
+            {:keys [parts requests]} (step-limit-turn! :sql
+                                                       #(thinking-response (fn [_] (swap! chunks-sent inc)))
+                                                       :xf (take-while (complement empty-reasoning?)))]
+        (is (= 3 (count requests)))
+        (is (< @chunks-sent 5))
+        (is (not-any? #(#{:text :finish} (:type %)) parts))))))
+
+(deftest step-limit-reply-input-test
+  (mt/as-admin
+    (testing "the last call of a turn at its step limit sends what the previous call sent, then the new step and the
+             instruction, and does not build the history again"
+      (let [build-history (mt/original-fn #'messages/build-message-history)
+            builds        (atom 0)
+            {:keys [requests]}
+            (mt/with-dynamic-fn-redefs [messages/build-message-history (fn [& args]
+                                                                         (swap! builds inc)
+                                                                         (apply build-history args))]
+              (step-limit-turn! :document-generate-content
+                                #(mut/mock-llm-response [{:type :text :text "The orders table has no revenue."}])))
+            [_ {input-2 :input} {input-3 :input}] requests
+            added (drop (count input-2) input-3)]
+        (is (= [1 3] [@builds (count requests)]))
+        (is (= input-2 (take (count input-2) input-3)))
+        (is (= 3 (count added)))
+        (is (=? [{:type :tool-input :id "t2"}
+                 {:type :tool-output :id "t2"}
+                 {:role :user :content #(str/includes? % "step limit")}]
+                added))))))
+
 (deftest step-limit-reply-fallback-test
   (mt/as-admin
     (testing "a last call that fails, throws or answers with no text leaves the fixed reply"
@@ -993,7 +1398,7 @@
           (let [{:keys [parts requests]} (mt/with-log-level [metabase.metabot.agent.core :fatal]
                                            (step-limit-turn! :document-generate-content last-response))]
             (is (= 3 (count requests)))
-            (is (=? [{:type :text :text step-limit-text}
+            (is (=? [{:type :text :text step-limit-text :origin :agent-loop}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))
@@ -1006,7 +1411,7 @@
                                                          #(mut/mock-llm-response [{:type :text :text "Unexpected"}])
                                                          :request-canceled-chan canceled)]
           (is (= 2 (count requests)))
-          (is (=? {:type :text :text step-limit-text}
+          (is (=? {:type :text :text step-limit-text :origin :agent-loop}
                   (last (filter #(= :text (:type %)) parts)))))))))
 
 (deftest step-limit-reply-usage-test
@@ -1025,6 +1430,28 @@
         (is (= {test-provider {:prompt 900 :completion 70}}
                (metabot.persistence/extract-usage parts)))
         (is (= 730 (metabot.persistence/extract-context-tokens parts)))))))
+
+(defn- llm-span-usages
+  "The `:ai/usage` of each `llm` span in `spans`, in the order of the iterations."
+  [spans]
+  (->> (map :attributes spans)
+       (sort-by :ai/iteration)
+       (map :ai/usage)))
+
+(deftest step-limit-reply-eval-usage-test
+  (testing "the last call of a turn at its step limit has its own usage on its eval span, and the turn has the sum"
+    (mt/as-admin
+      (let [reply           #(mut/mock-llm-response [{:type :text :text "The customer table has no link to orders."}
+                                                     {:type  :usage
+                                                      :usage {:promptTokens 700 :completionTokens 30}}])
+            {:keys [trace]} (ait/capturing (step-limit-turn! :document-generate-content reply))
+            turn            (first trace)]
+        (is (= [{test-provider {:promptTokens 100 :completionTokens 20}}
+                {test-provider {:promptTokens 100 :completionTokens 20}}
+                {test-provider {:promptTokens 700 :completionTokens 30}}]
+               (llm-span-usages (:children turn))))
+        (is (= {test-provider {:promptTokens 900 :completionTokens 70}}
+               (get-in turn [:attributes :ai/usage])))))))
 
 (def ^:private partial-reply
   "The text that the last call streams before it stops."
@@ -1092,21 +1519,27 @@
           (is (not-any? #(= :error (:type %)) parts))
           (is (= {:type :finish :finish-reason :max-iterations} (last parts))))))))
 
-(deftest step-limit-reply-history-failure-test
-  (testing "a failure while the last call's history is built leaves the fixed reply and the earlier usage"
+(deftest step-limit-reply-input-failure-test
+  (testing "a failure while the last call's input is built leaves the fixed reply and the earlier usage"
     (mt/as-admin
       (let [build-history (mt/original-fn #'messages/build-message-history)
+            steps->parts  (mt/original-fn #'messages/steps->parts)
             builds        (atom 0)
-            third-fails   (fn [& args]
-                            (if (= 3 (swap! builds inc))
-                              (throw (ex-info "The viewing context is gone" {}))
-                              (apply build-history args)))
+            conversions   (atom 0)
             {:keys [parts requests]}
-            (mt/with-dynamic-fn-redefs [messages/build-message-history third-fails]
+            (mt/with-dynamic-fn-redefs [messages/build-message-history (fn [& args]
+                                                                         (swap! builds inc)
+                                                                         (apply build-history args))
+                                        ;; The first call converts the steps of the history it builds, the second
+                                        ;; the step added since, and the third, the call at the step limit, fails.
+                                        messages/steps->parts           (fn [steps]
+                                                                          (if (= 3 (swap! conversions inc))
+                                                                            (throw (ex-info "A step can't be converted" {}))
+                                                                            (steps->parts steps)))]
               (mt/with-log-level [metabase.metabot.agent.core :fatal]
                 (step-limit-turn! :document-generate-content
                                   #(mut/mock-llm-response [{:type :text :text "Unexpected"}]))))]
-        (is (= [3 2] [@builds (count requests)]))
+        (is (= [1 3 2] [@builds @conversions (count requests)]))
         (is (=? [{:type :text :text step-limit-text}
                  {:type :data :data-type "state"}
                  {:type :finish :finish-reason :max-iterations}]
@@ -1382,7 +1815,7 @@
                                       :charts  map?}}
                          {:type :finish :finish-reason :stop}]
                         (mt/with-log-level [metabase.metabot.agent.core :warn]
-                          (into [] (metabot.persistence/combine-text-parts-xf)
+                          (into [] (streaming/combine-text-parts-xf)
                                 (run-agent-loop
                                  {:messages   [{:role    :user
                                                 :content "Show me the first 10 orders"}]
@@ -1447,9 +1880,10 @@
               (is (=? {:type :tool-output :function "search" :duration-ms number?}
                       (first (filter #(= :tool-output (:type %)) result))))
               (is (= 2 (count @requests)))
+              ;; `test-provider` is a Claude model on OpenRouter, which sends each message as text blocks.
               (is (=? [{:role       "assistant"
                         :tool_calls [{:id "call-search-1" :function {:name "search"}}]}
-                       {:role "tool" :tool_call_id "call-search-1" :content string?}]
+                       {:role "tool" :tool_call_id "call-search-1" :content [{:type "text" :text string?}]}]
                       (filterv #(or (:tool_calls %) (= "tool" (:role %))) (:messages replay-body))))
               (is (=? {:type :text :text "The orders table has what you need."}
                       (last (filter #(= :text (:type %)) result)))))))))))
@@ -1534,7 +1968,8 @@
                                                   (mut/mock-llm-response [{:type      :tool-input
                                                                            :id        "call-1"
                                                                            :function  "load_skill"
-                                                                           :arguments {:ids ["read-resource"]}}]))
+                                                                           :arguments
+                                                                           {:ids ["construct-notebook-query-core"]}}]))
                                               (mut/mock-llm-response [{:type :text :text "Done."}])))]
                 (run-agent-loop! {:messages   [{:role :user :content "Help me with this dashboard."}]
                                   :state      {}
@@ -1552,6 +1987,71 @@
                   (is (=? [{:role "assistant" :content [{:type "tool_use" :name "load_skill"}]}
                            {:role "user" :content [{:type "tool_result"}]}]
                           (drop (count messages-1) messages-2))))))))))))
+
+(deftest later-calls-do-not-render-the-context-again-test
+  (testing "only the first call of a turn renders the context, and each later call sends what the previous call sent,
+           then the new steps"
+    (doseq [[case-name context preload?]
+            [["without a SQL dialect"
+              {:current_user_time "2026-10-05T12:00:00Z"}
+              false]
+             ["with a SQL dialect preload"
+              {:current_user_time "2026-10-05T12:00:00Z"
+               :capabilities      ["permission:write_sql_queries"]
+               :user_is_viewing   [{:type       "adhoc"
+                                    :sql_engine "postgres"
+                                    :query      (lib/native-query (mt/metadata-provider) "SELECT 1")}]}
+              true]]]
+      (testing case-name
+        (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                           llm-metabot-provider test-provider]
+          (let [inputs      (atom [])
+                renders     (atom 0)
+                orig-render (mt/original-fn #'user-context/enrich-context-for-template)]
+            (mt/with-dynamic-fn-redefs [user-context/enrich-context-for-template
+                                        (fn [ctx] (swap! renders inc) (orig-render ctx))
+                                        openrouter/openrouter
+                                        (fn [{:keys [input]}]
+                                          (mut/mock-llm-response
+                                           ;; The links fill the registry, so the tails of calls 2 and 3 go
+                                           ;; through a real inversion.
+                                           (case (count (swap! inputs conj input))
+                                             1 [{:type :text :text "See [Orders](metabase://model/1)."}
+                                                {:type      :tool-input
+                                                 :id        "call-1"
+                                                 :function  "search"
+                                                 :arguments {:keyword_queries ["orders"]}}]
+                                             2 [{:type :text :text "See [Ops](metabase://dashboard/2)."}
+                                                {:type      :tool-input
+                                                 :id        "call-2"
+                                                 :function  "search"
+                                                 :arguments {:keyword_queries ["people"]}}]
+                                             [{:type :text :text "Found them."}])))
+                                        metabot-search/search (constantly [])]
+              (run-agent-loop! {:messages   [{:role :user :content "Show me orders and people"}]
+                                :state      {}
+                                :profile-id :internal
+                                :context    context})
+              (let [[input-1 input-2 input-3] @inputs]
+                (is (= 3 (count @inputs)))
+                (is (= 1 @renders))
+                (is (= preload? (boolean (some #(= "load_skill" (:function %)) input-1))))
+                (is (= input-1 (take (count input-1) input-2)))
+                (is (= input-2 (take (count input-2) input-3)))
+                (is (=? [{:type :text :text "See [Orders](metabase://model/1)."}
+                         {:type :tool-input :id "call-1" :function "search" :arguments {:keyword_queries ["orders"]}}
+                         {:type     :tool-output
+                          :id       "call-1"
+                          :function "search"
+                          :result   {:structured-output {:result-type :search}}}]
+                        (drop (count input-1) input-2)))
+                (is (=? [{:type :text :text "See [Ops](metabase://dashboard/2)."}
+                         {:type :tool-input :id "call-2" :function "search" :arguments {:keyword_queries ["people"]}}
+                         {:type     :tool-output
+                          :id       "call-2"
+                          :function "search"
+                          :result   {:structured-output {:result-type :search}}}]
+                        (drop (count input-2) input-3)))))))))))
 
 (deftest eval-tracing-nesting-test
   (testing "capture-reducible over the real agent loop builds a turn -> llm -> tool span tree"
@@ -1616,6 +2116,12 @@
                   (is (= 2 (count llms)))
                   (is (every? #(= :llm (:type %)) llms))
                   (is (every? #(= (:id turn) (:parent-id %)) llms)))
+                (testing "each llm.call has the usage of its own call, and the turn has the sum"
+                  (is (= [{test-provider {:promptTokens 100 :completionTokens 20}}
+                          {test-provider {:promptTokens 200 :completionTokens 10}}]
+                         (llm-span-usages llms)))
+                  (is (= {test-provider {:promptTokens 300 :completionTokens 30}}
+                         (get-in turn [:attributes :ai/usage]))))
                 (testing "the search tool span nests under the llm.call it ran in"
                   (is (= :tool (:type search)))
                   ;; the decoded tool arguments are recorded on the span (metabase.metabot.self.core)
@@ -1718,7 +2224,7 @@
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :stop}]
                     (mt/with-log-level [metabase.metabot.self :fatal]
-                      (into [] (metabot.persistence/combine-text-parts-xf)
+                      (into [] (streaming/combine-text-parts-xf)
                             (run-agent-loop
                              {:messages   [{:role :user :content "Hi"}]
                               :state      {}
@@ -1757,11 +2263,12 @@
       (is (=? [{:error {:error-code "ai_provider_billing" :message #"The AI provider rejected the request .*"}}]
               (mt/with-current-user (mt/user->id :rasta)
                 (error-parts "anthropic/claude-sonnet-4-6" throw-credit)))))
-    (testing "on the managed provider, the error part keeps today's generic shape"
-      (is (= [{:type  :error
-               :error {:message (ex-message credit-error)
-                       :type    (str (type credit-error))
-                       :data    (ex-data credit-error)}}]
+    (testing "on the managed provider, the error part keeps today's generic shape, and still says the provider failed"
+      (is (= [{:type             :error
+               :error            {:message (ex-message credit-error)
+                                  :type    (str (type credit-error))
+                                  :data    (ex-data credit-error)}
+               :provider-failure :billing}]
              (mt/as-admin (error-parts "metabase/anthropic/claude-sonnet-4-6" throw-credit)))))
     (testing "an outage says to try again later on either connection, whether the request failed or the stream did"
       (doseq [claude-fn [(fn [_] (throw (api-error 529 overloaded)))
@@ -1866,17 +2373,25 @@
     :choices  [{:index 0 :delta {:content ""} :finish_reason "error"}]}])
 
 (defn- agent-loop-streamed-error-parts!
-  "The `:error` parts of an agent loop on OpenRouter whose stream sends the raw Chat Completions `chunks`."
-  [chunks]
-  (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
-                                     llm-metabot-provider "openrouter/anthropic/claude-haiku-4.5"]
-    (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_]
-                                                        (eduction (openrouter/openrouter->aisdk-chunks-xf) chunks))]
-      (filterv #(= :error (:type %))
-               (run-agent-loop {:messages   [{:role :user :content "Hi"}]
-                                :state      {}
-                                :profile-id :embedding_next
-                                :context    {}})))))
+  "The `:error` parts of an agent loop on OpenRouter whose stream sends the raw Chat Completions `chunks`.
+  With `model-ref` and `xf`, the loop runs on that OpenRouter, OpenAI, Google or Claude model, and its stream sends
+  `chunks` through `xf`."
+  ([chunks]
+   (agent-loop-streamed-error-parts! "openrouter/anthropic/claude-haiku-4.5"
+                                     (openrouter/openrouter->aisdk-chunks-xf) chunks))
+  ([model-ref xf chunks]
+   (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                      llm-metabot-provider model-ref]
+     (let [stream (fn [_] (eduction xf chunks))]
+       (mt/with-dynamic-fn-redefs [openrouter/openrouter stream
+                                   openai/openai         stream
+                                   google/google         stream
+                                   claude/claude         stream]
+         (filterv #(= :error (:type %))
+                  (run-agent-loop {:messages   [{:role :user :content "Hi"}]
+                                   :state      {}
+                                   :profile-id :embedding_next
+                                   :context    {}})))))))
 
 (deftest agent-loop-streamed-context-overflow-error-part-test
   (testing "an overflow OpenRouter streams after its 200 becomes a \"full\" error part with the web copy"
@@ -1887,9 +2402,17 @@
       (is (= errors (map :error (mt/as-admin (agent-loop-streamed-error-parts! chunks)))))
       (is (= errors (map :error (mt/with-current-user (mt/user->id :rasta)
                                   (agent-loop-streamed-error-parts! chunks)))))))
-  (testing "any other streamed error keeps no error code"
+  (testing "an overflow that is streamed with a 5xx status is the request's fault, not a provider failure"
+    (is (= [{:error {:error-code "ai_provider_context_full" :message context-full-copy}}]
+           (map #(select-keys % [:error :provider-failure])
+                (mt/as-admin (agent-loop-streamed-error-parts!
+                              (openrouter-midstream-error-chunks
+                               {:code     502
+                                :message  "Provider returned error"
+                                :metadata {:error_type "context_length_exceeded"}})))))))
+  (testing "any other streamed error keeps only its message"
     (let [error {:code 400 :message "string too long" :metadata {:error_type "string_too_long"}}]
-      (is (= [error]
+      (is (= [{:message "string too long"}]
              (map :error (mt/as-admin (agent-loop-streamed-error-parts! (openrouter-midstream-error-chunks error)))))))))
 
 (deftest agent-loop-other-400s-keep-the-generic-error-part-test
@@ -1906,6 +2429,109 @@
                            :type    (str (type e))
                            :data    (ex-data e)}}]
                  (mt/as-admin (agent-loop-error-parts! model-ref e)))))))))
+
+(deftest agent-loop-error-part-without-a-message-test
+  (testing "an exception with no message gets the generic text, and no provider failure kind"
+    (let [parts (mt/as-admin (agent-loop-error-parts! "openrouter/anthropic/claude-haiku-4.5"
+                                                      (NullPointerException.)))]
+      (is (=? [{:type  :error
+                :error {:message "Something went wrong." :type "class java.lang.NullPointerException"}}]
+              parts))
+      (is (= [nil] (map :provider-failure parts))))))
+
+(deftest agent-loop-provider-failure-error-part-test
+  (testing "a provider call that throws for a provider failure tags the error part with its kind"
+    (are [kind e] (= [kind] (map :provider-failure (mt/as-admin (agent-loop-error-parts!
+                                                                 "openrouter/anthropic/claude-haiku-4.5" e))))
+      :not-found      (rethrown-api-error! "openrouter" 404 {:error {:code 404 :message "No endpoints found"}})
+      :auth           (rethrown-api-error! "openrouter" 401 {:error {:code 401 :message "No auth credentials found"}})
+      :not-configured (self.core/missing-api-key-ex "OpenRouter")
+      ;; a 400 for a request that Metabot made has no kind
+      nil             (rethrown-api-error! "openrouter" 400 openrouter-overflow-body))))
+
+(deftest agent-loop-streamed-error-part-keeps-only-the-message-test
+  (testing "a streamed provider error keeps its message and its kind, not the `details`, which can name a GCP project"
+    (is (= [{:error {:message "Permission denied."} :provider-failure :auth}]
+           (map #(select-keys % [:error :provider-failure])
+                (mt/as-admin (agent-loop-streamed-error-parts!
+                              "google/google/gemini-3.5-flash" (gemini/->aisdk-chunks-xf)
+                              [{:responseId "r1" :candidates [{:content {:role "model" :parts [{:text "Hi"}]}}]}
+                               {:error {:code    403
+                                        :message "Permission denied."
+                                        :status  "PERMISSION_DENIED"
+                                        :details [{:reason   "IAM_PERMISSION_DENIED"
+                                                   :metadata {:resource "projects/my-project"}}]}}])))))))
+
+(defn- streamed-failure-kinds!
+  "The `:provider-failure` of each error part of [[agent-loop-streamed-error-parts!]], run as an admin."
+  [& args]
+  (map :provider-failure (mt/as-admin (apply agent-loop-streamed-error-parts! args))))
+
+(deftest agent-loop-failed-finish-reason-error-part-test
+  (testing "a finish reason that reports a failure upstream of the provider tags the error part with its kind"
+    (is (= [:unavailable]
+           (streamed-failure-kinds!
+            "openrouter/anthropic/claude-haiku-4.5" (zai/zai->aisdk-chunks-xf)
+            [{:id "msg-1" :choices [{:index 0 :delta {:content "Hi"}}]}
+             {:id "msg-1" :choices [{:index 0 :delta {} :finish_reason "network_error"}]}]))))
+  (testing "a plain `error` finish reason has no kind"
+    (is (= [nil]
+           (streamed-failure-kinds!
+            "openrouter/anthropic/claude-haiku-4.5"
+            (chat-completions/chat-completions->aisdk-chunks-xf (assoc chat-completions/stop-reasons "error" "error"))
+            [{:id "msg-1" :choices [{:index 0 :delta {:content "Hi"}}]}
+             {:id "msg-1" :choices [{:index 0 :delta {} :finish_reason "error"}]}])))))
+
+(deftest agent-loop-streamed-provider-failure-error-part-test
+  (testing "a provider failure that OpenRouter streams after its 200 tags the error part with its kind"
+    (are [kind error]
+         (= [kind] (streamed-failure-kinds! (openrouter-midstream-error-chunks error)))
+      :rate-limit {:code 429 :message "Rate limit exceeded"}
+      ;; Input that OpenRouter's moderation flags is not a credentials failure.
+      ;; https://openrouter.ai/docs/api_reference/errors-and-debugging#moderation-errors
+      nil         {:code     403
+                   :message  "anthropic/claude-haiku-4.5 requires moderation"
+                   :metadata {:reasons ["harassment"] :flagged_input "..."}}
+      ;; a model refusal that the provider streams as an error
+      nil         {:code 403 :message "The model refused the request" :metadata {:error_type "refusal"}}
+      ;; a streamed error that is not a provider failure
+      nil         {:code 400 :message "Bad request"}
+      ;; An integer code outside the HTTP status range is the vendor's own code, not a status.
+      ;; https://docs.z.ai/api-reference/api-code (1113 "Insufficient balance or no resource package")
+      nil         {:code 1113 :message "Insufficient balance"}))
+  (testing "a streamed HTTP status gets the same user-facing error as the status of a failed request"
+    (is (=? [{:error {:error-code "ai_provider_rate_limit"} :provider-failure :rate-limit}]
+            (mt/as-admin (agent-loop-streamed-error-parts!
+                          (openrouter-midstream-error-chunks {:code 429 :message "Rate limit exceeded"}))))))
+  (testing "a provider failure that OpenAI's Responses API streams after its 200 tags the error part with its kind"
+    (are [kind event]
+         (= [kind] (streamed-failure-kinds!
+                    "openai/gpt-5.5" (openai/openai->aisdk-chunks-xf)
+                    [{:type "response.created" :response {:id "resp_1" :model "gpt-5.5"}}
+                     event]))
+      :unavailable {:type     "response.failed"
+                    :response {:id "resp_1" :error {:code "server_error" :message "The server had an error."}}}
+      :rate-limit  {:type "error" :code "rate_limit_exceeded" :message "Rate limit reached." :param nil}
+      nil          {:type "error" :code "invalid_prompt" :message "Invalid prompt." :param nil}))
+  (testing "a provider failure that Gemini streams after its 200 tags the error part with its kind"
+    (are [kind error]
+         (= [kind] (streamed-failure-kinds!
+                    "google/google/gemini-3.5-flash" (gemini/->aisdk-chunks-xf)
+                    [{:responseId "r1" :candidates [{:content {:role "model" :parts [{:text "Hi"}]}}]}
+                     {:error error}]))
+      :rate-limit  {:code 429 :message "Resource exhausted." :status "RESOURCE_EXHAUSTED"}
+      :unavailable {:code 503 :message "The model is overloaded." :status "UNAVAILABLE"}))
+  (testing "an exception that Bedrock streams after its 200, as `bedrock/runtime-event` gives it, has its kind"
+    (are [kind exception-type]
+         (= [kind] (streamed-failure-kinds!
+                    "anthropic/claude-sonnet-4-6" (claude/claude->aisdk-chunks-xf)
+                    [{:type "message_start" :message {:id "msg_1"}}
+                     {:type "error" :error {:type exception-type :message "Too many requests"}}]))
+      :rate-limit  "throttlingException"
+      :unavailable "serviceUnavailableException"
+      :unavailable "internalServerException"
+      :unavailable "modelTimeoutException"
+      :unavailable "modelStreamErrorException")))
 
 ;;; ===================== Prometheus Metrics Tests =====================
 
@@ -2130,7 +2756,7 @@
             (is (= [{"finish_reason" "error" "steps" 1}]
                    (->> (snowplow-test/pop-event-data-and-user-id!)
                         (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
-                        (map #(get-in % [:data "event_details"])))))))))
+                        (map #(select-keys (get-in % [:data "event_details"]) ["finish_reason" "steps"])))))))))
     (testing "a turn that dies on an exception reports the step it died on"
       (let [call-count (atom 0)]
         (mt/with-dynamic-fn-redefs [openrouter/openrouter
@@ -2157,7 +2783,7 @@
               (is (= [{"finish_reason" "error" "steps" 2}]
                      (->> (snowplow-test/pop-event-data-and-user-id!)
                           (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
-                          (map #(get-in % [:data "event_details"]))))))))))
+                          (map #(select-keys (get-in % [:data "event_details"]) ["finish_reason" "steps"]))))))))))
     (testing "a turn that dies before the loop starts, in init-agent, finishes with reason error and no steps"
       (mt/with-dynamic-fn-redefs [profiles/get-profile (fn [_] (throw (ex-info "profile store down" {})))]
         (mt/with-log-level [metabase.metabot.agent.core :fatal]
@@ -2187,8 +2813,62 @@
                        "duration_ms" nat-int?
                        "result"      "error"}
                       (:data (first turn-events))))
-              (is (= {"finish_reason" "error" "steps" 1}
-                     (get-in (first turn-events) [:data "event_details"]))))))))))
+              (is (=? {"finish_reason" "error" "steps" 1}
+                      (get-in (first turn-events) [:data "event_details"]))))))))))
+
+(deftest agent-turn-finished-prompt-fingerprint-test
+  (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                     llm-metabot-provider test-provider]
+    (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_] (mut/mock-llm-response [{:type :start :id "msg-1"}
+                                                                                      {:type :text :text "Done"}]))]
+      (mt/with-log-level [metabase.metabot.agent.core :fatal]
+        (let [turn-event! (fn [opts]
+                            (snowplow-test/with-fake-snowplow-collector
+                              (run-agent-loop! (merge {:messages      [{:role :user :content "test"}]
+                                                       :state         {}
+                                                       :context       {}
+                                                       :profile-id    :internal
+                                                       :tracking-opts {:session-id (str (random-uuid))}}
+                                                      opts))
+                              (->> (snowplow-test/pop-event-data-and-user-id!)
+                                   (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
+                                   first)))
+              hex-64      #"[0-9a-f]{64}"]
+          (testing "the event of a finished turn names the template and the tools the turn offered"
+            (let [details (get-in (turn-event! {}) [:data "event_details"])]
+              (is (=? {"finish_reason"           "stop"
+                       "steps"                   1
+                       "prompt_template"         "internal.selmer"
+                       "prompt_template_hash"    hex-64
+                       "tools_hash"              hex-64
+                       "tool_names"              #(and (seq %) (= % (sort %)) (some #{"search"} %))
+                       "has_custom_instructions" false}
+                      details))
+              (is (= #{"finish_reason" "steps" "prompt_template" "prompt_template_hash" "tools_hash" "tool_names"
+                       "has_custom_instructions"}
+                     (set (keys details))))))
+          (testing "with custom instructions, the event tells that the prompt held some, and neither their text nor their hash"
+            (mt/with-premium-features #{:ai-controls}
+              (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in French, s'il vous plait."]
+                (let [event (turn-event! {})]
+                  (is (true? (get-in event [:data "event_details" "has_custom_instructions"])))
+                  (is (not (str/includes? (json/encode event) "Answer in French")))
+                  (is (not (str/includes? (json/encode event)
+                                          (prompt-fingerprint/sha256-hex "Answer in French, s'il vous plait."))))
+                  (is (not (contains? (get-in event [:data "event_details"]) "custom_instructions_hash")))))))
+          (testing "a turn that dies after the agent is initialized still names them"
+            (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_] (throw (ex-info "boom" {})))]
+              (is (=? {"finish_reason"           "error"
+                       "steps"                   1
+                       "prompt_template"         "internal.selmer"
+                       "prompt_template_hash"    hex-64
+                       "tools_hash"              hex-64
+                       "has_custom_instructions" false}
+                      (get-in (turn-event! {}) [:data "event_details"])))))
+          (testing "a turn that dies before the agent is initialized sends the event without them"
+            (mt/with-dynamic-fn-redefs [profiles/get-profile (fn [_] (throw (ex-info "profile store down" {})))]
+              (is (= {"finish_reason" "error"}
+                     (get-in (turn-event! {}) [:data "event_details"]))))))))))
 
 (deftest agent-turn-finished-report-never-throws-test
   (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
@@ -2279,6 +2959,19 @@
                                       "tag"                  "agent"
                                       "session_id"           "00000000-0000-0000-0000-000000000001"}}]
                           token-events)))))))))))
+
+(deftest turn-memory-holds-the-assistant-message-id-test
+  (testing "memory holds the pk of the turn's assistant message, for the query runs of its tools (BOT-2381)"
+    (is (= 42
+           (-> (#'agent/init-agent {:profile-id :internal, :tracking-opts {:message-id 42}})
+               :memory-atom
+               deref
+               :message-id))))
+  (testing "a turn with no assistant message holds none"
+    (is (nil? (-> (#'agent/init-agent {:profile-id :internal})
+                  :memory-atom
+                  deref
+                  :message-id)))))
 
 (deftest chart-configs-loaded-into-charts-test
   (let [query (lib/native-query (mt/metadata-provider) "select 1")
@@ -2393,59 +3086,169 @@
                  memory/turn-state
                  :client-ids))))))
 
-;;; ──────────────────────────────────────────────────────────────────
-;;; Profile permission checks
-;;; ──────────────────────────────────────────────────────────────────
+;;; Metabot's own chart
 
-(deftest check-metabot-access-test
-  (let [check! #'agent/check-metabot-access!]
-    (testing "base metabot permission"
-      (testing "metabot :no blocks any profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :internal {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :sql {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :slackbot {:permission/metabot :no})))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :embedding_next {:permission/metabot :no}))))
-      (testing "the 403 carries only the permission-denied tag and status, so the
-                exception middleware keeps the body a plain message"
-        (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                                      (check! :slackbot {:permission/metabot :no})))]
-          (is (= {:status-code 403 :type :metabot/permission-denied} (ex-data e)))))
-      (testing "metabot :yes allows non-gated profiles"
-        (is (nil? (check! :internal {:permission/metabot :yes})))
-        (is (nil? (check! :slackbot {:permission/metabot :yes})))
-        (is (nil? (check! :embedding_next {:permission/metabot :yes})))))
-    (testing "profile-specific permissions (with metabot :yes)"
-      (testing "sql profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))
-        (is (nil? (check! :sql {:permission/metabot :yes :permission/metabot-sql-generation :yes}))))
-      (testing "nlq profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :no})))
-        (is (nil? (check! :nlq {:permission/metabot :yes :permission/metabot-nlq :yes}))))
-      (testing "document-generate-content profile"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :no})))
-        (is (nil? (check! :document-generate-content {:permission/metabot :yes :permission/metabot-other-tools :yes}))))
-      (testing "explorations profile (gated on NLQ permission)"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :no})))
-        (is (nil? (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :yes})))))))
+(defn- orders-count-query
+  "The count of ORDERS, as MBQL 5 with no metadata provider, as a stored state holds it."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count))
+        (dissoc :lib/metadata))))
 
-(deftest eval-only-profile-needs-an-eval-instance-test
-  (let [check!  #'agent/check-metabot-access!
-        sql-yes {:permission/metabot :yes :permission/metabot-sql-generation :yes}]
-    (testing "without the eval setting, internal-sql is refused as an unknown profile, even with every permission"
-      (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown profile$" (check! :internal-sql sql-yes)))]
-        (is (= {:status-code 400} (ex-data e)))))
-    (testing "on an eval instance it needs the SQL generation permission, as before"
-      (mt/with-temp-env-var-value! [mb-metabot-eval-profiles-enabled true]
-        (is (nil? (check! :internal-sql sql-yes)))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
-                              (check! :internal-sql {:permission/metabot :yes :permission/metabot-sql-generation :no})))))
-    (testing "the setting changes nothing for a profile the product offers"
-      (is (nil? (check! :internal {:permission/metabot :yes}))))))
+(defn- built-history
+  "The replayed messages of a turn whose call `call-id` of the tool `tool-name` returned `content`, then the user
+  message of this turn."
+  [& calls]
+  (-> [{:role :user :content "Show the count of orders."}]
+      (into (mapcat (fn [[call-id tool-name content]]
+                      [{:role :assistant :tool_calls [{:id call-id :name tool-name :arguments "{}"}]}
+                       {:role :tool :tool_call_id call-id :content content}]))
+            calls)
+      (conj {:role :assistant :content "Here is the chart."}
+            {:role :user :content "Make it a bar chart."})))
+
+(defn- built-result
+  "The text of a `construct_notebook_query` result that built the query `query-id`."
+  [query-id]
+  (format "<chart id=\"chart-1\">\n<query type=\"notebook\" id=\"%s\" database_id=\"%d\">\n```json\n{}\n```\n</query>\n</chart>"
+          query-id (mt/id)))
+
+(defn- later-turn-block
+  "The `<context>` block of a later turn that replays `messages`, starts from `state`, and views `query` (default: the
+  count of ORDERS) as the item `item-1`, with `chart-configs` on screen (default: a line chart)."
+  [messages state & {:keys [query chart-configs]
+                     :or   {chart-configs [{:display_type "line"}]}}]
+  (mt/with-current-user (mt/user->id :crowberto)
+    (-> (#'agent/init-agent {:profile-id            :internal
+                             :messages              messages
+                             :state                 state
+                             :full-context-replayed? true
+                             :context               {:user_is_viewing [{:id            "item-1"
+                                                                        :type          "adhoc"
+                                                                        :query         (or query (orders-count-query))
+                                                                        :chart_configs chart-configs}]}})
+        :memory-atom
+        deref
+        memory/context-block)))
+
+(defn- built-state
+  "A state that holds the count of ORDERS under each of `query-ids`, and the chart `chart-1` of the first one."
+  [& query-ids]
+  {:queries (zipmap query-ids (repeat (orders-count-query)))
+   :charts  {"chart-1" {:chart_id               "chart-1"
+                        :query_id               (first query-ids)
+                        :queries                [(orders-count-query)]
+                        :visualization_settings {:chart_type "line"}}}})
+
+(def ^:private built-line
+  "The line that names the chart `chart-1` with the query `query-1`."
+  (str "This is chart chart-1 (line), which you built in this conversation."
+       " The query is the same as query query-1."))
+
+(deftest built-query-from-a-non-replayed-row-sends-the-query-test
+  (testing "precondition: with the replayed result that built it, the block names the built chart"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")])
+                                  (built-state "query-1"))]
+      (is (str/includes? block built-line))
+      (is (not (re-find #"(?m)^Query:" block)))))
+  (testing "a query that the state holds but no replayed result built goes out in full"
+    (let [block (later-turn-block (built-history) (built-state "query-1"))]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block))))
+  (testing "a result of another tool that names the query does not count"
+    (let [block (later-turn-block (built-history ["c1" "run_query" (built-result "query-1")])
+                                  (built-state "query-1"))]
+      (is (not (str/includes? block "which you built"))))))
+
+(deftest sql-edit-under-the-built-id-sends-the-query-test
+  (testing "a later SQL tool result that names the built query goes out in full"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                                                 ["c2" "edit_sql_query" "<query type=\"sql\" id=\"query-1\">SELECT 1</query>"])
+                                  (built-state "query-1"))]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block))))
+  (testing "a run_query result that names the built query keeps the line"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                                                 ["c2" "run_query" "<query_results query_id=\"query-1\"></query_results>"])
+                                  (built-state "query-1"))]
+      (is (str/includes? block built-line)))))
+
+(deftest built-query-with-two-equal-candidates-test
+  (testing "when two stored queries equal the viewed one, the one that a replayed result built is named"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-2")])
+                                  (built-state "query-1" "query-2"))]
+      (is (str/includes? block "This query is the same as query query-2, which you built in this conversation."))
+      (is (not (str/includes? block "chart-1"))))))
+
+(deftest built-query-comes-from-the-state-before-this-turn-test
+  (testing "the viewed item has the ID of a built query, but that query is different: the query goes out in full"
+    ;; Seeding stores this turn's viewed query under the item's ID, so a gate that read the state of memory would find
+    ;; the viewed query under `item-1`.
+    (let [mp    (mt/metadata-provider)
+          other (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                    (lib/aggregate (lib/count))
+                    (dissoc :lib/metadata))
+          block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "item-1")])
+                                  {:queries {"item-1" other}})]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block)))))
+
+(defn- edit-result
+  "The text of an `edit_chart` result that made the chart `chart-id` of the query `query-id`."
+  [chart-id query-id]
+  (format "<chart id=\"%s\">\n<query type=\"notebook\" id=\"%s\"></query>\n</chart>" chart-id query-id))
+
+(defn- two-chart-state
+  "A state that holds the count of ORDERS as `query-1`, with its line chart `chart-1` and its bar chart `chart-2`."
+  []
+  (let [chart (fn [chart-id chart-type]
+                {:chart_id               chart-id
+                 :query_id               "query-1"
+                 :queries                [(orders-count-query)]
+                 :visualization_settings {:chart_type chart-type}})]
+    {:queries {"query-1" (orders-count-query)}
+     :charts  {"chart-1" (chart "chart-1" "line")
+               "chart-2" (chart "chart-2" "bar")}}))
+
+(deftest built-query-names-the-chart-of-the-type-on-screen-test
+  ;; Turn 1 built the line chart `chart-1`. Turn 2 made the bar chart `chart-2` of the same query, so the history
+  ;; names `chart-2` last.
+  (let [history (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                               ["c2" "edit_chart" (edit-result "chart-2" "query-1")])]
+    (testing "the user views the line chart again: the line names the line chart, not the one named last"
+      (let [block (later-turn-block history (two-chart-state))]
+        (is (str/includes? block built-line))
+        (is (not (str/includes? block "chart-2")))))
+    (testing "the user views the bar chart: the line names the bar chart"
+      (let [block (later-turn-block history (two-chart-state) :chart-configs [{:display_type "bar"}])]
+        (is (str/includes? block (str "This is chart chart-2 (bar), which you built in this conversation."
+                                      " The query is the same as query query-1.")))))
+    (testing "the user views a type that no stored chart has: the line names no chart"
+      (let [block (later-turn-block history (two-chart-state) :chart-configs [{:display_type "area"}])]
+        (is (str/includes? block "This query is the same as query query-1, which you built in this conversation."))
+        (is (not (str/includes? block "This is chart")))
+        (is (not (re-find #"(?m)^Query:" block)))))
+    (testing "with no chart on screen, the line names the chart that the history names last, with no type"
+      (let [block (later-turn-block history (two-chart-state) :chart-configs [])]
+        (is (str/includes? block (str "This is chart chart-2, which you built in this conversation."
+                                      " The query is the same as query query-1.")))))))
+
+(deftest built-query-names-no-chart-of-another-type-test
+  (testing "the user switched the only built chart from line to bar in the UI: the line names no chart"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")])
+                                  (built-state "query-1")
+                                  :chart-configs [{:display_type "bar"}])]
+      (is (str/includes? block "This query is the same as query query-1, which you built in this conversation."))
+      (is (not (str/includes? block "chart-1"))))))
+
+(deftest built-query-that-does-not-normalize-is-not-the-viewed-one-test
+  (testing "a stored query and a different viewed query that both fail to normalize are not the same query"
+    (let [no-database (fn [table-id]
+                        {:lib/type :mbql/query
+                         :stages   [{:lib/type :mbql.stage/mbql :source-table table-id}]})
+          block       (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")])
+                                        {:queries {"query-1" (no-database (mt/id :venues))}}
+                                        :query (no-database (mt/id :orders)))]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block)))))

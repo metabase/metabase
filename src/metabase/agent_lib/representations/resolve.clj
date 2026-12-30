@@ -10,7 +10,7 @@
        structure once to keywordize map keys but leave string *values* — clause heads, option
        values like `\"month\"`, etc. — for [[lib.normalize]] to convert.
 
-    2. **resolve references → numeric IDs** via `metabase.serialization.core/walk-import-refs`,
+    2. **resolve references → numeric IDs** via `metabase.serialization.core/walk-import-query-refs`,
        over a metadata-provider-backed store. It only swaps references (no serdes
        normalization or schema validation, which step 3 and the repair pass own), and converts
        clause heads like `\"field\"` to `:field` keywords, so by the end of this step the MBQL
@@ -68,7 +68,7 @@
 
 (defn- keywordize-keys*
   "Recursively convert string map keys to keywords. Preserves string *values* (e.g. clause heads,
-  temporal-unit strings, enum-valued option values) - those are handled by `walk-import-refs` /
+  temporal-unit strings, enum-valued option values) - those are handled by `walk-import-query-refs` /
   `lib.normalize` downstream.
 
   Special-cases: leaves table-FK and field-FK path vectors alone (vector-of-strings doesn't get\n  recursed into beyond the normal `vector? → mapv` walk, which is a no-op on strings)."
@@ -87,7 +87,7 @@
 
 (defn keywordize-query
   "Turn the portable string-keyed representations form into a keyword-keyed map suitable for
-  `walk-import-refs` / `lib.normalize`."
+  `walk-import-query-refs` / `lib.normalize`."
   [parsed-repr]
   (keywordize-keys* parsed-repr))
 
@@ -234,12 +234,12 @@
   ;; whole-query argument against `::lib.schema/query`, so under test instrumentation it would throw a
   ;; raw "Invalid input" on an otherwise-malformed query (e.g. an `:offset` in `:expressions`) here,
   ;; pre-empting the friendlier not-runnable gate downstream. We only need to inspect literals, and
-  ;; matching a bare `[:absolute-datetime _ s _]` vector suffices — the same shape check the sibling
-  ;; `annotate-field-types` pass uses. Separate walks rather than one with several patterns:
+  ;; normalization can leave the head as a string when the literal fails the date schema.
+  ;; Separate walks rather than one with several patterns:
   ;; `match-many` does not descend into a form it matched, so a wrapped literal inside a comparison
   ;; has to be reached by a walk that did not match the comparison.
   (match/match-many pmbql-query
-    [:absolute-datetime _ (s :guard string?) _]
+    [#{:absolute-datetime "absolute-datetime"} #'map? (s :guard string?) _]
     (assert-parseable-temporal-literal! s))
   (match/match-many pmbql-query
     [:between _ ref lo hi]
@@ -277,7 +277,7 @@
   ([metadata-provider parsed-repr content-store]
    (let [kw-form  (keywordize-query parsed-repr)
          store    (serialization.protocol.mp/import-store metadata-provider content-store)
-         resolved (first (serialization/import-in-bulk store [kw-form] (import-opts) serialization/walk-import-refs))
+         resolved (first (serialization/import-in-bulk store [kw-form] (import-opts) serialization/walk-import-query-refs))
          with-mp  (assoc resolved :lib/metadata metadata-provider)]
      (-> (lib.normalize/normalize ::lib.schema/query with-mp)
          (annotate-field-types metadata-provider)
@@ -334,7 +334,7 @@
    (export-query metadata-provider pmbql-query serialization.protocol.mp/unchecked-app-db-content-store))
   ([metadata-provider pmbql-query content-store]
    (let [store (serialization.protocol.mp/export-store metadata-provider content-store)]
-     (-> (serialization/export-in-bulk store [pmbql-query] serialization/walk-export-refs)
+     (-> (serialization/export-in-bulk store [pmbql-query] serialization/walk-export-query-refs)
          first
          portable-repr-form))))
 

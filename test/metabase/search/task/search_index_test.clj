@@ -6,9 +6,10 @@
    [metabase.search.core :as search]
    [metabase.search.task.search-index :as task]
    [metabase.search.test-util :as search.tu]
+   [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
+(use-fixtures :once (fixtures/initialize :db))
 
 ;; TODO this is coupled to appdb engines at the moment
 (defn- index-size []

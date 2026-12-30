@@ -1,0 +1,6 @@
+name: Database with admin details
+engine: postgres
+auto_run_queries: false
+is_full_sync: false
+serdes/meta:
+- model: Database

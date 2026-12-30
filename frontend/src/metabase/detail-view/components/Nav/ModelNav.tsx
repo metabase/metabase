@@ -39,15 +39,12 @@ export const ModelNav = ({ rowName, card, className, ...props }: Props) => {
       {...props}
     >
       {collections.map((collection) => (
-        <CollectionBreadcrumb
-          collectionId={collection.id}
-          key={collection.id}
-        />
+        <CollectionBreadcrumb collection={collection} key={collection.id} />
       ))}
 
       {collection && (
         <>
-          <CollectionBadge collectionId={collection.id} showTooltip />
+          <CollectionBadge collection={collection} showTooltip />
 
           <Separator />
         </>

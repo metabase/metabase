@@ -367,7 +367,7 @@ function AdvancedSettings({
       >
         {t`Advanced settings`}
       </Button>
-      <Collapse in={isOpened}>
+      <Collapse expanded={isOpened}>
         <Stack gap="xl">{children}</Stack>
       </Collapse>
     </Stack>

@@ -11,6 +11,18 @@ export function databaseSlug(
   return appendSlug(database.id, slugg(database.name ?? ""));
 }
 
+export function browseDatabases() {
+  return "/browse/databases";
+}
+
+export function browseModels() {
+  return "/browse/models";
+}
+
+export function browseMetrics() {
+  return "/browse/metrics";
+}
+
 export function browseDatabase(
   database: Pick<Database, "id"> & Partial<Pick<Database, "name">>,
 ) {

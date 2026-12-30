@@ -17,10 +17,11 @@ See if your error details contain any of:
 
 For example, this SQL error tells you that the function `DATEFROMPARTS` does not work on a BigQuery database:
 
-![Sample SQL error message](./images/sample-error-sql.png)
+![Sample SQL error message](https://cdn.metabase.com/docs/ba41b4a593bb35751b2fe7d82e4c04803d436684167cb1c06ea146db85862409/sample-error-sql.png)
 
 ## Questions and dashboards
 
+- [Sorry, you don't have permission to see this card](./cant-see-results.md).
 - [Your question took too long](./timeout.md).
 - [Still waiting...](./my-dashboard-is-slow.md).
 

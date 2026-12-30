@@ -1,0 +1,24 @@
+## Renumber duplicate series positions before the worktree migration creates the final unique index. The former
+## global index remains as a no-op, with its rollback, for databases that ran an earlier v66 build.
+
+databaseChangeLog:
+  - changeSet:
+      id: dcs8w3
+      author: ranquild
+      comment: Renumber the series of a dashcard that share a position
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.RenumberDuplicateDashboardCardSeriesPositions
+      rollback:
+
+  - changeSet:
+      id: dcs5n7
+      validCheckSum: ANY
+      author: ranquild
+      comment: Retired global series position index; the worktree migration creates the final index
+      changes:
+        - empty: {}
+      rollback:
+        - dropIndex:
+            tableName: dashboardcard_series
+            indexName: idx_dashboardcard_series_position_dashboardcard_id

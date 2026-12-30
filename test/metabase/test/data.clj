@@ -53,6 +53,7 @@
    [metabase.test.data.impl :as data.impl]
    [metabase.test.data.interface :as tx]
    [metabase.test.data.mbql-query-impl :as mbql-query-impl]
+   [metabase.test.initialize.db :as initialize.db]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [next.jdbc]))
@@ -291,13 +292,15 @@
   current DB. Tables and Fields are copied as well."
   {:style/indent 0}
   [& body]
-  `(data.impl/do-with-temp-copy-of-db (^:once fn* [] ~@body)))
+  `(data.impl/do-with-temp-copy-of-db! (^:once fn* [] ~@body)))
 
 (defn- create-h2-db-script! [create-sample-content?]
   (schema-migrations-test.impl/with-temp-empty-app-db [conn :h2]
     ;; since the actual group defs are not dynamic, we need with-redefs to change them here
     (with-redefs [perms-group/all-users (#'perms-group/magic-group perms-group/all-users-magic-group-type)
                   perms-group/admin     (#'perms-group/magic-group perms-group/admin-magic-group-type)]
+      (when-not create-sample-content?
+        (initialize.db/load-snapshot-if-empty!))
       (mdb/setup-db! :create-sample-content? create-sample-content?)
       ;; setup-db! writes through the encrypting transforms, so with MB_ENCRYPTION_SECRET_KEY set the dump would
       ;; carry rows only that key can read. A test that binds a key of its own then sees rows it cannot decrypt.
@@ -327,6 +330,7 @@
   [& body]
   `(schema-migrations-test.impl/with-temp-empty-app-db [conn# :h2]
      (next.jdbc/execute! conn# ["RUNSCRIPT FROM ?" (str @h2-app-db-script-empty)])
+     (mdb/recompile-h2-views! conn#)
      (mdb/finish-db-setup!)
      ;; This app DB must remain empty, so `with-temp` must not materialize the test-data Database in it.
      (binding [data.impl/*skip-dataset-prewarm?* true]
@@ -338,6 +342,7 @@
   [& body]
   `(schema-migrations-test.impl/with-temp-empty-app-db [conn# :h2]
      (next.jdbc/execute! conn# ["RUNSCRIPT FROM ?" (str @h2-app-db-script-with-sample-content)])
+     (mdb/recompile-h2-views! conn#)
      (mdb/finish-db-setup!)
      ;; This app DB must remain empty, so `with-temp` must not materialize the test-data Database in it.
      ~@body))
@@ -357,6 +362,27 @@
    [:+fns {:optional true} [:sequential [:function [:=> [:cat :keyword] [:or :boolean [:maybe :keyword]]]]]]
    [:-fns {:optional true} [:sequential [:function [:=> [:cat :keyword] [:or :boolean [:maybe :keyword]]]]]]])
 
+(defn validate-selector-features
+  "Throw if one of `features` is a test-only feature that no `driver/database-supports?` method mentions. A test-only
+  feature is a qualified keyword that is not one of [[driver/features]].
+
+  Without a method for it, every driver gets the default answer, false. A selector that asks for the feature then
+  selects no driver, and its test passes without running anything."
+  [features]
+  (let [features-with-methods (into #{}
+                                    (comp (filter vector?)
+                                          (map second))
+                                    (keys (methods driver/database-supports?)))]
+    (doseq [feature features
+            :when   (and (qualified-keyword? feature)
+                         (not (contains? driver/features feature))
+                         (not (contains? features-with-methods feature)))]
+      (throw (ex-info (format (str "No driver/database-supports? method mentions the test-only feature %s, so no "
+                                   "driver supports it and a test that selects drivers by it runs nowhere. Define "
+                                   "a default method for it, or fix the keyword.")
+                              feature)
+                      {:feature feature})))))
+
 (mu/defn driver-select :- [:set :keyword]
   "Select drivers to be tested.
 
@@ -375,6 +401,7 @@
    (driver-select {}))
   ([{:keys [+features -features -fns +fns +conn-props -conn-props +parent] :as selector} :- ::driver-selector]
    (hawk.init/assert-tests-are-not-initializing (pr-str (list* 'driver-select selector)))
+   (validate-selector-features (concat +features -features))
    (set
     (for [driver (tx.env/test-drivers)
           :let [driver (tx/the-driver-with-test-extensions driver)

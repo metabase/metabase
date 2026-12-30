@@ -1,12 +1,13 @@
 import type { Store } from "@reduxjs/toolkit";
 import type { Meta, StoryFn } from "@storybook/react";
 import { userEvent, within } from "@storybook/test";
-import { type ComponentProps, type ComponentType, useEffect } from "react";
+import type { ComponentProps, ComponentType } from "react";
 
 import { getPublicStore } from "__support__/entities-store";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
+import { createMockDateDecorator } from "__support__/storybook";
 import { MetabaseReduxProvider } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { Box, Popover } from "metabase/ui";
@@ -36,29 +37,7 @@ export default {
   decorators: [ReduxDecorator],
 } as Meta<typeof DatePicker>;
 
-const MOCKED_NOW = new Date("2025-01-01T00:00:00.000Z").getTime();
-const OriginalDate = Date;
-
-const MockedDate: DateConstructor = new Proxy(OriginalDate, {
-  construct: (target, args: unknown[]) =>
-    Reflect.construct(target, args.length ? args : [MOCKED_NOW]),
-  get: (target, property, receiver) =>
-    property === "now"
-      ? () => MOCKED_NOW
-      : Reflect.get(target, property, receiver),
-});
-
-function WithMockDate(StoryFn: ComponentType) {
-  window.Date = MockedDate;
-
-  useEffect(() => {
-    return () => {
-      window.Date = OriginalDate;
-    };
-  }, []);
-
-  return <StoryFn />;
-}
+const WithMockDate = createMockDateDecorator("2025-01-01T00:00:00.000Z");
 
 type CustomStoryProps = {
   snapshotSize?: {
@@ -202,7 +181,7 @@ export const RelativeNext = {
       name: "Next",
     });
     next.classList.add("pseudo-hover");
-    await userEvent.click(canvas.getByRole("textbox", { name: "Unit" }));
+    await userEvent.click(canvas.getByRole("combobox", { name: "Unit" }));
   },
   decorators: [WithMockDate],
 };

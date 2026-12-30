@@ -19,10 +19,12 @@
     ms/NonBlankString
     [:fn
      {:error/fn (fn [{:keys [value]} _]
-                  (try
-                    (CronExpression/validateExpression value)
-                    (catch Throwable e
-                      (str "Invalid cron schedule string: " (.getMessage e)))))}
+                  (if (string? value)
+                    (try
+                      (CronExpression/validateExpression value)
+                      (catch Throwable e
+                        (str "Invalid cron schedule string: " (.getMessage e))))
+                    "should be a string"))}
      (fn [^String s]
        (try
          (CronExpression/validateExpression s)

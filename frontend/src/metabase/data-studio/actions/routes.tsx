@@ -1,11 +1,12 @@
 import type { ComponentType } from "react";
 
 import { ActionsSectionLayout } from "metabase/data-studio/app/pages/ActionsSectionLayout";
-import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 
 /**
- * The action pages, in one chunk, so moving between an action's tabs costs no fetch.
+ * The action pages, in one chunk, so moving between an action's tabs costs no fetch. The Tests tab's pages live in
+ * the `data-testing` chunk.
  */
 const actionsPage = () =>
   import(/* webpackChunkName: "data-actions" */ "./pages/ActionListPage").then(
@@ -44,6 +45,13 @@ const actionSettingsPage = () =>
     /* webpackChunkName: "data-actions" */ "./pages/ActionSettingsPage"
   ).then(({ ActionSettingsPage }) => ({ Component: ActionSettingsPage }));
 
+const migrateModelActionsPage = () =>
+  import(
+    /* webpackChunkName: "data-actions" */ "./pages/MigrateModelActionsPage"
+  ).then(({ MigrateModelActionsPage }) => ({
+    Component: MigrateModelActionsPage,
+  }));
+
 const actionDependenciesPage = () =>
   import(
     /* webpackChunkName: "data-actions" */ "./pages/ActionDependenciesPage"
@@ -59,6 +67,9 @@ export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
         <Route index lazy={newActionPage} />
       </Route>
       <Route path="archived" lazy={archivedActionListPage} />
+      <Route path="tools" element={<IsAdmin />}>
+        <Route path="migrate-model-actions" lazy={migrateModelActionsPage} />
+      </Route>
       <Route path=":actionId" lazy={actionQueryPage} />
       <Route path=":actionId/edit" lazy={actionQueryPage} />
       <Route path=":actionId/fields" lazy={actionFieldsPage} />
@@ -70,6 +81,7 @@ export function getDataStudioActionRoutes(IsAdmin: ComponentType) {
         </Route>
       )}
       <Route path=":actionId/settings" lazy={actionSettingsPage} />
+      {PLUGIN_DATA_TESTING.getActionTestRoutes()}
     </Route>
   );
 }

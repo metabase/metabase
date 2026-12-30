@@ -27,6 +27,7 @@ import { usePreviousDistinct } from "react-use";
 import { ExplicitSize } from "metabase/common/components/ExplicitSize";
 import { TabList } from "metabase/common/components/TabList";
 import { useDndSensors } from "metabase/common/hooks";
+import { getPortalRootElement } from "metabase/common/utils/portal";
 import { Box, Icon, rem } from "metabase/ui";
 
 import type { TabListProps } from "../TabList/TabList";
@@ -121,6 +122,7 @@ const TabRowInner = forwardRef<HTMLDivElement, TabRowProps<unknown>>(
           modifiers={[restrictToHorizontalAxis, restrictToParentElement]}
           sensors={sensors}
           collisionDetection={tabsCollisionDetection}
+          accessibility={{ container: getPortalRootElement() }}
         >
           <SortableContext
             items={itemIds ?? []}

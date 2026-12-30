@@ -11,7 +11,7 @@ Tenants give you a way to group users and keep them isolated from users in other
 
 The big advantage of grouping users into tenants is that you can use the same content and group permissions for all tenants, so you don't have to create all new stuff for each tenant, and each tenant only ever sees their own data.
 
-![Tenants](./images/tenants.png)
+![Tenants](https://cdn.metabase.com/docs/1d7310e6f9a30f401b36d89b899b8cb8c934424bd8d18bfb7eab43b19c7d326f/tenants.png)
 
 You can use tenants to:
 
@@ -43,7 +43,7 @@ While working with tenants in Metabase, you'll encounter different user and grou
 
 Tenant users and internal users can be organized into Metabase [groups](../people-and-groups/managing.md#groups).
 
-![Tenant groups types](./images/tenant-groups.png)
+![Tenant groups types](https://cdn.metabase.com/docs/6b2c93b2c6fe9c6a0fb5ade14a0ff94b41892d2434d9e566089667ca6f6a516c/tenant-groups.png)
 
 - **All tenant users** is a special group representing all individual end users across all tenants.
 
@@ -69,7 +69,7 @@ Tenant users are completely isolated from internal users: tenant users can't be 
 
 Collections are like folders that can contain charts, dashboards, and models. They also serve as an organizational unit for permission management: if a certain group of people should have access to a certain set of assets, you should put those assets into a collection.
 
-![Tenant collections](./images/tenant-collections.png)
+![Tenant collections](https://cdn.metabase.com/docs/0fa39b496da994b1bb70bc0ca27d5950e7b68242ec6774d26361f3bbe3e6263b/tenant-collections.png)
 
 - **Shared collections** contain dashboards and charts that are shared between all tenants.
 
@@ -107,7 +107,7 @@ You can create and manage your tenants exclusively through Metabase UI, or, if t
 
 Once it's on, the **gear** icon on the **Tenants** tab lets you switch strategies.
 
-![Edit tenant strategy](./images/edit-tenant-strategy.png)
+![Edit tenant strategy](https://cdn.metabase.com/docs/b99f862f9a81650bc7b84bce43ce238a6836ce73cfa1a42e72f719f5353f005f/edit-tenant-strategy.png)
 
 Changing Metabase to multi-tenant strategy enables special [user](#user-types) and [collection](#collection-types) types. You can create new tenants, tenant groups, and collections, and you get additional settings in the Embedding hub's **Tenancy**, **Permissions**, and **Authentication** pages.
 
@@ -119,7 +119,7 @@ Once you enable multi-tenant strategy, keep in mind that switching _from_ multi-
 
 _Embedding hub > Tenancy > Tenants_
 
-![New tenant user](./images/new-tenant.png)
+![New tenant user](https://cdn.metabase.com/docs/fabe967f64f70b7e361737f17b99e3c348ad128685ca820d6d125b6d4db8368d/new-tenant.png)
 
 To create new tenants in Metabase:
 
@@ -166,7 +166,7 @@ You can also [provision tenant users with JWT](#provisioning-and-assigning-tenan
 
 ## Create shared collections for tenants
 
-![Create shared collection](./images/create-shared-collection.png)
+![Create shared collection](https://cdn.metabase.com/docs/6bbb815009404f3e4e60317a1fce67848d9a66b78a717295c7035055fb8888ab/create-shared-collection.png)
 
 Shared collections contain dashboards and charts that are shared between all tenants. If you're using shared collections, make sure that you configure [data permissions](#data-permissions-for-tenants) so that tenants can only see _their data_ in the shared collections. See [Tenant concepts](#concepts) for more information.
 
@@ -181,17 +181,17 @@ You can have multiple shared collections and nested shared collections. You can 
 
 ## Sync shared collections to GitHub
 
-_Admin settings > Remote Sync_
+_Admin settings > Git integration_
 
-You can set up [Remote sync](../data-modeling/semantic-layer/remote-sync.md) for shared collections. This means you'll be able to develop shared content in one Metabase, push it to a GitHub repo, and then have the shared content in your production Metabase always synced with that repo. See [Remote sync docs](../data-modeling/semantic-layer/remote-sync.md) for more details.
+You can set up [Git integration](../data-modeling/semantic-layer/git-integration.md) for shared collections. This means you'll be able to develop shared content in one Metabase, push it to a GitHub repo, and then have the shared content in your production Metabase always synced with that repo. See [Git integration docs](../data-modeling/semantic-layer/git-integration.md) for more details.
 
 ## Tenant attributes
 
 _Embedding hub > Tenancy > Tenants_
 
-You can create tenant-level [user attributes](#tenant-attributes) which all users of the tenant inherit. This is useful for configuring attribute-based data permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../permissions/database-routing.md).
+You can create tenant-level [user attributes](#tenant-attributes) which all users of the tenant inherit. This is useful for configuring attribute-based data permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../databases/database-routing.md).
 
-![Edit tenant](./images/edit-tenant.png)
+![Edit tenant](https://cdn.metabase.com/docs/61363709d6707c95a0243fd1756a95832f8e89a766182766d536e7efb3510dc8/edit-tenant.png)
 
 To create a tenant attribute manually using the Metabase UI:
 
@@ -208,11 +208,11 @@ Once you add a tenant attribute, all users of that tenant will inherit the attri
 
 Each tenant user will get a system-defined attribute `@tenant.slug` that corresponds to the slug of the tenant. For example, if you created a tenant "Meowdern Solutions" with the slug `meowdern_solutions`, then every user from this tenant will get a special attribute `@tenant.slug : "meowdern_solutions"`.
 
-![Slug attribute](./images/slug-attribute.png)
+![Slug attribute](https://cdn.metabase.com/docs/194e3d94a3a10dc740e897e22c516504d0a5a207e682eff639ef39947fc66be0/slug-attribute.png)
 
 If you create Metabase tenants through Metabase UI, you can choose the slug when creating the tenant. If you're [using JWT to provision tenants](#provisioning-and-assigning-tenants-with-jwt), tenant slug is the value of the `@tenant` claim for JWT (or another tenant assignment attribute you selected). Slug cannot be changed later.
 
-The special `@tenant.slug` attribute can be used just like a normal attribute to configure attribute-based permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../permissions/database-routing.md). Your chosen tenant slug should correspond to how the tenant is actually identified in your setup.
+The special `@tenant.slug` attribute can be used just like a normal attribute to configure attribute-based permissions like [row-level security](../permissions/row-and-column-security.md), [impersonation](../permissions/impersonation.md), or [database routing](../databases/database-routing.md). Your chosen tenant slug should correspond to how the tenant is actually identified in your setup.
 
 For example, if you want to use row-level security, and tenants are identified in your tables by their IDs (instead of names), then your tenant slug should be an ID as well.
 
@@ -233,7 +233,7 @@ Similarly, if you want to use tenant slug for impersonation, you'll have to map 
 
 ### Use tenant claim to sign in users
 
-You can [set up JWT SSO](../people-and-groups/authenticating-with-jwt.md) and use the JWT to sign in tenant users.
+You can [set up JWT SSO](../authentication/jwt.md) and use the JWT to sign in tenant users.
 
 Once you [enable multi-tenant user strategy](#enable-multi-tenant-strategy), Metabase will look for a `@tenant` claim in your JWT to determine if the user is a tenant user, and which tenant the user belongs to. The value of `@tenant` key should be the tenant's slug. Here's an example of a JWT claim to sign in a tenant user:
 
@@ -257,7 +257,7 @@ By default, Metabase looks for a `@tenant` key in your JWT. To set up a differen
 
 ### Provisioning tenants and users
 
-You can [turn on JWT user provisioning](../people-and-groups/authenticating-with-jwt.md) so that Metabase will automatically create users and tenants mentioned in the JWT.
+You can [turn on JWT user provisioning](../authentication/jwt.md) so that Metabase will automatically create users and tenants mentioned in the JWT.
 
 When user provisioning with JWT is enabled:
 
@@ -281,6 +281,8 @@ To create tenant attributes from JWT SSO, include a claim `@tenant.attributes`:
   "last_name": "Mittens"
 }
 ```
+
+On self-hosted Metabases, you can change the `@tenant.attributes` key with the [`MB_JWT_ATTRIBUTE_TENANT_ATTRIBUTES`](../configuring-metabase/environment-variables.md#mb_jwt_attribute_tenant_attributes) environment variable.
 
 If a tenant attribute with this name doesn't exist, Metabase will create the attribute and assign the value from the JWT claim. However, if the tenant attribute already exists, Metabase will **not** update the value.
 
@@ -307,7 +309,7 @@ For an overview of how data permissions work in Metabase, see [Data permissions]
 
   For example, if your tenant data is commingled in one database, then you can use [**Row and column security**](../permissions/row-and-column-security.md) or [**Impersonation**](../permissions/impersonation.md) "View data" permissions to provide tenant users with access to only certain rows and columns.
 
-  If every tenant has their data in a separate database, then instead of using permissions for data access control, you can use [**database routing**](../permissions/database-routing.md) to route queries to appropriate databases directly.
+  If every tenant has their data in a separate database, then instead of using permissions for data access control, you can use [**database routing**](../databases/database-routing.md) to route queries to appropriate databases directly.
 
   For a comparison of data isolation methods, see [Choosing a data isolation method](../permissions/data-isolation-methods.md).
 
@@ -388,7 +390,7 @@ To deactivate a tenant:
 
 All tenant users will be deactivated and won't be able to sign in anymore. Tenant users will not be permanently deleted (Metabase does not delete users, only deactivates), so even though the tenant users will be deactivated, you won't be able to create new users with the same email.
 
-Metabase reactivates the tenant and the users deactivated with it on the next SSO sign-in from anyone in the tenant, if [user provisioning](../people-and-groups/authenticating-with-jwt.md#creating-metabase-accounts-with-sso) is on. To keep a tenant deactivated, turn off user provisioning (which also stops Metabase from creating accounts for new people).
+Metabase reactivates the tenant and the users deactivated with it on the next SSO sign-in from anyone in the tenant, if [user provisioning](../authentication/jwt.md#creating-metabase-accounts-with-sso) is on. To keep a tenant deactivated, turn off user provisioning (which also stops Metabase from creating accounts for new people).
 
 ## Changing tenant strategy
 
@@ -440,6 +442,6 @@ If you disable multi-tenant strategy, _all your tenant users will be deactivated
 ## Further reading
 
 - [Embedding overview](./start.md)
-- [JWT authentication](../people-and-groups/authenticating-with-jwt.md)
+- [JWT authentication](../authentication/jwt.md)
 - [Permissions overview](../permissions/start.md)
 - [Data isolation methods](../permissions/data-isolation-methods.md)

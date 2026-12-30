@@ -3,6 +3,7 @@ title: Running Metabase on Podman
 summary: Run Metabase with Podman using the official container image, either locally or in production.
 redirect_from:
   - /docs/latest/operations-guide/running-metabase-on-podman
+nav: false
 ---
 
 # Running Metabase on Podman
@@ -103,6 +104,8 @@ podman run -d -p 3000:3000 \
 ```
 
 Keep in mind that Metabase will be connecting from _within_ your Podman container, so make sure that either: a) you're using a fully qualified hostname, or b) that you've set a proper entry in your container's `/etc/hosts file`.
+
+For details on each `MB_DB_*` variable, see [Environment variables](../configuring-metabase/environment-variables.md#mb_db_automigrate).
 
 ## Migrating to a production installation
 

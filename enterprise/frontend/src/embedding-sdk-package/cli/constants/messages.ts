@@ -23,11 +23,12 @@ export const PACKAGE_JSON_NOT_FOUND_MESSAGE = `
 
 export const MISSING_REACT_DEPENDENCY = `
   Your package.json file does not contain a dependency for React.
-  Please make sure your package.json file contains a dependency for React 19.
+  Please make sure your package.json file contains a dependency for React 19.2 or later.
 `;
 
 export const UNSUPPORTED_REACT_VERSION = `
-  Your app uses a version of React that is not supported.
+  Your app uses a version of React that is not supported. Upgrade to React 19.2 or later.
+  If your app uses the Next.js App Router, upgrade to Next.js 16, because earlier versions bundle their own React canary.
   See https://metaba.se/sdk-docs
 
   Try downloading and running one of our samples instead:
@@ -75,7 +76,7 @@ export const getMetabaseInstanceSetupCompleteMessage = (
   This anonymous data helps us understand how people are actually using Metabase, which
   in turn helps us prioritize what to work on next.
 
-  Read more: https://www.metabase.com/docs/latest/installation-and-operation/information-collection
+  Read more: https://www.metabase.com/docs/latest/other-resources/information-collection
 `;
 
 export const getNoTenantMessage = (unsampledTableNames: string[]) => {

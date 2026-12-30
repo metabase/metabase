@@ -19,7 +19,7 @@ Metabase Cloud Storage is a feature you can add to your Metabase Cloud plan (and
 
 Once added, you'll see an **Add data** button in the left navigation bar. Click it and select **Upload CSV**.
 
-![Add data](./images/add-data.png)
+![Add data](https://cdn.metabase.com/docs/37a30e5bf78dd15bd6d1d08e2f18990d0cc65aa986286e95eb669d28417141e2/add-data.png)
 
 You can upload a `.csv` or `.tsv` file.
 

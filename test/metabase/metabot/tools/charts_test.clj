@@ -21,6 +21,7 @@
    [metabase.metabot.tools.charts.edit :as edit-chart-tools]
    [metabase.metabot.tools.charts.fit :as fit]
    [metabase.metabot.tools.construct :as construct]
+   [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.instructions :as instructions]
@@ -191,20 +192,27 @@
   {:title "Orders by month" :description "Monthly count of orders."})
 
 (deftest chart-tools-say-that-the-chart-is-not-saved-test
-  (let [state {:queries {"q-1" count-by-category}
-               :charts  {"c-1" {:chart_id               "c-1"
-                                :query_id               "q-1"
-                                :queries                [count-by-category]
-                                :visualization_settings {:chart_type :bar}}}}]
-    (doseq [[tool-name args] [["create_chart" (assoc chart-args
-                                                     :data_source  {:query_id "q-1"}
-                                                     :viz_settings {:chart_type "bar"})]
-                              ["edit_chart" (assoc chart-args
-                                                   :chart_id         "c-1"
-                                                   :new_viz_settings {:chart_type "pie"})]]]
-      (testing tool-name
-        (is (str/includes? (:output (invoke tool-name args state))
-                           instructions/not-saved-instruction))))))
+  (testing "the system prompt gives the link format, so a chart result keeps only its chart ID and the save rule"
+    (let [state {:queries {"q-1" count-by-category}
+                 :charts  {"c-1" {:chart_id               "c-1"
+                                  :query_id               "q-1"
+                                  :queries                [count-by-category]
+                                  :visualization_settings {:chart_type :bar}}}}]
+      (doseq [[tool-name args] [["create_chart" (assoc chart-args
+                                                       :data_source  {:query_id "q-1"}
+                                                       :viz_settings {:chart_type "bar"})]
+                                ["edit_chart" (assoc chart-args
+                                                     :chart_id         "c-1"
+                                                     :new_viz_settings {:chart_type "pie"})]]]
+        (testing tool-name
+          (let [{:keys [output structured-output]} (invoke tool-name args state)
+                [_ result instructions-text] (re-find #"(?s)<result>(.*)</result>\s*<instructions>\n(.*)\n</instructions>"
+                                                      output)]
+            (is (some? (:chart-id structured-output)))
+            (is (str/includes? result (str (:chart-id structured-output))))
+            (is (= instructions/not-saved-instruction instructions-text))
+            (is (not (str/includes? output "[Chart](")))
+            (is (not (str/includes? output "Chart created successfully")))))))))
 
 (deftest create-chart-unknown-query-id-test
   (testing "a query ID that the conversation doesn't hold fails, and the model reads the query IDs that it does hold"
@@ -438,3 +446,14 @@
               (invoke "edit_chart"
                       (assoc chart-args :chart_id "c-1" :new_viz_settings {:chart_type "pie"})
                       {}))))))
+
+(deftest ^:parallel edit-chart-description-keeps-must-stay-text-test
+  (testing "The description of `edit_chart` says what cannot change and what to keep."
+    (let [description (:description (tools.core/declaration metabot.tools/edit-chart-tool))]
+      (doseq [text ["Only the type can be set"
+                    "not the data, colors, labels"
+                    "The result is a new chart without the old chart's custom colors or settings"
+                    "Keep the chart's title and description"
+                    "if the chart is saved"]]
+        (testing text
+          (is (str/includes? description text)))))))

@@ -1,95 +1,104 @@
 (ns metabase-enterprise.serialization.v2.ingest-test
   (:require
-   [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.serialization.test-util :as ts]
-   [metabase-enterprise.serialization.v2.ingest :as ingest]
-   [metabase.util.yaml :as yaml]))
+   [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
+   [metabase.serialization.core :as serialization]
+   [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
 
-(deftest basic-ingest-test
-  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
-    (io/make-parents dump-dir "collections" "the_label" "fake")
-    (io/make-parents dump-dir "collections" "other" "fake")
-    (spit (io/file dump-dir "settings.yaml")
-          (yaml/generate-string {:some-key    "with string value"
-                                 :another-key 7
-                                 :blank-key   nil}))
-    (spit (io/file dump-dir "collections" "the_label" "the_label.yaml")
-          (yaml/generate-string {:some "made up" :data "here" :entity_id "1234567890abcdefABCDE" :slug "the_label"
-                                 :serdes/meta [{:model "Collection"}]}))
-    (spit (io/file dump-dir "collections" "other" "other.yaml")
-          (yaml/generate-string {:some "other" :data "in this one" :entity_id "0987654321zyxwvuABCDE"
-                                 :serdes/meta [{:model "Collection"}]}))
-    (let [ingestable (ingest/ingest-yaml dump-dir)
-          expected   {[:model/Collection "1234567890abcdefABCDE"] {:some        "made up"
-                                                                   :data        "here"
-                                                                   :entity_id   "1234567890abcdefABCDE"
-                                                                   :slug        "the_label"
-                                                                   :serdes/meta [{:model "Collection"}]}
-                      [:model/Collection "0987654321zyxwvuABCDE"] {:some        "other"
-                                                                   :data        "in this one"
-                                                                   :entity_id   "0987654321zyxwvuABCDE"
-                                                                   :serdes/meta [{:model "Collection"}]}
-                      [:model/Setting "some-key"]                 {:serdes/meta [{:model "Setting"}]
-                                                                   :key         "some-key"
-                                                                   :value       "with string value"}
-                      [:model/Setting "another-key"]              {:serdes/meta [{:model "Setting"}] :key "another-key" :value 7}
-                      [:model/Setting "blank-key"]                {:serdes/meta [{:model "Setting"}] :key "blank-key" :value nil}}]
-      (testing "ingest-list returns key of every entity"
-        (is (= (set (keys expected))
-               (set (ingest/ingest-list ingestable)))))
-      (testing "batched reads in any order are correct"
-        (let [ks (shuffle (into [] cat (repeat 3 (keys expected))))]
-          (is (= (mapv expected ks)
-                 (ingest/ingest-many ingestable ks)))))
-      (testing "missing key reads as nil"
-        (is (= [nil] (ingest/ingest-many ingestable [[:model/Collection "missingmissingmissing0"]]))))
-      (testing "ingested pairs each key with its entity"
-        (is (= expected
-               (into {} (ingest/ingested ingestable (keys expected)))))))))
+(defn- collection-file
+  "The text of the file of a Collection with the entity id `id` and the name `collection-name`."
+  [id collection-name]
+  (serialization/yaml-content {:name        collection-name
+                               :entity_id   id
+                               :serdes/meta [{:model "Collection" :id id :label "first"}]}))
 
-(deftest ingest-skips-ineligible-files-test
-  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
-    (io/make-parents dump-dir "collections" "fake")
-    (io/make-parents dump-dir "not-a-legal-dir" "fake")
-    (let [entity-yaml (yaml/generate-string {:some "data" :entity_id "1234567890abcdefABCDE"
-                                             :serdes/meta [{:model "Collection"}]})]
-      (spit (io/file dump-dir "collections" "in.yaml") entity-yaml)
-      (spit (io/file dump-dir "collections" ".dotfile.yaml") "{{{ not yaml")
-      (spit (io/file dump-dir "not-a-legal-dir" "out.yaml") entity-yaml)
-      (spit (io/file dump-dir "top-level.yaml") entity-yaml)
-      (spit (io/file dump-dir "collections" "not-yaml.txt") entity-yaml))
-    (let [ingestable (ingest/ingest-yaml dump-dir)]
-      (testing "only yaml files under legal top-level paths are ingested, without errors"
-        (is (= [[:model/Collection "1234567890abcdefABCDE"]]
-               (vec (ingest/ingest-list ingestable))))
-        (is (empty? (ingest/ingest-errors ingestable)))))))
+(defn- ingestion-of
+  "Ingests `files`, a map from path to YAML text. Returns `{:keys #{[model ref]}, :errors [...]}`."
+  [files]
+  (mt/with-temp-dir [dir nil]
+    (ts/write-files dir files)
+    (let [ingestion (serdes.ingest/ingest-yaml dir)]
+      {:keys   (set (serdes.ingest/ingest-list ingestion))
+       :errors (serdes.ingest/ingest-errors ingestion)})))
 
-(deftest ingest-records-parse-errors-test
-  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
-    (io/make-parents dump-dir "collections" "fake")
-    (spit (io/file dump-dir "collections" "broken.yaml") "foo: [unclosed")
-    (spit (io/file dump-dir "collections" "fine.yaml")
-          (yaml/generate-string {:entity_id "1234567890abcdefABCDE" :serdes/meta [{:model "Collection"}]}))
-    (let [ingestable (ingest/ingest-yaml dump-dir)]
-      (is (= [[:model/Collection "1234567890abcdefABCDE"]]
-             (vec (ingest/ingest-list ingestable))))
-      (is (= [{:file "broken.yaml"}]
-             (map ex-data (ingest/ingest-errors ingestable)))))))
+(def ^:private dup-id "duplicate_collection0")
+(def ^:private other-id "other_collection_0000")
 
-(deftest keyword-reconstruction-test
-  (ts/with-random-dump-dir [dump-dir "serdesv2-"]
-    (io/make-parents dump-dir "collections" "cards" "fake")
-    (spit (io/file dump-dir "collections" "cards" "some_card.yaml")
-          (yaml/generate-string {:visualization_settings
-                                 {:column_settings {"[\"name\",\"sum\"]" {:number_style "currency"}}}
-                                 :entity_id   "1234567890abcdefABCDE"
-                                 :serdes/meta [{:model "Card"}]}))
-    (let [ingestable (ingest/ingest-yaml dump-dir)]
-      (testing "file as read in reconstructs keywords only where legal"
-        (is (= [{:visualization_settings {:column_settings {"[\"name\",\"sum\"]" {:number_style "currency"}}}
-                 :entity_id              "1234567890abcdefABCDE"
-                 :serdes/meta            [{:model "Card"}]}]
-               (ingest/ingest-many ingestable [[:model/Card "1234567890abcdefABCDE"]])))))))
+(deftest ^:parallel distinct-entity-ids-test
+  (testing "files with distinct entity ids give no errors"
+    (is (= {:keys   #{[:model/Collection dup-id] [:model/Collection other-id]}
+            :errors []}
+           (ingestion-of {"collections/main/a_good.yaml" (collection-file dup-id "Good")
+                          "collections/main/other.yaml"  (collection-file other-id "Other")})))))
+
+(defn- duplicate-files
+  "A file at each of `paths`, all with the entity id `dup-id`."
+  [paths]
+  (into {} (map-indexed (fn [i path] [path (collection-file dup-id (str "Copy " i))])) paths))
+
+(deftest ^:parallel duplicate-entity-id-test
+  (let [paths                     ["collections/main/a_good.yaml"
+                                   "collections/main/m_copy.yaml"
+                                   "collections/main/sub/z_copy.yaml"]
+        {:keys [errors] ks :keys} (ingestion-of (assoc (duplicate-files paths)
+                                                       "collections/main/other.yaml" (collection-file other-id "Other")))]
+    (testing "each file of the entity is an error whose cause names every file of the entity"
+      (is (= paths (map (comp :file ex-data) errors)))
+      (doseq [e errors]
+        (testing (:file (ex-data e))
+          (is (serialization/duplicate-entity-error? e))
+          (is (every? #(str/includes? (ex-message (ex-cause e)) %) paths)))))
+    (testing "the entity's key is left out, and the other entity's key is listed"
+      (is (= #{[:model/Collection other-id]} ks)))))
+
+(deftest ^:parallel missing-identity-test
+  (testing "files whose entities lack their identity are schema errors, not files of one entity"
+    (doseq [[model fields missing-key] [["Collection" {} :entity_id]
+                                        ["Database" {} :name]
+                                        ["Table" {:db_id "Data" :schema "public"} :name]
+                                        ["Table" {:schema "public" :name "orders"} :db_id]
+                                        ["Field" {:name "total" :base_type "type/Integer" :database_type "INTEGER"} :table_id]
+                                        ["FieldValues" {:type "full" :values []} :field_id]]]
+      (testing (str model " without " missing-key)
+        (let [paths                     ["a.yaml" "b.yaml"]
+              text                      (serialization/yaml-content (assoc fields :serdes/meta [{:model model}]))
+              {:keys [errors] ks :keys} (ingestion-of (into {} (map #(vector (str "collections/" %) text)) paths))]
+          (is (= #{} ks))
+          (is (= (map #(str "collections/" %) paths) (map (comp :file ex-data) errors)))
+          (doseq [e errors]
+            (is (serialization/schema-error? e))
+            (is (contains? (:error (ex-data e)) missing-key))))))))
+
+(deftest ^:parallel duplicate-schemaless-table-test
+  (let [paths   ["collections/a.yaml" "collections/b.yaml"]
+        table   {:db_id "Data" :name "orders" :serdes/meta [{:model "Table"}]}
+        invalid (assoc table :active "x")]
+    (is (thrown-with-msg? Exception #":active" (serialization/check-entity :model/Table (dissoc invalid :serdes/meta)))
+        "premise: the invalid Table has a schema error outside its identity")
+    (doseq [[description tables] {"two files of a Table without a schema"             [table table]
+                                  "two files of it, one with an unrelated schema error" [table invalid]}]
+      (testing description
+        (let [{:keys [errors]} (ingestion-of (zipmap paths (map serialization/yaml-content tables)))]
+          (is (= paths (map (comp :file ex-data) errors)))
+          (is (every? serialization/duplicate-entity-error? errors)))))))
+
+(deftest ^:parallel many-duplicate-files-test
+  (testing "the cause names at most five files, and gives the number of the others"
+    (doseq [[letters expected] {"abcde"   "The files %s hold the same entity"
+                                "abcdefg" "The files %s and 2 more hold the same entity"}]
+      (testing letters
+        (let [path-of (fn [letter] (format "collections/main/%s.yaml" letter))
+              listed  (str/join ", " (map path-of "abcde"))]
+          (is (= (repeat (count letters) (format expected listed))
+                 (map (comp ex-message ex-cause) (:errors (ingestion-of (duplicate-files (map path-of letters))))))))))))
+
+(deftest ^:parallel ingest-errors-before-ingest-list-test
+  (testing "ingest-errors gives the errors when it is called before ingest-list"
+    (let [paths ["collections/main/a_good.yaml" "collections/main/z_copy.yaml"]]
+      (mt/with-temp-dir [dir nil]
+        (ts/write-files dir (duplicate-files paths))
+        (is (= paths (map (comp :file ex-data) (serdes.ingest/ingest-errors (serdes.ingest/ingest-yaml dir)))))))))

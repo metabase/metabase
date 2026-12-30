@@ -26,6 +26,7 @@
    [clojure.string :as str]
    [malli.error :as me]
    [metabase.config.core :as config]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]))
 
@@ -94,7 +95,18 @@
 (mr/def ::tool-io
   "A tool call's `:input`/`:rawInput`/`:output`: an arbitrary JSON value whose shape the calling tool (or the LLM
   provider) owns, not us."
-  [:schema {::mr/deliberately-open true, :description "arbitrary tool call arguments or result"} :any])
+  :metabase.util.malli/value)
+
+(mr/def ::error-class
+  "The class of a failed tool call, as the name of its `metabase.metabot.tools.error` keyword. `:errorClass` and
+  `:errorCode` on an `output-error` part are Metabase keys, not AI SDK ones: history replays them to the agent."
+  (into [:enum] (map name) tools.error/error-classes))
+
+(mr/def ::error-code
+  "The code of a failed tool call, as the qualified name of its keyword.
+
+  Not blank, since history replays no blank code."
+  [:and :string [:fn {:error/message "non-blank string"} (complement str/blank?)]])
 
 (mr/def ::structured-output
   "The `persisted-structured-output-keys` subset of a tool's `:structured-output`/
@@ -110,7 +122,7 @@
 (mr/def ::migrated-v1-tool-output
   "A v1 row's raw tool result, which `metabase.metabot.schema.migrate-v1-to-v2/migrate-v1-native->v2` carries verbatim
   into a v2 tool part's `:output`, keyed by whatever the tool that returned it set."
-  [:map {::mr/deliberately-open true, :description "a v1 row's raw tool result"}
+  [:map {:description "a v1 row's raw tool result"}
    [:output            {:optional true} ::tool-io]
    [:structured-output {:optional true} ::tool-io]
    [:structured_output {:optional true} ::tool-io]])
@@ -326,6 +338,8 @@
                           [:rawInput {:optional true} ::tool-io]
                           [:output {:optional true} ::never]
                           [:errorText :string]
+                          [:errorClass {:optional true} ::error-class]
+                          [:errorCode {:optional true} ::error-code]
                           [:callProviderMetadata {:optional true} ::provider-metadata]
                           [:approval {:optional true} [:map {:closed true}
                                                        [:id :string]
@@ -421,6 +435,8 @@
                           [:providerExecuted {:optional true} :boolean]
                           [:output {:optional true} ::never]
                           [:errorText :string]
+                          [:errorClass {:optional true} ::error-class]
+                          [:errorCode {:optional true} ::error-code]
                           [:callProviderMetadata {:optional true} ::provider-metadata]
                           [:approval {:optional true} [:map {:closed true}
                                                        [:id :string]
@@ -453,7 +469,11 @@
                        [:type [:= "text"]]
                        [:text :string]
                        [:state {:optional true} [:enum "streaming" "done"]]
-                       [:providerMetadata {:optional true} ::provider-metadata]]]
+                       [:providerMetadata {:optional true} ::provider-metadata]
+                       ;; Metabase extension, not in the AI SDK part: "agent-loop" marks text that the agent loop
+                       ;; added. Text from an LLM response has no origin. For its use in replay, see
+                       ;; [[metabase.metabot.persistence/history]].
+                       [:origin {:optional true} [:enum "agent-loop"]]]]
    ["reasoning"       [:map {:closed true}
                        [:type [:= "reasoning"]]
                        [:text :string]

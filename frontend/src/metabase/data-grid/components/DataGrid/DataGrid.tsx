@@ -6,7 +6,7 @@ import {
 import type { HeaderGroup } from "@tanstack/react-table";
 import cx from "classnames";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import _ from "underscore";
 
 import { getScrollBarSize } from "metabase/utils/dom";
@@ -93,6 +93,7 @@ export const DataGrid = function DataGrid<TData>({
     return () => window.removeEventListener("resize", handleResize);
   }, [forceUpdate]);
 
+  const addColumnButtonRef = useRef<HTMLButtonElement>(null);
   const hasAddColumnButton = onAddColumnClick != null;
   const isAddColumnButtonSticky =
     hasAddColumnButton &&
@@ -287,7 +288,10 @@ export const DataGrid = function DataGrid<TData>({
                 </SortableContext>
               ))}
               {hasAddColumnButton && !isAddColumnButtonSticky && (
-                <AddColumnButton onClick={onAddColumnClick} />
+                <AddColumnButton
+                  ref={addColumnButtonRef}
+                  onClick={onAddColumnClick}
+                />
               )}
             </div>
 
@@ -332,6 +336,7 @@ export const DataGrid = function DataGrid<TData>({
             <AddColumnButton
               isSticky
               marginRight={addColumnMarginRight}
+              ref={addColumnButtonRef}
               onClick={onAddColumnClick}
             />
           )}

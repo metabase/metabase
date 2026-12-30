@@ -28,8 +28,8 @@
    [metabase.util.json :as json]
    [toucan2.core :as t2])
   (:import
-   [java.nio ByteBuffer ByteOrder]
-   [java.util Base64]))
+   (java.nio ByteBuffer ByteOrder)
+   (java.util Base64)))
 
 (set! *warn-on-reflection* true)
 
@@ -117,6 +117,7 @@
                       "Snowflake/snowflake-arctic-embed-m-v1.5" (str cqe "hello")
                       "Snowflake/snowflake-arctic-embed-l-v2.0" "query: hello"
                       "Snowflake/snowflake-arctic-embed-m-v2.0" "query: hello"
+                      "Snowflake/snowflake-arctic-embed-l-v3.0" "query: hello"
                       "text-embedding-3-small"                  "hello"
                       ;; merely containing the family name is not enough: the prefix would be unsuppressable
                       "acme/my-snowflake-arctic-embed-clone"    "hello"}]
@@ -129,6 +130,18 @@
         (mt/with-temporary-setting-values [ee-embedding-query-prefix "search_query: "]
           (is (= (zipmap model-names (repeat "search_query: hello"))
                  (prefix-all model-names))))))))
+
+(deftest ^:parallel max-cosine-distance-test
+  (testing "only Arctic Embed v2 has a cutoff of its own"
+    (are [expected model-name] (= expected (embedding/max-cosine-distance {:model-name model-name}))
+      0.8 "Snowflake/snowflake-arctic-embed-l-v2.0"
+      0.8 "Snowflake/snowflake-arctic-embed-m-v2.0"
+      0.8 "Snowflake/snowflake-arctic-embed-l-v2.0:latest"
+      0.7 "Snowflake/snowflake-arctic-embed-l-v3.0"
+      0.7 "Snowflake/snowflake-arctic-embed-m-v1.5"
+      0.7 "Snowflake/snowflake-arctic-embed-xs"
+      0.7 "text-embedding-3-small"
+      0.7 nil)))
 
 (deftest test-openai-provider-validation
   (testing "OpenAIProvider throws when the connection it names is not a usable OpenAI connection"

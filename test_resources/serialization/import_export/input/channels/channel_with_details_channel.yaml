@@ -1,0 +1,7 @@
+active: false
+details:
+  channel: text
+name: Channel with details channel
+type: channel/slack
+serdes/meta:
+- model: Channel

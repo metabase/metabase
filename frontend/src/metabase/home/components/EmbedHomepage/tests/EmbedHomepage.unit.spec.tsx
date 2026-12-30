@@ -127,7 +127,7 @@ describe("EmbedHomepage (OSS)", () => {
       screen.getByRole("link", { name: "Try Metabase Pro" }),
     ).toHaveAttribute(
       "href",
-      "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=advanced-embeds&utm_content=embedding-homepage&source_plan=oss",
+      "https://store.staging.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=advanced-embeds&utm_content=embedding-homepage&source_plan=oss&email=user%40metabase.test&first_name=Testy&last_name=Tableton&company=Metabae",
     );
   });
 });

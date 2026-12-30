@@ -58,6 +58,3 @@ export const getCustomHomePageDashboardId = createSelector(
   [getUser],
   (user) => user?.custom_homepage?.dashboard_id || null,
 );
-
-export const getIsErrorDiagnosticModalOpen = (state: State) =>
-  state.app.isErrorDiagnosticsOpen;

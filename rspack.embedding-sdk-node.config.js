@@ -16,6 +16,7 @@ const SDK_DIST_PATH = path.join(__dirname, "/resources/embedding-sdk/dist");
 const SDK_PACKAGE_SRC_PATH =
   __dirname + "/enterprise/frontend/src/embedding-sdk-package";
 const SDK_BUNDLE_SRC_PATH = __dirname + "/frontend/src/embedding-sdk-bundle";
+const SDK_SHARED_SRC_PATH = __dirname + "/frontend/src/embedding-sdk-shared";
 const SDK_CLI_PATH = path.join(SDK_PACKAGE_SRC_PATH, "cli");
 
 const METABASE_SRC_PATH = path.join(__dirname, "/frontend/src/metabase");
@@ -35,6 +36,7 @@ const sharedResolve = {
     "metabase-types": TYPES_SRC_PATH,
     "embedding-sdk-package": SDK_PACKAGE_SRC_PATH,
     "embedding-sdk-bundle": SDK_BUNDLE_SRC_PATH,
+    "embedding-sdk-shared": SDK_SHARED_SRC_PATH,
     "metabase-enterprise": ENTERPRISE_SRC_PATH,
     "build-configs": BUILD_CONFIGS_PATH,
   },

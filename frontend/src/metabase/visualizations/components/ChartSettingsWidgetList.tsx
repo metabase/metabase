@@ -35,7 +35,7 @@ const ChartSettingsWidgetList = ({
       return (
         <div key={`group-${groupIndex}`}>
           {group && (
-            <Badge color="brand" mb="xl" ml="xl" size="sm" variant="light">
+            <Badge color="brand" mb="xl" ml="xl" size="lg" variant="light">
               {group}
             </Badge>
           )}

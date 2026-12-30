@@ -5,6 +5,7 @@ import Settings from "metabase/utils/settings";
 import {
   getCollectorHostUrl,
   initMetaplow,
+  sanitizeAnalyticsPathname,
   trackMetaplowEvent,
   trackMetaplowPageView,
 } from "./metaplow";
@@ -152,6 +153,22 @@ describe("metaplow", () => {
       const { payload } = getSentPayload();
       expect(payload.url.startsWith(ANON_ORIGIN)).toBe(true);
     });
+
+    it("drops an embedded data app's name, route and query from the url", async () => {
+      const initialPath = window.location.pathname;
+      await setup();
+      window.history.replaceState(
+        null,
+        "",
+        "/mb/embed/embedded-apps/acme-store/orders/42?customer=acme",
+      );
+
+      await trackMetaplowEvent("setup");
+
+      const { payload } = getSentPayload();
+      expect(payload.url).toBe(`${ANON_ORIGIN}/mb/embed/embedded-apps`);
+      window.history.replaceState(null, "", initialPath);
+    });
   });
 
   describe("trackMetaplowPageView", () => {
@@ -195,6 +212,19 @@ describe("metaplow", () => {
 
       const { payload } = getSentPayload();
       expect(payload.url).toBe(`${ANON_ORIGIN}/admin/settings/general`);
+    });
+  });
+
+  describe("sanitizeAnalyticsPathname", () => {
+    it.each([
+      ["/data-studio/transforms/12-secret-name", "/data-studio/transforms/12"],
+      [
+        "/data-studio/transforms/12-secret-name/run",
+        "/data-studio/transforms/12/run",
+      ],
+      ["/metric/5-secret-name/overview", "/metric/5/overview"],
+    ])("removes entity name from %s", (pathname, expected) => {
+      expect(sanitizeAnalyticsPathname(pathname)).toBe(expected);
     });
   });
 });

@@ -11,6 +11,7 @@
    [metabase.metabot.self.vllm :as vllm]
    [metabase.metabot.test-util :as metabot.tu]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr])
   (:import
@@ -697,30 +698,28 @@
                                                   (fn [_] (throw (SocketTimeoutException. "Read timed out")))
                                                   :n 3)))))))
 
-(defn- lookups-at!
-  "The number of `/models` lookups one `vllm-raw` call makes at clock time `t`."
-  [clock t credentials models-response]
-  (reset! clock t)
-  (count (:lookups (chat-with-catalog! credentials models-response))))
-
 (deftest vllm-raw-keeps-an-answered-lookup-longer-than-a-failed-one-test
-  (let [clock        (atom 0)
-        answered-ttl @#'vllm/answered-lookup-ttl-ms
-        failed-ttl   @#'vllm/failed-lookup-ttl-ms]
-    (mt/with-dynamic-fn-redefs [vllm/now-ms (fn [] @clock)]
-      (testing "an answer is reused until the long TTL runs out, with or without a window"
-        (doseq [response [(catalog {:id "vllm-test" :max_model_len 131072})
-                          (catalog {:id "vllm-test"})]]
-          (let [creds (fresh-credentials)]
-            (is (= [1 0 1] [(lookups-at! clock 0 creds response)
-                            (lookups-at! clock (inc failed-ttl) creds response)
-                            (lookups-at! clock answered-ttl creds response)])))))
-      (testing "a failed lookup is tried again after the short TTL"
-        (let [creds    (fresh-credentials)
-              response (fn [_] (throw (SocketTimeoutException. "Read timed out")))]
-          (is (= [1 0 1] [(lookups-at! clock 0 creds response)
-                          (lookups-at! clock (dec failed-ttl) creds response)
-                          (lookups-at! clock failed-ttl creds response)])))))))
+  (testing "an answer is cached for the long TTL, with or without a window, and a failure for the short one"
+    (let [ttls         (atom [])
+          window-entry (mt/original-fn #'vllm/window-entry)]
+      (mt/with-dynamic-fn-redefs [vllm/window-entry (fn [window ttl-ms]
+                                                      (swap! ttls conj ttl-ms)
+                                                      (window-entry window ttl-ms))]
+        (chat-with-catalog! (fresh-credentials) (catalog {:id "vllm-test" :max_model_len 131072}))
+        (chat-with-catalog! (fresh-credentials) (catalog {:id "vllm-test"}))
+        (chat-with-catalog! (fresh-credentials) (fn [_] (throw (SocketTimeoutException. "Read timed out"))))
+        (is (= [@#'vllm/answered-lookup-ttl-ms @#'vllm/answered-lookup-ttl-ms @#'vllm/failed-lookup-ttl-ms]
+               @ttls))))))
+
+(deftest vllm-raw-looks-up-again-once-the-cached-entry-expires-test
+  (let [creds    (fresh-credentials)
+        response (catalog {:id "vllm-test" :max_model_len 131072})
+        lookups  #(count (:lookups (chat-with-catalog! creds response)))]
+    (testing "a live entry is reused"
+      (is (= [1 0] [(lookups) (lookups)])))
+    (testing "an expired entry is looked up again"
+      (swap! @#'vllm/window-cache assoc-in [[(:base-url creds) "vllm-test"] :expires-at] (u/deadline-in 0))
+      (is (= 1 (lookups))))))
 
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; list-models
@@ -1320,6 +1319,27 @@
                    (catch clojure.lang.ExceptionInfo e e))]
         (is (re-find #"vLLM rejected the request" (ex-message e)))
         (is (= :provider-api-error (:error-code (ex-data e))))))))
+
+(deftest preflight-rejects-a-server-that-refuses-forced-calls-test
+  (testing "vLLM has to take forced tool calls, so refusing one fails the connection"
+    (mt/with-dynamic-fn-redefs [http/request (fn [{:keys [url body]}]
+                                               (cond
+                                                 (re-find #"/models$" (str url))
+                                                 {:status 200, :body {:data [{:id "vllm-test", :max_model_len 32768}]}}
+
+                                                 (= "required" (:tool_choice (json/decode+kw (str body))))
+                                                 (throw (ex-info "clj-http: status 400"
+                                                                 {:status 400
+                                                                  :body   "{\"message\":\"tool_choice is not supported\"}"}))
+
+                                                 :else
+                                                 {:status 200
+                                                  :body   {:choices [{:message       tool-calling-message
+                                                                      :finish_reason "tool_calls"}]}}))]
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"vLLM rejected the request.*tool_choice is not supported"
+           (vllm/list-models {:credentials credentials, :probe? true}))))))
 
 (deftest preflight-accepts-a-catalog-without-a-context-window-test
   (testing "`max_model_len` is vLLM's own field: Ollama, LM Studio, and TGI omit it. The floor is

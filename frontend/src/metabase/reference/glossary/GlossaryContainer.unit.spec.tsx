@@ -89,9 +89,11 @@ async function assertCreateGlossaryTermFlow(server: GlossaryServer) {
   const createResponse = defer<GlossaryItem>();
   setupCreateGlossaryEndpoint(() => createResponse.promise);
 
-  await userEvent.click(
-    await screen.findByRole("button", { name: /new term/i }),
-  );
+  // An empty glossary offers the button in its empty state too; the first one is the toolbar's
+  const [newTermButton] = await screen.findAllByRole("button", {
+    name: /new term/i,
+  });
+  await userEvent.click(newTermButton);
   await userEvent.type(screen.getByPlaceholderText(/boat/i), "  Boat  ");
   await userEvent.type(
     screen.getByPlaceholderText(/a small vessel.*/i),
@@ -181,11 +183,11 @@ async function assertDeleteGlossaryTermFlow(server: GlossaryServer) {
       }),
     ).toBe(true),
   );
+  // Deleting the last term replaces the table with the empty state
   await waitFor(() =>
-    expect(
-      within(getTable()).queryByDisplayValue("Kitten"),
-    ).not.toBeInTheDocument(),
+    expect(screen.queryByDisplayValue("Kitten")).not.toBeInTheDocument(),
   );
+  expect(await screen.findByText("No terms yet")).toBeInTheDocument();
   expect(await screen.findByText("Term deleted")).toBeInTheDocument();
 }
 

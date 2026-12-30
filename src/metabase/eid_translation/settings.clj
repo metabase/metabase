@@ -10,5 +10,6 @@
   :export?    false
   :audit      :never
   :type       :json
+  :cache?     false
   :default    eid-translation/default-counter
   :doc        false)

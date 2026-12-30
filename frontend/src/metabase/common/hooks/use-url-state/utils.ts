@@ -20,6 +20,11 @@ export function parsePage(param: QueryParam): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 }
 
+export function parseQuery(param: QueryParam): string {
+  const value = getFirstParamValue(param);
+  return typeof value === "string" ? value.trim() : "";
+}
+
 export function parseSortColumn<TColumn extends string>(
   param: QueryParam,
   columns: readonly TColumn[],

@@ -2,12 +2,12 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { UnarchiveCollectionButton } from "metabase/common/collections/components/UnarchiveCollectionButton";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import type { TreeItem } from "metabase/data-studio/common/types";
 import {
   isCollectionData,
   isEmptyStateData,
 } from "metabase/data-studio/common/utils";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -23,9 +23,7 @@ type ColumnDefProps = {
 };
 
 export const useColumnDef = ({ handleUnarchiveClick }: ColumnDefProps) => {
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   return useMemo<TreeTableColumnDef<TreeItem>[]>(
     () => [

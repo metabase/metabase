@@ -1,6 +1,6 @@
 import { SignJWT } from "jose";
 
-import { extractResourceIdFromJwtToken } from "./jwt";
+import { extractResourceIdFromJwtToken, isJWT } from "./jwt";
 
 const SECRET = new TextEncoder().encode("test-secret-key-for-jwt-signing");
 
@@ -78,5 +78,30 @@ describe("extractResourceIdFromJwtToken", () => {
     });
 
     expect(extractResourceIdFromJwtToken(token)).toBe("abc-123");
+  });
+});
+
+describe("isJWT", () => {
+  it("recognizes an unsecured JWT with an empty signature", () => {
+    const token = `${btoa(JSON.stringify({ alg: "none" })).replace(/=+$/, "")}.${btoa(JSON.stringify({ resource: { question: 1 } })).replace(/=+$/, "")}.`;
+    expect(isJWT(token)).toBe(true);
+    expect(extractResourceIdFromJwtToken(token)).toBe(1);
+  });
+
+  it.each(["header.payload.signature", "header.payload."])(
+    "recognizes %s",
+    (token) => {
+      expect(isJWT(token)).toBe(true);
+    },
+  );
+
+  it.each([
+    "header.payload",
+    "header..",
+    ".payload.",
+    "header.payload.signature.extra",
+    "header.payload.!",
+  ])("rejects %s", (token) => {
+    expect(isJWT(token)).toBe(false);
   });
 });

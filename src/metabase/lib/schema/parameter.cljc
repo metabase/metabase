@@ -148,6 +148,7 @@
                                     ;; `:type/Text`... fix it
                                     (when-let [param-type (lib.schema.common/normalize-keyword param-type)]
                                       (cond
+                                        (not (keyword? param-type))       param-type
                                         (= (namespace param-type) "type") (keyword (u/lower-case-en (name param-type)))
                                         (= param-type :category/=)        :category
                                         :else                             param-type)))}]
@@ -271,7 +272,7 @@
 
 (mr/def ::template-tag.tag-name
   [:multi {:dispatch map?}
-   [true  [:map {:closed true}
+   [true  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
            [:id ::lib.schema.common/non-blank-string]]]
    [false [:schema
            {:decode/normalize (fn [x]
@@ -403,7 +404,7 @@
 
 (mr/def ::values-source-config
   "The configuration of a filter widget's value source. Its keys are the frontend's snake_case names."
-  [:map {:closed true}
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
    [:values      {:optional true} [:maybe [:sequential [:ref ::values-source-config.value]]]]
    [:card_id     {:optional true} [:maybe ::lib.schema.id/card]]
    [:value_field {:optional true} [:maybe [:or [:ref ::target.legacy-field-ref] [:ref ::target.legacy-expression-ref]]]]

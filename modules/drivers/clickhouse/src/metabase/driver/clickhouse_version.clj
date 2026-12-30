@@ -35,6 +35,23 @@
       (log/warn e "Could not determine whether ClickHouse is a single-node deployment.")
       false)))
 
+(def ^:private chained-ctes-probe
+  "SQL with a CTE that reads an earlier CTE, as in stage CTE queries."
+  "WITH __mb_cte_probe_0 AS (SELECT 1 AS __mb_cte_probe_value),
+        __mb_cte_probe_1 AS (SELECT __mb_cte_probe_value FROM __mb_cte_probe_0)
+   SELECT __mb_cte_probe_value FROM __mb_cte_probe_1")
+
+(defn- chained-ctes?
+  "Whether `conn` runs a CTE that reads an earlier CTE. False with `enable_global_with_statement = 0` and the analyzer."
+  [^Connection conn]
+  (try
+    (with-open [stmt (.createStatement conn)
+                rset (.executeQuery stmt chained-ctes-probe)]
+      (.next rset))
+    (catch SQLException e
+      (log/info "ClickHouse can't run chained CTEs, so stage CTEs are off:" (ex-message e))
+      false)))
+
 (def ^:private ^{:arglists '([database])} get-clickhouse-version
   (memoize/ttl
    ^{:clojure.core.memoize/args-fn (fn [[database]] (driver.conn/effective-details database))}
@@ -49,7 +66,8 @@
                     cloud-stmt (.createStatement conn)
                     cloud-rset (.executeQuery cloud-stmt "SELECT value='1' FROM system.settings WHERE name='cloud_mode'")]
           (let [cloud? (and (.next cloud-rset) (.getBoolean cloud-rset 1))]
-            (cond-> {:cloud cloud?}
+            (cond-> {:cloud        cloud?
+                     :chained-ctes (chained-ctes? conn)}
               (.next ver-rset)
               (assoc :version          (.getString ver-rset 1)
                      :semantic-version {:major (.getInt ver-rset 2)

@@ -69,6 +69,11 @@ export type UpdateActionRequest =
   | UpdateQueryActionRequest
   | UpdateImplicitActionRequest;
 
+export interface ConvertActionRequest {
+  id: WritebackActionId;
+  collection_id: number | null;
+}
+
 export interface WritebackParameter extends Parameter {
   target: ParameterTarget;
 }
@@ -95,7 +100,7 @@ export interface WritebackActionBase {
   database_enabled_actions?: boolean;
   can_write?: boolean;
   entity_id: BaseEntityId;
-  model?: Card;
+  model?: Card | null;
   collection?: Collection | null;
 }
 
@@ -217,7 +222,7 @@ export interface WritebackActionListQuery {
 }
 
 export interface GetActionRequest {
-  id: number;
+  id: WritebackActionId | BaseEntityId;
 }
 
 export interface ExecuteActionRequest {

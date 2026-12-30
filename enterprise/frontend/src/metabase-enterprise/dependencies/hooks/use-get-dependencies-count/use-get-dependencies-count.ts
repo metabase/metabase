@@ -1,9 +1,17 @@
 import { skipToken } from "@reduxjs/toolkit/query";
 
+import type { UseGetDependenciesCountOptions } from "metabase/plugins/oss/dependencies";
 import { useGetDependencyGraphQuery } from "metabase-enterprise/api";
 import type { GetDependencyGraphRequest } from "metabase-types/api";
 
-export function useGetDependenciesCount(args: GetDependencyGraphRequest) {
+/**
+ * The number of dependencies and of dependents of an entity. Dependents in
+ * `excludedGroupTypes` are left out of the dependents count.
+ */
+export function useGetDependenciesCount(
+  args: GetDependencyGraphRequest,
+  { excludedGroupTypes = [] }: UseGetDependenciesCountOptions = {},
+) {
   const { data: dependencyGraphData } = useGetDependencyGraphQuery(
     args.id != null ? { id: Number(args.id), type: args.type } : skipToken,
   );
@@ -16,9 +24,9 @@ export function useGetDependenciesCount(args: GetDependencyGraphRequest) {
     (node) => node.id === args.id,
   );
 
-  const dependentsCount = Object.values(
-    thisTable?.dependents_count ?? {},
-  ).reduce((acc, curr) => acc + curr, 0);
+  const dependentsCount = Object.entries(thisTable?.dependents_count ?? {})
+    .filter(([groupType]) => !excludedGroupTypes.some((t) => t === groupType))
+    .reduce((acc, [, count]) => acc + count, 0);
 
   if (!dependencyGraphData?.edges) {
     return { dependenciesCount: 0, dependentsCount };

@@ -143,9 +143,7 @@ describe("EditorBubbleMenu", () => {
     },
   );
 
-  // The document editor hides the menu inside a code block, so the button
-  // only applies a code block.
-  it("should apply a code block with the code_block button", async () => {
+  it("should only offer code block button inside code block (metabase#87628)", async () => {
     const { getHTML, selectText } = setup();
 
     selectText();
@@ -156,9 +154,16 @@ describe("EditorBubbleMenu", () => {
         { timeout: 2000 },
       ),
     );
-
     await waitFor(() =>
       expect(getHTML()).toBe("<pre><code>Hello world</code></pre>"),
     );
+    expect(
+      screen.queryByRole("button", { name: "text_bold icon" }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "code_block icon" }),
+    );
+    await waitFor(() => expect(getHTML()).toBe("<p>Hello world</p>"));
   });
 });

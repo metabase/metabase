@@ -13,6 +13,7 @@ import type {
   MeasureSchema,
   MetricSchema,
   QuestionSchema,
+  SchemaColumn,
   SegmentSchema,
   TableSchema,
 } from "./schema";
@@ -43,7 +44,15 @@ export type QuestionQueryInput = DynamicQueryInput & {
   source: QuestionSchema;
 };
 
-export type QueryInput = TableQueryInput | QuestionQueryInput;
+export type QuestionDefinitionInput = {
+  entityId: string;
+  columns?: Record<string, SchemaColumn>;
+  enabled?: boolean;
+};
+
+export type SourceQueryInput = TableQueryInput | QuestionQueryInput;
+
+export type QueryInput = SourceQueryInput | QuestionDefinitionInput;
 
 export const isTableInput = (input: unknown): input is TableQueryInput =>
   isObject(input) && "source" in input && isTableReference(input.source);
@@ -87,8 +96,13 @@ export const isQuestionReference = (value: unknown): value is QuestionSchema =>
   value.type === "card" &&
   (typeof value.id === "number" || typeof value.entityId === "string");
 
+export const isQuestionDefinition = (
+  input: unknown,
+): input is QuestionDefinitionInput =>
+  isObject(input) && typeof input.entityId === "string" && !("source" in input);
+
 export const isQueryInput = (input: unknown): input is QueryInput =>
-  isTableInput(input) || isQuestionInput(input);
+  isTableInput(input) || isQuestionInput(input) || isQuestionDefinition(input);
 
 const isOperator = (value: unknown): value is TestOperatorSpec =>
   isObject(value) &&

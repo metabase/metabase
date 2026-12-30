@@ -22,8 +22,8 @@
 (set! *warn-on-reflection* true)
 
 (defn- on-isolated-origin?
-  "Either host name of `request` counts: a forged `X-Forwarded-Host` can only put a request under the isolated-origin
-  rules."
+  "Any host name of `request` counts: a forged `X-Forwarded-Host` entry can only put a request under the
+  isolated-origin rules, since a proxy that rewrites `Host` keeps the real host in the list."
   [request isolated-origin]
   (boolean (some #{(u.http/host-name isolated-origin)} (request/host-names request))))
 

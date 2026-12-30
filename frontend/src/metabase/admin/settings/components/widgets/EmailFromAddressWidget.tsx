@@ -40,7 +40,7 @@ export function EmailFromAddressWidget() {
         description={t`Please set up a custom SMTP server to change this${hasCloudCustomSMTPFeature ? "" : t` (Pro only)`}`}
       />
       <Box pos="absolute" top={0} right={0}>
-        <UpsellEmailWhitelabelPill source="settings-email" />
+        <UpsellEmailWhitelabelPill location="settings-email" />
       </Box>
 
       <TextInput

@@ -18,62 +18,58 @@
 
 (set! *warn-on-reflection* true)
 
-;; An append-only status log: `order_id` repeats across rows, `change_seq` is the checkpoint column.
-(mt/defdataset merge-test
-  "A tiny event-log dataset for testing the merge strategy. `order_id` is the merge key and repeats
-   across rows; `change_seq` is the incremental checkpoint column."
-  [["order_status"
-    [{:field-name "order_id" :base-type :type/Integer}
-     {:field-name "status" :base-type :type/Text}
-     {:field-name "change_seq" :base-type :type/Integer}]
-    [[1 "created" 1]
-     [2 "created" 2]
-     [3 "created" 3]]]])
+;; The tests below insert rows into their source tables, and one deletes a row, so the dataset here is not static.
+;; `defdataset` always makes a static dataset, which drivers like Snowflake, BigQuery and MotherDuck share between test
+;; runs; then one run's rows turn up in the next run's first build. A dataset with `:static false` gets its own copy in
+;; each run.
+(def merge-test
+  "Tiny event-log tables for testing the merge strategy. `order_id` is the merge key and repeats across rows.
 
-;; Like merge-test but with a temporal checkpoint column (regression coverage for GDGT-2847).
-(mt/defdataset merge-temporal-test
-  "An event-log dataset whose incremental checkpoint column is a timestamp instead of an integer."
-  [["order_status_ts"
-    [{:field-name "order_id" :base-type :type/Integer}
-     {:field-name "status" :base-type :type/Text}
-     {:field-name "changed_at" :base-type :type/DateTime}]
-    [[1 "created" #t "2026-01-30T10:00:00"]
-     [2 "created" #t "2026-01-31T21:00:04"]
-     [3 "created" #t "2026-01-31T21:00:04"]]]])
-
-(mt/defdataset merge-lookback-data
-  "An event-log dataset with a timestamp checkpoint column, for the lookback-window test."
-  [["order_status_lb"
-    [{:field-name "order_id" :base-type :type/Integer}
-     {:field-name "status" :base-type :type/Text}
-     {:field-name "changed_at" :base-type :type/DateTime}]
-    [[1 "created" #t "2026-01-30T10:00:00"]
-     [2 "created" #t "2026-01-31T21:00:04"]
-     [3 "created" #t "2026-01-31T21:00:04"]]]])
-
-;; A unix-timestamp (epoch seconds) checkpoint column: numeric in storage, temporal via its
-;; coercion strategy / effective type (set by the test after sync).
-(mt/defdataset merge-unix-ts-data
-  "An event-log dataset whose checkpoint column is a unix-timestamp integer."
-  [["order_status_unix"
-    [{:field-name "order_id" :base-type :type/Integer}
-     {:field-name "status" :base-type :type/Text}
-     {:field-name "changed_at" :base-type :type/BigInteger}]
-    [[1 "created" 1000000]
-     [2 "created" 2000000]
-     [3 "created" 2000000]]]])
-
-;; Two key columns (order_id, region) for testing a composite merge key.
-(mt/defdataset merge-composite-test
-  "An event log keyed on (order_id, region), for testing a two-column merge key."
-  [["order_region_status"
-    [{:field-name "order_id" :base-type :type/Integer}
-     {:field-name "region" :base-type :type/Text}
-     {:field-name "status" :base-type :type/Text}
-     {:field-name "change_seq" :base-type :type/Integer}]
-    [[1 "us" "created" 1]
-     [1 "eu" "created" 2]
-     [2 "us" "created" 3]]]])
+   - `order_status`: an integer checkpoint column, `change_seq`.
+   - `order_status_ts`: a timestamp checkpoint column, `changed_at` (regression coverage for GDGT-2847).
+   - `order_status_lb`: a timestamp checkpoint column, for the lookback-window test.
+   - `order_status_unix`: a unix-timestamp (epoch seconds) checkpoint column: numeric in storage, temporal via its
+     coercion strategy / effective type (set by the test after sync).
+   - `order_region_status`: two key columns (`order_id`, `region`), for testing a composite merge key."
+  (mt/dataset-definition
+   "merge-test"
+   [["order_status"
+     [{:field-name "order_id" :base-type :type/Integer}
+      {:field-name "status" :base-type :type/Text}
+      {:field-name "change_seq" :base-type :type/Integer}]
+     [[1 "created" 1]
+      [2 "created" 2]
+      [3 "created" 3]]]
+    ["order_status_ts"
+     [{:field-name "order_id" :base-type :type/Integer}
+      {:field-name "status" :base-type :type/Text}
+      {:field-name "changed_at" :base-type :type/DateTime}]
+     [[1 "created" #t "2026-01-30T10:00:00"]
+      [2 "created" #t "2026-01-31T21:00:04"]
+      [3 "created" #t "2026-01-31T21:00:04"]]]
+    ["order_status_lb"
+     [{:field-name "order_id" :base-type :type/Integer}
+      {:field-name "status" :base-type :type/Text}
+      {:field-name "changed_at" :base-type :type/DateTime}]
+     [[1 "created" #t "2026-01-30T10:00:00"]
+      [2 "created" #t "2026-01-31T21:00:04"]
+      [3 "created" #t "2026-01-31T21:00:04"]]]
+    ["order_status_unix"
+     [{:field-name "order_id" :base-type :type/Integer}
+      {:field-name "status" :base-type :type/Text}
+      {:field-name "changed_at" :base-type :type/BigInteger}]
+     [[1 "created" 1000000]
+      [2 "created" 2000000]
+      [3 "created" 2000000]]]
+    ["order_region_status"
+     [{:field-name "order_id" :base-type :type/Integer}
+      {:field-name "region" :base-type :type/Text}
+      {:field-name "status" :base-type :type/Text}
+      {:field-name "change_seq" :base-type :type/Integer}]
+     [[1 "us" "created" 1]
+      [1 "eu" "created" 2]
+      [2 "us" "created" 3]]]]
+   {:static false}))
 
 (defn- test-drivers []
   (mt/normal-drivers-with-feature :transforms/table))
@@ -167,7 +163,7 @@
   (testing "a merge transform with a temporal checkpoint column upserts correctly (GDGT-2847)"
     (mt/test-drivers (test-drivers)
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset merge-temporal-test
+        (mt/dataset merge-test
           (with-transform-cleanup! [target-table {:type     :table
                                                   :name     "merge_temporal"
                                                   :schema   (t2/select-one-fn :schema :model/Table
@@ -248,7 +244,7 @@
   (testing "a lookback window re-reads rows behind the checkpoint so late-arriving data is upserted (GDGT-2868)"
     (mt/test-drivers (test-drivers)
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset merge-lookback-data
+        (mt/dataset merge-test
           (with-transform-cleanup! [target-table {:type     :table
                                                   :name     "merge_lookback"
                                                   :schema   (t2/select-one-fn :schema :model/Table
@@ -352,7 +348,7 @@
   (testing "a lookback works on a unix-timestamp checkpoint column via its effective type (GDGT-2868)"
     (mt/test-drivers (test-drivers)
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset merge-unix-ts-data
+        (mt/dataset merge-test
           (with-transform-cleanup! [target-table {:type     :table
                                                   :name     "merge_lookback_unix"
                                                   :schema   (t2/select-one-fn :schema :model/Table
@@ -421,7 +417,7 @@
   (testing "a merge transform can upsert on a two-column key"
     (mt/test-drivers (test-drivers)
       (mt/with-premium-features #{:transforms-basic}
-        (mt/dataset merge-composite-test
+        (mt/dataset merge-test
           (with-transform-cleanup! [target-table {:type     :table
                                                   :name     "merge_composite"
                                                   :schema   (t2/select-one-fn :schema :model/Table

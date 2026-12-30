@@ -2,6 +2,12 @@ name: Backend
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-backend
@@ -15,25 +21,33 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: backend.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
+      filters: backend_all cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
 
   # Generated static-viz output can shift without any backend source changing, so the suite follows
   # it too. Only worth probing when nothing else has already decided the suite.
   static-viz-files-changed:
     name: Check whether static-viz files changed
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ needs.gate.outputs.verdict == 'defer'
       && !contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - static-viz-files-changed'] }}
     timeout-minutes: 10
     outputs:
       static_viz: ${{ steps.static_viz.outputs.static_viz }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       # Needed here for the list of sources
       - name: Download static-viz bundle
         uses: ./.github/actions/download-static-viz
@@ -50,15 +64,15 @@ jobs:
 
   project-checks:
     name: 'Project tests: Suites'
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_migration_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - project-checks'] }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       # Bootstrap the shared Mage runtime before concurrent commands try to install it themselves.
@@ -81,12 +95,12 @@ jobs:
 
   mage-tests:
     name: Mage
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'mage_tests') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - mage-tests'] }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Check mage runs
@@ -97,12 +111,21 @@ jobs:
   # Only a checkout is needed: bin/mage fetches babashka, and the runner's Java resolves bb.edn's deps.
   codeowners-check:
     name: 'Project tests: CODEOWNERS'
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_codeowners_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - codeowners-check'] }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Cache spec
+        id: cache-spec
+        run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Restore M2 cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.m2-path }}
+          key: ${{ steps.cache-spec.outputs.m2-key }}
+          restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
       - name: Check the generated CODEOWNERS block
         run: ./bin/mage update-codeowners --check
 
@@ -167,7 +190,7 @@ jobs:
             process.exit(1);
 
   be-linter-clj-kondo:
-    needs: &backend-gate-needs [gate, static-viz-files-changed]
+    needs: &backend-gate-needs [gate, runners, static-viz-files-changed]
     # `!cancelled()` so a skipped static-viz probe -- the suite was already decided -- does not skip
     # this job; its failure still does.
     if: &backend-gate >-
@@ -175,20 +198,34 @@ jobs:
       && needs.static-viz-files-changed.result != 'failure'
       && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
       || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-linter-clj-kondo'] }}
     timeout-minutes: 10
     name: Clj-Kondo
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Run clj-kondo
         run: ./bin/mage kondo
 
+  # Source code only. Linting the tests takes about an hour, so they are linted weekly instead (eastwood.yml).
+  be-linter-eastwood:
+    needs: *backend-gate-needs
+    if: *backend-gate
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-linter-eastwood'] }}
+    timeout-minutes: 45
+    name: Eastwood
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+      - name: Run Eastwood on the source code
+        run: clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
+
   be-tests:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-tests'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -234,11 +271,12 @@ jobs:
       # GDGT-3126: re-enable and properly fix old migrations tests
       __ADDITIONAL_EXCLUDED_TAG__: ':mb/old-migrations-test'
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
         with:
           java-version: "${{ matrix.java-version }}"
+          restore-app-db-snapshots: "true"
       - name: Download static-viz bundle
         uses: ./.github/actions/download-static-viz
         with:
@@ -281,33 +319,37 @@ jobs:
 
       - name: "Test Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
         id: run-java-tests
-        # On a rerun with a non-empty failed-tests file, target only those vars
-        # via hawk `:only`, dropping the tag/partition args — the listed vars are
-        # exactly this job's failures, already filtered and partitioned on the
-        # first attempt. Otherwise run exactly as before. Quote the file so the
-        # whole `[ns/var ...]` vector reaches clojure -X as a single argument.
+        # The stored failures already reflect this job's tags and partition.
+        # Hawk writes its summary after all results. A failed run without it may have partial JUnit.
         run: |
-          BASE="clojure -X:dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
+          rc=0
+          aliases="dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
           # `:profile-tests` overrides `:test`'s exec-fn, so it has to come last. See dev.profile-tests.
           # The `profiled` output is what the collection steps below key off, so that the decision is
           # recorded by the step that acts on it rather than re-derived from the environment.
           if [ "$PROFILE_TESTS" = "true" ]; then
             echo "Profiling this run; a flamegraph will be attached to the job."
             echo "profiled=true" >> "$GITHUB_OUTPUT"
-            BASE="$BASE:profile-tests"
+            aliases="$aliases:profile-tests"
           fi
+          test_args=(:exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }})
           # An explicit selection wins over the rerun narrowing below: it was asked for by hand, on this
           # attempt. Names may be separated by commas or spaces; hawk wants them as one vector argument.
           if [ -n "$ONLY_TESTS" ]; then
             ONLY="[$(echo "$ONLY_TESTS" | tr ',' ' ')]"
             echo "Running only: $ONLY"
-            $BASE :only "$ONLY"
+            test_args=(:only "$ONLY")
           elif [ "${{ github.run_attempt }}" != "1" ] && [ -s target/failed-tests ]; then
-            echo "Granular rerun of previously-failed tests: $(cat target/failed-tests)"
-            $BASE :only "$(cat target/failed-tests)"
-          else
-            $BASE :exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }}
+            failed_tests=$(cat target/failed-tests)
+            echo "Granular rerun of previously-failed tests: $failed_tests"
+            test_args=(:only "$failed_tests")
           fi
+          clojure "-X:$aliases" "${test_args[@]}" || rc=$?
+          if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
+            echo "::error::The tests exited with code $rc before finishing. Re-run this job to run the full suite again."
+            echo "incomplete=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
         env:
           # Both come from test.profile-backend.yml, the only workflow that dispatches this suite, so a
           # dispatch is a profiling run. On a normal CI run these render `false` and empty and the
@@ -337,22 +379,20 @@ jobs:
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
           adapter: backend
 
-      # Granular rerun: record which tests failed so a re-run of this job targets
-      # only those (restored above). Reuses the backend JUnit adapter from the
-      # ci-conductor sources the report step just prepared. Best-effort: writes
-      # nothing unless every failure is attributable to a var, so an
-      # unattributable failure falls back to a full partition rerun.
+      # Rerun the full partition after an incomplete run so tests that never started run too.
       - name: Collect failed tests for rerun
+        id: collect-rerun
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
         continue-on-error: true
-        # Clear the restored set first, so a collector that dies before deciding
-        # can't leave the previous attempt's file to be uploaded as this one's.
+        # An incomplete run must discard the restored failure list.
         run: |
           rm -f target/failed-tests
-          bun release/ci-conductor/src/collect-failed-backend.ts
+          if [ "${{ steps.run-java-tests.outputs.incomplete }}" != "true" ]; then
+            bun release/ci-conductor/src/collect-failed-backend.ts
+          fi
 
       - name: Upload failed tests for rerun
-        if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.collect-rerun.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -362,13 +402,14 @@ jobs:
 
       - name: Quarantine gate
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
-        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
+        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-java-tests.outputs.incomplete != 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: backend
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+          incomplete-run: ${{ steps.run-java-tests.outputs.incomplete }}
 
       - name: Publish Test Report (JUnit)
         uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
@@ -394,14 +435,14 @@ jobs:
   be-check:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-check'] }}
     timeout-minutes: 10
     strategy:
       matrix:
         java-version: [25]
     name: "Check Java ${{ matrix.java-version }}"
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare backend
         uses: ./.github/actions/prepare-backend
       # TODO -- we should probably also check WITHOUT ee -- do a check with only OSS namespaces on the classpath
@@ -410,16 +451,36 @@ jobs:
 
   be-cljfmt:
     needs: *backend-gate-needs
-    if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success'
+      && needs.static-viz-files-changed.result != 'failure'
+      && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
+      || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
+      || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-cljfmt'] }}
     timeout-minutes: 10
     name: Cljfmt
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          fetch-depth: ${{ needs.gate.outputs.diff-base != '' && '0' || '2' }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Run cljfmt
-        run: ./bin/mage cljfmt-all --force-check
+        env:
+          DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
+          CHECK_CHANGED: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
+        run: |
+          if [[ "$CHECK_CHANGED" == true ]]; then
+            exec ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
+          fi
+          exec ./bin/mage cljfmt check
+      # Reuse Mage's Babashka to test the launcher on formatter tooling changes.
+      - name: Test cljfmt CI launcher
+        if: >-
+          ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
+          && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
+        run: ./bin/bb -m mage.cljfmt-check-integration
 
   be-tests-result:
     needs:
@@ -427,6 +488,7 @@ jobs:
       - static-viz-files-changed
       - project-tests
       - be-linter-clj-kondo
+      - be-linter-eastwood
       - be-cljfmt
       - be-check
       - be-tests

@@ -96,16 +96,17 @@ export const debouncedReportAnalytics = _.debounce(
  */
 let isAnalyticsReported = false;
 function reportAnalyticsOnce(activeEmbeds: Set<MetabaseEmbedElement>) {
-  if (!isAnalyticsReported) {
-    isAnalyticsReported = true;
-    const [firstEmbed] = activeEmbeds;
-    firstEmbed.addEventListener("ready", () => {
-      firstEmbed.sendMessage("metabase.embed.reportAnalytics", {
-        usageAnalytics: createEmbeddedAnalyticsJsUsage(activeEmbeds),
-        embedHostUrl: window.location.href,
-      });
-    });
+  const [firstEmbed] = activeEmbeds;
+  if (isAnalyticsReported || !firstEmbed) {
+    return;
   }
+  isAnalyticsReported = true;
+  firstEmbed.addEventListener("ready", () => {
+    firstEmbed.sendMessage("metabase.embed.reportAnalytics", {
+      usageAnalytics: createEmbeddedAnalyticsJsUsage(activeEmbeds),
+      embedHostUrl: window.location.href,
+    });
+  });
 }
 
 export function createEmbeddedAnalyticsJsUsage(
@@ -142,6 +143,9 @@ export function createEmbeddedAnalyticsJsUsage(
   );
   const metabotEmbeds = Array.from(activeEmbeds).filter(
     (element) => element.properties.componentName === "metabase-metabot",
+  );
+  const hasDataAppEmbeds = Array.from(activeEmbeds).some(
+    (element) => element.properties.componentName === "metabase-data-app",
   );
 
   // Build dashboard component
@@ -389,6 +393,10 @@ export function createEmbeddedAnalyticsJsUsage(
         },
       ],
     });
+  }
+
+  if (hasDataAppEmbeds) {
+    event.components.push({ name: "data_app", properties: [] });
   }
 
   return event;

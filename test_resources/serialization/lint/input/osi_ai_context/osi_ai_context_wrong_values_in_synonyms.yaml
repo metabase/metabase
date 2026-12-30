@@ -1,0 +1,12 @@
+ai_context:
+  examples:
+  - unexpected: true
+  synonyms:
+  - unexpected: true
+entity_local_id:
+- Fixture Database
+- PUBLIC
+- MALFORMED_40
+entity_type: table
+serdes/meta:
+- model: OsiAiContext

@@ -20,7 +20,7 @@ export const MigrationStart = ({
   return (
     <>
       <Box mb="xxl">
-        <UpsellCloud onOpenModal={openModal} source="settings-cloud" />
+        <UpsellCloud onOpenModal={openModal} location="settings-cloud" />
       </Box>
 
       <Modal

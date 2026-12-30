@@ -9,20 +9,16 @@ export default {
 
 export const CtaButton = () => (
   <UpsellCta
-    onClick={action("clicked")}
-    internalLink={undefined}
+    upsellAction={{ kind: "callback", onClick: action("clicked") }}
     buttonText="Try it now"
-    url={undefined}
     onClickCapture={() => {}}
   />
 );
 
 export const CtaButtonLarge = () => (
   <UpsellCta
-    onClick={action("clicked")}
-    internalLink={undefined}
+    upsellAction={{ kind: "callback", onClick: action("clicked") }}
     buttonText="Try it now"
-    url={undefined}
     onClickCapture={() => {}}
     size="large"
   />
@@ -30,9 +26,7 @@ export const CtaButtonLarge = () => (
 
 export const CtaExternalLink = () => (
   <UpsellCta
-    onClick={undefined}
-    url="https://store.metabase.com"
-    internalLink={undefined}
+    upsellAction={{ kind: "externalLink", url: "https://store.metabase.com" }}
     buttonText="Try it now"
     onClickCapture={() => {}}
   />
@@ -40,10 +34,8 @@ export const CtaExternalLink = () => (
 
 export const CtaInternalLink = () => (
   <UpsellCta
-    onClick={undefined}
-    internalLink="/admin/settings/embed"
+    upsellAction={{ kind: "internalLink", to: "/admin/settings/embed" }}
     buttonText="Try it now"
-    url={undefined}
     onClickCapture={() => {}}
   />
 );

@@ -10,6 +10,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -32,7 +33,9 @@
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.transforms.core :as transforms.core]
-   [toucan2.core :as t2]))
+   [metabase.util.json :as json]
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (set! *warn-on-reflection* true)
 
@@ -46,16 +49,11 @@
   {:tool-names #{"read_resource" "search"}})
 
 (defn- read-uris
-  "Read some URIs the way `POST /v1/read-resource` does: through `with-batched-entries`, with one
-  item per URI.
+  "Read some URIs through `with-batched-entries`, with one item per URI.
 
-  That consumer rather than the agent loop because the tests below are about what each URI produced,
+  Not through `tools/call` because the tests below are about what each URI produced,
   and most of them read a single URI — which through `tools/call` is `all-items-failed` the moment
-  it misses, with no per-item list to assert on. The agent loop's path has its own test.
-
-  The item shape is the endpoint's, repeated here rather than shared: the endpoint builds its own
-  published response and should not export it for a test to lean on, and five lines of mirror is
-  cheaper than making every assertion below reach into an entry."
+  it misses, with no per-item list to assert on. The agent loop's path has its own test."
   [{:keys [uris]}]
   (tools/with-batched-entries read-resource/read-resource-tool {:uris (vec uris)} read-ctx nil
     (fn [entries]
@@ -262,6 +260,21 @@
       (is (= (dissoc single :description :args) (dissoc batched :description :args)))
       (is (str/starts-with? (:description batched) (:description single)))
       (is (str/includes? (:description batched) "Up to 5 URIs")))))
+
+(deftest ^:parallel description-holds-the-reading-tips-test
+  (let [description (:description (tools/declaration read-resource/read-resource-tool))
+        tips        ["Read a URI that you already have"
+                     "Collections never appear in search results"
+                     "read its `/tables` instead"
+                     "questions, models and metrics"
+                     "A `query` transform is never in `/derived`"
+                     "`dashcard_id`, position and size"
+                     "no page comes after this one"]]
+    (testing "the description carries the facts of the read-resource skill"
+      (doseq [text tips]
+        (is (str/includes? description text) text)))
+    (testing "the description does not mention SQL"
+      (is (not (re-find #"(?i)\bsql\b" description))))))
 
 (deftest ^:parallel an-undeclared-failure-is-not-a-partial-result-test
   (testing "a bug inside one read fails the whole call rather than being reported as that item's
@@ -704,8 +717,8 @@
                                                         :archived          true
                                                         :archived_directly true}
                    :model/Dashboard  {official :id}    {:name "Finance overview", :collection_id official-id}]
-      (collection/archive-collection! emea)
-      (collection/archive-collection! ops)
+      (collection/update-collections! [{:id (:id emea) :archived true}] nil)
+      (collection/update-collections! [{:id (:id ops) :archived true}] nil)
       (let [read-dashboard #(:output (read-uris {:uris [(str "metabase://dashboard/" %)]}))]
         (testing "a dashboard in a trashed collection has its path through the Trash, and both are archived"
           (let [output (read-dashboard trashed-id)]
@@ -750,6 +763,19 @@
           (is (str/includes? output "[0] heading: Revenue"))
           (is (str/includes? output (str "[1] resizeNode (embeds card " card-id ")")))
           (is (str/includes? output "[2] paragraph: Detailed analysis"))))
+      (testing "lists each block on its own line, and the text of a block cannot add lines"
+        (mt/with-temp [:model/Document {document-id :id}
+                       {:name     "Notes"
+                        :document {:type    "doc"
+                                   :content [{:type    "codeBlock"
+                                              :content [{:type "text", :text "a < b\n[1] fake: block"}]}
+                                             {:type    "paragraph"
+                                              :content [{:type "text", :text "Real"}]}]}}]
+          (is (= ["[0] codeBlock: a &lt; b\\u000a[1] fake: block"
+                  "[1] paragraph: Real"]
+                 (->> (:output (read-uris {:uris [(str "metabase://document/" document-id)]}))
+                      str/split-lines
+                      (filter #(str/starts-with? % "[")))))))
       (testing "returns error for unknown document"
         (is (=? {:resources [{:error string?}]}
                 (read-uris {:uris ["metabase://document/99999"]})))))))
@@ -811,8 +837,7 @@
   (let [mp         (mt/metadata-provider)
         definition (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
                        (lib/filter (lib/> (lib.metadata/field mp (mt/id :venues :price)) 1)))]
-    (mt/with-temp [:model/Segment {segment-id :id} {:table_id   (mt/id :venues)
-                                                    :definition definition}]
+    (mt/with-temp [:model/Segment {segment-id :id} {:definition definition}]
       (let [query (fn [] {:database (mt/id)
                           :type     "query"
                           :query    {:source-table (mt/id :venues)
@@ -878,6 +903,50 @@
               (is (str/includes? (:output result) "references content the user cannot read") uri)
               (is (not (str/includes? (:output result) "ORDERS")) uri))))))))
 
+(defn- code-block-source
+  "The source inside the one `code-…` block of `output`, with its XML entities decoded, or nil without a block."
+  [output]
+  (some-> (re-find #"(?s)<(code-[^ >]+)>\n(.*)\n</\1>" output)
+          (nth 2)
+          (str/replace "&lt;" "<")
+          (str/replace "&gt;" ">")
+          (str/replace "&amp;" "&")))
+
+(defn- fenced-json
+  [source]
+  (some-> (re-matches #"(?s)```json\n(.*)\n```\s*" source) second json/decode))
+
+(deftest read-conversation-query-keeps-its-format-test
+  (testing "a conversation query is readable as a multi-line block, and decodes to the exported query"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (binding [tools.shared/*memory-atom*
+                (conversation-query-state {:database (mt/id)
+                                           :type     "query"
+                                           :query    {:source-table (mt/id :orders)
+                                                      :filter       [">" [:field (mt/id :orders :total) nil] 100]}})]
+        (doseq [uri ["metabase://query/q-1" "metabase://chart/chart-1"]]
+          (testing uri
+            (let [source (code-block-source (:output (read-uris {:uris [uri]})))]
+              (is (=? {"stages" [{"source-table" [string? "PUBLIC" "ORDERS"]
+                                  "filters"      [[">" map? vector? 100]]}]}
+                      (some-> source fenced-json))))))))))
+
+(deftest read-conversation-native-query-stays-in-its-block-test
+  (testing "SQL in a conversation query cannot close the block or the element around it"
+    (let [sql "SELECT 1 -- </conversation-query></conversation-chart>\n-- ``` & &lt; \"x\"\nWHERE 1 < 2"]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (binding [tools.shared/*memory-atom*
+                  (conversation-query-state {:database (mt/id)
+                                             :type     "native"
+                                             :native   {:query sql}})]
+          (doseq [[uri tag] {"metabase://query/q-1"     "conversation-query"
+                             "metabase://chart/chart-1" "conversation-chart"}]
+            (testing uri
+              (let [output (:output (read-uris {:uris [uri]}))]
+                (is (= 1 (count (re-seq (re-pattern (str "</" tag ">")) output))))
+                (is (= sql
+                       (some-> (code-block-source output) fenced-json (get-in ["stages" 0 "native"]))))))))))))
+
 (deftest read-conversation-unpermissionable-native-query-resource-test
   (testing "native SQL whose permissions cannot be calculated has its body withheld, whether a tool
            stored the query or the client sent it"
@@ -893,22 +962,34 @@
                 (is (not (str/includes? (:output result) "SELECT")) uri)))))))))
 
 (deftest read-conversation-source-card-query-resource-test
-  (testing "a query sourced from a readable card exports through the card's collection access alone,
-           with no database permission of any kind"
-    (mt/with-temp [:model/Card {card-id :id} {:dataset_query {:database (mt/id)
-                                                              :type     :query
-                                                              :query    {:source-table (mt/id :orders)}}}]
-      (mt/with-no-data-perms-for-all-users!
-        (mt/with-current-user (mt/user->id :rasta)
-          (doseq [database-id [(mt/id) lib.schema.id/saved-questions-virtual-database-id]]
-            (binding [tools.shared/*memory-atom*
-                      (conversation-query-state {:database database-id
-                                                 :type     :query
-                                                 :query    {:source-table (str "card__" card-id)}})]
-              (doseq [uri ["metabase://query/q-1" "metabase://chart/chart-1"]]
-                (let [result (read-uris {:uris [uri]})]
-                  (is (=? {:resources [{:content map?}]} result))
-                  (is (str/includes? (:output result) "source-card")))))))))))
+  (mt/with-temp [:model/Card {card-id :id} {:dataset_query {:database (mt/id)
+                                                            :type     :query
+                                                            :query    {:source-table (mt/id :orders)}}}]
+    (let [read-card-query (fn [database-id uri]
+                            (binding [tools.shared/*memory-atom*
+                                      (conversation-query-state {:database database-id
+                                                                 :type     :query
+                                                                 :query    {:source-table (str "card__" card-id)}})]
+                              (read-uris {:uris [uri]})))]
+      (testing "a query sourced from a readable card exports with view-data access alone, with no create-queries
+               access"
+        (mt/with-no-data-perms-for-all-users!
+          (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+          (mt/with-current-user (mt/user->id :rasta)
+            (doseq [database-id [(mt/id) lib.schema.id/saved-questions-virtual-database-id]
+                    uri         ["metabase://query/q-1" "metabase://chart/chart-1"]]
+              (let [result (read-card-query database-id uri)]
+                (is (=? {:resources [{:content map?}]} result))
+                (is (str/includes? (:output result) "source-card")))))))
+      (testing "and has its body withheld without view-data access to the card's table"
+        (mt/with-no-data-perms-for-all-users!
+          (mt/with-current-user (mt/user->id :rasta)
+            (doseq [database-id [(mt/id) lib.schema.id/saved-questions-virtual-database-id]
+                    uri         ["metabase://query/q-1" "metabase://chart/chart-1"]]
+              (let [result (read-card-query database-id uri)]
+                (is (str/includes? (:output result) "references content the user cannot read")
+                    [database-id uri])
+                (is (not (str/includes? (:output result) "source-card")) [database-id uri])))))))))
 
 (deftest read-conversation-source-card-query-unreadable-card-test
   (testing "a query sourced from a card in a collection the user cannot read has its body withheld"
@@ -1066,7 +1147,7 @@
                                               (:tool-names read-ctx))))))
       (testing "an unreadable entity never leaks its name — same code, so the title cannot carry it
                and neither can the error"
-        (with-redefs [mi/can-read? (constantly false)]
+        (mt/with-dynamic-fn-redefs [mi/can-read? (constantly false)]
           (let [{:keys [code text]} (test-util/tool-failure read-resource/read-resource-tool
                                                             {:uris [(str "metabase://dashboard/" dash-id)]}
                                                             (:tool-names read-ctx))]
@@ -1133,7 +1214,7 @@
                     ;; Dashboard — api/read-check via get-dashboard-details
                     (str "metabase://dashboard/" dash-id)
                     (str "metabase://dashboard/" dash-id "/items")]]
-          (with-redefs [mi/can-read? (constantly false)]
+          (mt/with-dynamic-fn-redefs [mi/can-read? (constantly false)]
             (doseq [uri uris]
               (testing uri
                 (is (error? (read-uris {:uris [uri]}))
@@ -1147,7 +1228,7 @@
                        {:name   "Permission test transform"
                         :source {:type  :query
                                  :query (lib/native-query (mt/metadata-provider) "SELECT 1")}}]
-          (with-redefs [mi/can-read? (constantly false)]
+          (mt/with-dynamic-fn-redefs [mi/can-read? (constantly false)]
             (doseq [uri [(str "metabase://transform/" transform-id)
                          (str "metabase://transform/" transform-id "/sources")
                          (str "metabase://transform/" transform-id "/target")]]
@@ -1160,12 +1241,12 @@
     (mt/with-current-user (mt/user->id :crowberto)
       (mt/with-temp [:model/Database _              {:name "VISIBLE-DB"}
                      :model/Database {hidden-id :id} {:name "HIDDEN-DB"}]
-        (let [orig mi/can-read?]
-          (with-redefs [mi/can-read? (fn
-                                       ([instance]
-                                        (if (= hidden-id (:id instance)) false (orig instance)))
-                                       ([model id]
-                                        (if (= hidden-id id) false (orig model id))))]
+        (let [orig (comp :can_read meta)]
+          (mt/with-dynamic-fn-redefs [mi/can-read? (fn
+                                                     ([instance]
+                                                      (if (= hidden-id (:id instance)) false (orig instance)))
+                                                     ([model id]
+                                                      (if (= hidden-id id) false (orig model id))))]
             (let [{:keys [output]} (read-uris {:uris ["metabase://databases"]})]
               (is (str/includes? output "VISIBLE-DB"))
               (is (not (str/includes? output "HIDDEN-DB"))
@@ -1176,7 +1257,7 @@
     (mt/with-current-user (mt/user->id :crowberto)
       (mt/with-temp [:model/Database {router-id :id} {:name "ROUTER-DB"}
                      :model/Database _               {:name "DESTINATION-DB" :router_database_id router-id}]
-        (with-redefs [mi/can-read? (constantly true)]
+        (mt/with-dynamic-fn-redefs [mi/can-read? (constantly true)]
           (let [{:keys [output]} (read-uris {:uris ["metabase://databases"]})]
             (is (str/includes? output "ROUTER-DB"))
             (is (not (str/includes? output "DESTINATION-DB"))
@@ -1187,12 +1268,12 @@
     (mt/with-current-user (mt/user->id :crowberto)
       (mt/with-temp [:model/Collection _              {:name "VISIBLE-COLL" :location "/"}
                      :model/Collection {hidden-id :id} {:name "HIDDEN-COLL"  :location "/"}]
-        (let [orig mi/can-read?]
-          (with-redefs [mi/can-read? (fn
-                                       ([instance]
-                                        (if (= hidden-id (:id instance)) false (orig instance)))
-                                       ([model id]
-                                        (if (= hidden-id id) false (orig model id))))]
+        (let [orig (comp :can_read meta)]
+          (mt/with-dynamic-fn-redefs [mi/can-read? (fn
+                                                     ([instance]
+                                                      (if (= hidden-id (:id instance)) false (orig instance)))
+                                                     ([model id]
+                                                      (if (= hidden-id id) false (orig model id))))]
             (let [{:keys [output]} (read-uris {:uris ["metabase://collections"]})]
               (is (str/includes? output "VISIBLE-COLL"))
               (is (not (str/includes? output "HIDDEN-COLL"))
@@ -1206,17 +1287,17 @@
                      :model/Card       {hidden-card :id} {:name "HIDDEN-CARD"  :collection_id coll-id}
                      :model/Dashboard  _                 {:name "VISIBLE-DASH" :collection_id coll-id}
                      :model/Dashboard  {hidden-dash :id} {:name "HIDDEN-DASH"  :collection_id coll-id}]
-        (let [orig         mi/can-read?
+        (let [orig         (comp :can_read meta)
               hidden-cards #{hidden-card}
               hidden-dashes #{hidden-dash}]
-          (with-redefs [mi/can-read?
-                        (fn
-                          ([instance]
-                           (cond
-                             (and (= :model/Card      (t2/model instance)) (hidden-cards (:id instance))) false
-                             (and (= :model/Dashboard (t2/model instance)) (hidden-dashes (:id instance))) false
-                             :else (orig instance)))
-                          ([model id] (orig model id)))]
+          (mt/with-dynamic-fn-redefs [mi/can-read?
+                                      (fn
+                                        ([instance]
+                                         (cond
+                                           (and (= :model/Card      (t2/model instance)) (hidden-cards (:id instance))) false
+                                           (and (= :model/Dashboard (t2/model instance)) (hidden-dashes (:id instance))) false
+                                           :else (orig instance)))
+                                        ([model id] (orig model id)))]
             (let [{:keys [output]} (read-uris
                                     {:uris [(str "metabase://collection/" coll-id "/items")]})]
               (is (str/includes? output "VISIBLE-CARD"))
@@ -1226,26 +1307,6 @@
               (is (not (str/includes? output "HIDDEN-DASH"))
                   "unreadable dashboard must not appear in collection items"))))))))
 
-(deftest list-filters-database-tables-by-can-read-test
-  (testing "metabase://database/{id}/tables hides tables the user can't read"
-    (mt/with-current-user (mt/user->id :crowberto)
-      (mt/with-temp [:model/Database {db-id :id}     {}
-                     :model/Table    _               {:db_id db-id :name "VISIBLE-TBL" :active true}
-                     :model/Table    {hidden-tbl :id} {:db_id db-id :name "HIDDEN-TBL"  :active true}]
-        (let [orig mi/can-read?]
-          (with-redefs [mi/can-read? (fn
-                                       ([instance]
-                                        (if (and (= :model/Table (t2/model instance))
-                                                 (= hidden-tbl (:id instance)))
-                                          false
-                                          (orig instance)))
-                                       ([model id] (orig model id)))]
-            (let [{:keys [output]} (read-uris
-                                    {:uris [(str "metabase://database/" db-id "/tables")]})]
-              (is (str/includes? output "VISIBLE-TBL"))
-              (is (not (str/includes? output "HIDDEN-TBL"))
-                  "unreadable table must not appear in the database tables list"))))))))
-
 (deftest list-filters-dashboard-items-by-can-read-test
   (testing "metabase://dashboard/{id}/items hides cards the user can't read"
     (mt/with-current-user (mt/user->id :crowberto)
@@ -1254,14 +1315,14 @@
                      :model/Card          {hidden-card :id}  {:name "HIDDEN-DASHCARD"}
                      :model/DashboardCard _                  {:dashboard_id dash-id :card_id visible-card}
                      :model/DashboardCard _                  {:dashboard_id dash-id :card_id hidden-card}]
-        (let [orig mi/can-read?]
-          (with-redefs [mi/can-read? (fn
-                                       ([instance]
-                                        (if (and (= :model/Card (t2/model instance))
-                                                 (= hidden-card (:id instance)))
-                                          false
-                                          (orig instance)))
-                                       ([model id] (orig model id)))]
+        (let [orig (comp :can_read meta)]
+          (mt/with-dynamic-fn-redefs [mi/can-read? (fn
+                                                     ([instance]
+                                                      (if (and (= :model/Card (t2/model instance))
+                                                               (= hidden-card (:id instance)))
+                                                        false
+                                                        (orig instance)))
+                                                     ([model id] (orig model id)))]
             (let [{:keys [output]} (read-uris
                                     {:uris [(str "metabase://dashboard/" dash-id "/items")]})]
               (is (str/includes? output "VISIBLE-DASHCARD"))
@@ -1288,8 +1349,8 @@
                 (is (str/includes? output (str "uri=\"metabase://table/" target-id "\""))
                     "target table URI should appear when user has read perms"))))
           (testing "when user CANNOT read the target, it's filtered out"
-            (with-redefs [transforms.core/get-transform (constantly stub-transform)
-                          mi/can-read? (constantly false)]
+            (mt/with-dynamic-fn-redefs [transforms.core/get-transform (constantly stub-transform)
+                                        mi/can-read? (constantly false)]
               (let [{:keys [output]} (read-uris
                                       {:uris ["metabase://transform/999/target"]})]
                 (is (not (str/includes? output "TARGET-TABLE"))
@@ -1459,7 +1520,6 @@
         (mt/with-temp [:model/Measure {measure-id :id}
                        {:name       "Order Revenue"
                         :description "sum of order totals"
-                        :table_id   orders
                         :creator_id (mt/user->id :crowberto)
                         :definition (measure-definition orders total)}]
           (testing "metabase://measure/{id} returns the measure with parent-table context + portable entity id"
@@ -1483,7 +1543,7 @@
             (is (=? {:resources [{:error #"(?s)^Measure 99999 was not found\..*"}]}
                     (read-uris {:uris ["metabase://measure/99999"]}))))
           (testing "errors when the user can't read the parent table"
-            (with-redefs [mi/can-read? (constantly false)]
+            (mt/with-dynamic-fn-redefs [mi/can-read? (constantly false)]
               (is (error? (read-uris {:uris [(str "metabase://measure/" measure-id)]}))))))))))
 
 (deftest read-segment-resource-test
@@ -1494,7 +1554,6 @@
         (mt/with-temp [:model/Segment {segment-id :id}
                        {:name       "Big Orders"
                         :description "totals over 100"
-                        :table_id   orders
                         :definition (segment-definition orders total 100)}]
           (testing "metabase://segment/{id} returns the segment with parent-table context + portable entity id"
             (let [result     (read-uris {:uris [(str "metabase://segment/" segment-id)]})
@@ -1514,7 +1573,7 @@
             (is (=? {:resources [{:error #"(?s)^Segment 99999 was not found\..*"}]}
                     (read-uris {:uris ["metabase://segment/99999"]}))))
           (testing "errors when the user can't read the parent table"
-            (with-redefs [mi/can-read? (constantly false)]
+            (mt/with-dynamic-fn-redefs [mi/can-read? (constantly false)]
               (is (error? (read-uris {:uris [(str "metabase://segment/" segment-id)]}))))))))))
 
 (deftest read-measure-and-segment-on-inactive-table-test
@@ -1524,12 +1583,10 @@
             total  (mt/id :orders :total)]
         (mt/with-temp [:model/Measure {measure-id :id}
                        {:name       "Order Revenue"
-                        :table_id   orders
                         :creator_id (mt/user->id :crowberto)
                         :definition (measure-definition orders total)}
                        :model/Segment {segment-id :id}
                        {:name       "Big Orders"
-                        :table_id   orders
                         :definition (segment-definition orders total 100)}]
           (mt/with-temp-vals-in-db :model/Table orders {:active false}
             (is (=? {:resources [{:content {:structured-output {:type :measure :name "Order Revenue"}}}
@@ -1582,7 +1639,7 @@
           (is (= 2 (count (re-seq (re-pattern (str "tab_id=\"" tab1-id "\"")) output))))
           (is (= 2 (count (re-seq (re-pattern (str "tab_id=\"" tab2-id "\"")) output)))))
         (testing "a dashcard with no tab shows on every tab, so it carries all_tabs instead"
-          (is (re-find #"<item [^>]*all_tabs=\"true\"[^>]*>Legacy Heading" output)))))))
+          (is (re-find #"<item [^>]*all_tabs=\"true\"[^>]*>\"Legacy Heading\"</item>" output)))))))
 
 (deftest read-dashboard-items-includes-virtual-dashcards-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -1681,7 +1738,7 @@
             [[:model/Card {:type :question :dataset_query query} "question"]
              [:model/Card {:type :model :dataset_query query} "model"]
              [:model/Card {:type :metric :dataset_query (lib/aggregate query (lib/count))} "metric"]
-             [:model/Table {:db_id (mt/id)} "table"]
+             [:model/Table {:db_id (mt/id) :display_name "Recent item"} "table"]
              [:model/Dashboard {} "dashboard"]
              [:model/Collection {} "collection"]
              [:model/Document {:document {:type "doc" :content []}} "document"]]]
@@ -1868,7 +1925,7 @@
     (mt/with-current-user (mt/user->id :crowberto)
       (mt/with-temp [:model/Database {router-id :id} {}
                      :model/Database {destination-id :id} {:router_database_id router-id}]
-        (with-redefs [mi/can-read? (constantly true)]
+        (mt/with-dynamic-fn-redefs [mi/can-read? (constantly true)]
           (is (error? (read-uris
                        {:uris [(str "metabase://database/" destination-id)]}))
               "destination database must not be readable by direct URI"))))))
@@ -1885,14 +1942,18 @@
                                                 {:db_id      destination-id
                                                  :name       "destination-table"
                                                  :active     true
-                                                 :created_at :%now
-                                                 :updated_at :%now})]
+                                                 :created_at [:now]
+                                                 :updated_at [:now]})]
           (mt/with-temp [:model/Card    {model-id :id}    {:type :model :database_id destination-id}
                          :model/Card    {question-id :id} {:type :question :database_id destination-id}
                          :model/Card    {metric-id :id}   {:type :metric :database_id destination-id}
-                         :model/Measure {measure-id :id}  {:table_id table-id}
-                         :model/Segment {segment-id :id}  {:table_id table-id}]
-            (with-redefs [mi/can-read? (constantly true)]
+                         :model/Measure {measure-id :id}  {:definition (let [mp (lib-be/application-database-metadata-provider destination-id)]
+                                                                         (-> (lib/query mp (lib.metadata/table mp table-id))
+                                                                             (lib/aggregate (lib/count))))}
+                         :model/Segment {segment-id :id}  {:definition (let [mp (lib-be/application-database-metadata-provider destination-id)]
+                                                                         (-> (lib/query mp (lib.metadata/table mp table-id))
+                                                                             (lib/filter (lib/= 1 1))))}]
+            (mt/with-dynamic-fn-redefs [mi/can-read? (constantly true)]
               (doseq [uri [(str "metabase://table/" table-id)
                            (str "metabase://table/" table-id "/fields")
                            (str "metabase://table/" table-id "/fields/42")
@@ -1931,18 +1992,60 @@
           (is (str/includes? output (str "uri=\"metabase://model/" model-id "\"")))
           (is (not (str/includes? output "Q-Skip"))))))))
 
-(deftest read-database-schemas-test
+(defn- with-returned-schemas
+  "Run a resource read and collect schema names from the rows Toucan returns."
+  [f]
+  (let [names   (atom [])
+        execute t2.pipeline/*transduce-execute*
+        observe (fn [row]
+                  (when (and (map? row) (contains? row :schema))
+                    (swap! names conj (:schema row)))
+                  row)]
+    (binding [t2.pipeline/*transduce-execute* (fn [rf query-type model query]
+                                                (execute ((map observe) rf) query-type model query))]
+      [(f) @names])))
+
+(deftest read-database-schema-pagination-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table {denied :id} {:db_id db-id, :schema "00-denied", :name "denied"}
+                 :model/Table {managed :id} {:db_id db-id, :schema "schema-26", :name "managed"}
+                 :model/Table _ {:db_id db-id, :schema nil, :name "no-schema"}
+                 :model/Table _ {:db_id db-id, :schema "", :name "empty-schema"}
+                 :model/Table _ {:db_id db-id, :schema "00-hidden", :name "hidden", :data_layer :hidden}
+                 :model/Table _ {:db_id db-id, :schema "00-inactive", :name "inactive", :active false}
+                 :model/Table _ {:db_id db-id, :schema "schema-00", :name "duplicate"}]
+    (let [schemas (mapv #(format "schema-%02d" %) (range 26))
+          uri     (llm-shape/metabase-uri :database db-id "schemas")
+          group   (perms-group/all-users)]
+      (t2/insert! :model/Table (for [schema schemas] {:db_id db-id, :schema schema, :name "orders", :active true}))
+      (perms/set-database-permission! group db-id :perms/view-data :unrestricted)
+      (perms/set-database-permission! group db-id :perms/create-queries :query-builder)
+      (perms/set-table-permission! group denied :perms/create-queries :no)
+      (perms/set-table-permission! group managed :perms/create-queries :no)
+      (perms/set-table-permission! group managed :perms/manage-table-metadata :yes)
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [first-page (get-in (read-uris {:uris [uri]}) [:resources 0 :content :structured-output])]
+          (is (= (subvec schemas 0 25) (mapv :name (:items first-page)))))
+        (testing "only the two remaining schema names come back from the app database on page 2"
+          (let [[result names] (with-returned-schemas #(read-uris {:uris [(str uri "?page=2")]}))]
+            (is (=? {:page 2, :pages 2, :total 27, :items [{:name "schema-25"} {:name "schema-26"}]}
+                    (get-in result [:resources 0 :content :structured-output])))
+            (is (= ["schema-25" "schema-26"] names))))))))
+
+(deftest hidden-tables-in-database-browsing-test
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table _ {:db_id db-id :schema "PUBLIC"  :name "t1" :active true}
-                   :model/Table _ {:db_id db-id :schema "PRIVATE" :name "t2" :active true}]
-      (testing "metabase://database/{id}/schemas emits a drill-in URI per schema"
-        (let [{:keys [output]} (read-uris
-                                {:uris [(str "metabase://database/" db-id "/schemas")]})]
-          (is (str/includes? output "PUBLIC"))
-          (is (str/includes? output "PRIVATE"))
-          (is (str/includes? output (str "uri=\"metabase://database/" db-id "/schemas/PUBLIC/tables\"")))
-          (is (str/includes? output (str "uri=\"metabase://database/" db-id "/schemas/PRIVATE/tables\""))))))))
+                   :model/Table _ {:db_id db-id, :schema "mixed", :name "visible"}
+                   :model/Table _ {:db_id db-id, :schema "mixed", :name "hidden", :data_layer :hidden}
+                   :model/Table _ {:db_id db-id, :schema "hidden", :name "hidden", :data_layer :hidden}]
+      (let [uri  (llm-shape/metabase-uri :database db-id)
+            args {:uris (mapv #(str uri %) ["/tables" "/schemas" "/schemas/mixed/tables" "/schemas/hidden/tables"])}]
+        (tools/with-batched-entries read-resource/read-resource-tool args read-ctx nil
+          (fn [[tables schemas mixed hidden]]
+            (is (=? {:total 1, :items [{:name "visible"}]} (:structured-output tables)))
+            (is (=? {:total 1, :items [{:name "mixed"}]} (:structured-output schemas)))
+            (is (=? {:total 1, :items [{:name "visible"}]} (:structured-output mixed)))
+            (is (= ::read-resource/missing-schema (get-in hidden [:error :code])))))))))
 
 (deftest read-database-schema-tables-test
   (mt/with-current-user (mt/user->id :crowberto)
@@ -1955,6 +2058,29 @@
           (is (str/includes? output "PUB-TABLE"))
           (is (str/includes? output (str "uri=\"metabase://table/" pub-id "\"")))
           (is (not (str/includes? output "PRIV-TABLE"))))))))
+
+(deftest read-database-schema-permissions-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table {public-id :id} {:db_id db-id, :schema "PUBLIC", :name "t1", :active true}
+                 :model/Table _ {:db_id db-id, :schema "PUBLIC", :name "t2", :active true}
+                 :model/Table _ {:db_id db-id, :schema "PRIVATE", :name "t3", :active true}]
+    (let [group       (perms-group/all-users)
+          schemas-uri (llm-shape/metabase-uri :database db-id "schemas")
+          public-uri  (llm-shape/metabase-uri :database db-id "schemas" "PUBLIC" "tables")
+          private-uri (llm-shape/metabase-uri :database db-id "schemas" "PRIVATE" "tables")]
+      (perms/set-database-permission! group db-id :perms/create-queries :no)
+      (perms/set-database-permission! group db-id :perms/view-data :unrestricted)
+      (perms/set-table-permission! group public-id :perms/create-queries :query-builder)
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [args {:uris [(llm-shape/metabase-uri :database db-id "tables") schemas-uri public-uri private-uri]}
+              [[tables schemas public-tables private-tables] names]
+              (with-returned-schemas
+                #(tools/with-batched-entries read-resource/read-resource-tool args read-ctx nil vec))]
+          (is (=? {:total 1, :items [{:id public-id}]} (:structured-output tables)))
+          (is (=? {:total 1, :items [{:name "PUBLIC", :uri public-uri}]} (:structured-output schemas)))
+          (is (=? {:total 1, :items [{:id public-id}]} (:structured-output public-tables)))
+          (is (= ::read-resource/missing-schema (get-in private-tables [:error :code])))
+          (is (= ["PUBLIC" "PUBLIC" "PUBLIC"] names) "Each listing fetched only the readable table or its schema"))))))
 
 (deftest read-database-schema-tables-with-slash-in-schema-name-test
   (testing "schema names containing '/' (which Postgres/Snowflake/etc. allow) survive URI round-trip"
@@ -2190,10 +2316,9 @@
 (deftest pagination-copied-xml-uri-test
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-temp [:model/Collection {parent-id :id} {:name "Paging" :location "/"}]
-      (t2/insert! :model/Collection
-                  (for [i (range 60)]
-                    {:name     (format "Child-%02d" i)
-                     :location (str "/" parent-id "/")}))
+      (collection/create-collections! (vec (for [i (range 60)]
+                                             {:name     (format "Child-%02d" i)
+                                              :location (str "/" parent-id "/")})))
       (let [read-page     (fn [uri] (test-util/call-tool read-resource/read-resource-tool {:uris [uri]}))
             page-1        (read-page "metabase://collections?tree=true")
             next-page-uri (second (re-find #"Fetch (\S+) for the next page" (:output page-1)))
@@ -2334,34 +2459,35 @@
       (doseq [schema ["public" "missing"]]
         (let [uri (str "metabase://database/" db-id "/schemas/" schema "/tables")
               error (-> (read-uris {:uris [uri]}) :resources first :error)]
-          (is (str/includes? (or error "") "Schema names are case-sensitive."))
+          (is (str/includes? (or error "") (str "No tables are available to browse in schema " (pr-str schema))))
           (is (str/includes? (or error "") (str "metabase://database/" db-id "/schemas")))))
       (is (not (error? (read-uris {:uris [(str "metabase://database/" db-id "/schemas/PUBLIC/tables")]})))))))
 
 (deftest root-collection-resources-test
-  (mt/with-temp [:model/Collection {coll-id :id} {:location "/"}
-                 :model/Card {card-id :id} {:collection_id nil}
-                 :model/Dashboard {dash-id :id} {:collection_id nil}
-                 :model/Document {doc-id :id} {:collection_id nil}]
-    (mt/with-current-user (mt/user->id :crowberto)
-      (doseq [[suffix ids] [["" #{["collection" "root"]}]
-                            ["/items" #{["collection" coll-id] ["question" card-id]
-                                        ["dashboard" dash-id] ["document" doc-id]}]
-                            ["/subcollections" #{["collection" coll-id]}]]]
-        (let [result (read-uris {:uris [(str "metabase://collection/root" suffix)]})
-              structured (get-in result [:resources 0 :content :structured-output])]
-          (is (not (error? result)))
-          (is (set/subset? ids (set (map (juxt :type :id) (if (= suffix "") [structured] (:items structured)))))))))
-    (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-current-user (mt/user->id :rasta)
-        (is (error? (read-uris {:uris ["metabase://collection/root"]})))
-        (doseq [suffix ["/items" "/subcollections"]]
-          (let [ids (->> (read-uris {:uris [(str "metabase://collection/root" suffix)]})
-                         :resources first :content :structured-output :items
-                         (map (juxt :type :id))
-                         set)]
-            (is (contains? ids ["collection" coll-id]))
-            (is (empty? (set/intersection ids #{["question" card-id] ["dashboard" dash-id] ["document" doc-id]})))))))))
+  (mt/with-model-cleanup [:model/Collection]
+    (let [[{coll-id :id}] (collection/create-collections! [{:name (mt/random-name) :location "/"}])]
+      (mt/with-temp [:model/Card {card-id :id} {:collection_id nil}
+                     :model/Dashboard {dash-id :id} {:collection_id nil}
+                     :model/Document {doc-id :id} {:collection_id nil}]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (doseq [[suffix ids] [["" #{["collection" "root"]}]
+                                ["/items" #{["collection" coll-id] ["question" card-id]
+                                            ["dashboard" dash-id] ["document" doc-id]}]
+                                ["/subcollections" #{["collection" coll-id]}]]]
+            (let [result (read-uris {:uris [(str "metabase://collection/root" suffix)]})
+                  structured (get-in result [:resources 0 :content :structured-output])]
+              (is (not (error? result)))
+              (is (set/subset? ids (set (map (juxt :type :id) (if (= suffix "") [structured] (:items structured)))))))))
+        (mt/with-non-admin-groups-no-root-collection-perms
+          (mt/with-current-user (mt/user->id :rasta)
+            (is (error? (read-uris {:uris ["metabase://collection/root"]})))
+            (doseq [suffix ["/items" "/subcollections"]]
+              (let [ids (->> (read-uris {:uris [(str "metabase://collection/root" suffix)]})
+                             :resources first :content :structured-output :items
+                             (map (juxt :type :id))
+                             set)]
+                (is (contains? ids ["collection" coll-id]))
+                (is (empty? (set/intersection ids #{["question" card-id] ["dashboard" dash-id] ["document" doc-id]})))))))))))
 
 (deftest root-navigation-excludes-other-namespaces-and-trash-test
   (mt/with-temp [:model/Collection {root-id :id} {:name "Default root" :location "/"}
@@ -2403,9 +2529,125 @@
                              ["metabase://dashboard/1/cards?page=2" "metabase://dashboard/1/items?page=2"]]]
     (is (= (#'read-resource/parse-uri canonical) (#'read-resource/parse-uri alias)))))
 
+(def ^:private sample-rule
+  "The rule on field values that the tool descriptions state, so that no result repeats it."
+  (str "Field values and statistics come from a sample. Use them to plan a query (value format, empty values), "
+       "never to answer the question. Use the user's value even when the sample does not have it, in the format "
+       "that the sample shows, and say so in your answer."))
+
+(defn- sample-advice-count
+  "How many copies of the sample advice, old or new, `output` holds."
+  [output]
+  (+ (count (re-seq #"are sample data" output))
+     (count (re-seq (re-pattern (java.util.regex.Pattern/quote sample-rule)) output))))
+
+(deftest three-field-reads-hold-no-sample-advice-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (let [field-uri #(str "metabase://table/" (mt/id :orders) "/fields/" (mt/id :orders %))
+          table-uri (str "metabase://table/" (mt/id :orders))]
+      (doseq [[situation uris field-count] [["1 field"             [(field-uri :total)]                             1]
+                                            ["3 fields"            (mapv field-uri [:total :quantity :created_at]) 3]
+                                            ["a field and a table" [(field-uri :total) table-uri]                   1]]]
+        (testing situation
+          (let [{:keys [output resources]} (read-uris {:uris uris})]
+            (is (not-any? :error resources))
+            (is (= field-count (count (re-seq #"<field-metadata " output))))
+            (is (zero? (sample-advice-count output)))))))))
+
+(deftest ^:parallel description-holds-the-sample-rule-test
+  (let [description (:description (tools/declaration read-resource/read-resource-tool))]
+    (is (str/includes? description sample-rule))
+    (is (str/includes? description "never a `portable_entity_id`"))
+    (is (str/includes? description "Copy URIs as they are."))
+    (testing "search results no longer say how to read columns, so the description does"
+      (is (str/includes? description "add `/fields` to its URI")))
+    (is (= 1 (count (re-seq #"numeric" description))))))
+
 (deftest ^:parallel description-lists-uri-forms-test
   (let [description (:description (tools/validate-tool! read-resource/read-resource-tool))]
     (doseq [uri (mapcat val @#'read-resource/uri-templates)]
       (is (str/includes? description uri) uri))
     (doseq [wording ["collection/root" "columns" "cards" "case-sensitive" "Up to 5 URIs"]]
       (is (str/includes? description wording) wording))))
+
+(defn- table-fields-uri [table]
+  (str "metabase://table/" (mt/id table) "/fields"))
+
+(defn- word-count
+  "How many times the word `word` is in `text`."
+  [word text]
+  (count (re-seq (re-pattern (str "\\b" word "\\b")) text)))
+
+(deftest read-resource-lists-linked-table-once-test
+  (testing "ORDERS and REVIEWS both link to PRODUCTS, and only PRODUCTS has a field EAN"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [{:keys [output]} (read-uris {:uris [(table-fields-uri :orders) (table-fields-uri :reviews)]})
+            [orders reviews] (str/split output #"</resource>")
+            reference        (format "fields: see table %d above" (mt/id :products))]
+        (is (= 1 (word-count "EAN" output)))
+        (is (= 1 (word-count "EAN" orders)))
+        (is (not (str/includes? orders reference)))
+        (is (str/includes? reviews reference))))))
+
+(deftest read-resource-linked-field-database-type-test
+  (testing "a linked field shows its database type when the short type hides a time zone or a UUID"
+    (mt/with-temp [:model/Database {db-id :id}      {:engine :postgres}
+                   :model/Table    {account-id :id} {:db_id db-id :name "account" :schema "public"}
+                   :model/Field    {pk-id :id}      {:table_id account-id :name "id" :base_type :type/UUID
+                                                     :database_type "uuid" :semantic_type :type/PK}
+                   :model/Field    {zoned-id :id}   {:table_id account-id :name "created_at"
+                                                     :base_type :type/DateTimeWithLocalTZ
+                                                     :effective_type :type/DateTimeWithLocalTZ
+                                                     :database_type "timestamptz"}
+                   :model/Field    {plain-id :id}   {:table_id account-id :name "signed_at" :base_type :type/DateTime
+                                                     :effective_type :type/DateTime :database_type "timestamp"}
+                   :model/Table    {payment-id :id} {:db_id db-id :name "payment" :schema "public"}
+                   :model/Field    _                {:table_id payment-id :name "account_id" :base_type :type/UUID
+                                                     :database_type "uuid" :semantic_type :type/FK
+                                                     :fk_target_field_id pk-id}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [lines (str/split-lines (:output (read-uris {:uris [(str "metabase://table/" payment-id "/fields")]})))]
+          (is (= [(str pk-id " id string database_type=\"uuid\"")
+                  (str zoned-id " created_at datetime database_type=\"timestamptz\"")
+                  (str plain-id " signed_at datetime")]
+                 (sort-by #(parse-long (re-find #"^\d+" %))
+                          (filter #(re-find #"^\d+ " %) lines)))))))))
+
+(deftest read-resource-refers-to-own-list-test
+  (testing "ORDERS links to PEOPLE, and the same call reads the fields of PEOPLE"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [[uris place] [[[:orders :people] "below"]
+                            [[:people :orders] "above"]]]
+        (testing place
+          (let [{:keys [output]} (read-uris {:uris (map table-fields-uri uris)})]
+            (is (= 1 (word-count "BIRTH_DATE" output)))
+            (is (str/includes? output (format "<field id=\"%d\" name=\"BIRTH_DATE\"" (mt/id :people :birth_date))))
+            (is (str/includes? output (format "fields: see table %d %s" (mt/id :people) place)))))))))
+
+(deftest read-resource-linked-table-after-failed-uri-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (let [{:keys [output]} (read-uris {:uris [(table-fields-uri :orders)
+                                              "metabase://nonsense/1"
+                                              (table-fields-uri :reviews)]})
+          [orders failed reviews] (str/split output #"</resource>")]
+      (is (= 1 (word-count "EAN" orders)))
+      (is (str/includes? failed "**Error:**"))
+      (is (= 0 (word-count "EAN" reviews)))
+      (is (str/includes? reviews (format "fields: see table %d above" (mt/id :products)))))))
+
+(deftest read-resource-table-without-fields-is-no-list-test
+  (testing "a read of PEOPLE without /fields has no list, so ORDERS keeps the fields of PEOPLE"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [{:keys [output]} (read-uris {:uris [(table-fields-uri :orders)
+                                                (str "metabase://table/" (mt/id :people))]})]
+        (is (= 1 (word-count "BIRTH_DATE" output)))
+        (is (not (str/includes? output "see table")))))))
+
+(deftest read-resource-structured-output-is-complete-test
+  (testing "the structured data of each URI is the same as in a read of that URI alone"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [uris       (mapv table-fields-uri [:orders :reviews :people])
+            structured (fn [uris]
+                         (:structured-output (tools/call read-resource/read-resource-tool {:uris uris} read-ctx)))]
+        (is (= (mapcat (comp structured vector) uris)
+               (structured uris)))))))

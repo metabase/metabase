@@ -1,0 +1,34 @@
+caveats: text
+coercion_strategy: Coercion/UNIXSeconds->DateTime
+custom_position: 0
+data_sensitivity: keyword
+description: text
+description_set: false
+display_name: text
+effective_type: type/DateTime
+fk_target_field_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+- KIND
+fk_target_field_id_set: false
+has_field_values: none
+json_unfolding: false
+points_of_interest: text
+semantic_type: type/PK
+semantic_type_set: false
+settings:
+  map.region: text
+visibility_type: normal
+serdes/meta:
+- id: Fixture Database
+  model: Database
+- id: PUBLIC
+  model: Schema
+- id: ORDERS
+  model: Table
+- id: EARLIER_24
+  model: Field
+- id: '0'
+  model: FieldUserSettings

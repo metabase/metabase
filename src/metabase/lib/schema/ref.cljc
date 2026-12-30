@@ -32,7 +32,8 @@
                       :type/Time     temporal-bucketing/time-bucketing-units
                       :type/DateTime temporal-bucketing/datetime-bucketing-units
                       nil))]
-     (contains? units temporal-unit)
+     (and (keyword? temporal-unit)
+          (contains? units temporal-unit))
      true)))
 
 (defn normalize-field-options-map
@@ -40,7 +41,7 @@
   [m]
   (when (map? m)
     (let [m (-> m
-                common/normalize-options-map
+                common/normalize-map
                 ;; rename old long-namespaced keys to short :lib/* equivalents
                 common/rename-deprecated-lib-keys)]
       ;; remove nil values
@@ -306,6 +307,11 @@
 
 (lib.hierarchy/derive :metric ::ref)
 
+;; note that only `:field`, `:expression`, and `:aggregation` refs refer to specific columns in the data; the other
+;; types of references are not to columns. So `(lib/ref column)` can only return that subset of refs.
+;;
+;; TODO (Cam 2026-11-16) we should consider adding an extra schema for just this subset of refs. See also my note on
+;; `:metabase.legacy-mbql.schema/Reference`.
 (mr/def ::ref
   [:and
    ::mbql-clause/clause

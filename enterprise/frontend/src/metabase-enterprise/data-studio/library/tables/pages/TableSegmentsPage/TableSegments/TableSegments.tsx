@@ -17,7 +17,7 @@ type TableSegmentsProps = {
 
 export function TableSegments({ table }: TableSegmentsProps) {
   const canWriteSegments = useSelector((state) =>
-    getUserCanWriteSegments(state, table.is_published),
+    getUserCanWriteSegments(state, table.collection != null),
   );
   const segments = table.segments ?? [];
 
@@ -51,7 +51,7 @@ export function TableSegments({ table }: TableSegmentsProps) {
             name={segment.name}
             description={segment.definition_description}
             icon="segment"
-            href={Urls.dataStudioPublishedTableSegment(table.id, segment.id)}
+            href={Urls.dataStudioPublishedTableSegment(table.id, segment)}
           />
         )}
       />

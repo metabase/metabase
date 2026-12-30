@@ -77,4 +77,24 @@ describe("getFiltersFromLocation", () => {
       [SearchFilterKeys.Type]: ["app", "database"],
     });
   });
+
+  it("should read legacy verified filter as curated filter", () => {
+    const location = createMockLocation({
+      pathname: "/search",
+      search: "?q=test&verified=true",
+    });
+    expect(getFiltersFromLocation(location)).toEqual({
+      [SearchFilterKeys.Curated]: "true",
+    });
+  });
+
+  it("should prefer curated filter over legacy verified filter", () => {
+    const location = createMockLocation({
+      pathname: "/search",
+      search: "?verified=true&curated=false",
+    });
+    expect(getFiltersFromLocation(location)).toEqual({
+      [SearchFilterKeys.Curated]: "false",
+    });
+  });
 });

@@ -1,8 +1,10 @@
 (ns metabase.search.semantic.core
   (:require
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.util :as u]
    [metabase.util.log :as log]))
 
 (defn- oss-semantic-search-error
@@ -51,8 +53,8 @@
   (oss-semantic-search-error))
 
 (defenterprise diagnose
-  "Engine-owned diagnostic stages (`missing-from-index` / `filtered` / `not-matching` / `candidate`) for the
-  semantic search index. See [[metabase.search.debug/diagnose]]."
+  "Engine-owned diagnostic stages of the semantic search engine for one row, from `:missing-from-index` to
+  `:candidate`. See [[metabase.search.engine/diagnose]]."
   metabase-enterprise.search.semantic.core
   [_search-ctx _expected-model _expected-id]
   (oss-semantic-search-error))
@@ -75,8 +77,8 @@
 
 (defmethod search.engine/model-set :search.engine/semantic
   [search-ctx]
-  ;; The fallback engine applies the permission filters: the app DB index, or in-place search on app DBs that cannot
-  ;; hold the index. A semantic match does not need the search terms, so they must not narrow the types.
+  ;; The fallback engine, the app DB index, applies the permission filters. A semantic match does not need the search
+  ;; terms, so they must not narrow the types.
   (search.engine/model-set (assoc search-ctx
                                   :search-engine (search.engine/fallback-engine :search.engine/semantic)
                                   :search-string nil)))
@@ -105,7 +107,10 @@
   [_ opts]
   (try
     (log/debug "Initializing semantic search engine")
-    (init! (search.ingestion/searchable-documents) opts)
+    (u/prog1 (init! (search.ingestion/searchable-documents) opts)
+      ;; Every write has committed, so the deadline no longer applies, unless it passed while they were running.
+      (search.deadline/check!)
+      (search.deadline/committed!))
     (catch Exception e
       (log/errorf "Error initializing semantic search engine: %s" (ex-message e))
       (throw e))))

@@ -1,15 +1,17 @@
 import { CollectionBadge } from "metabase/common/collections/components/CollectionBadge";
-import type { CollectionId } from "metabase-types/api";
+import type { CollectionEssentials } from "metabase-types/api";
 
 import { Separator } from "./Separator";
 
-interface Props {
-  collectionId: CollectionId;
-}
+type CollectionBreadcrumbProps = {
+  collection: CollectionEssentials;
+};
 
-export const CollectionBreadcrumb = ({ collectionId }: Props) => (
+export const CollectionBreadcrumb = ({
+  collection,
+}: CollectionBreadcrumbProps) => (
   <>
-    <CollectionBadge collectionId={collectionId} showTooltip />
+    <CollectionBadge collection={collection} showTooltip />
 
     <Separator />
   </>

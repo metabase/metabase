@@ -52,7 +52,7 @@ Tables published to the Library can't depend on any tables outside of the Librar
 
 To see a published table in Data Studio, go to **Data Studio > Semantic layer**, expand **Data** (and any subcollections), and click the table. The table's page has tabs for:
 
-- **Overview**: The table's description and attributes like its owner and source. On Metabase Cloud, or if your plan includes [usage analytics](../../usage-and-performance-tools/usage-analytics.md), the overview also shows who published the table and when.
+- **Overview**: The table's description and attributes like its owner and source. On Metabase Cloud, or if your plan includes [usage analytics](../../monitor/usage-analytics.md), the overview also shows who published the table and when.
 - **Fields**: The table's [field metadata](../metadata/metadata-editing.md).
 - **Segments**: [Segments](segments.md) defined on the table.
 - **Measures**: [Measures](measures.md) defined on the table.
@@ -64,7 +64,7 @@ To move a published table to a different subcollection in **Data**, click the **
 
 ## Unpublish tables
 
-![Unpublishing a table from the Library](./images/library-unpublish.png)
+![Unpublishing a table from the Library](https://cdn.metabase.com/docs/d3ae2eaf563a8cb628a3a4b54c5e6c4b435f6b6ea8f8b8afd2b88871fc222a4b/library-unpublish.png)
 
 To unpublish a table:
 

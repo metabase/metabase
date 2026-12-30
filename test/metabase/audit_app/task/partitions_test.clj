@@ -4,10 +4,13 @@
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.task.partitions :as partitions]
+   [metabase.test.fixtures :as fixtures]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn partitions-for-months [& months]
   (set (for [m months] (format "query_execution_2026_%02d" m))))

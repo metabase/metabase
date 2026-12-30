@@ -3,8 +3,8 @@ import type {
   FieldId,
   SchemaName,
   Table,
+  TableDataLayer,
   TableId,
-  TableVisibilityType,
 } from "./";
 
 export type ErdRelationship = "one-to-one" | "many-to-one";
@@ -30,7 +30,7 @@ export type ErdNode = {
   description: string | null;
   owner: Table["owner"];
   schema: SchemaName | null;
-  visibility_type: TableVisibilityType;
+  data_layer: TableDataLayer;
   db_id: DatabaseId;
   fields: ErdField[];
 };

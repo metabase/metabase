@@ -229,7 +229,9 @@
                        "text that triggered it, any curator `usage_instructions`, a raw `similarity`, and the "
                        "`entity` – a full search record (name, type, database, `portable_entity_id`, "
                        "fully-qualified name). Use it to pick the right entity, then `read_resource` that entity to "
-                       "confirm its fields and sample values before building. If the top match is flagged "
+                       "confirm its fields before building. Read a field's sample values before you filter "
+                       "on a categorical field or write one of its values into the query, or to choose between "
+                       "similar fields. If the top match is flagged "
                        "low-confidence (a leading <note> / confidence=\"weak\"), nothing in the library clearly "
                        "matches – prefer asking the user to clarify or narrow the request.")
      :scope       scope/agent-search

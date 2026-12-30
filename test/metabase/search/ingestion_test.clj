@@ -2,11 +2,14 @@
   (:require
    [clojure.core.cache :as cache]
    [clojure.test :refer :all]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib-be.metadata.jvm :as metadata.jvm]
-   [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.models.interface :as mi]
+   [metabase.queries.models.card :as card]
+   [metabase.queue-listener.core :as queue-listener]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -18,6 +21,8 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]
    [metabase.util.queue :as queue]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -42,7 +47,7 @@
                    :name        "Test Name"
                    :description "Test Description"
                    :other-field "Other Value"}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "Test Name Test Description"
                (#'search.ingestion/searchable-text record))))))
   (testing "searchable-text with map format and transforms"
@@ -51,7 +56,7 @@
           record               {:model       "test"
                                 :name        "CamelCaseTest"
                                 :description "Simple description"}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "CamelCaseTest Camel Case Test Simple description"
                (#'search.ingestion/searchable-text record))))))
   (testing "searchable-text filters out blank values"
@@ -60,7 +65,7 @@
                    :name        "Test Name"
                    :description "  " ;; whitespace only
                    :empty-field nil}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "Test Name"
                (#'search.ingestion/searchable-text record)))))))
 
@@ -71,7 +76,7 @@
                    :name        "Sales Dashboard"
                    :description "Shows quarterly sales data"
                    :other-field "Other Value"}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "[card]\nname: Sales Dashboard\ndescription: Shows quarterly sales data"
                (#'search.ingestion/embeddable-text record))))))
   (testing "embeddable-text with map format"
@@ -80,7 +85,7 @@
           record  {:model       "dashboard"
                    :name        "Test Dashboard"
                    :description "A test dashboard"}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "[dashboard]\nname: Test Dashboard\ndescription: A test dashboard"
                (#'search.ingestion/embeddable-text record))))))
   (testing "embeddable-text filters out blank values"
@@ -89,14 +94,14 @@
                    :name        "Test Card"
                    :description "  "
                    :empty-field nil}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "[card]\nname: Test Card"
                (#'search.ingestion/embeddable-text record))))))
   (testing "embeddable-text does not apply transform functions"
     (let [spec-fn (constantly {:search-terms {:name search.spec/explode-camel-case}})
           record  {:model "table"
                    :name  "CamelCaseTest"}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "[table]\nname: CamelCaseTest"
                (#'search.ingestion/embeddable-text record))
             "Transformation functions should not be applied to embeddable text for semantic search"))))
@@ -106,7 +111,7 @@
           record  {:model    "document"
                    :name     "Q3 Planning"
                    :document "the full document body"}]
-      (mt/with-dynamic-fn-redefs [search.spec/spec spec-fn]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
         (is (= "[document]\nname: Q3 Planning"
                (#'search.ingestion/embeddable-text record))
             "Excluded fields must not appear in the semantic-search embedding text")
@@ -131,6 +136,113 @@
       (is (= {:native_query nil}
              (#'search.ingestion/execute-all-function-attrs spec {}))))))
 
+(deftest rebuild-function-attribute-failure-test
+  (binding [search.ingestion/*fail-on-error* true]
+    (testing "a required attribute failure aborts a rebuild"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn (fn [_] (throw (ex-info "boom" {})))}}} {}))))
+    (testing "an optional attribute still propagates interruption through a wrapper"
+      (is (thrown-with-msg? InterruptedException #"cancelled"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn             (fn [_]
+                                                                       (throw (ex-info "wrapper" {}
+                                                                                       (InterruptedException. "cancelled"))))
+                                                     :omit-on-error? true}}}
+                             {}))))))
+
+(deftest rebuild-skips-failed-documents-within-budget-test
+  (let [records (fn [n] (for [id (range n)] {:id id, :model "card"}))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                              (if (zero? (:id m))
+                                                                (throw (ex-info "bad document" {}))
+                                                                m))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild skips a document that fails to build"
+          (is (= (range 1 20)
+                 (map :id (into [] (#'search.ingestion/query->documents (records 20)))))))))
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [_ _] (throw (ex-info "bad document" {})))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild aborts once more documents fail than it allows"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 11 of 11 documents"
+                                (into [] (#'search.ingestion/query->documents (records 11))))))))))
+
+(deftest rebuild-isolates-a-failed-batch-attribute-test
+  (let [batch-attrs (fn [records]
+                      (if (some (comp #{2} :id) records)
+                        (throw (ex-info "bad record in batch" {}))
+                        (repeat (count records) {:batch_value true})))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs batch-attrs
+                                search.ingestion/->document (fn
+                                                              ([m] (assoc m :batch-results (first (batch-attrs [m]))))
+                                                              ([m batch-results] (assoc m :batch-results batch-results)))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a failed batch attribute fails only the documents whose own values fail"
+          (is (= [{:id 1, :model "card", :batch-results {:batch_value true}}
+                  {:id 3, :model "card", :batch-results {:batch_value true}}]
+                 (into [] (#'search.ingestion/query->documents
+                           (for [id [1 2 3]] {:id id, :model "card"}))))))))))
+
+(deftest rebuild-budget-grows-with-the-document-count-test
+  (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                            (if (< (:id m) 15)
+                                                              (throw (ex-info "bad document" {}))
+                                                              m))]
+    (binding [search.ingestion/*fail-on-error* true]
+      (testing "up to 10 documents may fail, however small the rebuild"
+        (is (= 5 (count (into [] (#'search.ingestion/query->documents
+                                  (for [id (range 5 20)] {:id id, :model "card"})))))))
+      (testing "1% of a large rebuild may fail, beyond the floor of 10"
+        (is (= 1485 (count (into [] (#'search.ingestion/query->documents
+                                     (for [id (range 1500)] {:id id, :model "card"})))))))
+      (testing "one more failure than 1% aborts"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 15 of 1400 documents"
+                              (into [] (#'search.ingestion/query->documents
+                                        (for [id (range 1400)] {:id id, :model "card"})))))))))
+
+(deftest rebuild-survives-a-failed-attribute-query-test
+  (testing "A failed attribute query does not abort the transaction that streams a rebuild's records"
+    (binding [search.ingestion/*fail-on-error* true]
+      (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs
+                                  (fn [records]
+                                    (t2/query {:select [:*] :from [:no_such_table_for_search_attributes]})
+                                    (repeat (count records) {}))
+                                  search.ingestion/->document (fn
+                                                                ([m] m)
+                                                                ([m _] m))]
+        (t2/with-transaction [_conn]
+          (is (= [1 2 3]
+                 (map :id (into [] (#'search.ingestion/query->documents
+                                    (for [id [1 2 3]] {:id id, :model "card"}))))))
+          (testing "and the transaction can still query"
+            (is (= 1 (:one (t2/query-one {:select [[1 :one]]}))))))))))
+
+(deftest rebuild-indexes-card-with-malformed-native-query-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (let [[document] (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))]
+        (is (= "Legacy SQL card" (:name document)))
+        (is (nil? (:native_query document)))))))
+
+(deftest rebuild-propagates-interruption-from-native-query-decoding-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (mt/with-dynamic-fn-redefs [mi/json-out-without-keywordization
+                                  (fn [_]
+                                    (throw (ex-info "Read interrupted" {} (InterruptedException. "cancelled"))))]
+        (try
+          (is (thrown-with-msg? InterruptedException #"cancelled"
+                                (into [] (#'search.ingestion/query->documents
+                                          (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))))
+          (finally
+            ;; The document builder restores the interrupt; clear it so it does not reach the fixture cleanup.
+            (Thread/interrupted)))))))
+
 (deftest execute-all-function-attrs-metric-reference-cycle-test
   (testing "a card whose metric references form a cycle yields a document without temporal keys, instead of throwing (#74954)"
     (letfn [(metric-query [metric-id]
@@ -147,17 +259,21 @@
             :type :metric
             :dataset_query (let [mp (mt/metadata-provider)]
                              (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                                 (lib/aggregate (lib/count))
-                                 lib.convert/->legacy-MBQL))}
+                                 (lib/aggregate (lib/count))))}
            :model/Card
            {b-id :id}
            {:name "Metric B"
             :type :metric
-            :dataset_query (metric-query a-id)}]
-          ;; close the cycle A -> B -> A; nothing rejects reference cycles at write time
-          (t2/update! :model/Card :id a-id {:dataset_query (metric-query b-id)})
+            :dataset_query (metric-query a-id)}
+           :model/Card
+           {c-id :id}
+           {:name "Metric C"
+            :type :metric
+            :dataset_query (metric-query b-id)}]
+          ;; close the cycle A -> B -> A with a raw update, which the Card hooks would refuse
+          (t2/update! (t2/table-name :model/Card) :id a-id {:dataset_query (t2/select-one-fn :dataset_query (t2/table-name :model/Card) :id c-id)})
           (let [result (#'search.ingestion/execute-all-function-attrs
-                        (search.spec/spec "card")
+                        (search.spec/search-model-spec "card")
                         {:dataset_query (json/encode (metric-query a-id))
                          :query_type    "query"})]
             (is (map? result))
@@ -283,8 +399,14 @@
 (deftest ^:synchronized failing-run-keeps-later-tombstones-test
   (testing "a re-index run that throws does not cost the tombstone after it in the same batch"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card {id :id} {:name "Failingrunprobe"}]
-        (let [indexed? #(pos? (t2/count (search.index/active-table) :model "card" :model_id (str id)))]
+      (mt/with-model-cleanup [:model/Card]
+        (let [[{id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
+                                               :database_id (mt/id)
+                                               :display :table
+                                               :visualization_settings {}
+                                               :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
+                                               :name "Failingrunprobe"}])
+              indexed? #(pos? (t2/count (search.index/active-table) :model "card" :model_id (str id)))]
           (is (true? (indexed?)))
           (is (thrown? Exception
                        (search.ingestion/bulk-ingest! [["card" [:= 1 :this.no_such_column]]
@@ -293,8 +415,14 @@
           (is (false? (indexed?)))))))
   (testing "an AssertionError in a re-index run does not cost the tombstone after it either"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card {id :id} {:name "Failingassertprobe"}]
-        (let [indexed? #(pos? (t2/count (search.index/active-table) :model "card" :model_id (str id)))]
+      (mt/with-model-cleanup [:model/Card]
+        (let [[{id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
+                                               :database_id (mt/id)
+                                               :display :table
+                                               :visualization_settings {}
+                                               :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
+                                               :name "Failingassertprobe"}])
+              indexed? #(pos? (t2/count (search.index/active-table) :model "card" :model_id (str id)))]
           (is (true? (indexed?)))
           (mt/with-dynamic-fn-redefs [search.ingestion/ingest-updates! (fn [_messages] (throw (AssertionError. "boom")))]
             (is (thrown? AssertionError
@@ -304,8 +432,14 @@
           (is (false? (indexed?)))))))
   (testing "any other Error is fatal, and stops the batch before the tombstone"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Card {id :id} {:name "Fatalerrorprobe"}]
-        (let [indexed? #(pos? (t2/count (search.index/active-table) :model "card" :model_id (str id)))]
+      (mt/with-model-cleanup [:model/Card]
+        (let [[{id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
+                                               :database_id (mt/id)
+                                               :display :table
+                                               :visualization_settings {}
+                                               :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
+                                               :name "Fatalerrorprobe"}])
+              indexed? #(pos? (t2/count (search.index/active-table) :model "card" :model_id (str id)))]
           (is (true? (indexed?)))
           (mt/with-dynamic-fn-redefs [search.ingestion/ingest-updates! (fn [_messages] (throw (LinkageError. "fatal")))]
             (is (thrown? LinkageError
@@ -317,17 +451,72 @@
   (testing "curated (all models) and table data_layer ride through legacy_input to appdb search results,
             so Metabot can render them (BOT-1570) — not just stored in the filtering column"
     (search.tu/with-appdb-search-if-available-without-fallback
-      (mt/with-temp [:model/Database {db-id :id} {}
-                     :model/Table _ {:db_id          db-id
-                                     :name           "Curatedgoldtbl"
-                                     :active         true
-                                     :data_authority :authoritative
-                                     :data_layer     :final}]
-        (let [result (->> (search.tu/search-results "Curatedgoldtbl")
-                          (filter (comp #{"table"} :model))
-                          first)]
-          (is (=? {:model "table" :curated true :data_authority "authoritative" :data_layer "final"}
-                  result)))))))
+      (mt/with-temp [:model/Database {db-id :id} {}]
+        (mt/with-model-cleanup [:model/Table]
+          (let [[{table-id :id}] (table/create-tables! [(assoc (dissoc (mt/with-temp-defaults :model/Table)
+                                                                       :created_at :updated_at)
+                                                               :db_id      db-id
+                                                               :name       "Curatedgoldtbl"
+                                                               :active     true
+                                                               :data_layer :final)])]
+            (table-user-settings/create-table-user-settings! [{:table_id table-id :is_published true}])
+            (let [result (->> (search.tu/search-results "Curatedgoldtbl")
+                              (filter (comp #{"table"} :model))
+                              first)]
+              (is (=? {:model "table", :curated true, :data_layer "final"}
+                      result)))))))))
+
+(deftest moved-collection-reindexes-subcollection-items-test
+  (search.tu/with-appdb-search-if-available-without-fallback
+    (mt/with-premium-features #{:remote-sync}
+      (doseq [[how move!] {"through the API"
+                           (fn [id parent-id]
+                             (mt/user-http-request :crowberto :put 200 (str "collection/" id) {:parent_id parent-id}))
+                           "by an import"
+                           (fn [id parent-id]
+                             (collection/update-collections! [{:id id, :location (if parent-id (str "/" parent-id "/") "/")}]
+                                                             {:writer :import}))}]
+        (testing (str "The items at every level under a collection moved " how " follow the synced state of its new parent")
+          (mt/with-temp [:model/Collection {synced-id :id}     {:name "Synced target" :is_remote_synced true}
+                         :model/Collection {parent-id :id}     {:name "Moved parent"}
+                         :model/Collection {child-id :id}      {:name "Moved child" :location (str "/" parent-id "/")}
+                         :model/Collection {grandchild-id :id} {:name     "Moved grandchild"
+                                                                :location (str "/" parent-id "/" child-id "/")}
+                         :model/Card       {parent-card :id}   {:name "Subtree move card" :collection_id parent-id}
+                         :model/Card       {child-card :id}    {:name "Subtree move card" :collection_id child-id}
+                         :model/Dashboard  {child-dash :id}    {:name "Subtree move dashboard" :collection_id child-id}
+                         :model/Card       {deep-card :id}     {:name "Subtree move card" :collection_id grandchild-id}
+                         :model/Dashboard  {deep-dash :id}     {:name "Subtree move dashboard" :collection_id grandchild-id}]
+            (search/reindex! {:async? false :in-place? true})
+            (let [items  [["card" parent-card] ["card" child-card] ["dashboard" child-dash]
+                          ["card" deep-card] ["dashboard" deep-dash]]
+                  flags  (fn []
+                           (into {}
+                                 (for [[model id] items]
+                                   [[model id] (t2/select-one [(search.index/active-table) :is_remote_synced :curated]
+                                                              :model model :model_id (str id))])))
+                  ;; the subcollections' own documents
+                  locations (fn []
+                              (mapv #(t2/select-one-fn :collection_location (search.index/active-table)
+                                                       :model "collection" :model_id (str %))
+                                    [child-id grandchild-id]))
+                  below  (fn [prefix]
+                           [(str prefix parent-id "/") (str prefix parent-id "/" child-id "/")])
+                  expect (fn [synced?]
+                           (zipmap items (repeat {:is_remote_synced synced? :curated synced?})))]
+              (testing "before the move, no item is synced or curated"
+                (is (= (expect false) (flags))))
+              (testing "after the move in, every item is"
+                (move! parent-id synced-id)
+                (is (= (expect true) (flags)))
+                (is (= (below (str "/" synced-id "/")) (locations))))
+              ;; so that the move out starts from a right index, whatever the move in did
+              (search/reindex! {:async? false :in-place? true})
+              (is (= (expect true) (flags)))
+              (testing "after the move out, no item is"
+                (move! parent-id nil)
+                (is (= (expect false) (flags)))
+                (is (= (below "/") (locations)))))))))))
 
 (defn- queued-updates!
   "Run `f` with a fresh ingestion queue swapped in, and return the updates that end up on it."
@@ -380,7 +569,7 @@
             (is (= [update later-update] @indexed)))
           (finally
             (deliver release-batch true)
-            (queue/stop-listening! listener-name)))))))
+            (queue-listener/stop-listening! listener-name)))))))
 
 (deftest await-pending-updates-after-ingestion-error-test
   (let [listener-name (str (random-uuid))
@@ -399,7 +588,7 @@
           (is (true? (search.ingestion/await-pending-updates! 2000)))
           (is (true? (deref attempted 2000 ::timeout)))
           (finally
-            (queue/stop-listening! listener-name)))))))
+            (queue-listener/stop-listening! listener-name)))))))
 
 (deftest after-commit-runs-steps-on-the-committing-thread-test
   (testing "after-commit! steps run on the thread that commits, before the transaction returns, and start no thread"
@@ -482,3 +671,83 @@
              (queued-updates!
               (fn [_test-queue]
                 (search.ingestion/ingest-maybe-async! [update] false))))))))
+
+(defn- dashboard-documents
+  "The search documents of the Dashboards with `dashboard-ids`."
+  [dashboard-ids]
+  (into [] (#'search.ingestion/query->documents
+            (#'search.ingestion/spec-index-reducible "dashboard" [:in :this.id dashboard-ids]))))
+
+(defn- nested-dashboard-documents-call-count!
+  "The number of statements building the search documents of `n` Dashboards issues, each in a fresh Collection under a
+  fresh root Collection of its own."
+  [n]
+  (mt/with-model-cleanup [:model/Dashboard :model/Collection]
+    (let [dashboard-ids (vec (for [i (range n)]
+                               (let [root-id  (t2/insert-returning-pk! :model/Collection {:name     (str "Root " i)
+                                                                                          :location "/"})
+                                     child-id (t2/insert-returning-pk! :model/Collection {:name     (str "Child " i)
+                                                                                          :location (format "/%d/" root-id)})]
+                                 (t2/insert-returning-pk! :model/Dashboard {:name          (str "Dashboard " i)
+                                                                            :collection_id child-id
+                                                                            :creator_id    (mt/user->id :rasta)
+                                                                            :parameters    []}))))]
+      (t2/with-call-count [call-count]
+        (is (= n (count (dashboard-documents dashboard-ids))))
+        (call-count)))))
+
+(deftest root-collection-type-call-count-test
+  (testing "building the documents of more Dashboards nested under fresh root Collections issues no more statements"
+    (nested-dashboard-documents-call-count! 1)
+    (is (= (nested-dashboard-documents-call-count! 2)
+           (nested-dashboard-documents-call-count! 6)))))
+
+(deftest root-collection-type-follows-root-type-change-test
+  (testing "a nested Dashboard's document reads the current type of its root Collection"
+    (mt/with-temp [:model/Collection {root-id :id}      {:name "Root" :location "/"}
+                   :model/Collection {child-id :id}     {:name "Child" :location (format "/%d/" root-id)}
+                   :model/Dashboard  {dashboard-id :id} {:collection_id child-id}]
+      (is (nil? (:root_collection_type (first (dashboard-documents [dashboard-id])))))
+      (t2/update! :model/Collection :id root-id {:type "instance-analytics"})
+      (is (= "instance-analytics" (:root_collection_type (first (dashboard-documents [dashboard-id]))))))))
+
+(deftest execute-batch-function-attrs-test
+  (testing "a batch function attribute is called once per model with its records, in order"
+    (let [calls   (atom [])
+          spec-fn (fn [model]
+                    {:attrs {:size {:batch-fn (fn [records]
+                                                (swap! calls conj [model (mapv :id records)])
+                                                (mapv #(* 10 (:id %)) records))}}})]
+      (mt/with-dynamic-fn-redefs [search.spec/search-model-spec spec-fn]
+        (is (= [{:size 10} {:size 20} {:size 30}]
+               (#'search.ingestion/execute-batch-function-attrs [{:model "a" :id 1}
+                                                                 {:model "b" :id 2}
+                                                                 {:model "a" :id 3}])))
+        (is (= #{["a" [1 3]] ["b" [2]]} (set @calls))))))
+  (testing "a throwing batch function attribute leaves its column nil"
+    (mt/with-dynamic-fn-redefs [search.spec/search-model-spec
+                                (constantly {:attrs {:size {:batch-fn (fn [_] (throw (ex-info "boom" {})))}}})]
+      (is (= [{:size nil} {:size nil}]
+             (#'search.ingestion/execute-batch-function-attrs [{:model "a" :id 1} {:model "a" :id 2}]))))))
+
+(deftest existing-doc-ids-matches-compound-ids-on-their-columns-test
+  (mt/with-temp [:model/Card {card-id :id} {:name "Indexed Model", :type :model}]
+    (let [mi-id (t2/insert-returning-pk! :model/ModelIndex {:model_id   card-id
+                                                            :pk_ref     (mt/$ids $venues.id)
+                                                            :value_ref  (mt/$ids $venues.name)
+                                                            :schedule   "0 0 0 * * ? *"
+                                                            :state      "indexed"
+                                                            :creator_id (mt/user->id :rasta)})]
+      (try
+        (t2/insert! :model/ModelIndexValue [{:model_index_id mi-id, :model_pk 1, :name "Red Medicine"}
+                                            {:model_index_id mi-id, :model_pk 2, :name "Stout Burgers"}])
+        (testing "the selector compares the columns, which the unique key covers"
+          (is (= [:or [:and [:= :model_index_id mi-id] [:= :model_pk 1]]]
+                 (search.ingestion/doc-id-selector "indexed-entity" [(str mi-id ":1")]))))
+        (is (= #{(str mi-id ":1") (str mi-id ":2")}
+               (search.ingestion/existing-doc-ids "indexed-entity" (map #(str mi-id ":" %) [1 2 3]))))
+        (testing "an id the expression never produces falls back to comparing it whole"
+          (doseq [suffix [":x" ":1:" ":01"]]
+            (is (= #{} (search.ingestion/existing-doc-ids "indexed-entity" [(str mi-id suffix)])))))
+        (finally
+          (t2/delete! :model/ModelIndex :id mi-id))))))

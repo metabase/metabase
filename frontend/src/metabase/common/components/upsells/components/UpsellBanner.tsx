@@ -12,28 +12,15 @@ import {
   UnstyledButton,
 } from "metabase/ui";
 
-import { UPGRADE_URL } from "../constants";
-
-import { useUpgradeAction } from "./UpgradeModal";
 import S from "./UpsellBanner.module.css";
 import {
   type DismissibleProps,
   UpsellWrapperDismissible,
 } from "./UpsellBannerDismissible";
-import { UpsellCta } from "./UpsellCta";
+import { type UpsellAction, UpsellCta } from "./UpsellCta";
 import { UpsellGem } from "./UpsellGem";
 import { UpsellWrapper } from "./UpsellWrapper";
 import { trackUpsellClicked, trackUpsellViewed } from "./analytics";
-
-type CardLinkProps =
-  | {
-      buttonLink: string;
-      internalLink?: never;
-    }
-  | {
-      internalLink: string;
-      buttonLink?: never;
-    };
 
 type UpsellBannerPropsBase = {
   title: string;
@@ -43,31 +30,23 @@ type UpsellBannerPropsBase = {
   large?: boolean;
   children?: React.ReactNode;
   style?: React.CSSProperties;
-  onClick?: () => void;
+  upsellAction: UpsellAction;
 };
 
 export type UpsellBannerProps =
-  | (UpsellBannerPropsBase & CardLinkProps)
-  | (UpsellBannerPropsBase & CardLinkProps & DismissibleProps);
+  | UpsellBannerPropsBase
+  | (UpsellBannerPropsBase & DismissibleProps);
 
 export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
   title,
   buttonText,
-  buttonLink,
-  internalLink,
+  upsellAction,
   campaign,
   location,
   large,
   children,
-  onClick,
   ...props
 }: UpsellBannerProps) => {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: buttonLink ?? UPGRADE_URL,
-    campaign,
-    location,
-  });
-
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
@@ -80,9 +59,6 @@ export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
   // Without body text there is only the single title line, so top-aligning the
   // row would leave the gem and the button sitting above it.
   const hasBody = Boolean(children);
-
-  // Use onClick if provided, otherwise use upgrade action
-  const handleClick = onClick ?? upgradeOnClick;
 
   return (
     <Box
@@ -108,9 +84,7 @@ export const UpsellBannerInner: React.FC<UpsellBannerProps> = ({
 
       <Flex align="center" gap="lg">
         <UpsellCta
-          onClick={handleClick}
-          url={upgradeUrl}
-          internalLink={internalLink}
+          upsellAction={upsellAction}
           buttonText={buttonText}
           onClickCapture={() => trackUpsellClicked({ location, campaign })}
           size={large ? "large" : undefined}

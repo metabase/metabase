@@ -8,7 +8,7 @@ import {
 } from "__support__/ui";
 import { createMockDashboard } from "metabase-types/api/mocks";
 
-import { getMockResource, setup } from "./setup";
+import { getMockResource, selectServerCodeLanguage, setup } from "./setup";
 
 const DATE_PARAMETER_MOCK = {
   id: "5cd742ef",
@@ -166,7 +166,7 @@ describe("Static Embed Setup phase", () => {
         expect(screen.getByLabelText("Code")).toBeChecked();
 
         expect(screen.getByTestId("text-editor-mock")).toHaveTextContent(
-          `// you will need to install via 'npm install jsonwebtoken' or in your package.json const jwt = require("jsonwebtoken"); const METABASE_SITE_URL = "http://localhost:3000"; const METABASE_SECRET_KEY = "my_super_secret_key"; const payload = { resource: { ${resourceType}: 1 }, params: {}, exp: Math.round(Date.now() / 1000) + (10 * 60) // 10 minute expiration }; const token = jwt.sign(payload, METABASE_SECRET_KEY); const iframeUrl = METABASE_SITE_URL + "/embed/${resourceType}/" + token + "#bordered=true&titled=true";`,
+          `// you will need to install via 'npm install jsonwebtoken' or in your package.json const jwt = require("jsonwebtoken"); const METABASE_SITE_URL = "http://localhost:3000"; const METABASE_SECRET_KEY = "YOUR_EMBEDDING_SECRET"; const payload = { resource: { ${resourceType}: 1 }, params: {}, exp: Math.round(Date.now() / 1000) + (10 * 60) // 10 minute expiration }; const token = jwt.sign(payload, METABASE_SECRET_KEY); const iframeUrl = METABASE_SITE_URL + "/embed/${resourceType}/" + token + "#bordered=true&titled=true";`,
         );
       });
 
@@ -414,7 +414,7 @@ describe("Static Embed Setup phase", () => {
         expect(screen.getByLabelText("Code")).toBeChecked();
 
         expect(screen.getByTestId("text-editor-mock")).toHaveTextContent(
-          `// you will need to install via 'npm install jsonwebtoken' or in your package.json const jwt = require("jsonwebtoken"); const METABASE_SITE_URL = "http://localhost:3000"; const METABASE_SECRET_KEY = "my_super_secret_key"; const payload = { resource: { ${resourceType}: ${resource.id} }, params: {}, exp: Math.round(Date.now() / 1000) + (10 * 60) // 10 minute expiration }; const token = jwt.sign(payload, METABASE_SECRET_KEY); const iframeUrl = METABASE_SITE_URL + "/embed/${resourceType}/" + token + "#bordered=true&titled=true";`,
+          `// you will need to install via 'npm install jsonwebtoken' or in your package.json const jwt = require("jsonwebtoken"); const METABASE_SITE_URL = "http://localhost:3000"; const METABASE_SECRET_KEY = "YOUR_EMBEDDING_SECRET"; const payload = { resource: { ${resourceType}: ${resource.id} }, params: {}, exp: Math.round(Date.now() / 1000) + (10 * 60) // 10 minute expiration }; const token = jwt.sign(payload, METABASE_SECRET_KEY); const iframeUrl = METABASE_SITE_URL + "/embed/${resourceType}/" + token + "#bordered=true&titled=true";`,
         );
       });
 
@@ -482,7 +482,7 @@ describe("Static Embed Setup phase", () => {
         expect(link).toBeVisible();
         expect(link).toHaveAttribute(
           "href",
-          "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-static-font&utm_content=static-embed-settings-look-and-feel&source_plan=oss",
+          "https://store.staging.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=embedding-static-font&utm_content=static-embed-settings-look-and-feel&source_plan=oss&email=user%40metabase.test&first_name=Testy&last_name=Tableton&company=Metabae",
         );
       });
 
@@ -508,7 +508,7 @@ describe("Static Embed Setup phase", () => {
         expect(link).toBeVisible();
         expect(link).toHaveAttribute(
           "href",
-          "https://www.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=remove-mb-branding&utm_content=static-embed-settings-look-and-feel&source_plan=oss",
+          "https://store.staging.metabase.com/upgrade?utm_source=product&utm_medium=upsell&utm_campaign=remove-mb-branding&utm_content=static-embed-settings-look-and-feel&source_plan=oss&feature=whitelabel&email=user%40metabase.test&first_name=Testy&last_name=Tableton&company=Metabae",
         );
       });
     });
@@ -720,17 +720,3 @@ describe("Static Embed Setup phase", () => {
     ).not.toBeInTheDocument();
   });
 });
-
-async function selectServerCodeLanguage({
-  currentLanguage = "Node.js",
-  newLanguage,
-}: {
-  currentLanguage?: string;
-  newLanguage: string;
-}) {
-  await userEvent.click(screen.getByDisplayValue(currentLanguage));
-
-  await userEvent.click(
-    within(await screen.findByRole("listbox")).getByText(newLanguage),
-  );
-}

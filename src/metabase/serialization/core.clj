@@ -25,10 +25,15 @@
   (:require
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.export :as serialization.export]
+   [metabase.serialization.files :as serialization.files]
+   [metabase.serialization.lint :as serialization.lint]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
+   [metabase.serialization.normalize :as serialization.normalize]
    [metabase.serialization.parameters :as serialization.parameters]
+   [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.resolve :as resolve]
    [metabase.serialization.spec :as serialization.spec]
@@ -36,22 +41,34 @@
    [metabase.serialization.transform :as serialization.transform]
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.visualization-settings :as serialization.viz]
+   [metabase.serialization.writes :as serialization.writes]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.namespaces :as shared.ns]))
+
+(mr/def ::store
+  "A [[metabase.serialization.protocol/Store]]: what rows are read from and written to. The transforms of a spec take
+  one as their first argument."
+  [:fn {:error/message "a serialization store"} #(satisfies? protocol/Store %)])
 
 (shared.ns/import-fns
  [serialization.dependencies
   export-dependencies
   export-escapes
   export-mbql-dependencies
+  export-parameter-mappings-dependencies
   export-parameters-dependencies
   export-visualization-settings-dependencies
   import-dependencies
   import-escapes
   import-mbql-dependencies
+  import-parameter-mappings-dependencies
   import-parameters-dependencies
-  import-visualization-settings-dependencies]
+  import-visualization-settings-dependencies
+  walk-dependencies]
  [serialization.entity
   entity-ref
+  check-entity
+  external-entity
   key-of
   log-str
   model-of
@@ -59,6 +76,7 @@
  [serialization.export
   export
   export-batch
+  row-keys
   with-export-transaction]
  [serialization.load
   after-load
@@ -66,14 +84,48 @@
   import
   load
   load-all
-  load-error
-  load-error?
   load-order
+  loaded-entities
   local-rows
   with-import-transaction]
+ [serialization.lint
+  lint-all]
+ [serialization.error
+  duplicate-entity-error
+  duplicate-entity-error?
+  error-type
+  load-error?
+  missing-entity-error?
+  read-error
+  read-error?
+  schema-error?]
+ [serialization.writes
+  delete!
+  insert!
+  insert-stub-users!
+  update!]
+ [serialization.files
+  blob-id
+  entity-file-path?
+  entity-file-paths
+  entity-yaml
+  file-namer
+  legal-top-level-paths
+  parse-entity-yaml
+  read-resources
+  resolve-storage-paths
+  resource-files
+  serialization-sorted-map
+  shared-top-level-paths
+  slugify-name
+  without-resources
+  yaml-content
+  yaml-file-path]
  [serialization.storage
   batch-storage-paths
   collection-namespace-folder
+  resource-path-segments
+  resource-path?
   resource-paths
   storable
   storage-default-collection-path
@@ -90,19 +142,33 @@
   recording-card-entity-ids
   serialized-query-source-table
   walk-export
+  walk-export-clause
+  walk-export-query-refs
+  walk-export-template-tags
   walk-import
-  walk-export-refs
-  walk-import-refs]
+  walk-import-clause
+  walk-import-query-refs
+  walk-import-template-tags]
  [resolve
   collecting?
   export-in-bulk
   found-or-nil
   import-in-bulk
-  target-not-found
-  target-not-found?
   visit-some]
  [protocol.app-db
-  rows-by-refs]
+  channel-rows-by-refs
+  database-rows-by-refs
+  dimension-rows-by-refs
+  field-rows-by-refs
+  field-user-settings-rows-by-refs
+  field-values-rows-by-refs
+  osi-ai-context-rows-by-refs
+  rows-by-refs
+  setting-rows-by-refs
+  table-rows-by-refs
+  table-user-settings-rows-by-refs]
+ [serialization.normalize
+  normalize-all]
  [serialization.parameters
   export-parameter-mappings
   export-parameters
@@ -118,9 +184,14 @@
   link-card-model->toucan-model
   visualization-settings-transform]
  [serialization.spec
+  children
   columns
+  copy-columns
+  identity-columns
+  parent
   spec
-  spec-of]
+  spec-of
+  transforms]
  [serialization.transform
   date-transform
   export-dates

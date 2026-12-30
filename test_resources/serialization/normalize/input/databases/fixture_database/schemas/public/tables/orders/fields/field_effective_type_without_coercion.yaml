@@ -1,0 +1,12 @@
+name: FIELD_EFFECTIVE_TYPE_WITHOUT_COERCION
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: INTEGER
+base_type: type/Integer
+effective_type: type/DateTime
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

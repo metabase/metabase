@@ -1,0 +1,10 @@
+creator_id: user@example.com
+description: null
+entity_id: denormalized_00000071
+expectations: []
+inputs: []
+name: Segment test every key
+now: null
+segment_id: segment_0000000000000
+serdes/meta:
+- model: SegmentTest

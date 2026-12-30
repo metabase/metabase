@@ -2,6 +2,7 @@
   "Render saved questions and metrics as PNG images in Slack."
   (:require
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
@@ -17,7 +18,7 @@
   (str "<result>\n"
        "Visualization queued for " (name card-type) " \"" (llm-shape/escape-xml-content card-name) "\" (ID "
        card-id "). It will be posted as a separate follow-up message in the thread, with its name as the title "
-       "and a link to open it in Metabase.\n"
+       "and a link to open it in " (appearance/application-name) ".\n"
        "</result>\n"
        "<instructions>\n"
        "Use the future tense when describing the visualization, because it has not appeared when the user reads "

@@ -1,0 +1,9 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_HAS_FIELD_VALUES_AUTO_LIST
+has_field_values: auto-list
+visibility_type: hidden
+serdes/meta:
+- model: FieldUserSettings

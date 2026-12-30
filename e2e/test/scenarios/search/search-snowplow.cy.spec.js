@@ -166,22 +166,15 @@ describe("scenarios > search > snowplow", () => {
         name: "type",
         urlParam: "type=card",
         eventKey: "content_type",
-        onValue: [
-          "dashboard",
-          "card",
-          "dataset",
-          "collection",
-          "database",
-          "table",
-        ],
+        // The filter lists only the types the search has results for.
+        onValue: ["card", "table"],
         hydratedValue: ["card"],
         offValue: null,
         apply: () => {
           cy.findByTestId("type-search-filter").click();
           H.popover().within(() => {
-            cy.findAllByTestId("type-filter-checkbox").each(($el) => {
-              cy.wrap($el).click();
-            });
+            cy.findByLabelText("Question").click();
+            cy.findByLabelText("Table").click();
             cy.findByText("Apply").click();
           });
         },
@@ -245,16 +238,16 @@ describe("scenarios > search > snowplow", () => {
         },
       },
       {
-        name: "verified",
-        urlParam: "verified=true",
+        name: "curated",
+        urlParam: "curated=true",
         eventKey: "verified_items",
         onValue: true,
         hydratedValue: true,
         offValue: false,
-        toggleLabel: "Verified items only",
+        toggleLabel: "Verified or curated items only",
         apply: () => {
-          cy.findByTestId("verified-search-filter")
-            .findByLabelText("Verified items only")
+          cy.findByTestId("curated-search-filter")
+            .findByLabelText("Verified or curated items only")
             .click();
         },
       },
@@ -299,7 +292,7 @@ describe("scenarios > search > snowplow", () => {
       }) => {
         describe(`${name} filter`, () => {
           beforeEach(() => {
-            if (name === "verified") {
+            if (name === "curated") {
               H.activateToken("pro-self-hosted");
             }
           });

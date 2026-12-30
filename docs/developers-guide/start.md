@@ -7,7 +7,7 @@ redirect_from:
 
 # Developer Guide
 
-This guide contains detailed information on how to work on the Metabase codebase.
+This guide is for people who work on the Metabase codebase itself. If you're building on top of Metabase, like scripting it or connecting an agent to it, see [Building with Metabase](../build/start.md).
 
 ## Contributing
 

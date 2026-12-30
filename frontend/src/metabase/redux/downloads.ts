@@ -10,6 +10,7 @@ import _ from "underscore";
 
 import { datasetApi } from "metabase/api/dataset";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
+import { isEmbedPreview } from "metabase/embedding/config";
 import type { DownloadsState, State } from "metabase/redux/store";
 import { createAsyncThunk } from "metabase/redux/utils";
 import { getTokenFeature } from "metabase/settings";
@@ -390,7 +391,9 @@ const getEmbedQuestionParams = (
 
   return {
     method: "GET",
-    url: Urls.embedCard(token, type),
+    url: isEmbedPreview()
+      ? `/api/embed/card/${token}/query/${type}`
+      : Urls.embedCard(token, type),
     params: new URLSearchParams({
       parameters: JSON.stringify(downloadParameters),
       ..._.mapObject(exportParams, (value) => String(value)),

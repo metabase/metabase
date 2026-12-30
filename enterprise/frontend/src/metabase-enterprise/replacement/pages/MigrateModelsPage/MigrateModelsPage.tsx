@@ -1,38 +1,40 @@
 import { useDisclosure, useElementSize } from "@mantine/hooks";
 import cx from "classnames";
-import { useLayoutEffect, useState } from "react";
 import { t } from "ttag";
 
-import { useSearchQuery } from "metabase/api";
+import { useListCardsQuery } from "metabase/api";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { ListErrorState } from "metabase/common/components/ListErrorState";
+import { useLocation, useNavigate } from "metabase/router";
 import { Card, Flex, Stack } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type { CardId } from "metabase-types/api";
 
 import S from "./MigrateModelsPage.module.css";
 import { ModelSidebar } from "./ModelSidebar";
 import { ModelTable } from "./ModelTable";
 import { PageHeader } from "./PageHeader";
+import { getParsedParams } from "./utils";
 
 export function MigrateModelsPage() {
-  const { data, isLoading, error } = useSearchQuery({
-    models: ["dataset"],
-    context: "model-migration",
-  });
+  const location = useLocation();
+  const navigate = useNavigate();
+  const {
+    data: models = [],
+    isLoading,
+    error,
+  } = useListCardsQuery({ type: "model" });
   const { ref: containerRef, width: containerWidth } = useElementSize();
   const [isResizing, { open: startResizing, close: stopResizing }] =
     useDisclosure();
-  const [selectedCardId, setSelectedCardId] = useState<CardId>();
-  const searchResults = data?.data ?? [];
-  const selectedSearchResult = searchResults.find(
-    (result) => result.id === selectedCardId,
-  );
+  const { modelId } = getParsedParams(location);
+  const isSelectedModelListed = models.some((model) => model.id === modelId);
 
-  useLayoutEffect(() => {
-    if (selectedCardId != null && selectedSearchResult == null) {
-      setSelectedCardId(undefined);
-    }
-  }, [selectedCardId, selectedSearchResult]);
+  const handleSelect = (cardId: CardId | undefined) => {
+    navigate(Urls.transformMigrateModels({ modelId: cardId }), {
+      replace: true,
+    });
+  };
 
   return (
     <Flex
@@ -46,24 +48,24 @@ export function MigrateModelsPage() {
         <Card flex="0 1 auto" mih={0} p={0} withBorder>
           {!isLoading && error != null ? (
             <ListErrorState error={error} />
-          ) : !isLoading && searchResults.length === 0 ? (
+          ) : !isLoading && models.length === 0 ? (
             <ListEmptyState label={t`No models yet`} />
           ) : (
             <ModelTable
-              searchResults={searchResults}
+              models={models}
               isLoading={isLoading}
-              onSelect={(result) => setSelectedCardId(Number(result.id))}
+              onSelect={(model) => handleSelect(model.id)}
             />
           )}
         </Card>
       </Stack>
-      {selectedCardId != null && (
+      {modelId != null && isSelectedModelListed && (
         <ModelSidebar
-          cardId={selectedCardId}
+          cardId={modelId}
           containerWidth={containerWidth}
           onResizeStart={startResizing}
           onResizeStop={stopResizing}
-          onClose={() => setSelectedCardId(undefined)}
+          onClose={() => handleSelect(undefined)}
         />
       )}
     </Flex>

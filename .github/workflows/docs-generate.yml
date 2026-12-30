@@ -6,21 +6,84 @@ on:
   workflow_dispatch:
     inputs:
       target_branch:
-        description: "Target branch for documentation update. Leave empty for every branch below."
+        description: "Target branch for documentation update. Leave empty for master and every release branch that has not reached its end of life."
         required: false
         default: ""
         type: string
 
+env:
+  # The docs site and its version support page read the same file.
+  VERSION_INFO_URL: https://static.metabase.com/version-info.json
+  # The front matter of this page names the release that the docs site serves as `latest`.
+  LATEST_DOCS_URL: https://www.metabase.com/docs/latest/index.md
+  # Older release branches lack some of the generators that `mage docs-generate` runs.
+  MIN_MAJOR_VERSION: 64
+
 jobs:
-  update-docs:
+  find-targets:
     if: ${{ github.event_name != 'schedule' || github.repository == 'metabase/metabase' }}
-    name: Call documentation update for ${{ matrix.target_branch }}
+    name: Find the branches to update
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      # A release branch is a target from when it is cut until its version's end of life.
+      # The CLI reference comes from the latest CLI release, so only master, the release that the docs site serves as
+      # `latest`, and any newer release get it. The site switches `latest` by hand, some time after a release.
+      - name: Find the release branches and the latest docs version
+        id: targets
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: | # bash
+          fetch() { curl --fail --silent --show-error --location --retry 3 --retry-delay 5 "$1" -o "$2"; }
+          fetch "$VERSION_INFO_URL" version-info.json
+          fetch "$LATEST_DOCS_URL" latest-docs.md
+          git ls-remote --heads "$REPOSITORY_URL" 'refs/heads/release-x.*.x' > release-branches.txt
+
+          # The page's front matter has a line like `version: "65"`.
+          docs_latest="$(sed -nE '2,/^---$/s/^version: "?([0-9]+)"?$/\1/p' latest-docs.md)"
+          if [ -z "$docs_latest" ]; then
+            echo "::error::$LATEST_DOCS_URL has no version in its front matter"
+            exit 1
+          fi
+
+          # `-e` fails the step when jq outputs nothing.
+          targets="$(jq -ce \
+            --arg branch "$TARGET_BRANCH" \
+            --arg today "$(date -u +%F)" \
+            --argjson min "$MIN_MAJOR_VERSION" \
+            --argjson docs_latest "$docs_latest" \
+            --rawfile branches release-branches.txt '
+            def major: capture("^release-x\\.(?<major>[0-9]+)\\.x$").major | tonumber;
+
+            (.major_version_support
+             | map({key: "\(.major)", value: (.eol | strings // error("a version has no end-of-life date"))})
+             | from_entries) as $eol
+            # A branch whose version is not listed is not released yet, so it has no end of life.
+            | [$branches | scan("refs/heads/(release-x\\.[0-9]+\\.x)\n")[]
+               | select(major >= $min and ($eol["\(major)"] // "9999") > $today)]
+            | sort_by(-major) as $releases
+            | if $releases == [] then error("no supported release branches") else . end
+            | (if $branch == "" then ["master"] + $releases else [$branch] end)
+            | map({branch: ., skip: (if . == "master" or (major? // 0) >= $docs_latest then "" else "cli" end)})
+          ' version-info.json)"
+
+          echo "$targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  update-docs:
+    needs: find-targets
+    name: Call documentation update for ${{ matrix.target.branch }}
     strategy:
       fail-fast: false
       matrix:
-        target_branch: ${{ fromJSON(inputs.target_branch && format('["{0}"]', inputs.target_branch) || '["master", "release-x.64.x", "release-x.65.x"]') }}
+        target: ${{ fromJSON(needs.find-targets.outputs.targets) }}
     uses: ./.github/workflows/docs-generate-base.yml
     with:
-      target_branch: ${{ matrix.target_branch }}
+      target_branch: ${{ matrix.target.branch }}
+      skip_suite: ${{ matrix.target.skip }}
     secrets:
       automation_token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}

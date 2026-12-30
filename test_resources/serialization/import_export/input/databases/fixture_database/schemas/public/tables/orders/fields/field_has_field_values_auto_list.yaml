@@ -1,0 +1,16 @@
+name: FIELD_HAS_FIELD_VALUES_AUTO_LIST
+display_name: Field 4
+active: false
+visibility_type: hidden
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: text
+base_type: type/Integer
+preview_display: false
+position: 0
+database_position: 0
+has_field_values: auto-list
+serdes/meta:
+- model: Field

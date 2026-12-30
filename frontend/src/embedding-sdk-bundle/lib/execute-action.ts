@@ -1,3 +1,7 @@
+import {
+  type DevAction,
+  fetchDevAction,
+} from "embedding-sdk-bundle/lib/fetch-dev-resource";
 import { translateEntityId } from "embedding-sdk-bundle/lib/translate-entity-id";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
 import type {
@@ -70,20 +74,37 @@ function toRawActionId(input: SdkActionId): SdkActionId {
   return input;
 }
 
+async function resolveDevAction(
+  reduxStore: SdkStore,
+  { entityId, kind, table }: SdkActionDefinition,
+): Promise<DevAction> {
+  return table === undefined
+    ? fetchDevAction(reduxStore, entityId)
+    : { kind, table_id: table.id };
+}
+
 async function executeDefinedAction(
   reduxStore: SdkStore,
   definition: SdkActionDefinition,
   parameters: ActionParametersPayload,
 ): Promise<ExecuteActionResult> {
   if (isDataAppDev()) {
+    const { kind, table_id, visualization_settings } = await resolveDevAction(
+      reduxStore,
+      definition,
+    );
+
     return reduxStore
       .dispatch(
         executeUnsavedActionMutation.initiate({
+          // The form settings hide fields and give defaults, which the
+          // published app's saved action applies too.
           action: {
-            name: definition.kind,
+            name: kind,
             type: "implicit",
-            kind: definition.kind,
-            table_id: definition.table.id,
+            kind,
+            table_id,
+            visualization_settings,
           },
           // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
           // endpoint validates the values server-side.

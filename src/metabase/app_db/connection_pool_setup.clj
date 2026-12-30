@@ -10,7 +10,7 @@
    [metabase.util.malli.schema :as ms]
    [potemkin :as p])
   (:import
-   (com.mchange.v2.c3p0 ConnectionCustomizer DataSources PoolBackedDataSource)))
+   (com.mchange.v2.c3p0 ConnectionCustomizer DataSources PoolBackedDataSource WrapperConnectionPoolDataSource)))
 
 (set! *warn-on-reflection* true)
 
@@ -68,6 +68,13 @@
     (on-destroy connection)))
 
 (u.connection/register-c3p0-connection-customizer! AppDbConnectionCustomizer)
+
+(defn application-db-max-pool-size
+  "The most connections the application DB's connection pool holds."
+  []
+  (or (config/config-int :mb-application-db-max-connection-pool-size)
+      ;; 15 is the c3p0 default but it's always nice to be explicit in case that changes
+      15))
 
 (defn- application-db-connection-pool-props
   "Options for c3p0 connection pool for the application DB. These are set in code instead of the `c3p0.properties` file
@@ -140,9 +147,7 @@
    ;; https://www.mchange.com/projects/c3p0/#maxPoolSize
    ;;
    "maxPoolSize"
-   (or (config/config-int :mb-application-db-max-connection-pool-size)
-       ;; 15 is the c3p0 default but it's always nice to be explicit in case that changes
-       15)
+   (application-db-max-pool-size)
    ;;
    ;; Milliseconds a thread will wait for a c3p0 Connection to become available when the pool is fully checked out before
    ;; giving up and throwing.
@@ -188,6 +193,10 @@
       (catch Throwable _ false)
       (finally (future-cancel fut)))))
 
+(defonce ^{:doc "Serializes construction and teardown of app-db c3p0 pools."}
+  c3p0-pool-monitor
+  (Object.))
+
 (mu/defn connection-pool-data-source :- (ms/InstanceOfClass PoolBackedDataSource)
   "Create a connection pool [[javax.sql.DataSource]] from an unpooled [[javax.sql.DataSource]] `data-source`. If
   `data-source` is already pooled, this will return `data-source` as-is, ignoring `props-overrides`.
@@ -204,9 +213,10 @@
            pool-props (merge (application-db-connection-pool-props)
                              {"dataSourceName" ds-name}
                              props-overrides)
-           build      (fn [] (DataSources/pooledDataSource
-                              data-source
-                              (connection-pool/map->properties pool-props)))
+           build      (fn [] (locking c3p0-pool-monitor
+                               (DataSources/pooledDataSource
+                                data-source
+                                (connection-pool/map->properties pool-props))))
            pool       (build)]
        (if (prime-pool! pool prime-timeout-ms)
          pool
@@ -215,7 +225,8 @@
          (do
            (log/warnf "%s pool did not hand out a connection within %d ms; rebuilding (see #81440)"
                       (get pool-props "dataSourceName") prime-timeout-ms)
-           (DataSources/destroy pool)
+           (locking c3p0-pool-monitor
+             (DataSources/destroy pool))
            (let [pool' (build)]
              (when-not (prime-pool! pool' prime-timeout-ms)
                (log/warnf "%s pool still unresponsive after rebuild; startup continuing (see #81440)"
@@ -255,3 +266,26 @@
                           default-quartz-max-pool-size)
     "minPoolSize"     1
     "initialPoolSize" 1}))
+
+(mu/defn single-connection-pool-data-source :- (ms/InstanceOfClass PoolBackedDataSource)
+  "Create a lazy, one-connection pool over the same unpooled source as `data-source`.
+  Reserved for short coordination operations that must progress while the caller holds a connection from
+  the main application pool."
+  ^PoolBackedDataSource [db-type :- :keyword
+                         ^javax.sql.DataSource data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
+  (let [^javax.sql.DataSource
+        unpooled   (if (instance? PoolBackedDataSource data-source)
+                     (let [connection-pool-data-source (.getConnectionPoolDataSource ^PoolBackedDataSource data-source)]
+                       (if (instance? WrapperConnectionPoolDataSource connection-pool-data-source)
+                         (.getNestedDataSource ^WrapperConnectionPoolDataSource connection-pool-data-source)
+                         (throw (ex-info "Cannot create an isolated app-db pool from this pooled data source"
+                                         {:connection-pool-data-source (class connection-pool-data-source)}))))
+                     data-source)
+        pool-props (assoc (application-db-connection-pool-props)
+                          "dataSourceName" (format "metabase-%s-app-db-coordination" (name db-type))
+                          "initialPoolSize" 0
+                          "minPoolSize" 0
+                          "maxPoolSize" 1
+                          "acquireIncrement" 1)]
+    (locking c3p0-pool-monitor
+      (DataSources/pooledDataSource unpooled (connection-pool/map->properties pool-props)))))

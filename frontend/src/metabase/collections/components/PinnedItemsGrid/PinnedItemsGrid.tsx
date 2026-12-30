@@ -54,7 +54,7 @@ export function PinnedItemsGrid({
   // Trashed items keep their pin position, but the trash never shows a pinned section.
   const showPinnedItems = !isRootTrashCollection(collection);
 
-  const { data: pinnedItemsData } = useListCollectionItemsQuery(
+  const { currentData: pinnedItemsData } = useListCollectionItemsQuery(
     showPinnedItems
       ? {
           id: collectionId,

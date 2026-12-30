@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { renderWithProviders, screen } from "__support__/ui";
-import { AUDIT_DB_ID } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/constants";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import {
   createMockDatabase,
   createMockField,

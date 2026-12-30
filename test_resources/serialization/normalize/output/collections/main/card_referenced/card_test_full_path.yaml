@@ -1,0 +1,50 @@
+card_id: card_0000000000000000
+creator_id: user@example.com
+description: text
+entity_id: earlier_0000000000023
+expectations:
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  name: text
+  rows: []
+  type: equals
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+    schema: text
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+- format: sql
+  sql: text
+  table:
+    name: text
+    schema: text
+- format: sql
+  sql: text
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  rows: []
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  rows: []
+  table:
+    name: text
+    schema: text
+name: Card test every key
+now: '2024-01-02T03:04:05Z'
+serdes/meta:
+- model: CardTest

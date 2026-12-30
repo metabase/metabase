@@ -1,7 +1,6 @@
 import {
   useGetCollectionQuery,
   useListBookmarksQuery,
-  useListCollectionsTreeQuery,
   useListDatabasesQuery,
 } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -22,12 +21,6 @@ export function CollectionContent({
     useListDatabasesQuery();
   const databases = databasesResponse?.data;
 
-  const { data: collections, error: collectionsError } =
-    useListCollectionsTreeQuery({
-      "exclude-other-user-collections": true,
-      "exclude-archived": true,
-    });
-
   const { data: collection, error: collectionError } = useGetCollectionQuery({
     id: collectionId,
   });
@@ -42,14 +35,13 @@ export function CollectionContent({
 
   const isAdmin = useSelector(getUserIsAdmin);
 
-  const error =
-    bookmarksError || databasesError || collectionsError || collectionError;
+  const error = bookmarksError || databasesError || collectionError;
 
   if (error) {
     return <LoadingAndErrorWrapper error={error} />;
   }
 
-  if (!bookmarks || !databases || !collections || !collection) {
+  if (!bookmarks || !databases || !collection) {
     return <LoadingAndErrorWrapper loading />;
   }
 

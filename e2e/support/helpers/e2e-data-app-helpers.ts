@@ -126,7 +126,11 @@ export const DATA_APP_DEV_ENV_PATH = `${DATA_APP_DEV_HOST_APP_DIR}/.env.local`;
 
 export const DATA_APP_DEV_MANIFEST_PATH = `${DATA_APP_DEV_HOST_APP_DIR}/data_app.yaml`;
 
-export const DATA_APP_DEV_APP_SRC_PATH = `${DATA_APP_DEV_HOST_APP_DIR}/src/App.tsx`;
+export const DATA_APP_DEV_APP_SRC_DIR = `${DATA_APP_DEV_HOST_APP_DIR}/src`;
+
+export const DATA_APP_DEV_APP_SRC_PATH = `${DATA_APP_DEV_APP_SRC_DIR}/App.tsx`;
+
+export const DATA_APP_DEV_COLLECTIONS_PATH = `${DATA_APP_DEV_HOST_APP_DIR}/collections`;
 
 const DATA_APP_DEV_CONTENT_TIMEOUT_MS = 40000;
 

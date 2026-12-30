@@ -1,0 +1,35 @@
+name: Legacy card 0
+entity_id: denormalized_00000012
+creator_id: user@example.com
+display: table
+dataset_query:
+  async?: false
+  database: Fixture Database
+  query:
+    aggregation: []
+    breakout: []
+    fields: []
+    filter: null
+    joins: null
+    limit: null
+    order-by: null
+    page:
+      items: 1
+      page: 1
+    pivot:
+      columns: []
+      rows: []
+      show-column-totals: false
+      show-row-totals: false
+    source-metadata: []
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  show-column-totals: false
+  show-row-totals: false
+  type: query
+  was-pivot: false
+visualization_settings: {}
+serdes/meta:
+- model: Card

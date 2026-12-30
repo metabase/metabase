@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [malli.error :as me]
+   [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase.config.core :as config]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -49,7 +50,9 @@
   "Why `identifier` can't name a plugin, or nil. `:` separates the parts of `custom:<identifier>:<setting id>`
    viz-settings keys, so an identifier containing it could read another plugin's settings."
   [identifier]
-  (when (and (string? identifier) (str/includes? identifier ":"))
+  (when (and (string? identifier)
+             (not (str/blank? identifier))
+             (not (mr/validate ::custom-viz-plugin.schema/custom-viz-plugin.identifier identifier)))
     (format "Plugin identifier \"%s\" must not contain \":\"" identifier)))
 
 ;;; ------------------------------------------------ Version ------------------------------------------------
@@ -77,7 +80,7 @@
    tested against. Any npm range syntax works (e.g. `2.0`, `2.0 - 2.1`,
    `>=2.0.0 <3.0.0`) — keep it to versions that were actually tested, and keep
    it readable: it's shown verbatim in admin UI warnings."
-  "2.0")
+  "3.0")
 
 (defn sdk-version-tested?
   "Whether `sdk-version` satisfies [[tested-sdk-version-range]]. A nil/blank
@@ -113,15 +116,33 @@
 
 ;;; ------------------------------------------------ Assets ------------------------------------------------
 
-(def ^:private image-extensions
-  "File extensions considered to be images for static asset serving."
-  #{".svg" ".png" ".jpg" ".jpeg" ".gif" ".webp" ".ico" ".avif"})
+(def ^:private icon-extension
+  "The one file type a plugin icon may have: SVG is text, so a plugin's files travel serialization as text."
+  ".svg")
 
-(defn- image-file?
-  "Returns true if the file path has a recognized image extension."
+(defn- svg-file?
   [^String path]
-  (let [lower (u/lower-case-en path)]
-    (some #(str/ends-with? lower %) image-extensions)))
+  (str/ends-with? (u/lower-case-en path) icon-extension))
+
+(defn icon-error
+  "Why `icon` can't name a plugin's icon, or nil. The icon is the one asset an instance serves, and it must be an SVG file.
+   A blank icon means no icon, as it does in the CLI's `pack`."
+  [icon]
+  (when (and (string? icon) (not (str/blank? icon)) (not (svg-file? icon)))
+    (format "Plugin icon \"%s\" must be an SVG file" icon)))
+
+(defn normalize-path
+  "`path` without empty or `.` segments and with `..` resolved, joined with `/` on every OS as archive paths are."
+  [^String path]
+  (str/join "/" (reduce (fn [segments segment]
+                          (case segment
+                            ("" ".") segments
+                            ".."     (if (and (seq segments) (not= ".." (peek segments)))
+                                       (pop segments)
+                                       (conj segments segment))
+                            (conj segments segment)))
+                        []
+                        (str/split path #"/"))))
 
 (defn safe-relative-path?
   "Returns true if path normalizes to a relative path with no directory traversal."
@@ -130,20 +151,24 @@
     (and (not (.isAbsolute normalized))
          (not (.startsWith normalized "..")))))
 
+(defn servable-icon
+  "`icon` when the asset endpoint would serve it (an SVG file with a safe relative path), else nil.
+   Legacy imports can carry a bitmap icon; advertising it would only produce a 404."
+  [icon]
+  (when (and (string? icon) (svg-file? icon) (safe-relative-path? icon))
+    icon))
+
 (defn asset-paths
   "List the static asset paths the backend will serve for a plugin.
    Custom viz plugins do not ship arbitrary assets — the only servable asset is the
-   plugin `icon` (when it's an image with a safe relative path). Authors who need
+   plugin `icon` (when it's an SVG file with a safe relative path). Authors who need
    images inline them (e.g. base64) into their single JS bundle."
   [manifest]
-  (when-let [icon (:icon manifest)]
-    (when (and (image-file? icon) (safe-relative-path? icon))
-      [icon])))
+  (some-> (servable-icon (:icon manifest)) vector))
 
 (defn asset-content-type
-  "Return the MIME content type for an image asset file, or nil if not recognized.
-   Only the plugin icon is served, so only image types are allowed."
+  "Return the MIME content type for an asset file, or nil if not recognized.
+   Only the plugin icon is served, so only SVG is allowed."
   [^String path]
-  (let [ct (java.net.URLConnection/guessContentTypeFromName path)]
-    (when (and ct (str/starts-with? ct "image/"))
-      ct)))
+  (when (svg-file? path)
+    "image/svg+xml"))

@@ -4,6 +4,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [honey.sql :as sql]
+   [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.test.data.interface :as tx]
@@ -13,6 +14,11 @@
 (set! *warn-on-reflection* true)
 
 (sql-jdbc.tx/add-test-extensions! :sqlserver)
+
+;; Python transforms swap in a new table with a drop and then a rename, since this driver doesn't support
+;; `:atomic-renames`.
+(defmethod driver/database-supports? [:sqlserver :test/python-transforms-without-atomic-renames]
+  [_driver _feature _database] true)
 
 (defn drop-if-exists-and-create-roles!
   [driver details roles]
@@ -72,6 +78,17 @@
   (grant-table-perms-to-roles! driver details roles)
   (grant-roles-to-user! driver details roles user-name))
 
+(defn- kill-login-sessions-statement
+  "SQL that ends every session running as `login-name`, such as a pooled connection still inside
+  `EXECUTE AS USER`. A deleted Database's pool closes its connections on a background thread, and `DROP LOGIN`
+  fails while one of them is still open."
+  [login-name]
+  (format (str "DECLARE @kill_sessions_sql NVARCHAR(MAX) = ''; "
+               "SELECT @kill_sessions_sql += 'BEGIN TRY KILL ' + CAST(session_id AS VARCHAR(10)) + '; END TRY BEGIN CATCH END CATCH; ' "
+               "FROM sys.dm_exec_sessions WHERE login_name = '%s' AND session_id <> @@SPID; "
+               "EXEC sp_executesql @kill_sessions_sql")
+          login-name))
+
 (defmethod tx/drop-roles! :sqlserver
   [driver details roles db-user]
   (let [spec (sql-jdbc.conn/connection-details->spec driver details)]
@@ -82,10 +99,12 @@
         (doseq [statement [(format "EXEC sp_droprolemember %s, %s" role-name user-name)
                            (format "REVOKE IMPERSONATE ON USER::%s FROM %s" user-name db-user)
                            (format "DROP ROLE IF EXISTS %s;" role-name)
+                           (kill-login-sessions-statement role-login)
                            (format "DROP USER IF EXISTS %s;" user-name)
                            (format "DROP LOGIN %s;" role-login)]]
           (jdbc/execute! spec [statement] {:transaction? false}))))
     (doseq [statement [(format "EXEC sp_droprolemember 'db_owner', %s" db-user)
+                       (kill-login-sessions-statement (str db-user "_login"))
                        (format "DROP USER IF EXISTS %s;" db-user)
                        (format "DROP LOGIN %s;" (str db-user "_login"))]]
       (jdbc/execute! spec [statement] {:transaction? false}))))

@@ -51,7 +51,7 @@
     :description (message/raw
                   (str "Dashboard parameters: add_parameter types, wire_parameter target grammar, autowire, "
                        "linked filters, value sources, inline parameters. "
-                       "Read before your first add_parameter or wire_parameter."))
+                       "Read before your first add_parameter, remove_parameter or wire_parameter."))
     :references  []}
    {:name        "dashboard-layout"
     :description (message/raw
@@ -137,6 +137,7 @@
                      "a raw variable is a literal you wrap yourself (WHERE total > {{tag}}). "
                      "get_content's template_tags are accepted back verbatim; "
                      "snippet/card reference entries are ignored (the SQL configures them). "
+                     "On an update that keeps the database, a tag you leave out keeps its stored settings. "
                      "Full doc: learn(\"native-parameters\").")]))
 
 (def wire-target-grammar

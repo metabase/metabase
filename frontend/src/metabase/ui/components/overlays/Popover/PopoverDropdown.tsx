@@ -24,7 +24,7 @@ type PopoverDropdownFactory = Factory<{
 }>;
 
 export const PopoverDropdown = factory<PopoverDropdownFactory>(
-  function PopoverDropdown({ children, ...props }, ref) {
+  function PopoverDropdown({ children, ref, ...props }) {
     const [element, setElement] = useState<HTMLDivElement | null>(null);
     const isShown = useIsShown(element);
     const mergedRef = useMergedRef(ref, setElement);

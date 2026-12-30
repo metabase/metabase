@@ -1,0 +1,17 @@
+collection_id: dataactions_000000000
+creator_id: user@example.com
+entity_id: action_00000000000010
+implicit:
+- kind: row/update
+  table_id:
+  - Fixture Database
+  - null
+  - EVENTS
+name: Action in data actions
+parameter_mappings: []
+parameters: []
+query: []
+type: implicit
+visualization_settings: {}
+serdes/meta:
+- model: Action

@@ -241,6 +241,9 @@ export function resetTestTable({ type, table }) {
   cy.task("resetTable", { type, table });
 }
 
+/**
+ * @param {{type: string, isWritable?: boolean}} options
+ */
 export function createTestRoles({ type, isWritable }) {
   cy.task("createTestRoles", { type, isWritable });
 }
@@ -324,14 +327,15 @@ export function waitForSyncToFinish({
   tableAlias,
   tables = [],
   retrigger = false,
+  isWritable = false,
 }) {
   // 40 x 500ms (20s) should be plenty of time for the sync to finish.
   if (iteration === MAX_RESYNC_ITERATIONS) {
     throw new Error("The sync is taking too long. Something is wrong.");
   }
 
-  // `sync_schema` submits to a single-threaded task pool and can be queued
-  // behind a slow task or bump into an already-running sync, so in some scenarios one-shot
+  // A `sync_schema` request that arrives while a scheduled sync of the same database
+  // runs on the same server is skipped, so in some scenarios one-shot
   // schema sync may be silently dropped. If we assume such scenario, we force
   // schema sync to be retriggered occasionally.
   // (https://linear.app/metabase/issue/QUE2-663/calls-to-sync-schema-are-occasionally-silently-dropped)
@@ -349,6 +353,7 @@ export function waitForSyncToFinish({
       tables,
       tableAlias,
       retrigger,
+      isWritable,
     });
 
   return cy
@@ -372,7 +377,8 @@ export function waitForSyncToFinish({
         const table = body.tables.find(
           (table) =>
             table.name === tableName &&
-            table.initial_sync_status === "complete",
+            table.initial_sync_status === "complete" &&
+            (!isWritable || table.is_writable === true),
         );
 
         if (!table) {
@@ -395,6 +401,7 @@ export function waitForSyncToFinish({
  * @param {string} [options.tableAlias]
  * @param {string[]} [options.tables] - wait until all of these tables are synced
  * @param {boolean} [options.retrigger] - occasionally re-trigger the schema sync while waiting
+ * @param {boolean} [options.isWritable] - also wait until `tableName` is marked as writable
  */
 export function resyncDatabase({
   dbId = 2,
@@ -402,6 +409,7 @@ export function resyncDatabase({
   tableAlias = undefined,
   tables = [],
   retrigger = false,
+  isWritable = false,
 }) {
   // must be signed in as admin to sync
   cy.request("POST", `/api/database/${dbId}/sync_schema`);
@@ -413,6 +421,7 @@ export function resyncDatabase({
     tables,
     tableAlias,
     retrigger,
+    isWritable,
   });
 }
 

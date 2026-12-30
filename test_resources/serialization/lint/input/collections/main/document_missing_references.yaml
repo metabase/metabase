@@ -1,0 +1,96 @@
+collection_id: missing_0000000000311
+collection_position: 1
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content:
+  - content:
+    - marks:
+      - type: bold
+      text: text
+      type: text
+    type: paragraph
+  - attrs:
+      _id: text
+      chart_href: text
+      child_target_id: text
+      id:
+      - id: missing_0000000000312
+        model: Card
+      label: text
+    type: cardEmbed
+  - attrs:
+      _id: 00000000-0000-4000-8000-000000000001
+      id:
+      - id: card_0000000000000000
+        model: Card
+    type: cardEmbed
+  - attrs:
+      id:
+      - id: card_0000000000000000
+        model: Card
+    type: cardEmbed
+  - attrs:
+      id:
+      - id: card_0000000000000000
+        model: Card
+    type: cardEmbed
+  - attrs:
+      id:
+      - id: card_0000000000000000
+        model: Card
+    type: cardEmbed
+  - attrs:
+      id:
+      - id: card_0000000000000000
+        model: Card
+    type: cardEmbed
+  - attrs:
+      card_id: 1
+      database: 1
+      field:
+      - field
+      - 1
+      - null
+      id:
+      - id: card_0000000000000000
+        model: Card
+      source-table: 1
+    type: cardEmbed
+  - attrs:
+      entityId:
+      - id: missing_0000000000313
+        model: Card
+      label: text
+      model: card
+    type: smartLink
+  - attrs:
+      entityId:
+      - id: card_0000000000000000
+        model: Card
+      label: text
+      model: dataset
+    type: smartLink
+  - attrs:
+      entityId:
+      - id: dashboard_00000000000
+        model: Dashboard
+      label: text
+      model: dashboard
+    type: smartLink
+  - attrs:
+      entityId:
+      - id: Fixture Database
+        model: Database
+      - id: PUBLIC
+        model: Schema
+      - id: ORDERS
+        model: Table
+      label: text
+      model: table
+    type: smartLink
+  type: doc
+entity_id: dangling_000000000014
+name: Document every key
+serdes/meta:
+- model: Document

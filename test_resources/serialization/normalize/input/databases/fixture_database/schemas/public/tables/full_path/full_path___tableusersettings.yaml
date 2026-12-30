@@ -1,0 +1,26 @@
+caveats: text
+collection_id: collection_0000000000
+data_authority: unconfigured
+data_layer: internal
+data_layer_set: false
+data_source: metabase-transform
+data_source_set: false
+description: text
+description_set: false
+display_name: text
+entity_type: entity/GenericTable
+field_order: database
+is_published: false
+owner_email: text
+owner_user_id: user@example.com
+points_of_interest: text
+show_in_getting_started: false
+serdes/meta:
+- id: Fixture Database
+  model: Database
+- id: PUBLIC
+  model: Schema
+- id: EARLIER_12
+  model: Table
+- id: '0'
+  model: TableUserSettings

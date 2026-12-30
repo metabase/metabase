@@ -17,19 +17,17 @@ import { Flex, Loader, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { NewQuestionButton } from "metabase-enterprise/monitor/ai-auditing/components/NewQuestionButton";
 import { useAuditRowCount } from "metabase-enterprise/monitor/ai-auditing/hooks/useAuditRowCount";
-import {
-  ConversationFilters as ApiKeyUsageFilterBar,
-  parseId,
-  useFilterOptions,
-} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters";
-import { useAuditTable } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAuditTable";
-import {
-  VIEW_API_KEY_USAGE,
-  VIEW_GROUP_MEMBERS,
-} from "metabase-enterprise/monitor/api-key-usage/constants";
+import { VIEW_API_KEY_USAGE } from "metabase-enterprise/monitor/api-key-usage/constants";
 import { useApiKeyUsageHasData } from "metabase-enterprise/monitor/api-key-usage/hooks/useApiKeyUsageHasData";
 import { isKeyOutsideGroup } from "metabase-enterprise/monitor/api-key-usage/query-utils";
 import { apiKeyUsageUrlStateConfig } from "metabase-enterprise/monitor/api-key-usage/url-state";
+import {
+  MonitorFilters,
+  parseId,
+  useFilterOptions,
+} from "metabase-enterprise/monitor/components/MonitorFilters";
+import { VIEW_GROUP_MEMBERS } from "metabase-enterprise/monitor/constants";
+import { useAuditTable } from "metabase-enterprise/monitor/hooks/useAuditTable";
 
 import { ApiKeyFilterSelect } from "./ApiKeyFilterSelect";
 import { ApiKeyUsageEmptyState } from "./ApiKeyUsageEmptyState";
@@ -181,7 +179,7 @@ export function ApiKeyUsageSectionLayout() {
     <>
       <PillTabNavigation tabs={tabs} />
       <Flex justify="space-between" align="center" gap="md">
-        <ApiKeyUsageFilterBar
+        <MonitorFilters
           date={date}
           onDateChange={(val) => patchUrlState({ date: val, page: 0 })}
           groupFilter={{

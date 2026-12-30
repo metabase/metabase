@@ -1,0 +1,8 @@
+active: false
+details:
+  auth-method: none
+  url: https://example.com
+name: Channel without details fe form type
+type: channel/http
+serdes/meta:
+- model: Channel

@@ -2,12 +2,11 @@
   "Malli schemas for the data-apps module."
   (:require
    [clojure.string :as str]
-   [malli.util :as mut]
-   [metabase.actions.schema :as actions.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.lib.schema.test-spec :as lib.schema.test-spec]
    [metabase.models.schema :as models.schema]
+   [metabase.serialization.core :as serialization]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -19,10 +18,13 @@
   "Slugs that collide with literal `/api/ee/apps/*` sub-routes, so an app with one would be unreachable."
   #{"repo-status" "generate"})
 
-(defn- decoders
-  "Schema properties decoding a value with `f` both in [[metabase.lib.core/normalize]] and at the API boundary."
-  [f]
-  {:decode/normalize f, :decode/api f})
+(def ^:private reserved-export-names
+  "The names a generated file cannot export: the reserved words of JavaScript, and the functions the file imports. The
+  CLI keeps a copy of this list."
+  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "defineAction"
+    "defineQuery" "delete" "do" "else" "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if"
+    "implements" "import" "in" "instanceof" "interface" "let" "new" "null" "package" "private" "protected" "public"
+    "return" "static" "super" "switch" "this" "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
 
 (defn- trim [x]
   (cond-> x (string? x) str/trim))
@@ -36,9 +38,6 @@
 (defn- origin [x]
   (cond-> x (string? x) (-> str/trim u/lower-case-en (str/replace #"/+$" ""))))
 
-(defn- version-or-1 [x]
-  (if (nil? x) 1 x))
-
 (defn- distinct-vec [x]
   (cond-> x (nil? x) vec, (sequential? x) (-> distinct vec)))
 
@@ -50,40 +49,45 @@
    [:re #"^[a-z0-9]+(?:-[a-z0-9]+)*(?![\s\S])"]
    [:fn {:error/message "must not be a reserved slug"} (complement reserved-slugs)]])
 
+(mr/def ::export-name
+  "A name that a generated TypeScript file can export."
+  [:and
+   [:re {:error/message "must be a JavaScript identifier"} #"\A[A-Za-z_$][A-Za-z0-9_$]*\z"]
+   [:fn {:error/message "must not be a reserved name"} (complement reserved-export-names)]])
+
 (mr/def ::name
   "A data app's name, which people see."
-  [:string (merge {:min 1} (decoders trim))])
+  [:and {:decode/normalize trim} ms/NonBlankString])
 
 (mr/def ::description
   "A data app's optional one-line summary, nil when blank."
-  [:maybe (decoders one-line) [:string {:max 255}]])
+  [:maybe {:decode/normalize one-line} [:string {:max 255}]])
 
 (mr/def ::version
-  "The data app contract version an app was built for, 1 when it declares none."
-  [:int (merge {:min 1} (decoders version-or-1))])
+  "The data app contract version an app was built for."
+  [:int {:min 1}])
 
 (mr/def ::bundle-path
   "The path of a data app's bundle, relative to the app's directory and inside it."
   [:and
-   (decoders relative-path)
+   {:decode/normalize relative-path}
    ms/NonBlankString
    [:fn {:error/message "must be relative to the app's directory and stay inside it"}
-    #(and (not (str/starts-with? % "/"))
-          (not (str/includes? % "\\"))
-          (not-any? #{"" "." ".."} (str/split % #"/" -1)))]
-   [:fn {:error/message "must not be the app's data_app.yaml"} #(not= "data_app.yaml" %)]])
+    serialization/resource-path?]
+   [:fn {:error/message "must not be the app's data_app.yaml"}
+    #(not= ["data_app.yaml"] (serialization/resource-path-segments %))]])
 
 (mr/def ::allowed-host
   "An origin a data app's sandboxed bundle may fetch: scheme, host with an optional `*.` subdomain wildcard, and an
    optional port."
   [:re
-   (merge {:error/message "must be an origin like https://api.example.com or https://*.example.com"}
-          (decoders origin))
+   {:error/message    "must be an origin like https://api.example.com or https://*.example.com"
+    :decode/normalize origin}
    #"^https?://(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:\d+)?(?![\s\S])"])
 
 (mr/def ::allowed-hosts
   "The origins a data app's sandboxed bundle may fetch, `[]` when nil."
-  [:sequential (decoders {:leave distinct-vec}) ::allowed-host])
+  [:sequential {:decode/normalize {:leave distinct-vec}} ::allowed-host])
 
 (mr/def ::bundle
   "A data app's bundle bytes."
@@ -91,17 +95,35 @@
    bytes?
    [:fn {:error/message "must be less than 10 MiB"} #(<= (alength ^bytes %) max-bundle-bytes)]])
 
-(mr/def ::bundle-text
-  "The text of a data app's bundle file."
-  [:string {:max max-bundle-bytes}])
+(def ^:private data-app-properties
+  "The schema of each property of a DataApp, with the keys that hydration and serialization add."
+  {:id                     ms/PositiveInt
+   :entity_id              ms/NanoIdString
+   :slug                   ::slug
+   :name                   ::name
+   :allowed_hosts          [:schema {:default []} ::allowed-hosts]
+   :bundle_path            ::bundle-path
+   :bundle                 ::bundle
+   :bundle_hash            :string
+   :enabled                :boolean
+   :created_at             ms/TemporalInstant
+   :updated_at             ms/TemporalInstant
+   :description            ::description
+   :version                [:schema {:default 1} ::version]
+   :resource_collection_id ms/PositiveInt
+   :serdes/meta            ::models.schema/external-meta
+   :collection             ::lib.schema.id/collection
+   :path                   ::bundle-path
+   :serdes/resources       [:map-of :string [:maybe :string]]
+   :allowed_actions        [:sequential {:default []} [:ref ::external-data-app-action]]})
 
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."
-  [:merge
-   ::data-app.update
-   [:map {:closed true}
-    [:id              ms/PositiveInt]
-    [:bundle_hash     {:optional true} [:maybe :string]]]])
+  (mu/map-of
+   data-app-properties
+   {:required         [:id]
+    :optional         [:entity_id :bundle :bundle_hash :enabled :created_at :updated_at :resource_collection_id]
+    :optional-not-nil [:slug :name :allowed_hosts :bundle_path :description :version]}))
 
 (mr/def ::data-app-preview
   "A data app's dev preview: the slug its manifest declares, whether or not the app exists on the instance."
@@ -114,60 +136,68 @@
    [:app     ::data-app]
    [:preview ::data-app-preview]])
 
+(def ^:private unnormalized-properties
+  "The [[data-app-properties]] as a caller gives them, before the hooks of the model normalize them."
+  (assoc data-app-properties
+         :slug          :string
+         :name          :string
+         :allowed_hosts [:sequential :string]
+         :bundle_path   :string
+         :bundle        [:or bytes? :string]
+         :description   :string
+         :version       :int))
+
 (mr/def ::data-app.update
-  "What an update (or insert) of a DataApp accepts: every column of `:data_app` except `id` and the `bundle_hash` the
-  model computes, all optional."
-  [:map {:closed true}
-   [:entity_id       {:optional true} [:maybe :string]]
-   [:slug            {:optional true} ::slug]
-   [:name            {:optional true} ::name]
-   [:allowed_hosts   {:optional true} ::allowed-hosts]
-   [:bundle_path     {:optional true} ::bundle-path]
-   [:bundle          {:optional true} [:maybe ::bundle]]
-   [:enabled         {:optional true} [:maybe :boolean]]
-   [:created_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]
-   [:description     {:optional true} ::description]
-   [:version         {:optional true} ::version]
-   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]])
+  "What an update of a data app takes: its `:id` and the columns to change, each optional."
+  (mu/map-of
+   unnormalized-properties
+   {:required         [:id]
+    :optional         [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
+                       :resource_collection_id]
+    :optional-not-nil [:slug :name :bundle_path]}))
 
 (mr/def ::data-app.create
-  "What an insert of a DataApp accepts: [[::data-app.update]] with its slug, name, and bundle path required."
-  [:merge
-   ::data-app.update
-   [:map
-    [:slug        ::slug]
-    [:name        ::name]
-    [:bundle_path ::bundle-path]]])
-
-(mr/def ::query-stage-spec
-  "A stage of a Lib test query spec with only what a data app's question may hold, as the card hooks check it: a table
-  source, and no joins or custom expressions."
-  [:merge
-   (mut/select-keys ::lib.schema.test-spec/test-stage-spec [:fields :filters :aggregations :breakouts :order-bys :limit])
-   [:map {:closed true}
-    [:source [:ref ::lib.schema.test-spec/test-table-source-spec]]]])
-
-(mr/def ::query-spec
-  "A Lib test query spec of a data app's question: one stage."
-  [:map {:closed true}
-   [:stages [:tuple [:ref ::query-stage-spec]]]])
-
-(mr/def ::action-spec
-  "An action of a data app: an implicit action of `kind` on a table."
-  [:map {:closed true}
-   [:kind  ::actions.schema/implicit-action.kind]
-   [:table [:map {:closed true}
-            [:id ::lib.schema.id/table]]]])
+  "What creating a data app takes: its slug, name and bundle path, and the other columns, each optional."
+  (mu/map-of
+   unnormalized-properties
+   {:required [:slug :name :bundle_path]
+    :optional [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
+               :resource_collection_id]}))
 
 (mr/def ::external-data-app
   "A DataApp as serialization writes it, with portable references in place of ids, its bundle path under the key of its
-  manifest, and its bundle as a resource file."
+  manifest, its bundle as a resource file, and the actions it opts in to."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::data-app [:entity_id :slug :name :description :version :allowed_hosts]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:collection       {:optional true} [:maybe ::lib.schema.id/collection]]
-     [:path             {:optional true} ::bundle-path]
-     [:serdes/resources {:optional true} [:map-of :string :string]]]]])
+   (mu/map-of
+    data-app-properties
+    {:required         [:entity_id :slug :name :path :version :allowed_hosts :allowed_actions]
+     :optional         [:serdes/meta :collection]
+     :optional-not-nil [:description :serdes/resources]})])
+
+(def ^:private data-app-action-properties
+  "The schema of each property of a DataAppAction, with the keys that serialization adds."
+  {:id          ms/PositiveInt
+   :data_app_id ms/PositiveInt
+   :action_id   ::lib.schema.id/action
+   :serdes/meta ::models.schema/external-meta})
+
+(mr/def ::data-app-action
+  "A DataAppAction as selected from the app DB: an action of the data actions namespace that a data app may run."
+  (mu/map-of
+   data-app-action-properties
+   {:required [:id]
+    :optional [:data_app_id :action_id]}))
+
+(mr/def ::data-app-action.create
+  "What creating a DataAppAction takes: its DataApp and its Action."
+  (mu/map-of
+   data-app-action-properties
+   {:required [:data_app_id :action_id]}))
+
+(mr/def ::external-data-app-action
+  "A DataAppAction as serialization writes it in its data app, with a portable reference in place of the id."
+  [:schema {:registry lib.schema.id/external-registry}
+   (mu/map-of
+    data-app-action-properties
+    {:required [:action_id]
+     :optional [:serdes/meta]})])

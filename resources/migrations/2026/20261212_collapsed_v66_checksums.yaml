@@ -1,0 +1,20 @@
+## ANY accepts released v66 checksums when upgrading, but older builds do not know the rewritten checksums.
+## On rollback, let the older build recalculate only the checksums of the collapsed changesets.
+
+databaseChangeLog:
+  - changeSet:
+      id: csmr6k
+      author: ranquild
+      comment: Allow rollback to v66 builds from before migration consolidation
+      changes:
+        - empty: {}
+      rollback:
+        - sql:
+            sql: >-
+              UPDATE DATABASECHANGELOG SET MD5SUM = NULL
+              WHERE ID IN (
+                'w3nb6y', 't1jz0k', 'mwdy5s', 'lcbmfh', 'll09w7', 'qbgtgr', 'dcs5n7', 'tgx7k2',
+                'd190qw', 'x8rn3v', 'oqhk3y', 't5r8wm', 'b677rb', 'u8tmbs', 'gum8dg', 'og176i',
+                'zqadkk', 'wf9dlm', 'h0n1na', 'ductgy', 'reca0g', 'hvaabp', 'sznjlg', 'f83yod',
+                'o134qi', 'tgq14z', 'n8r4wd', 'e7g5ua', 'pxrfqd', 'ecxoss', 'r5vf8m', 'zecel9'
+              )

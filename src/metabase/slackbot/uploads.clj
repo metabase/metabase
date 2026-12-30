@@ -4,6 +4,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase.analytics-interface.core :as analytics]
+   [metabase.appearance.core :as appearance]
    [metabase.slackbot.client :as slackbot.client]
    [metabase.upload.core :as upload]
    [metabase.util.log :as log])
@@ -79,7 +80,7 @@
 
 (defn- upload-file!
   "Upload one CSV or TSV file.
-  Returns `:filename`, `:model-id`, and `:model-name` on success, or `:filename` and a safe `:error` on failure."
+  Returns `:filename`, `:card-id`, and `:card-name` on success, or `:filename` and a safe `:error` on failure."
   [client {:keys [db schema-name table-prefix]} {:keys [name filetype url_private] :as file}]
   (if-let [size-error (file-size-error file)]
     (do
@@ -99,11 +100,11 @@
                          :schema-name   schema-name
                          :table-prefix  table-prefix
                          :collection-id nil})]
-            (log/infof "[slackbot] File uploaded: model_id=%s" (:id result))
+            (log/infof "[slackbot] File uploaded: card_id=%s" (:id result))
             (count-files! "success" 1)
-            {:filename   name
-             :model-id   (:id result)
-             :model-name (:name result)})
+            {:filename  name
+             :card-id   (:id result)
+             :card-name (:name result)})
           (finally
             (io/delete-file temp-file true))))
       (catch Exception e
@@ -126,7 +127,8 @@
                      (format "I couldn't upload %s: %s" name (ex-message e))
 
                      :else
-                     (format "I couldn't upload %s because something went wrong. Ask your Metabase admin to check the server logs." name))
+                     (format "I couldn't upload %s because something went wrong. Ask your %s admin to check the server logs."
+                             name (appearance/application-name)))
          :filename name}))))
 
 (defn- upload-files!
@@ -152,23 +154,31 @@
   {:role    :assistant
    :content content})
 
-(def ^:private uploads-not-configured-message
-  "Uploads aren't configured yet. Ask your Metabase admin to choose an upload database in Admin > Settings > Uploads.")
+(defn- uploads-not-configured-message
+  "A Metabot message saying that no upload database is chosen."
+  []
+  (format "Uploads aren't configured yet. Ask your %s admin to choose an upload database in Admin > Settings > Uploads."
+          (appearance/application-name)))
 
-(def ^:private upload-unavailable-message
-  "I can't upload files to the configured database. Ask your Metabase admin to check the upload settings and your permissions.")
+(defn- upload-unavailable-message
+  "A Metabot message saying that the user can't upload to the upload database."
+  []
+  (format "I can't upload files to the configured database. Ask your %s admin to check the upload settings and your permissions."
+          (appearance/application-name)))
 
 (defn- uploaded-files-message
   "A Metabot message describing successful uploads."
   [successes]
   (if (= 1 (count successes))
-    (let [{:keys [filename model-id model-name]} (first successes)]
-      (format "I uploaded %s as the Metabase model %s (ID %d). I can help you query it." filename model-name model-id))
-    (format "I uploaded these files as Metabase models: %s. I can help you query them."
+    (let [{:keys [filename card-id card-name]} (first successes)]
+      (format "I uploaded %s as the %s question %s (ID %d). I can help you query it."
+              filename (appearance/application-name) card-name card-id))
+    (format "I uploaded these files as %s questions: %s. I can help you query them."
+            (appearance/application-name)
             (str/join ", " (map #(format "%s as %s (ID %d)"
                                          (:filename %)
-                                         (:model-name %)
-                                         (:model-id %))
+                                         (:card-name %)
+                                         (:card-id %))
                                 successes)))))
 
 (defn- failed-files-message
@@ -190,7 +200,7 @@
 (defn- build-upload-history
   "Metabot messages describing what became of each attached file."
   [{:keys [results skipped remote]}]
-  (let [successes (filter :model-id results)
+  (let [successes (filter :card-id results)
         failures  (filter :error results)]
     (cond-> []
       (seq successes)
@@ -213,7 +223,7 @@
     (if-let [{:keys [db schema-name] :as target} (upload-target)]
       (if-not (upload/can-create-upload? db schema-name)
         (do (count-files! "unavailable" (count files))
-            [(assistant-history-message upload-unavailable-message)])
+            [(assistant-history-message (upload-unavailable-message))])
         (build-upload-history (upload-files! client target files)))
       (do (count-files! "unavailable" (count files))
-          [(assistant-history-message uploads-not-configured-message)]))))
+          [(assistant-history-message (uploads-not-configured-message))]))))

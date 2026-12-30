@@ -4,7 +4,7 @@ import { useUpdateCollectionMutation } from "metabase/api";
 import type { CollectionTypeFilterModel } from "metabase/collections/components/CollectionContent/constants";
 import {
   isInstanceAnalyticsCollection,
-  isLibraryCollection,
+  isLibraryRootOrSubCollection,
   isTrashedCollection,
 } from "metabase/common/collections/utils";
 import { PLUGIN_AUDIT } from "metabase/plugins";
@@ -60,7 +60,7 @@ export const CollectionHeader = ({
 
   const isTrash = isTrashedCollection(collection);
   const isInstanceAnalytics = isInstanceAnalyticsCollection(collection);
-  const isSemanticLayer = isLibraryCollection(collection);
+  const isSemanticLayer = isLibraryRootOrSubCollection(collection);
   const hasCuratePermissions = !!collection?.can_write;
 
   const showNewButton = hasCuratePermissions && !isInstanceAnalytics;

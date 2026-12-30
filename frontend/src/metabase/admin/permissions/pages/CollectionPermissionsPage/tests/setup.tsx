@@ -7,7 +7,8 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders } from "__support__/ui";
+import { renderWithProviders, screen } from "__support__/ui";
+import { getRoutes } from "metabase/admin/permissions/routes";
 import { Route } from "metabase/router";
 import type {
   Collection,
@@ -21,8 +22,6 @@ import {
   createMockGroup,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
-
-import { CollectionPermissionsPage } from "../CollectionPermissionsPage";
 
 const personalCollection = createMockCollection({
   id: "personal",
@@ -146,7 +145,7 @@ interface SetupOptions {
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
 }
 
-export function setup({
+export async function setup({
   initialRoute = "/admin/permissions/collections",
   collections = defaultCollections,
   rootCollection = defaultRootCollection,
@@ -178,21 +177,19 @@ export function setup({
   setupCollectionPermissionsGraphEndpoint(permissionsGraph);
   setupGroupsEndpoint(permissionGroups);
 
-  renderWithProviders(
-    <>
-      <Route
-        path="/admin/permissions/collections"
-        element={<CollectionPermissionsPage />}
-      />
-      <Route
-        path="/admin/permissions/collections/:collectionId"
-        element={<CollectionPermissionsPage />}
-      />
-    </>,
+  // The app's own permissions routes: the leave guard is scoped to the route
+  // the page renders in, so a copy of the route shape would test the copy.
+  const utils = renderWithProviders(
+    <Route path="/admin/permissions">{getRoutes()}</Route>,
     {
       storeInitialState: initialState,
       withRouter: true,
       initialRoute,
     },
   );
+
+  // The page is a lazy route
+  await screen.findByRole("tab", { name: "Collections" });
+
+  return utils;
 }

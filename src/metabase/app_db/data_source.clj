@@ -9,6 +9,7 @@
    [metabase.auth-provider.core :as auth-provider]
    [metabase.config.core :as config]
    [metabase.connection-pool :as connection-pool]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [potemkin :as p]
    [pretty.core :as pretty])
@@ -22,7 +23,7 @@
 (defn ^:dynamic *current-millis*
   "Returns the current time millis, but can be overridden for testing."
   []
-  (System/currentTimeMillis))
+  (u/now-epoch-ms))
 
 (defn- renew-azure-managed-identity-password
   [client-id]

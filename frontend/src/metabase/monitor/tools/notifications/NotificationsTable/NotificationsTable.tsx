@@ -87,7 +87,7 @@ export const NotificationsTable = ({
         accessorFn: (notification) => notification.id,
         cell: ({ row }) => (
           <Flex justify="center">
-            <Badge variant="light" color="brand" size="xs" miw={29}>
+            <Badge variant="light" color="brand" size="sm" miw={29}>
               {row.original.id}
             </Badge>
           </Flex>

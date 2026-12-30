@@ -16,15 +16,17 @@ export const comboboxOverrides: MantineThemeOverride["components"] = {
        * that keeps flipping the `placement` if the component is unmounted.
        * That's why we need to keep it `true` to avoid a regression. At the time
        * of writing, the only e2e test that caught this is "should apply
-       * conditional formatting" in `pivot_tables.cy.spec.js`.
+       * conditional formatting" in `pivot_tables.cy.spec.ts`.
        */
       keepMounted: true,
-      shadow: "xs",
+      shadow: "sm_outline",
     },
     classNames: {
+      dropdown: S.dropdown,
       options: S.options,
       option: S.option,
       empty: S.empty,
+      group: S.group,
       groupLabel: S.groupLabel,
     },
   }),
@@ -32,5 +34,12 @@ export const comboboxOverrides: MantineThemeOverride["components"] = {
     classNames: {
       chevron: S.chevron,
     },
+    vars: () => ({
+      chevron: {
+        // Same size as other icons in input sections; the fallback covers
+        // chevrons rendered outside an Input.
+        "--combobox-chevron-size": "var(--input-section-icon-size, 0.75rem)",
+      },
+    }),
   }),
 };

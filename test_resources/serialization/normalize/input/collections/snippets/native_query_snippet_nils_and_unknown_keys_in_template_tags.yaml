@@ -1,0 +1,8 @@
+name: Native query snippet every key
+entity_id: denormalized_00000061
+content: text
+creator_id: user@example.com
+template_tags:
+  unexpected: true
+serdes/meta:
+- model: NativeQuerySnippet

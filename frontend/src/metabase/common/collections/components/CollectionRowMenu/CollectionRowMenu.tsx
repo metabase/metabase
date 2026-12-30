@@ -1,13 +1,13 @@
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { isRootCollection } from "metabase/common/collections/utils";
-import { getUserIsAdmin } from "metabase/current-user";
 import {
-  PLUGIN_LIBRARY,
-  PLUGIN_REMOTE_SYNC,
-  PLUGIN_SNIPPET_FOLDERS,
-} from "metabase/plugins";
+  isRootCollection,
+  isTransformsCollection,
+} from "metabase/common/collections/utils";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
+import { getUserIsAdmin } from "metabase/current-user";
+import { PLUGIN_LIBRARY, PLUGIN_SNIPPET_FOLDERS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import {
   ActionIcon,
@@ -26,17 +26,18 @@ type CollectionRowMenuProps = {
   collection: Collection;
   onOpenModal: (modal: CollectionRowModalState) => void;
   customArchiveMessage?: string;
+  /** Offers a "Delete" item when the caller lets the user delete this collection. */
+  onDelete?: (collection: Collection) => void;
 };
 
 export function CollectionRowMenu({
   collection,
   onOpenModal,
   customArchiveMessage,
+  onDelete,
 }: CollectionRowMenuProps) {
   const isAdmin = useSelector(getUserIsAdmin);
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const hasPermissionsModal = match(collection.namespace)
     .with("data-actions", () => true)
@@ -47,6 +48,8 @@ export function CollectionRowMenu({
 
   const isRoot = isRootCollection(collection);
   const canEdit = collection.can_write && !remoteSyncReadOnly;
+  // a transforms folder is deleted, never archived: the API refuses to archive it
+  const canArchive = !isTransformsCollection(collection);
 
   if (collection.archived) {
     return canEdit ? (
@@ -98,7 +101,16 @@ export function CollectionRowMenu({
               {t`Change permissions`}
             </Menu.Item>
           )}
-          {showEditOptions && (
+          {showEditOptions && onDelete != null && (
+            <Menu.Item
+              leftSection={<Icon name="trash" />}
+              onClick={() => onDelete(collection)}
+              c="feedback-negative"
+            >
+              {t`Delete`}
+            </Menu.Item>
+          )}
+          {showEditOptions && canArchive && (
             <Menu.Item
               leftSection={<Icon name="archive" />}
               onClick={() =>

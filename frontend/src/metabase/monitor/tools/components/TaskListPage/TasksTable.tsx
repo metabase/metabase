@@ -229,7 +229,7 @@ function getColumns(
       enableSorting: true,
       sortDescFirst: false,
       accessorFn: (task) => task.status,
-      cell: ({ row }) => <TaskStatusBadge task={row.original} />,
+      cell: ({ row }) => <TaskStatusBadge task={row.original} size="md" />,
     },
   ];
 }

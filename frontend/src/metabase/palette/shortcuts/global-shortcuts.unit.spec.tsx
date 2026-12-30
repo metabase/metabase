@@ -2,18 +2,18 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  setupCollectionByIdEndpoint,
+  setupDashboardCreationEndpoints,
   setupDatabasesEndpoints,
-  setupRecentViewsEndpoints,
   setupSearchEndpoints,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, waitFor } from "__support__/ui";
+import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Palette } from "metabase/palette/components/Palette";
 import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { Route } from "metabase/router";
+import type { User } from "metabase-types/api";
 import {
   createMockCollection,
   createMockUser,
@@ -23,30 +23,37 @@ import {
 const PERSONAL_COLLECTION_ID = 42;
 
 type SetupOpts = {
-  isAdmin?: boolean;
+  user?: User;
 };
 
-const setup = async ({ isAdmin = true }: SetupOpts = {}) => {
+const setup = async ({
+  user = createMockUser({
+    is_superuser: true,
+    personal_collection_id: PERSONAL_COLLECTION_ID,
+    permissions: createMockUserPermissions({
+      can_create_queries: true,
+      can_create_native_queries: true,
+    }),
+  }),
+}: SetupOpts = {}) => {
   setupDatabasesEndpoints([]);
   setupSearchEndpoints([]);
-  setupRecentViewsEndpoints([]);
   setupUserMetabotPermissionsEndpoint();
-  setupCollectionByIdEndpoint({
-    collections: [createMockCollection({ id: "root", can_write: true })],
+  setupDashboardCreationEndpoints({
+    collections: [
+      createMockCollection({
+        id: PERSONAL_COLLECTION_ID,
+        is_personal: true,
+        can_write: true,
+      }),
+    ],
   });
 
   const view = renderWithProviders(<Route path="*" element={<Palette />} />, {
     withKBar: true,
     withRouter: true,
     storeInitialState: createMockState({
-      currentUser: createMockUser({
-        is_superuser: isAdmin,
-        personal_collection_id: PERSONAL_COLLECTION_ID,
-        permissions: createMockUserPermissions({
-          can_create_queries: true,
-          can_create_native_queries: true,
-        }),
-      }),
+      currentUser: user,
     }),
   });
 
@@ -116,7 +123,7 @@ describe("global keyboard shortcuts", () => {
     });
 
     it("does not navigate to Data Studio for users without access", async () => {
-      const { router } = await setup({ isAdmin: false });
+      const { router } = await setup({ user: createMockUser() });
 
       await waitForShortcutHandler(router);
 
@@ -125,7 +132,7 @@ describe("global keyboard shortcuts", () => {
     });
 
     it("does not navigate to admin settings for non-admins", async () => {
-      const { router } = await setup({ isAdmin: false });
+      const { router } = await setup({ user: createMockUser() });
 
       await waitForShortcutHandler(router);
 
@@ -135,22 +142,38 @@ describe("global keyboard shortcuts", () => {
   });
 
   describe("creation", () => {
-    it.each([
-      ["c f", "cf", "collection"],
-      ["c d", "cd", "dashboard"],
-    ])("%s opens the %s modal", async (_name, keys, modalId) => {
-      const { store } = await setup();
+    it("c d opens dashboard creation", async () => {
+      await setup();
 
       // The shortcut handler may not be listening yet when setup resolves, so the
-      // first keystroke can be dropped. Re-send until the modal opens, but never
+      // first keystroke can be dropped. Re-send until the dialog opens, but never
       // after it has.
       await waitFor(async () => {
-        if (store.getState().modal.id !== modalId) {
-          await userEvent.keyboard(keys);
+        if (!screen.queryByRole("dialog", { name: "New dashboard" })) {
+          await userEvent.keyboard("cd");
         }
-        expect(store.getState().modal.id).toBe(modalId);
+        expect(
+          screen.getByRole("dialog", { name: "New dashboard" }),
+        ).toBeInTheDocument();
       });
     });
+
+    it.each([["c f", "cf", "collection"]])(
+      "%s opens the %s modal",
+      async (_name, keys, modalId) => {
+        const { store } = await setup();
+
+        // The shortcut handler may not be listening yet when setup resolves, so the
+        // first keystroke can be dropped. Re-send until the modal opens, but never
+        // after it has.
+        await waitFor(async () => {
+          if (store.getState().modal.id !== modalId) {
+            await userEvent.keyboard(keys);
+          }
+          expect(store.getState().modal.id).toBe(modalId);
+        });
+      },
+    );
   });
 
   describe("suppression", () => {

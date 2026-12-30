@@ -1,1 +1,5 @@
-export { EntityIdFooter, type EntityIdFooterItem } from "./EntityIdFooter";
+export {
+  EntityIdCopyButton,
+  EntityIdFooter,
+  type EntityIdFooterItem,
+} from "./EntityIdFooter";

@@ -2,13 +2,21 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupAdhocQueryMetadataEndpoint,
+  setupCardDataset,
   setupCardEndpoints,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
   setupDatabaseEndpoints,
   setupTableEndpoints,
 } from "__support__/server-mocks";
-import { act, screen, waitFor, waitForLoaderToBeRemoved } from "__support__/ui";
+import {
+  act,
+  mockGetBoundingClientRect,
+  screen,
+  waitFor,
+  waitForLoaderToBeRemoved,
+} from "__support__/ui";
 import { useSdkQuestionContext } from "embedding-sdk-bundle/components/private/SdkQuestion/context";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
@@ -16,7 +24,7 @@ import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import type { NavigateToNewCardParams } from "embedding-sdk-bundle/types";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { CardId } from "metabase-types/api";
+import type { Card, CardId } from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -27,6 +35,7 @@ import {
   createMockTable,
   createMockUser,
 } from "metabase-types/api/mocks";
+import { PRODUCTS_ID } from "metabase-types/api/mocks/presets";
 
 import { SdkQuestion, type SdkQuestionProps } from "./SdkQuestion";
 
@@ -60,6 +69,14 @@ const TEST_CARD = createMockCard({
 // so runQuestionOnNavigateSdk doesn't bail out early on reference equality.
 const NEXT_CARD = { ...TEST_CARD };
 
+// A drill that changes the query, so it runs as an ad-hoc query.
+const DRILLED_CARD = createMockCard({
+  ...TEST_CARD,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: PRODUCTS_ID }, limit: 5 }],
+  }),
+});
+
 const DrillTrigger = ({ params }: { params: NavigateToNewCardParams }) => {
   const { navigateToNewCard } = useSdkQuestionContext();
 
@@ -68,11 +85,12 @@ const DrillTrigger = ({ params }: { params: NavigateToNewCardParams }) => {
   );
 };
 
-const setup = async ({
-  onDrillThrough,
-}: {
+interface SetupOpts {
+  nextCard?: Card;
   onDrillThrough?: SdkQuestionProps["onDrillThrough"];
-}) => {
+}
+
+const setup = async ({ nextCard = NEXT_CARD, onDrillThrough }: SetupOpts) => {
   const { state } = setupSdkState({ currentUser: TEST_USER });
 
   setupDatabaseEndpoints(TEST_DB);
@@ -80,13 +98,12 @@ const setup = async ({
   setupCardEndpoints(TEST_CARD);
   setupCardQueryEndpoints(TEST_CARD, TEST_DATASET);
 
-  setupCardQueryMetadataEndpoint(
-    TEST_CARD,
-    createMockCardQueryMetadata({ databases: [TEST_DB] }),
-  );
+  const metadata = createMockCardQueryMetadata({ databases: [TEST_DB] });
+  setupCardQueryMetadataEndpoint(TEST_CARD, metadata);
+  setupAdhocQueryMetadataEndpoint(metadata);
 
   const drillParams: NavigateToNewCardParams = {
-    nextCard: NEXT_CARD,
+    nextCard,
     previousCard: TEST_CARD,
     objectId: 1,
     drillName: "drill-thru/pk",
@@ -95,6 +112,7 @@ const setup = async ({
   renderWithSDKProviders(
     <SdkQuestion questionId={TEST_CARD_ID} onDrillThrough={onDrillThrough}>
       <DrillTrigger params={drillParams} />
+      <SdkQuestion.QuestionVisualization />
     </SdkQuestion>,
     {
       componentProviderProps: { authConfig: createMockSdkConfig() },
@@ -136,5 +154,23 @@ describe("SdkQuestion onDrillThrough", () => {
     await waitFor(() => {
       expect(fetchMock.callHistory.calls(queryPath)).toHaveLength(2);
     });
+  });
+});
+
+describe("SdkQuestion with a drill whose query fails", () => {
+  beforeAll(() => {
+    mockGetBoundingClientRect();
+  });
+
+  it("shows the query error", async () => {
+    setupCardDataset({ status: 500 });
+    await setup({ nextCard: DRILLED_CARD });
+    expect(await screen.findByText("Test Row")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Trigger Drill"));
+
+    expect(
+      await screen.findByText("We're experiencing server issues"),
+    ).toBeInTheDocument();
   });
 });

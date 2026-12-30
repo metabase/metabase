@@ -47,7 +47,7 @@ You can preview results at each stage in the query builder.
 
 In our case, the Invoices table looks like this:
 
-![Invoices preview](./images/data-source.png)
+![Invoices preview](https://cdn.metabase.com/docs/1ccbd7e0108882723531b3307e228b89bc5e901b15a831af7de527c6781a878a/data-source.png)
 
 ## 3. Filter results
 
@@ -61,7 +61,7 @@ Most of the invoices in the table seem to have the amount of 295 — but not all
 3. Change the type of filter to "Greater than", and enter 295;
 4. Preview results by clicking on the "Play" button to the right of the filter block.
 
-![Filter](./images/filter.png)
+![Filter](https://cdn.metabase.com/docs/9ccd77ee0cc876075ec92679ca200ccd948025afbfb89b3c678e795aa6fc295c/filter.png)
 
 ## 4. Summarize the filtered results
 
@@ -73,7 +73,7 @@ To see if there are any patterns in these large invoices, let's see how the aver
 
 2. Preview results by clicking on the "Play" button to the right of the summarize block.
 
-![Summarize](./images/summarize.png)
+![Summarize](https://cdn.metabase.com/docs/63513fd679e663234028ff78881a0d344662dd6dc1058f2498769ca505797576/summarize.png)
 
 ## 5. Visualize
 
@@ -83,7 +83,7 @@ Time to build your first chart!
 
 That's it! Metabase will automatically create a bar chart for you:
 
-![First chart](./images/first-chart.png)
+![First chart](https://cdn.metabase.com/docs/058b6f7f3f48f7d36d4cbf9a97441685fc9359501d083988bd4104d0a28ff93d/first-chart.png)
 
 ## 6. Sort your results
 
@@ -96,7 +96,7 @@ The bar chart would be easier to read if the results were sorted from the bigges
 
 The bars should be reordered by height:
 
-![Sorted chart](./images/sorted-chart.png)
+![Sorted chart](https://cdn.metabase.com/docs/ccfb04bf8dac99c89b75e4b382fdfe1441d09ef725148e43b4188ab50ea00bb5/sorted-chart.png)
 
 ## 7. Save
 
@@ -114,7 +114,7 @@ Let's change the bar chart to a pie chart:
 2. Open visualization options by clicking on the "Visualization" button at the bottom left corner;
 3. Select a pie chart.
 
-![Pie chart](./images/pie-chart.png)
+![Pie chart](https://cdn.metabase.com/docs/80ee9f86698f30d0c7afb236b726514772635e17b1f11cd24bf6125bcce8bcba/pie-chart.png)
 
 Metabase has a ton of chart options, but not every chart can work for every dataset (you wouldn't put a time series on a map). At the top of the visualization sidebar, Metabase shows you the visualization types that will work with the shape of your data. But charts you see in the "Other charts" block will probably not work.
 
@@ -133,7 +133,7 @@ Try the following:
 
 It’ll look something like this:
 
-![Time series](./images/time-series-by-plan.png)
+![Time series](https://cdn.metabase.com/docs/251ef084a5c340a0635bc7962550870653b1825ef117979219b5692515f7a8e4/time-series-by-plan.png)
 
 Once we grouped by a date variable, Metabase switched to a line chart with a date axis and created a separate time series for each `Plan`.
 
@@ -149,6 +149,6 @@ For example, we see on our line chart that there are times where the average pay
 - Visualize.
 - Switch from the chart view to the raw table view by clicking on the table button at the bottom center of the screen.
 
-![Table](./images/table.png)
+![Table](https://cdn.metabase.com/docs/25d63e8364dfcede27defda7cde0f53d13431e23cf2df961952b5ce1b360da1a/table.png)
 
 Just by combining filters and summaries in the query builder, we created a nontrivial query: we counted, by plan, the months in which the average monthly payment on large, expected invoices was greater than 2000.

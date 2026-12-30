@@ -1,0 +1,32 @@
+import { useMemo } from "react";
+
+import type { Collection } from "metabase-types/api";
+
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
+import type { CollectionTreeSelection, NavbarCollection } from "../types";
+
+type TrashTreeProps = {
+  trashCollection: Collection | undefined;
+  treeSelection: CollectionTreeSelection;
+};
+
+export function TrashTree({ trashCollection, treeSelection }: TrashTreeProps) {
+  const collections = useMemo<NavbarCollection[]>(
+    () =>
+      trashCollection
+        ? [{ ...trashCollection, id: "trash", children: [] }]
+        : [],
+    [trashCollection],
+  );
+
+  if (collections.length === 0) {
+    return null;
+  }
+
+  return (
+    <SidebarSection>
+      <CollectionTree collections={collections} treeSelection={treeSelection} />
+    </SidebarSection>
+  );
+}

@@ -125,17 +125,15 @@ databaseChangeLog:
 
   - changeSet:
       id: w3nb6y
+      validCheckSum: ANY
       author: galdre
-      comment: Index data_test_run.test_type and test_id
+      comment: Retired temporary test lookup index; the final test and start-time index is created by k4wq9z
       changes:
-        - createIndex:
+        - empty: {}
+      rollback:
+        - dropIndex:
             tableName: data_test_run
             indexName: idx_data_test_run_test_type_test_id
-            columns:
-              - column:
-                  name: test_type
-              - column:
-                  name: test_id
 
   - changeSet:
       id: k4zf7x

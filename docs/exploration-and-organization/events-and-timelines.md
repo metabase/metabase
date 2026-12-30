@@ -13,7 +13,7 @@ Events and timelines are a way to capture that chronological knowledge and make 
 
 ## Events
 
-![An event on a time series](./images/event-on-a-time-series.png)
+![An event on a time series](https://cdn.metabase.com/docs/d3c6b1626daa99911554ac4dc459f38652945af39d6890798d8bf5f0a62f0e8a/event-on-a-time-series.png)
 
 An event is basically a date + a title + a description + an icon. You can add events to Metabase to show important milestones, launches, or anything else, right alongside your data.
 
@@ -23,7 +23,7 @@ Metabase displays events on time series charts when viewing an individual questi
 
 Timelines are groups of events associated with a [collection](collections.md).
 
-![Timeline sidebar](./images/timeline-sidebar.png)
+![Timeline sidebar](https://cdn.metabase.com/docs/a7b6b1eaf74292f3ab8a10debb02ef82f644adfe193dcb6d37e75cad3922ef0c/timeline-sidebar.png)
 
 For example, you may want to have a timeline that contains important email or sales dates, or an outages timeline that tracks downtime. You can move events between timelines, and move timelines from collection to collection.
 
@@ -37,7 +37,7 @@ Collections can have timelines, and timelines can contain events. In practice wh
 
 When viewing a [collection](collections.md), you can view, add, or edit events by clicking on the **calendar** icon in the upper right.
 
-![In a collection, view or add events by clicking on the calendar icon](./images/event-calendar.png)
+![In a collection, view or add events by clicking on the calendar icon](https://cdn.metabase.com/docs/82e6965cb704cff2add6937c4cd8a80bb666550497bc8a960770ee0dd6b47767/event-calendar.png)
 
 Once you create an event, the event will show up in charts in the collection, provided:
 
@@ -48,7 +48,7 @@ A timeline you create later won't appear on an already-saved question until you 
 
 You'll see an icon along the x-axis that plots the event. A vertical line will extend from the event to show when the data plotted on the chart intersects with the event.
 
-![An event on a chart](./images/example-event.png)
+![An event on a chart](https://cdn.metabase.com/docs/7f8a2910512605e50270f8f6a1dcc86f805032f745a327ec5e8fb70a51177dde/example-event.png)
 
 You can't add a timeline with events to the [Library](../data-modeling/semantic-layer/library.md).
 
@@ -106,7 +106,7 @@ Who sees which events depends on how the dashboard is shared:
 
 ## Edit an event
 
-![Edit an event](./images/edit-an-event.png)
+![Edit an event](https://cdn.metabase.com/docs/075779e9d0072e74f0516b76b84b464df42cd2abfe8ca32eae9879830607f58b/edit-an-event.png)
 
 To edit an event:
 

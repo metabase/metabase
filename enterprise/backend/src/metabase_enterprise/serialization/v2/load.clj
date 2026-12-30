@@ -14,13 +14,18 @@
 (set! *warn-on-reflection* true)
 
 (defn- load-settings!
-  "Sets the exported `settings`, returning with `continue-on-error` the errors of those it could not set, which it
-  skips."
+  "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
+  errors of those it could not set, which it leaves out.
+  Skips those an export never contains (see [[setting/unexportable-reason]]), logging why, so an archive from a version
+  that still exported one imports."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (setting/set-value-of-type! :string (keyword key) (some-> value str))
+                  ;; an archive can be edited by hand, and an unexported setting can decide where a credential is sent
+                  (if-let [reason (setting/unexportable-reason key)]
+                    (log/warnf "Skipping Setting %s: %s" key reason)
+                    (setting/set-string! (keyword key) (some-> value str)))
                   nil
                   (catch Exception e
                     (if continue-on-error
@@ -29,11 +34,11 @@
         settings))
 
 (defn- check-ingest-errors!
-  "Throws when reading the files of the ingestion failed for any of `ingest-errors`."
+  "Throws an error that names the files of `ingest-errors`, the errors of an ingestion, if there are any."
   [ingest-errors]
   (when (seq ingest-errors)
     (let [file-names (mapv #(or (:file (ex-data %)) (ex-message %)) ingest-errors)]
-      (throw (ex-info (format "Failed to read %d file(s) during ingestion: %s"
+      (throw (ex-info (format "Cannot import %d file(s): %s"
                               (count ingest-errors)
                               (str/join ", " file-names))
                       {:ingest-errors ingest-errors
@@ -42,8 +47,8 @@
 
 (defn load-metabase!
   "Loads the entities of `ingestion`, any Ingestable, into the app DB, returning `{:seen keys :errors errors}`: the
-  `[model ref]` keys it read, and with `continue-on-error` the errors of the files it could not read and the
-  entities it could not load, which it leaves out."
+  `[model ref]` keys it read, and with `continue-on-error` the errors of the files that ingestion reported
+  and the entities it could not load, which it leaves out."
   [ingestion & {:keys [continue-on-error reindex?]
                 :or   {continue-on-error false
                        reindex?          true}}]
@@ -53,12 +58,20 @@
         {settings true
          entities false}       (group-by #(= :model/Setting (first %)) ks)
         _                      (log/infof "Starting deserialization, total %s documents" (count ks))
-        errors                 (into (serialization/load-all entities
-                                                             #(serdes.ingest/ingest-many ingestion %)
-                                                             :continue-on-error      continue-on-error
-                                                             :skip-schema-validation (serialization.settings/serialization-skip-schema-validation))
-                                     (load-settings! (into [] (keep second) (serdes.ingest/ingested ingestion settings))
-                                                     continue-on-error))]
+        errors                 (try
+                                 (into (serialization/load-all entities
+                                                               #(serdes.ingest/ingest-many ingestion %)
+                                                               :continue-on-error      continue-on-error
+                                                               :skip-schema-validation (serialization.settings/serialization-skip-schema-validation))
+                                       (load-settings! (into [] (keep second) (serdes.ingest/ingested ingestion settings))
+                                                       continue-on-error))
+                                 (catch Exception e
+                                   (when (some serialization/schema-error?
+                                               (take-while some? (iterate ex-cause e)))
+                                     (log/warn (str "Pass continue_on_error to skip the entities whose query this Metabase's query "
+                                                    "schema rejects, or set MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION=true to skip "
+                                                    "this check for the whole import.")))
+                                   (throw e)))]
     (doseq [e errors]
       (log/warn (u/strip-error e "Skipping deserialization error")))
     (when reindex?

@@ -2,9 +2,21 @@
   --badge-radius: 1rem; /* 16px */
 
   text-transform: none;
-  font-weight: 600;
-  line-height: 0.9375rem; /* 15px */
+  font-weight: 700;
+  line-height: var(--badge-height);
   letter-spacing: 0;
+}
+
+.root[data-variant="filled"] {
+  --badge-filled-bg: var(--badge-filled-bg-light);
+}
+
+[data-mantine-color-scheme="dark"] .root[data-variant="filled"] {
+  --badge-filled-bg: var(--badge-filled-bg-dark);
+}
+
+.root[data-size="xs"] {
+  letter-spacing: 0.25px;
 }
 
 .section {

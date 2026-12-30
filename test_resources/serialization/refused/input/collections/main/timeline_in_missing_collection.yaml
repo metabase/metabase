@@ -1,0 +1,6 @@
+name: Timeline in a missing collection
+entity_id: refused_timeline_0000
+creator_id: user@example.com
+collection_id: missing_collection_00
+serdes/meta:
+- {id: refused_timeline_0000, model: Timeline}

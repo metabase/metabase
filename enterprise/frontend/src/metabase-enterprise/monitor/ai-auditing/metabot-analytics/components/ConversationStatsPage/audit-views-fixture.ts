@@ -1,4 +1,5 @@
 import { createMockMetadata } from "__support__/metadata";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import * as Lib from "metabase-lib";
 import type { Field, Table } from "metabase-types/api";
 import {
@@ -6,8 +7,6 @@ import {
   createMockField,
   createMockTable,
 } from "metabase-types/api/mocks";
-
-import { AUDIT_DB_ID } from "../../constants";
 
 const CONVERSATIONS_TABLE_ID = 1001;
 const USAGE_LOG_TABLE_ID = 1002;

@@ -22,7 +22,11 @@ export function codeMirrorHelpers<T extends object>(testId: string, extra: T) {
          */
         force: true,
       });
-      helpers.get().get(".cm-editor").should("have.class", "cm-focused");
+      helpers.shouldBeFocused();
+      return helpers;
+    },
+    shouldBeFocused() {
+      helpers.get().closest(".cm-editor").should("have.class", "cm-focused");
       return helpers;
     },
     blur() {
@@ -49,7 +53,7 @@ export function codeMirrorHelpers<T extends object>(testId: string, extra: T) {
         // The editor can be a lazily loaded chunk, so it may still be mounting.
         // Wait for it to hold focus before typing, or the first keystroke goes
         // nowhere. Do not click it: that would move the caret.
-        helpers.get().get(".cm-editor").should("have.class", "cm-focused");
+        helpers.shouldBeFocused();
       }
 
       if (allowFastSet) {
@@ -186,13 +190,6 @@ export function codeMirrorHelpers<T extends object>(testId: string, extra: T) {
       // Avoid flakiness with CodeMirror not processing the escape immediately
       cy.wait(300);
       cy.realPress(["Escape"]);
-    },
-    selectCompletion(name: string) {
-      helpers.completions().should("be.visible");
-
-      // Avoid flakiness with CodeMirror not accepting the suggestion immediately
-      cy.wait(300);
-      helpers.completion(name).click();
     },
     paste(content: string) {
       helpers.textbox().then((el) => {

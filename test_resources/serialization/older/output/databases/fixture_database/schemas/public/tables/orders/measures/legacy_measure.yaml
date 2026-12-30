@@ -1,0 +1,23 @@
+creator_id: user@example.com
+definition:
+  database: Fixture Database
+  stages:
+  - aggregation:
+    - - sum
+      - {}
+      - - field
+        - base-type: type/*
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: older_measure_definit
+name: Legacy measure
+serdes/meta:
+- model: Measure

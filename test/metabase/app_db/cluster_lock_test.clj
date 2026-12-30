@@ -10,7 +10,7 @@
    [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
-   (java.sql SQLException)
+   (java.sql Connection SQLException)
    (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
@@ -300,6 +300,39 @@
   (testing "returns the body's value and works non-concurrently"
     (is (= :ok (sut/with-detached-cluster-lock {:lock ::detached-basic} :ok)))))
 
+(deftest reports-body-duration-test
+  (let [body-logs (fn [thunk]
+                    (mt/with-log-messages-for-level [messages [metabase.app-db.cluster-lock :debug]]
+                      (thunk)
+                      (into [] (keep (fn [{:keys [level message]}]
+                                       (when-let [[_ lock-names suffix] (re-find #"^Cluster lock (.*): body ran for [^,]* \(\d+ ms\)(.*)$" message)]
+                                         [level lock-names suffix])))
+                            (messages))))]
+    (testing "the log level rises with the time the body ran"
+      (are [body-ms level] (= [[level "test/a, test/b" ""]]
+                              (body-logs #(#'sut/report-body! ["test/a" "test/b"] false body-ms)))
+        999   :debug
+        1000  :info
+        9999  :info
+        10000 :warn))
+    (testing "the message has the exact milliseconds next to the rounded duration"
+      (mt/with-log-messages-for-level [messages [metabase.app-db.cluster-lock :warn]]
+        (#'sut/report-body! ["test/a"] false 72345.6)
+        (is (= ["Cluster lock test/a: body ran for 1.2 mins (72345 ms)"]
+               (map :message (messages))))))
+    (doseq [[macro-name hold! suffix]
+            [["with-cluster-lock" #(sut/with-cluster-lock ::reported (%)) ""]
+             ["with-detached-cluster-lock" #(sut/with-detached-cluster-lock {:lock ::reported} (%))
+              ;; the h2 in-process lock uses no connection
+              (if (= (mdb/db-type) :h2) "" ", with the lock on its own connection")]]
+            :let [expected [[:debug "metabase.app-db.cluster-lock-test/reported" suffix]]]]
+      (mt/with-prometheus-system! [_ system]
+        (testing (str macro-name " reports its body when it returns and when it throws")
+          (is (= expected (body-logs #(hold! (constantly :ok)))))
+          (is (= expected (body-logs #(is (thrown-with-msg? Exception #"boom"
+                                                            (hold! (fn [] (throw (ex-info "boom" {})))))))))
+          (is (== 2 (:count (mt/metric-value system :metabase-app-db/cluster-lock-body-ms)))))))))
+
 (deftest detached-lock-body-commits-incrementally-test
   (let [email (mt/random-email)]
     (try
@@ -425,3 +458,18 @@
       (is (acquirable-within? {:lock ::detached-throw-release
                                :timeout-seconds 1 :retry-config {:max-retries 0}}
                               3000)))))
+
+(deftest detached-lock-outlives-idle-in-transaction-timeout-test
+  ;; The lock's transaction sits idle for the whole body. A server `idle_in_transaction_session_timeout` shorter than
+  ;; the body would end the session, release the lock to another node, and make the final commit throw.
+  (when (= (mdb/db-type) :postgres)
+    (testing "a detached lock holds through a body longer than the server's idle-in-transaction timeout"
+      (let [acquire! (mt/original-fn #'sut/acquire-lock-row!)]
+        ;; stands in for the server setting; SET LOCAL ends with the transaction, so the pooled connection keeps its own
+        (mt/with-dynamic-fn-redefs [sut/acquire-lock-row! (fn [conn lock-name-str timeout mode ambient-transaction?]
+                                                            (with-open [stmt (.createStatement ^Connection conn)]
+                                                              (.execute stmt "SET LOCAL idle_in_transaction_session_timeout = '1s'"))
+                                                            (acquire! conn lock-name-str timeout mode ambient-transaction?))]
+          (is (= :done (sut/with-detached-cluster-lock {:lock ::detached-idle-timeout}
+                         (Thread/sleep 2500)
+                         :done))))))))

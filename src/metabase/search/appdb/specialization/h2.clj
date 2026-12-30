@@ -3,10 +3,11 @@
    [clojure.math :as math]
    [clojure.string :as str]
    [honey.sql.helpers :as sql.helpers]
+   [metabase.app-db.sql-errors :as sql-errors]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
-   [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]))
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -21,23 +22,57 @@
    (fn [template] (format template prefix table-name))
    ["CREATE UNIQUE INDEX %s_identity_idx ON %s (model, model_id)"]))
 
+(defmethod specialization/batch-delete! :h2
+  [conn table model ids where]
+  (search.db/delete-index-batch! conn table model ids where))
+
 (def ^:private upsert-lock (Object.))
 
-(defmethod specialization/batch-upsert! :h2 [table entries]
-  ;; it's in memory, let's just do it quick and dirty (HoneySQL can't speak MERGE WITH)
-  ;; TODO just generate raw SQL
+(defmethod specialization/batch-upsert! :h2
+  ([table entries] (specialization/batch-upsert! nil table entries))
+  ([conn table entries]
+   ;; it's in memory, let's just do it quick and dirty (HoneySQL can't speak MERGE WITH)
+   ;; TODO just generate raw SQL
+   (locking upsert-lock
+     (when (seq entries)
+       (doseq [[model model-entries] (group-by :model entries)]
+         (specialization/delete-rows! conn table model (map :model_id model-entries)))
+       (search.db/insert-rows! conn table entries)))))
+
+(defn- insert-absent!
+  "Insert those of `entries` whose document has no row in `table`."
+  [conn table entries]
+  (loop [attempts-left 3]
+    (let [kept    (search.db/index-keys conn table entries nil)
+          absent  (remove #(kept [(:model %) (str (:model_id %))]) entries)
+          raced?  (when (seq absent)
+                    (try
+                      (search.db/insert-rows! conn table absent)
+                      false
+                      (catch Exception e
+                        ;; An incremental write whose transaction held one of these keys committed after the read.
+                        ;; Its row is visible now, so read again and leave it.
+                        (if (and (pos? attempts-left) (sql-errors/duplicate-key? e))
+                          true
+                          (throw e)))))]
+      (when raced?
+        (recur (dec attempts-left))))))
+
+(defmethod specialization/batch-upsert-unless-newer! :h2
+  [conn table entries since]
+  ;; H2 makes the conditional delete wait for a row that an uncommitted incremental write holds, then re-checks it
+  ;; once committed, so a newer row survives. Every row left for these keys is newer, or arrived after the delete.
+  ;; The lock keeps an autocommitted incremental write from landing between the read and the insert.
   (locking upsert-lock
-    (when (seq entries)
-      (doseq [[model model-entries] (group-by :model entries)]
-        (let [ids (map (comp str :model_id) model-entries)]
-          (search.db/delete-index-rows! table model ids)))
-      (search.db/insert-rows! table entries))))
+    (doseq [[model model-entries] (group-by :model entries)]
+      (specialization/delete-rows! conn table model (map :model_id model-entries) [:< :updated_at since]))
+    (insert-absent! conn table entries)))
 
 (defn- wildcard-tokens [search-term]
   (->> (str/split search-term #"\s+")
        (map #(u/lower-case-en (str/trim %)))
        (remove str/blank?)
-       (map h2x/like-substring)))
+       (map funnysql.util/like-substring)))
 
 (defmethod specialization/base-query :h2
   [active-table search-term search-ctx select-items]
@@ -54,7 +89,7 @@
   {:search_terms        (:searchable_text entity)
    :native_search_terms (str/join " " (keep entity [:searchable_text :native_query]))})
 
-(defmethod specialization/text-score :h2 []
+(defmethod specialization/text-score :h2 [_search-ctx]
   [:inline 1])
 
 (defmethod specialization/view-count-percentile-query :h2

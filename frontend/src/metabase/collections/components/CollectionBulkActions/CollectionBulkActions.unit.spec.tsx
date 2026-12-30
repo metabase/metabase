@@ -3,13 +3,23 @@ import fetchMock from "fetch-mock";
 import { useState } from "react";
 
 import {
+  parseRequestBody,
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupCopyDashboardEndpoint,
+  setupCopyDocumentEndpoint,
+  setupCreateBookmarkEndpoint,
+  setupCreateBookmarkEndpointWithError,
+  setupDashboardEndpoints,
   setupDatabasesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRootCollectionItemsEndpoint,
+  setupSearchEndpoints,
+  setupUpdateCardEndpointWithError,
+  setupUpdateDashboardEndpointWithError,
+  setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
@@ -21,7 +31,13 @@ import {
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import type { Bookmark, Collection, CollectionItem } from "metabase-types/api";
+import type {
+  Bookmark,
+  CardId,
+  Collection,
+  CollectionItem,
+  DashboardId,
+} from "metabase-types/api";
 import {
   createMockBookmark,
   createMockCard,
@@ -168,8 +184,15 @@ function getRequests(matcher: string) {
 
 function getLastRequestBody(matcher: string) {
   const call = fetchMock.callHistory.lastCall(matcher);
-  // request bodies sent by the component are always JSON strings
-  return JSON.parse(call?.options.body as string);
+  return call ? parseRequestBody(call) : undefined;
+}
+
+function setupCardUpdate(cardId: CardId) {
+  setupCardEndpoints(createMockCard({ id: cardId }));
+}
+
+function setupDashboardUpdate(dashboardId: DashboardId) {
+  setupDashboardEndpoints(createMockDashboard({ id: dashboardId }));
 }
 
 function getMenuItem(name: string) {
@@ -216,8 +239,8 @@ function setupMovePickerEndpoints() {
     collection: destinationCollection,
     collectionItems: [],
   });
-  fetchMock.get("path:/api/search", { data: [] });
-  fetchMock.get("path:/api/user/recipients", { data: [] });
+  setupSearchEndpoints([]);
+  setupUserRecipientsEndpoint({ users: [] });
 }
 
 describe("CollectionBulkActions", () => {
@@ -300,8 +323,8 @@ describe("CollectionBulkActions", () => {
   describe("pinning", () => {
     it("pins only the unpinned items with Pin all", async () => {
       const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
-      fetchMock.put("path:/api/card/3", {});
-      fetchMock.put("path:/api/dashboard/4", {});
+      setupCardUpdate(3);
+      setupDashboardUpdate(4);
       const { clearSelected } = setup({
         selected: [pinnedDashboard, tableQuestion, tableDashboard],
       });
@@ -349,8 +372,8 @@ describe("CollectionBulkActions", () => {
 
     it("unpins only the pinned items with Unpin all", async () => {
       const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
-      fetchMock.put("path:/api/dashboard/1", {});
-      fetchMock.put("path:/api/card/2", {});
+      setupDashboardUpdate(1);
+      setupCardUpdate(2);
       const { clearSelected } = setup({
         selected: [pinnedDashboard, pinnedQuestion, tableQuestion],
       });
@@ -398,9 +421,8 @@ describe("CollectionBulkActions", () => {
 
     it("tracks each result when a bulk pin partially fails", async () => {
       const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
-      fetchMock.put("path:/api/card/3", {});
-      fetchMock.put("path:/api/dashboard/4", {
-        status: 500,
+      setupCardUpdate(3);
+      setupUpdateDashboardEndpointWithError(4, {
         body: { message: "Something went wrong" },
       });
       const { clearSelected } = setup({
@@ -433,8 +455,8 @@ describe("CollectionBulkActions", () => {
     });
 
     it("unpins a pinned-only selection with the primary Unpin all button", async () => {
-      fetchMock.put("path:/api/dashboard/1", {});
-      fetchMock.put("path:/api/card/2", {});
+      setupDashboardUpdate(1);
+      setupCardUpdate(2);
       const { clearSelected } = setup({
         selected: [pinnedDashboard, pinnedQuestion],
       });
@@ -455,7 +477,7 @@ describe("CollectionBulkActions", () => {
     });
 
     it("shows an error message when pinning fails", async () => {
-      fetchMock.put("path:/api/card/3", 500);
+      setupUpdateCardEndpointWithError(3);
       setup({ selected: [tableQuestion] });
 
       await openOverflowMenu();
@@ -467,7 +489,7 @@ describe("CollectionBulkActions", () => {
     });
 
     it("shows an error message when unpinning fails", async () => {
-      fetchMock.put("path:/api/card/2", 500);
+      setupUpdateCardEndpointWithError(2);
       setup({ selected: [pinnedQuestion] });
 
       await userEvent.click(screen.getByRole("button", { name: "Unpin all" }));
@@ -491,9 +513,9 @@ describe("CollectionBulkActions", () => {
 
   describe("bookmarking", () => {
     it("bookmarks the selected items", async () => {
-      fetchMock.post("path:/api/bookmark/dashboard/1", {});
-      fetchMock.post("path:/api/bookmark/card/3", {});
-      fetchMock.post("path:/api/bookmark/card/7", {});
+      setupCreateBookmarkEndpoint({ type: "dashboard", item_id: 1 });
+      setupCreateBookmarkEndpoint({ type: "card", item_id: 3 });
+      setupCreateBookmarkEndpoint({ type: "card", item_id: 7 });
       const { clearSelected } = setup({
         selected: [pinnedDashboard, tableQuestion, tableModel],
       });
@@ -513,7 +535,7 @@ describe("CollectionBulkActions", () => {
     });
 
     it("skips items that are already bookmarked", async () => {
-      fetchMock.post("path:/api/bookmark/dashboard/1", {});
+      setupCreateBookmarkEndpoint({ type: "dashboard", item_id: 1 });
       setup({
         selected: [pinnedDashboard, tableQuestion],
         bookmarks: [createMockBookmark({ type: "card", item_id: 3 })],
@@ -549,7 +571,7 @@ describe("CollectionBulkActions", () => {
     });
 
     it("shows an error message when bookmarking fails", async () => {
-      fetchMock.post("path:/api/bookmark/card/3", 500);
+      setupCreateBookmarkEndpointWithError({ type: "card", item_id: 3 });
       setup({ selected: [tableQuestion] });
 
       await openOverflowMenu();
@@ -563,8 +585,8 @@ describe("CollectionBulkActions", () => {
 
   describe("duplicating", () => {
     it("duplicates the selected items into the current collection", async () => {
-      fetchMock.post("path:/api/dashboard/1/copy", createMockDashboard());
-      fetchMock.post("path:/api/dashboard/4/copy", createMockDashboard());
+      setupCopyDashboardEndpoint(1, createMockDashboard());
+      setupCopyDashboardEndpoint(4, createMockDashboard());
       const { clearSelected } = setup({
         selected: [pinnedDashboard, tableDashboard],
       });
@@ -588,11 +610,8 @@ describe("CollectionBulkActions", () => {
     });
 
     it("duplicates documents through the document copy endpoint", async () => {
-      fetchMock.post("path:/api/dashboard/1/copy", createMockDashboard());
-      fetchMock.post(
-        "path:/api/document/9/copy",
-        createMockDocument({ id: 9 }),
-      );
+      setupCopyDashboardEndpoint(1, createMockDashboard());
+      setupCopyDocumentEndpoint(9, createMockDocument({ id: 9 }));
       const { clearSelected } = setup({
         selected: [pinnedDashboard, tableDocument],
       });
@@ -637,7 +656,7 @@ describe("CollectionBulkActions", () => {
 
   describe("moving to trash", () => {
     it("confirms before moving the selection to trash from the overflow menu", async () => {
-      fetchMock.put("path:/api/card/3", {});
+      setupCardUpdate(3);
       const { clearSelected } = setup({ selected: [tableQuestion] });
 
       await openOverflowMenu();

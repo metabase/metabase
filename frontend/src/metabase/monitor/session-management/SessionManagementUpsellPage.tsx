@@ -10,6 +10,7 @@ export function SessionManagementUpsellPage() {
     <BaseUpsellPage
       campaign="session-management"
       location="monitor-session-management-page"
+      feature="session-management"
       header={t`Session management`}
       title={t`Session management`}
       // eslint-disable-next-line metabase/no-literal-metabase-strings

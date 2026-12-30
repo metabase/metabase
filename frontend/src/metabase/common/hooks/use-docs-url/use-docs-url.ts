@@ -14,9 +14,11 @@ export const useDocsUrl = (
   page: string,
   {
     anchor,
+    latest,
     utm,
   }: {
     anchor?: string;
+    latest?: boolean;
     utm?: DocsUtmProps;
   } = {},
 ) => {
@@ -25,6 +27,7 @@ export const useDocsUrl = (
     getDocsUrl(state, {
       page,
       anchor,
+      latest,
       utm: utm && {
         ...utm,
         utm_medium: utm.utm_medium ?? "docs",
