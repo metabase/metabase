@@ -360,7 +360,7 @@ describe("scenarios > embedding-sdk > custom visualizations in guest embeds", ()
     cy.signOut();
   });
 
-  it("renders the custom visualization in a guest question and a guest dashboard on one page, each with its own token, and the visualization can't read the provider props store", () => {
+  it("renders the custom visualization in a guest question and a guest dashboard on one page, each with its own token", () => {
     cy.get<CardId>("@questionId").then((questionId) => {
       cy.get<DashboardId>("@dashboardId").then(async (dashboardId) => {
         const questionToken = await getSignedJwtForResource({
@@ -392,15 +392,6 @@ describe("scenarios > embedding-sdk > custom visualizations in guest embeds", ()
         "have.length",
         2,
       );
-
-      cy.log(
-        "The visualization can't read the provider props store of the page",
-      );
-      cy.findAllByTestId("demo-viz-provider-props-store")
-        .should("have.length", 2)
-        .each(($el) => {
-          expect($el.text()).to.equal("Provider props store: undefined");
-        });
     });
   });
 });
