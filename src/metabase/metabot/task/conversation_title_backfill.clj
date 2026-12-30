@@ -5,6 +5,7 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.simple :as simple]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.conversation-title :as conversation-title]
@@ -203,9 +204,12 @@
 
 (defn- handle-setting-update!
   [event]
-  (when (and (metabot.settings/llm-configuration-setting? (get-in event [:details :key]))
-             (= :ready (readiness)))
-    (schedule-run! (task/scheduler) nil setting-update-delay-seconds)))
+  (when (metabot.settings/llm-configuration-setting? (get-in event [:details :key]))
+    ;; At the end of the transaction, since the run reads settings that other threads see only once it commits. A run
+    ;; that finds the provider unconfigured isn't retried.
+    (mdb/do-before-commit
+     #(when (= :ready (readiness))
+        (schedule-run! (task/scheduler) nil setting-update-delay-seconds)))))
 
 (methodical/defmethod events/publish-event! ::setting-update
   [_topic event]
