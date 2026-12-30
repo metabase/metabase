@@ -90,6 +90,14 @@
   (when config/ee-available?
     (require 'metabase-enterprise.core.init 'metabase-enterprise.api-routes.routes)))
 
+(defn- largest-bare-keywords
+  "The three registry keys in `expanded`, a map of key to times expanded, whose expansions visit the most schemas."
+  [expanded]
+  (->> expanded
+       (sort-by (fn [[k n]] (* n (:visits (schema-size k)))) >)
+       (take 3)
+       (map key)))
+
 (defn- oversized
   "The entries of `checked-schemas` whose schema visits more than `max-visits` or fails to build.
   Each is `{:checked ..., :visits n, :largest-bare-keywords [...]}` or `{:checked ..., :error message}`."
@@ -101,7 +109,7 @@
                     (when (> visits max-visits)
                       {:checked               checked
                        :visits                visits
-                       :largest-bare-keywords (take 3 (map key (sort-by val > expanded)))}))
+                       :largest-bare-keywords (largest-bare-keywords expanded)}))
                   (catch Throwable e
                     {:checked checked, :error (ex-message e)}))))
         checked-schemas))
