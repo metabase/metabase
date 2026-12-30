@@ -77,7 +77,7 @@
       ;; backoff ladder run instead of burning a transient blip into terminal, user-visible state.
       ;; A lone failure gets no such benefit of the doubt: with no batch-mates to compare against,
       ;; making the user wait out the ladder for a query that was never going to work is worse.
-      ;; Nor does a missing required filter, which fails the same way on every retry.
+      ;; Nor does a batch that failed only for missing required filters: it fails the same way on every retry.
       (do
         (log/warnf e "All %d messages of an exploration batch failed; letting mq retry it with backoff"
                    (count results))
