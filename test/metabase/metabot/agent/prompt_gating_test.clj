@@ -350,7 +350,7 @@
     (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
       (is (re-find #"# Running queries" rendered))
       (is (re-find #"Run a query when your answer states a value" rendered))
-      (is (re-find #"Pass `show_chart: false` for lookups" rendered))
+      (is (re-find #"without `chart` for lookups" rendered))
       (is (not (re-find #"you cannot see query results" rendered)))
       (is (not (re-find #"run_dashboard_card" rendered)))))
   (testing "with run_query and the dashboard card runner, the prompt has no card text"
@@ -389,8 +389,8 @@
     (let [rendered (render-internal-template no-nql-perms (conj active-sql-tool-names "run_query"))]
       (is (re-find #"run_query" rendered))
       (is (not (re-find #"as `query`" rendered)))
-      (testing "and the show_chart text is master's"
-        (is (re-find #"When you build a query only to read its values, pass `show_chart: false`" rendered))))))
+      (testing "and a query that is built only to read its values is hidden with show_chart"
+        (is (re-find #"Pass `show_chart: false` for lookups" rendered))))))
 
 (deftest ^:parallel prompt-answers-questions-about-the-screen-from-it-test
   (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
@@ -426,7 +426,7 @@
         (let [rendered (render-internal-template all-yes-perms tools)]
           (is (re-find #"Prefer a notebook query" rendered))
           (is (re-find #"`create_sql_query`, then `run_query`" rendered))
-          (is (re-find #"Pass `show_chart: false` for lookups" rendered))
+          (is (re-find #"without `chart` for lookups" rendered))
           (is (not (re-find #"notebook queries only" rendered)))
           (is (re-find #"No rows, or a 0" rendered)))))
     (testing "without the SQL tools the setting does not tell the model to write SQL"

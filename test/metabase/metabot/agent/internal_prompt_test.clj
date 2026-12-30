@@ -94,25 +94,32 @@
             (is (str/ends-with? (str/trimr prompt) instructions))))))))
 
 (defn- cross-database-snippet
-  "The text of the shared cross-database snippet, rendered with the application name of this instance."
-  []
-  (-> (io/resource "metabot/prompts/shared/prompt_snippets/cross-database-query-per-database.selmer")
+  "The text of the shared cross-database snippet `file-name`, rendered with the application name of this instance."
+  [file-name]
+  (-> (io/resource (str "metabot/prompts/shared/prompt_snippets/" file-name))
       slurp
       (selmer/render {:application_name (appearance/application-name)})
       str/trim))
 
+(def ^:private notebook-cross-database-snippet
+  "The cross-database snippet for a user who can pass a new notebook query to `run_query`."
+  "cross-database-query-per-database_notebook.selmer")
+
 (deftest internal-prompt-runs-one-query-per-database-test
   (testing "the prompt holds the text of the shared cross-database snippet, as a bullet of # Running queries"
     (let [prompt (render!)]
-      (is (str/includes? prompt (str "\n- " (cross-database-snippet) "\n")))
+      (is (str/includes? prompt (str "\n- " (cross-database-snippet notebook-cross-database-snippet) "\n")))
       (is (str/includes? prompt "don't combine data from two databases in Metabase"))
       (is (str/includes? prompt "(two different `database_id`s) in one query"))))
+  (testing "the SQL-only profile, which can't pass a notebook query, gets the snippet that has none"
+    (is (str/includes? (render! {:profile-id :internal-sql})
+                       (str "\n- " (cross-database-snippet "cross-database-query-per-database.selmer") "\n"))))
   (testing "a whitelabel instance gets its own name in the rule"
     (mt/with-premium-features #{:whitelabel}
       (mt/with-temporary-setting-values [application-name "Betamase"]
         (let [prompt (render!)]
           (is (str/includes? prompt "don't combine data from two databases in Betamase"))
-          (is (str/includes? prompt (str "\n- " (cross-database-snippet) "\n"))))))))
+          (is (str/includes? prompt (str "\n- " (cross-database-snippet notebook-cross-database-snippet) "\n"))))))))
 
 (deftest internal-prompt-clarifying-question-is-a-last-resort-test
   (let [prompt (render!)]
@@ -205,13 +212,28 @@
       (is (not (str/includes? prompt "# Running queries")))))
   (testing "without NLQ the skill bullet names only the SQL skill"
     (is (str/includes? (render! (restricted-classes "no NLQ"))
-                       "in one `load_skill` call: `create-sql-query` when you'll write SQL.")))
+                       "In your first turn, load `create-sql-query` when you'll write SQL.\n")))
+  (testing "a user with notebook queries loads the other query skills only when core is not enough"
+    (doseq [[description class] (assoc restricted-classes "full" {})]
+      (is (= (not (contains? #{"no NLQ" ":internal-sql" "discovery only" "discovery only, no other tools"} description))
+             (str/includes? (render! class)
+                            (str "load `construct-notebook-query-core` for a notebook query"
+                                 (when-not (= "no SQL" description) ", and `create-sql-query` when you'll write SQL")
+                                 ". Load another `construct-notebook-query-*` skill only when core and the sources you "
+                                 "read don't show how to write the query.")))
+          description)))
   (testing "with SQL execution off, run_query runs notebook queries only"
     (let [prompt (render! (restricted-classes "SQL execution off"))]
       (is (str/includes? prompt "`run_query` runs notebook queries only"))
       (is (not (str/includes? prompt "then `run_query`")))))
   (testing "with an empty skill list there is no skills header"
     (is (not (str/includes? (render! (restricted-classes "discovery only, no other tools")) "# Available skills")))))
+
+(deftest internal-prompt-does-not-name-the-advanced-skill-test
+  (doseq [[description class] (assoc restricted-classes "full" {})]
+    (testing (str description ": only the skill catalog may name a query skill other than core")
+      (is (not (str/includes? (first (str/split (render! class) #"# Available skills"))
+                              "construct-notebook-query-advanced"))))))
 
 (def ^:private value-clause
   "The part of the Final message rule that asks the model to state a value."
@@ -225,13 +247,52 @@
       (is (not (str/includes? (render! (restricted-classes description)) value-clause))))))
 
 (deftest internal-prompt-hides-the-chart-of-a-value-question-test
-  (doseq [description ["full" "no SQL" "SQL execution off" ":internal-sql"]]
+  (doseq [[description no-chart chart]
+          [["full" "without `chart` for lookups, checks" "with `chart`"]
+           ["no SQL" "without `chart` for lookups, checks" "with `chart`"]
+           ["SQL execution off" "without `chart` for lookups, checks" "with `chart`"]
+           [":internal-sql" "Pass `show_chart: false` for lookups, checks, intermediate steps" "Pass `true`"]]]
     (testing (str description ": a question that asks only for a value gets the value and no chart")
       (let [prompt (render! (get restricted-classes description {}))]
-        (is (str/includes? prompt (str "Pass `show_chart: false` for lookups, checks, intermediate steps and "
-                                       "questions that ask only for a value; state the value in your answer.")))
-        (is (str/includes? prompt "Pass `true` when the user asked to see the data, a list or a chart."))
+        (is (str/includes? prompt (str no-chart " and questions that ask only for a value; state the value in your "
+                                       "answer.")))
+        (is (str/includes? prompt (str chart " when the user asked to see the data, a list or a chart")))
         (is (not (str/includes? prompt "Show the chart of the query that answers the question")))))))
+
+(def ^:private one-call-texts
+  "The texts that work only where `run_query` takes a new notebook query."
+  ["build, or build and run in one call."
+   "pass it to `run_query` as `query`"
+   "or asked which ones or how many per month or per category"
+   "get the values with `run_query`, or build the visualization directly"
+   "pass one notebook `query` for each database"])
+
+(deftest internal-prompt-reads-a-new-query-in-one-call-test
+  (doseq [[description class] (assoc restricted-classes "full" {})
+          :let [prompt    (render! class)
+                one-call? (contains? #{"full" "no SQL" "no other tools" "SQL execution off"} description)]
+          text one-call-texts]
+    (testing (str description (if one-call? " has: " " does not have: ") text)
+      (is (= one-call? (str/includes? prompt text)))))
+  (testing "only a user who can run SQL is told how to read the values of SQL"
+    (let [sql-read "When you write SQL only to read its values"]
+      (is (str/includes? (render!) sql-read))
+      (doseq [description ["no SQL" "SQL execution off"]]
+        (is (not (str/includes? (render! (restricted-classes description)) sql-read)) description))))
+  (testing "the SQL-only profile still builds a query, then runs it"
+    (is (str/includes? (render! (restricted-classes ":internal-sql"))
+                       "build; run, when the rules under Running queries call for it"))))
+
+(deftest internal-prompt-shows-each-chart-that-the-user-asked-for-test
+  (let [prompt (render!)]
+    (testing "each requested chart is shown when it is built, in the order of the request"
+      (is (str/includes? prompt (str "call `construct_notebook_query` with `show_chart: true` for each chart that the "
+                                     "user asked for, in that order."))))
+    (testing "the rule for hidden queries does not cover the first of several charts"
+      (is (not (str/includes? prompt "intermediate steps")))))
+  (doseq [[description class] (assoc restricted-classes "full" {})]
+    (testing (str description ": to say that the chart is above does not replace its link")
+      (is (str/includes? (render! class) "the link of every chart you showed (\"shown above\" is not a link);")))))
 
 (def ^:private chart-link-rule
   "The sentence that asks for the link of a new chart. It is master's text, from communication.selmer."
