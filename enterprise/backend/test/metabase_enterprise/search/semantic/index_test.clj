@@ -119,6 +119,16 @@
         (let [hits [(doc 1 distance true) (doc 2 0.8 false) (doc 3 0.9 false)]]
           (is (= expected (mapv (juxt :id :weak_match)
                                 (#'semantic.index/select-vector-hits {:vector-selection :floor, :vector-k 2} hits)))))))
+    (testing "a candidate count adds the next nearest hits, marked, and changes nothing else"
+      (let [marks (fn [ctx] (mapv (juxt :id :weak_match :extra_candidate)
+                                  (#'semantic.index/select-vector-hits ctx docs)))]
+        (is (= [[1 nil nil] [2 nil nil] [3 true nil] [4 nil nil] [5 nil nil] [6 true true]]
+               (marks {:vector-selection :floor :vector-k 3 :candidate-k 5})))
+        (is (= [[1 nil nil] [2 nil nil] [3 true true] [4 nil nil] [5 nil nil]]
+               (marks {:vector-selection :floor :vector-k 1 :candidate-k 3})))
+        (is (= (marks {:vector-selection :floor :vector-k 3})
+               (marks {:vector-selection :floor :vector-k 3 :candidate-k 2})))
+        (is (= (marks {:vector-selection :cutoff}) (marks {:vector-selection :cutoff :candidate-k 5})))))
     (testing "a rule or count given as nil takes its default"
       (is (= (select {:vector-selection :cutoff}) (select {:vector-selection nil})))
       (is (= (select {:vector-selection :floor :vector-k 10}) (select {:vector-selection :floor :vector-k nil}))))
