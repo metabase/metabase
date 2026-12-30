@@ -25,6 +25,15 @@
     (is (= 5
            (t2/select-one-fn :position :model/Field :id (data/id :venues :price))))))
 
+(deftest with-temporary-raw-setting-values-restores-a-removed-row-test
+  (let [row #(t2/select-one [(t2/table-name :model/Setting) :value :value_with_aad] :key "test-util-raw-row")]
+    (mt/with-temporary-raw-setting-values [test-util-raw-row "original"]
+      (let [original (row)]
+        (is (= "original" (:value original)))
+        (mt/with-temporary-raw-setting-values [test-util-raw-row nil]
+          (is (nil? (row))))
+        (is (= original (row)))))))
+
 (setting/defsetting test-util-test-setting
   "Another internal test setting"
   :visibility :internal
