@@ -224,7 +224,7 @@
   "Whether a sender can send `table`, a Table or an entry: never one in a workspace's own schema, which no other
   instance has, or one with a name longer than [[max-table-name-length]]."
   [{:keys [schema name]} :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
-  (and (not (driver.u/workspace-isolated-schema? schema))
+  (and (not (driver.u/isolation-schema? schema))
        (<= (count name) max-table-name-length)))
 
 (mu/defn selection :- [:sequential ::sync.db/described-table]
