@@ -158,3 +158,27 @@
            (is (= {:left-running #{}, :recording nil}
                   {:left-running (set/difference (running-recordings) before)
                    :recording    @@#'perf/recording-atom}))))))))
+
+(deftest final-dump-keeps-the-last-rotation-test
+  (testing "a stop in the same second as a rotation writes its own file"
+    (mt/with-dynamic-fn-redefs [perf/generate-timestamped-filename (constantly "metabase-20260115_143000.jfr")]
+      (do-with-rolling-recording!
+       (fn [^Path dir]
+         (#'perf/rotate-recording! dir)
+         (#'perf/stop-recording!)
+         (is (= #{"metabase-20260115_143000.jfr" "metabase-20260115_143000-2.jfr"}
+                (set (.list (.toFile dir))))))))))
+
+(deftest failed-final-dump-closes-the-recording-test
+  (testing "a final dump that cannot write its file still closes the recording and forgets it"
+    (let [before (running-recordings)]
+      (do-with-rolling-recording!
+       (fn [^Path dir]
+         (let [^Recording recording @@#'perf/recording-atom]
+           (reset! @#'perf/rolling-dir-atom (.resolve dir "missing"))
+           (#'perf/stop-recording!)
+           (is (= {:state RecordingState/CLOSED, :left-running #{}, :recording nil, :dir nil}
+                  {:state        (.getState recording)
+                   :left-running (set/difference (running-recordings) before)
+                   :recording    @@#'perf/recording-atom
+                   :dir          @@#'perf/rolling-dir-atom}))))))))

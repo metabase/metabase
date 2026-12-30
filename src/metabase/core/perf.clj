@@ -4,12 +4,13 @@
    that can be analyzed with JDK Mission Control or other JFR tools."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.global-system.system :as global-system]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.nio.file Files Path)
+   (java.nio.file Files LinkOption Path)
    (java.nio.file.attribute FileAttribute)
    (java.time LocalDateTime)
    (java.time.format DateTimeFormatter)
@@ -38,6 +39,15 @@
   (str "metabase-"
        (.format (LocalDateTime/now) timestamp-formatter)
        ".jfr"))
+
+(defn- unused-output-file
+  "The path in `dir-path` for a new timestamped JFR file, numbered if one from the same second exists."
+  ^Path [^Path dir-path]
+  (let [filename (generate-timestamped-filename)
+        base     (str/replace filename #"\.jfr$" "")]
+    (->> (cons filename (map #(str base "-" % ".jfr") (iterate inc 2)))
+         (map (fn [^String candidate] (.resolve dir-path candidate)))
+         (m/find-first (fn [^Path path] (not (Files/exists path (into-array LinkOption []))))))))
 
 (defn- resolve-output-path
   "Determine the output path for the JFR recording file.
@@ -80,7 +90,12 @@
   [^Recording recording ^Path output-path interval-minutes]
   (let [executor (ScheduledThreadPoolExecutor. 1 (u/thread-factory "jfr-periodic-dump"))]
     (.scheduleAtFixedRate executor
-                          ^Runnable (fn [] (.dump recording output-path))
+                          ;; an exception would cancel the dumps that follow
+                          ^Runnable (fn []
+                                      (try
+                                        (.dump recording output-path)
+                                        (catch Throwable e
+                                          (log/warnf "Error during periodic performance dump: %s" (ex-message e)))))
                           interval-minutes
                           interval-minutes
                           TimeUnit/MINUTES)
@@ -105,8 +120,7 @@
         ;; before the dump, so a dump that fails leaves the new recording as the one to rotate or stop next
         [^Recording old-recording _] (reset-vals! recording-atom new-recording)]
     (try
-      (let [^String filename (generate-timestamped-filename)
-            output-file      (.resolve dir-path filename)]
+      (let [output-file (unused-output-file dir-path)]
         (.stop old-recording)
         (.dump old-recording output-file)
         (log/infof "Performance info written to: %s" (str output-file)))
@@ -151,20 +165,19 @@
     (stop-dump-executor!)
     (catch Throwable e
       (log/warnf "Error stopping the performance dumps: %s" (ex-message e))))
-  (when-let [^Recording recording @recording-atom]
-    (try
-      (.stop recording)
-      ;; In rolling mode, dump the final partial recording before closing
-      (when-let [^Path dir-path @rolling-dir-atom]
-        (let [^String filename (generate-timestamped-filename)
-              output-file (.resolve dir-path filename)]
-          (.dump recording output-file))
-        (reset! rolling-dir-atom nil))
-      (.close recording)
-      (reset! recording-atom nil)
-      (log/info "Performance monitoring stopped")
-      (catch Throwable e
-        (log/warnf "Error stopping performance monitoring: %s" (ex-message e))))))
+  (let [[^Path dir-path _]       (reset-vals! rolling-dir-atom nil)
+        [^Recording recording _] (reset-vals! recording-atom nil)]
+    (when recording
+      (try
+        (.stop recording)
+        ;; In rolling mode, dump the final partial recording before closing
+        (when dir-path
+          (.dump recording (unused-output-file dir-path)))
+        (log/info "Performance monitoring stopped")
+        (catch Throwable e
+          (log/warnf "Error stopping performance monitoring: %s" (ex-message e)))
+        (finally
+          (.close recording))))))
 
 (defn- start-recording!
   "Start a JFR recording as `setting` asks, and return it.
