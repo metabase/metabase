@@ -1086,6 +1086,28 @@
                    {:card-download     (first card-result)
                     :dashcard-download (first dashcard-result)}))))))))
 
+(deftest ^:parallel dashcard-nil-column-settings-downloads-test
+  (testing "A dashcard stored with nil column settings keeps the column names of its card in downloads (#91373)"
+    (mt/with-temp [:model/Card card {:display                :table
+                                     :dataset_query          (lib/native-query
+                                                              (mt/metadata-provider)
+                                                              "SELECT ID, CATEGORY FROM PRODUCTS LIMIT 1")
+                                     :visualization_settings {:column_settings {"[\"name\",\"CATEGORY\"]"
+                                                                                {:column_title "CUSTOM"}}}}
+                   :model/Dashboard {dashboard-id :id} {}
+                   :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
+                                                           :card_id      (:id card)}]
+      ;; written past the model, which normalizes the settings, as the rows of older versions hold it
+      (t2/query-one {:update :report_dashboardcard
+                     :set    {:visualization_settings "{\"column_settings\":null}"}
+                     :where  [:= :id dashcard-id]})
+      (let [dashcard (t2/select-one :model/DashboardCard :id dashcard-id)]
+        (doseq [export-format [:csv :xlsx :json]]
+          (testing export-format
+            (is (= ["ID" "CUSTOM"]
+                   (map name (first (dashcard-download dashcard {:export-format export-format
+                                                                 :format-rows   true})))))))))))
+
 (deftest ^:parallel dashcard-table-columns-shorter-than-result-downloads-test
   (testing "A dashcard download includes the columns that the dashcard's table.columns leaves out (#52041)"
     (let [entry (fn [col-name enabled?] {:name col-name, :enabled enabled?})]
