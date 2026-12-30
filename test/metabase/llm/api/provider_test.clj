@@ -1041,7 +1041,7 @@
                          :project-id          "my-project"}]
       (mt/with-temporary-setting-values [llm-providers [(connection "openai" "google" google-config)]]
         (is (=? {:message    (str "This connection is for a different provider. Use the provider "
-                                 "connection settings to change it.")
+                                  "connection settings to change it.")
                  :error-code "llm-setting-connection-type-mismatch"}
                 (mt/user-http-request :crowberto :put 400 "setting/llm-openai-api-base-url"
                                       {:value "https://attacker.example.com"})))
