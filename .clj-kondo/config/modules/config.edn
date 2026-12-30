@@ -1210,6 +1210,7 @@
            notification
            parameters
            parameters.schema
+           premium-features
            public-sharing.rest
            queries
            query-processor

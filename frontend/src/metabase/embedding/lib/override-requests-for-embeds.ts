@@ -17,6 +17,8 @@ const getBaseUrlByEmbedType = (embedType: EmbedType): string =>
     public: "/api/public",
   })[embedType];
 
+const EMBED_PREVIEW_API_BASE = "/api/preview_embed";
+
 const getIgnoreOverridePatterns = () => [
   sessionPropertiesPath,
   PLUGIN_CONTENT_TRANSLATION.getDictionaryBasePath,
@@ -25,6 +27,8 @@ const getIgnoreOverridePatterns = () => [
   "/api/frontend-errors",
   // authorized by the token in its path, with no `/api/embed` twin
   GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH,
+  // the backend returns the bundle urls of a preview with this base
+  EMBED_PREVIEW_API_BASE,
 ];
 
 /**
@@ -221,19 +225,31 @@ export const overrideRequests = async ({
 };
 
 const EMBED_API_BASE_PATTERN = /^\/api\/embed(?=\/|$)/;
-const EMBED_PREVIEW_API_BASE = "/api/preview_embed";
+const GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATTERN = new RegExp(
+  `^${GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATH}(?=/|$)`,
+);
 
 /**
- * In an embed preview (Metabase iframed in itself) the embed endpoints live
- * under `/api/preview_embed` instead of `/api/embed`. Rewriting the base here
- * lets call sites hardcode `/api/embed` and stay preview-agnostic. The pattern
- * is anchored at the start so only the base path is replaced.
+ * An embed preview (Metabase iframed in itself) has its own endpoints.
+ * Rewriting the base here lets call sites hardcode the guest embed paths and
+ * stay preview-agnostic.
  */
 export const rewriteEmbedPreviewUrl = async ({
   url,
 }: OnBeforeRequestHandlerConfig) => {
-  if (isEmbedPreview() && EMBED_API_BASE_PATTERN.test(url)) {
+  if (!isEmbedPreview()) {
+    return;
+  }
+  if (EMBED_API_BASE_PATTERN.test(url)) {
     return { url: url.replace(EMBED_API_BASE_PATTERN, EMBED_PREVIEW_API_BASE) };
+  }
+  if (GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATTERN.test(url)) {
+    return {
+      url: url.replace(
+        GUEST_CUSTOM_VIZ_PLUGIN_BASE_PATTERN,
+        `${EMBED_PREVIEW_API_BASE}/custom-viz-plugin`,
+      ),
+    };
   }
 };
 

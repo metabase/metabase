@@ -619,4 +619,92 @@ describe("scenarios > embedding > sdk iframe embed setup > guest-embed", () => {
       });
     });
   });
+
+  describe("EE custom visualizations", { tags: "@EE" }, () => {
+    const CUSTOM_VIZ_DASHBOARD_NAME = "Custom viz guest dashboard";
+    const CUSTOM_VIZ_RENDERED_TEXT = "Custom viz rendered successfully";
+
+    beforeEach(() => {
+      H.restore();
+      cy.signInAsAdmin();
+      H.activateToken("bleeding-edge");
+      H.updateSetting("embedding-secret-key", JWT_SHARED_SECRET);
+
+      cy.request("PUT", "/api/setting", {
+        "csp-img-enabled": true, // csp-img is required to enable custom-viz
+        "custom-viz-enabled": true,
+      });
+      H.addCustomVizPlugin(H.CUSTOM_VIZ_FIXTURE_TGZ);
+
+      // demo-viz expects exactly one row with one numeric column
+      H.createQuestionAndDashboard({
+        questionDetails: {
+          name: "Custom viz question",
+          query: { "source-table": ORDERS_ID, aggregation: [["count"]] },
+          display: H.CUSTOM_VIZ_DISPLAY,
+        },
+        dashboardDetails: { name: CUSTOM_VIZ_DASHBOARD_NAME },
+      }).then(({ body: card }) => {
+        cy.wrap(card.dashboard_id).as("dashboardId");
+      });
+    });
+
+    it("draws the custom visualization in the preview of an unpublished guest dashboard and on a page that uses the generated allowlist", () => {
+      navigateToEmbedOptionsStep({
+        experience: "dashboard",
+        resourceName: CUSTOM_VIZ_DASHBOARD_NAME,
+        preselectGuest: true,
+      });
+
+      cy.log("The dashboard is not published, and the preview draws the chart");
+      H.getSimpleEmbedIframeContent().within(() => {
+        cy.findByText(CUSTOM_VIZ_RENDERED_TEXT).should("be.visible");
+      });
+
+      H.publishChanges("dashboard");
+      getEmbedSidebar().within(() => {
+        cy.findByText("Get code").click();
+        codeBlock().first().should("contain", "allowedCustomVisualizations");
+        codeBlock()
+          .first()
+          .invoke("text")
+          .then((code) => {
+            const [, config] =
+              code.match(/defineMetabaseConfig\((\{.*?\})\);/s) ?? [];
+            cy.wrap(JSON.parse(config)).as("generatedConfig");
+          });
+      });
+
+      cy.log("Use the generated allowlist on a page, with a real token");
+      cy.get<number>("@dashboardId").then((dashboardId) => {
+        cy.wrap(
+          H.getSignedJwtForResource({
+            resourceId: dashboardId,
+            resourceType: "dashboard",
+          }),
+        ).as("guestEmbedToken");
+      });
+
+      cy.get<string>("@guestEmbedToken").then((token) => {
+        cy.get<{
+          allowedCustomVisualizations: `custom:${string}`[];
+        }>("@generatedConfig").then(({ allowedCustomVisualizations }) => {
+          expect(allowedCustomVisualizations).to.deep.equal([
+            H.CUSTOM_VIZ_DISPLAY,
+          ]);
+
+          const frame = H.loadSdkIframeEmbedTestPage({
+            metabaseConfig: { isGuest: true, allowedCustomVisualizations },
+            elements: [
+              { component: "metabase-dashboard", attributes: { token } },
+            ],
+          });
+
+          frame.within(() => {
+            cy.findByText(CUSTOM_VIZ_RENDERED_TEXT).should("be.visible");
+          });
+        });
+      });
+    });
+  });
 });
