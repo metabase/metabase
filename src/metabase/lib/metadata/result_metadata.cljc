@@ -460,7 +460,8 @@
                            query
                            -1
                            (lib.util/query-stage query -1)
-                           {:include-remaps? (not (get-in query [:middleware :disable-remaps?]))}))
+                           {:include-remaps? (not (or (get-in query [:middleware :disable-remaps?])
+                                                      (get-in query [:middleware :disable-last-stage-remaps?])))}))
           ;; generate barebones cols if lib was unable to calculate metadata here.
           lib-cols (if (empty? lib-cols)
                      (mapv basic-native-col initial-cols)

@@ -157,7 +157,7 @@
                       {:context             :filter-stats
                        :publish-table-read? false
                        :record-source-card? false}
-                      {:disable-remaps? true}))
+                      {:disable-last-stage-remaps? true}))
 
 ;;; ----------------------------------- Downloading Query Results in Other Formats -----------------------------------
 
