@@ -1054,6 +1054,9 @@
 ;; are done.
 (defmethod sql-jdbc.execute/execute-update! :mysql
   [_driver ^Statement stmt ^String sql]
+  ;; Read all the results before returning. With a fetch size the client stops partway through a large one, and an
+  ;; error from a later statement of a procedure only comes up when the connection is next used.
+  (.setFetchSize stmt 0)
   (let [returned-rows? (if (instance? PreparedStatement stmt)
                          (.execute ^PreparedStatement stmt)
                          (.execute stmt sql))]

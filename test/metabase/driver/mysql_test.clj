@@ -993,6 +993,31 @@
              "SELECT c FROM column_types WHERE c = CAST('a' AS CHAR)"
              "SELECT c FROM column_types UNION SELECT CAST('a' AS CHAR)")))))))
 
+(deftest late-procedure-error-fails-the-write-test
+  (testing "an error after a result larger than the fetch size fails the write, and the connection still works"
+    (mt/test-driver :mysql
+      (let [db   (lib.metadata/database (mt/metadata-provider))
+            spec (sql-jdbc.conn/db->pooled-connection-spec db)
+            sql  "CALL late_error()"
+            rows (str/join " UNION ALL " (repeat 11 "SELECT 1 AS i"))]
+        (try
+          (jdbc/execute! spec [(str "CREATE PROCEDURE late_error() BEGIN"
+                                    " SELECT a.i FROM (" rows ") a, (" rows ") b, (" rows ") c;"
+                                    " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'late error';"
+                                    " END")])
+          (sql-jdbc.execute/do-with-connection-with-options
+           :mysql db {:write? true}
+           (fn [^Connection conn]
+             (doseq [prepared? [false true]]
+               (testing (str "prepared? " prepared?)
+                 (with-open [stmt (if prepared? (.prepareStatement conn sql) (.createStatement conn))]
+                   (.setFetchSize stmt 500)
+                   (is (thrown-with-msg? SQLException #"late error"
+                                         (sql-jdbc.execute/execute-update! :mysql stmt sql))))
+                 (is (= [{:ok 1}] (jdbc/query {:connection conn} ["SELECT 1 AS ok"])))))))
+          (finally
+            (jdbc/execute! spec ["DROP PROCEDURE IF EXISTS late_error"])))))))
+
 (tx/defdataset json-datetime-test
   [["json_datetime_test"
     [{:field-name "data", :base-type :type/JSON}]
