@@ -12,6 +12,7 @@ import { t } from "ttag";
 
 import { UNDO_HISTORY_PASSTHROUGH_PROPS } from "metabase/common/undo-history";
 import { Box, Combobox, Icon, PillsInput, useCombobox } from "metabase/ui";
+import type * as Lib from "metabase-lib";
 
 import { useIsFormulaBarOpen } from "../../../FormulaBar";
 import { MatchedLabel } from "../MatchedLabel";
@@ -22,9 +23,10 @@ import S from "../SummarySidebar.module.css";
 import type {
   SummaryField,
   SummaryFieldSection,
+  SummaryFunctionItem,
   SummaryWellId,
 } from "../types";
-import { filterFieldSections } from "../utils";
+import { filterFieldSections, filterFunctionItems } from "../utils";
 
 import {
   CUSTOM_FORMULA_OPTION_VALUE,
@@ -45,9 +47,17 @@ import {
   getOptionValue,
 } from "./utils";
 
+const FUNCTION_SECTION_KEY = "functions";
+const NO_FUNCTION_ITEMS: SummaryFunctionItem[] = [];
+
 type SummaryWellInputProps = {
   wellId: SummaryWellId;
   sections: SummaryFieldSection[];
+  /** Offered by name; picking one narrows the typeahead to the columns it takes. */
+  functionItems?: SummaryFunctionItem[];
+  getFunctionSections?: (
+    operator: Lib.AggregationOperator,
+  ) => SummaryFieldSection[];
   children?: ReactNode;
   hasItems: boolean;
   autoFocus?: boolean;
@@ -61,6 +71,8 @@ type SummaryWellInputProps = {
 export function SummaryWellInput({
   wellId,
   sections,
+  functionItems = NO_FUNCTION_ITEMS,
+  getFunctionSections,
   children,
   hasItems,
   autoFocus = false,
@@ -82,6 +94,8 @@ export function SummaryWellInput({
     onDropdownClose: () => combobox.resetSelectedOption(),
   });
   const [searchText, setSearchText] = useState("");
+  const [pendingFunction, setPendingFunction] =
+    useState<SummaryFunctionItem | null>(null);
   const [generateState, setGenerateState] = useState<GenerateFormulaState>({
     status: "idle",
   });
@@ -89,6 +103,8 @@ export function SummaryWellInput({
   const formulaBarOpenRef = useLatest(isFormulaBarOpen);
   const isGenerating = generateState.status === "loading";
   const texts = getFieldTexts(wellId, hasItems);
+  const placeholder = pendingFunction ? t`Pick a column` : texts.placeholder;
+  const noMatches = pendingFunction ? t`No matching columns` : texts.noMatches;
 
   useEffect(() => {
     if (autoFocus) {
@@ -96,16 +112,31 @@ export function SummaryWellInput({
     }
   }, [autoFocus]);
 
-  const matchingSections = useMemo(
-    () => filterFieldSections(sections, searchText),
-    [sections, searchText],
+  const pendingFunctionSections = useMemo(
+    () =>
+      pendingFunction && getFunctionSections
+        ? getFunctionSections(pendingFunction.operator)
+        : null,
+    [pendingFunction, getFunctionSections],
   );
+  const matchingSections = useMemo(
+    () => filterFieldSections(pendingFunctionSections ?? sections, searchText),
+    [pendingFunctionSections, sections, searchText],
+  );
+  const matchingFunctions = useMemo(
+    () =>
+      pendingFunction ? [] : filterFunctionItems(functionItems, searchText),
+    [pendingFunction, functionItems, searchText],
+  );
+  const hasMatches =
+    matchingSections.length > 0 || matchingFunctions.length > 0;
 
   const prompt = searchText.trim();
   const canGenerate =
     formulaGenerator != null &&
     formulaInput != null &&
-    matchingSections.length === 0 &&
+    pendingFunction == null &&
+    !hasMatches &&
     prompt.length > 0 &&
     !prompt.startsWith("=");
   const isGenerateOptionShown =
@@ -117,7 +148,11 @@ export function SummaryWellInput({
 
   const comboboxRef = useLatest(combobox);
   useEffect(() => {
-    if (!combobox.dropdownOpened || searchText.length === 0 || isGenerating) {
+    if (
+      !combobox.dropdownOpened ||
+      (searchText.length === 0 && pendingFunction == null) ||
+      isGenerating
+    ) {
       return;
     }
     if (isGenerateOptionBlocked) {
@@ -129,6 +164,8 @@ export function SummaryWellInput({
     combobox.dropdownOpened,
     comboboxRef,
     matchingSections,
+    matchingFunctions,
+    pendingFunction,
     searchText,
     isGenerateOptionShown,
     isGenerateOptionBlocked,
@@ -178,7 +215,16 @@ export function SummaryWellInput({
       handleGenerate();
       return;
     }
+    const functionItem = matchingFunctions.find(
+      (item) => getOptionValue(FUNCTION_SECTION_KEY, item.key) === optionValue,
+    );
+    if (functionItem) {
+      setSearchText("");
+      setPendingFunction(functionItem);
+      return;
+    }
     setSearchText("");
+    setPendingFunction(null);
     combobox.closeDropdown();
     if (optionValue === CUSTOM_FORMULA_OPTION_VALUE) {
       if (formulaInput && inputRef.current) {
@@ -209,6 +255,7 @@ export function SummaryWellInput({
     }
     if (formulaInput && text.startsWith("=") && inputRef.current) {
       setSearchText(text);
+      setPendingFunction(null);
       combobox.closeDropdown();
       formulaInput.start(text.slice(1), inputRef.current, "equals_sign", () =>
         setSearchText(""),
@@ -217,7 +264,7 @@ export function SummaryWellInput({
     }
     setSearchText(text);
     setGenerateState({ status: "idle" });
-    if (text.trim().length > 0) {
+    if (text.trim().length > 0 || pendingFunction != null) {
       combobox.openDropdown();
     } else {
       combobox.closeDropdown();
@@ -238,6 +285,16 @@ export function SummaryWellInput({
   }, [isFormulaEnabled, handleSearchChangeRef]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (
+      pendingFunction != null &&
+      searchText.length === 0 &&
+      (event.key === "Backspace" || event.key === "Escape")
+    ) {
+      event.preventDefault();
+      setPendingFunction(null);
+      combobox.closeDropdown();
+      return;
+    }
     if (
       event.key === "Backspace" &&
       searchText.length === 0 &&
@@ -271,11 +328,20 @@ export function SummaryWellInput({
       <Combobox.DropdownTarget>
         <Box ref={fieldRef} className={S.wellField}>
           {children}
+          {pendingFunction && (
+            <Box
+              component="span"
+              className={S.wellPendingFunction}
+              data-testid="summary-well-pending-function"
+            >
+              {pendingFunction.name}
+            </Box>
+          )}
           <Combobox.EventsTarget>
             <PillsInput.Field
               ref={mergedInputRef}
               className={S.wellFieldInput}
-              placeholder={texts.placeholder}
+              placeholder={placeholder}
               value={searchText}
               readOnly={isGenerating}
               aria-label={texts.label}
@@ -288,6 +354,7 @@ export function SummaryWellInput({
               onFocus={() => onFocusChange(true, null)}
               onBlur={(event) => {
                 onFocusChange(false, event.relatedTarget);
+                setPendingFunction(null);
                 if (!isGenerating) {
                   combobox.closeDropdown();
                 }
@@ -308,12 +375,29 @@ export function SummaryWellInput({
               state={generateState}
               access={formulaGenerator.access}
               isBlocked={isOtherWellGenerating}
-              fallback={<Combobox.Empty>{texts.noMatches}</Combobox.Empty>}
+              fallback={<Combobox.Empty>{noMatches}</Combobox.Empty>}
             />
           ) : (
-            matchingSections.length === 0 && (
-              <Combobox.Empty>{texts.noMatches}</Combobox.Empty>
-            )
+            !hasMatches && <Combobox.Empty>{noMatches}</Combobox.Empty>
+          )}
+          {matchingFunctions.length > 0 && (
+            <Combobox.Group label={t`Functions`}>
+              {matchingFunctions.map((item) => (
+                <Combobox.Option
+                  key={item.key}
+                  value={getOptionValue(FUNCTION_SECTION_KEY, item.key)}
+                >
+                  <Icon
+                    name="function"
+                    className={S.searchOptionIcon}
+                    aria-hidden
+                  />
+                  <Box className={S.searchOptionText}>
+                    <MatchedLabel label={item.name} searchText={searchText} />
+                  </Box>
+                </Combobox.Option>
+              ))}
+            </Combobox.Group>
           )}
           {matchingSections.map((section) => (
             <Combobox.Group key={section.key} label={section.name}>
@@ -334,7 +418,7 @@ export function SummaryWellInput({
               ))}
             </Combobox.Group>
           ))}
-          {formulaInput && (
+          {formulaInput && pendingFunction == null && (
             <CustomFormulaOption wellId={wellId} disabled={isGenerating} />
           )}
         </Combobox.Options>

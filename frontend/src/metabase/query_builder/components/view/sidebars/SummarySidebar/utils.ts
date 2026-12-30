@@ -13,6 +13,7 @@ import type {
   SummaryField,
   SummaryFieldItem,
   SummaryFieldSection,
+  SummaryFunctionItem,
   SummaryOperatorOption,
   SummaryValueItem,
   SummaryWellId,
@@ -130,6 +131,65 @@ export function filterFieldSections(
       ...section,
       items: section.items.filter((item) =>
         item.name.toLowerCase().includes(needle),
+      ),
+    })),
+  );
+}
+
+/** The aggregation functions of the stage that take a column, when the stage has such a column. */
+export function getColumnFunctionItems(
+  query: Lib.Query,
+  stageIndex: number,
+): SummaryFunctionItem[] {
+  return Lib.availableAggregationOperators(query, stageIndex)
+    .map((operator) => ({
+      operator,
+      info: Lib.displayInfo(query, stageIndex, operator),
+    }))
+    .filter(
+      ({ operator, info }) =>
+        info.requiresColumn &&
+        Lib.aggregationOperatorColumns(operator).length > 0,
+    )
+    .map(({ operator, info }) => ({
+      key: info.shortName,
+      name: info.displayName,
+      operator,
+    }));
+}
+
+/** The functions whose name or short name, such as `avg`, contains the text. None for a blank text. */
+export function filterFunctionItems(
+  items: SummaryFunctionItem[],
+  searchText: string,
+): SummaryFunctionItem[] {
+  const needle = searchText.trim().toLowerCase();
+  if (needle.length === 0) {
+    return [];
+  }
+  return items.filter(
+    (item) =>
+      item.name.toLowerCase().includes(needle) ||
+      item.key.toLowerCase().includes(needle),
+  );
+}
+
+/** The columns of `sections` that `operator` takes, each one picked with `operator`. */
+export function getFunctionFieldSections(
+  query: Lib.Query,
+  stageIndex: number,
+  sections: SummaryFieldSection[],
+  operator: Lib.AggregationOperator,
+): SummaryFieldSection[] {
+  return withoutEmptySections(
+    sections.map((section) => ({
+      ...section,
+      items: section.items.flatMap((item) =>
+        item.field.kind === "column" &&
+        findOperatorColumn(query, stageIndex, operator, item.field.column) !=
+          null
+          ? [{ ...item, field: { ...item.field, operator } }]
+          : [],
       ),
     })),
   );
@@ -570,10 +630,12 @@ export function addField(
   }
   switch (field.kind) {
     case "column": {
-      const option = getDefaultOperatorOption(query, stageIndex, field.column);
+      const operator =
+        field.operator ??
+        getDefaultOperatorOption(query, stageIndex, field.column)?.operator;
       const clause =
-        option &&
-        getColumnAggregation(query, stageIndex, option.operator, field.column);
+        operator &&
+        getColumnAggregation(query, stageIndex, operator, field.column);
       return clause ? Lib.aggregate(query, stageIndex, clause) : query;
     }
     case "count":

@@ -19,7 +19,12 @@ import type {
   SummaryQueryChangeOptions,
   SummaryWellId,
 } from "../types";
-import { getDimensionItems, getFieldSections, getValueItems } from "../utils";
+import {
+  addField,
+  getDimensionItems,
+  getFieldSections,
+  getValueItems,
+} from "../utils";
 
 import { SummaryWells } from "./SummaryWells";
 
@@ -633,6 +638,84 @@ describe("SummaryWells", () => {
     const [wellId, field] = onPick.mock.calls[0];
     expect(wellId).toBe("values");
     expect(field.kind).toBe("column");
+  });
+
+  describe("functions in Summarize by", () => {
+    function getOptionTexts() {
+      return screen.getAllByRole("option").map((option) => option.textContent);
+    }
+
+    it("starts from a function and then offers only the columns it takes", async () => {
+      const { onPick } = setup({ spec: DEFAULT_TEST_QUERY });
+
+      await userEvent.type(getValuesField(), "aver");
+      await userEvent.click(await findOption("Average of ..."));
+
+      expect(
+        screen.getByTestId("summary-well-pending-function"),
+      ).toHaveTextContent("Average of ...");
+      expect(getValuesField()).toHaveValue("");
+      expect(getValuesField()).toHaveAttribute("placeholder", "Pick a column");
+      expect(getOptionTexts()).toEqual(
+        expect.arrayContaining(["Total", "Price"]),
+      );
+      expect(getOptionTexts()).not.toContain("Category");
+      expect(getOptionTexts()).not.toContain("Count of rows");
+      expect(getOptionTexts()).not.toContain("Average of ...");
+
+      await userEvent.type(getValuesField(), "pric");
+      await userEvent.click(await findOption("Price"));
+
+      expect(onPick).toHaveBeenCalledTimes(1);
+      const [wellId, field] = onPick.mock.calls[0];
+      expect(wellId).toBe("values");
+      const query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
+      expect(
+        getValueItems(addField(query, STAGE_INDEX, "values", field), -1).map(
+          ({ label }) => label,
+        ),
+      ).toEqual(["Average of Price"]);
+      expect(
+        screen.queryByTestId("summary-well-pending-function"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("picks a function with Enter", async () => {
+      setup({ spec: DEFAULT_TEST_QUERY });
+
+      await userEvent.type(getValuesField(), "max");
+      await findOption("Maximum of ...");
+      await userEvent.keyboard("{Enter}");
+
+      expect(
+        screen.getByTestId("summary-well-pending-function"),
+      ).toHaveTextContent("Maximum of ...");
+    });
+
+    it("drops the function on Backspace in the empty field and keeps the chips", async () => {
+      const { onChange } = setup();
+
+      await userEvent.type(getValuesField(), "avg");
+      await userEvent.click(await findOption("Average of ..."));
+      await userEvent.keyboard("{Backspace}");
+
+      expect(
+        screen.queryByTestId("summary-well-pending-function"),
+      ).not.toBeInTheDocument();
+      expect(onChange).not.toHaveBeenCalled();
+      expect(getChipLabels("values")).toEqual(["Count", "Sum of Total"]);
+    });
+
+    it("offers no functions to Group by", async () => {
+      setup();
+
+      await userEvent.type(getGroupingField(), "max");
+
+      expect(
+        await screen.findByText("No matching columns"),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Functions")).not.toBeInTheDocument();
+    });
   });
 
   it("says when nothing matches in a typeahead", async () => {
