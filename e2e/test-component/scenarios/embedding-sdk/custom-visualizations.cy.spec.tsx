@@ -360,7 +360,7 @@ describe("scenarios > embedding-sdk > custom visualizations in guest embeds", ()
     cy.signOut();
   });
 
-  it("renders the custom visualization in a guest question and a guest dashboard on one page, each with its own token", () => {
+  it("renders the custom visualization in a guest question alone, and next to a guest dashboard with its own token", () => {
     cy.get<CardId>("@questionId").then((questionId) => {
       cy.get<DashboardId>("@dashboardId").then(async (dashboardId) => {
         const questionToken = await getSignedJwtForResource({
@@ -372,26 +372,35 @@ describe("scenarios > embedding-sdk > custom visualizations in guest embeds", ()
           resourceType: "dashboard",
         });
 
+        const sdkProviderProps = {
+          authConfig: { isGuest: true as const },
+          allowedCustomVisualizations: [CUSTOM_VIZ_DISPLAY],
+        };
+
+        cy.log("Alone, the question can't reuse what the dashboard loaded");
+        mountSdkContent(<StaticQuestion token={questionToken} />, {
+          sdkProviderProps,
+        });
+        getSdkRoot().within(() => {
+          cy.findByText("Custom viz rendered successfully").should(
+            "be.visible",
+          );
+        });
+
         mountSdkContent(
           <>
             <StaticQuestion token={questionToken} />
             <StaticDashboard token={dashboardToken} />
           </>,
-          {
-            sdkProviderProps: {
-              authConfig: { isGuest: true },
-              allowedCustomVisualizations: [CUSTOM_VIZ_DISPLAY],
-            },
-          },
+          { sdkProviderProps },
         );
+        getSdkRoot().within(() => {
+          cy.findAllByText("Custom viz rendered successfully").should(
+            "have.length",
+            2,
+          );
+        });
       });
-    });
-
-    getSdkRoot().within(() => {
-      cy.findAllByText("Custom viz rendered successfully").should(
-        "have.length",
-        2,
-      );
     });
   });
 });
