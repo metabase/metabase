@@ -12,5 +12,5 @@ declare module "slugg" {
     str: string,
     separatorOrOptions?: Separator | Options,
     toStrip?: ToStrip,
-  );
+  ): string;
 }

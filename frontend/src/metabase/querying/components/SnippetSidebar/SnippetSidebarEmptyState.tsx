@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { c, t } from "ttag";
 
 import EmptySnippet from "assets/img/empty-states/snippet.svg";

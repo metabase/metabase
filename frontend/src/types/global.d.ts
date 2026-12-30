@@ -64,13 +64,6 @@ interface Window {
   };
 }
 
-// This allows importing static SVGs from TypeScript files
-declare module "*.svg" {
-  const content: any;
-  // Default-importing this is the deprecated pattern.
-  export default content;
-}
-
 // This allows importing CSS from TypeScript files
 declare module "*.css" {
   const classes: { [key: string]: string };

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import slugg from "slugg";
 
 import { isTransientCardId } from "metabase/common/utils/card";
@@ -38,7 +37,7 @@ export function dashboard(
   const path =
     typeof dashboard.id === "string"
       ? `${dashboard.id}`
-      : `/dashboard/${appendSlug(dashboard.id, dashboard.name ? slugg(dashboard.name) : null)}`;
+      : `/dashboard/${appendSlug(dashboard.id, dashboard.name ? slugg(dashboard.name) : undefined)}`;
 
   const query = tabId
     ? new URLSearchParams({ tab: `${tabId}` }).toString()

@@ -1,3 +1,6 @@
+import type { BaseQueryFn } from "@reduxjs/toolkit/query";
+import type { TypedUseQueryHookResult } from "@reduxjs/toolkit/query/react";
+
 import type {
   CreateRecentRequest,
   Dashboard,
@@ -108,11 +111,14 @@ export function useListRecentsQuery<T extends boolean | undefined = undefined>(
   options?: GetRecentsQueryOptions,
 ) {
   type ResultType = T extends true ? RecentItemWithMetadata : RecentItem;
-  // Unjustified type cast. FIXME
+  // The server returns the metadata fields only when `include_metadata` is true,
+  // and an RTK endpoint cannot make its result type depend on its argument.
   return activityApi.endpoints.listRecents.useQuery(
     params,
     options,
-  ) as ReturnType<typeof activityApi.endpoints.listRecents.useQuery> & {
-    data?: ResultType[];
-  };
+  ) as TypedUseQueryHookResult<
+    ResultType[],
+    RecentsRequest | void,
+    BaseQueryFn
+  >;
 }
