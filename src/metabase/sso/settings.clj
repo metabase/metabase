@@ -151,6 +151,7 @@
 
 (defsetting slack-connect-client-secret
   (deferred-tru "Client Secret for your Slack app")
+  :sensitive? true
   :encryption :when-encryption-key-set
   :export?    false
   :audit      :no-value
