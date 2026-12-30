@@ -486,6 +486,19 @@
       SslMode/TRUST   false "sslMode=trust"
       SslMode/TRUST   false "sslMode=REQUIRED")))
 
+(deftest ^:parallel collation-option-wins-test
+  (testing "we don't set the collation of a connection whose options do"
+    (are [ours? additional-options]
+         (= ours? (contains? (sql-jdbc.conn/connection-details->spec
+                              :mysql
+                              (assoc sample-connection-details :additional-options additional-options))
+                             :initSql))
+      true  nil
+      true  "tinyInt1isBit=false"
+      false "connectionCollation=utf8mb4_bin"
+      false "sessionVariables=collation_connection=utf8mb4_bin"
+      false "initSql=SET @a=1")))
+
 (defn- spec->allow-local-infile?
   "Whether the MariaDB client would let a server ask `spec`'s connection to read a file off the Metabase host."
   [spec]
@@ -962,6 +975,23 @@
               (.commit conn))))
          (is (= [{:c 1}]
                 (jdbc/query spec ["SELECT c FROM column_types"]))))))))
+
+(deftest connection-collation-test
+  (mt/test-driver :mysql
+    (if (mysql/mariadb? (mt/db))
+      (testing "a MariaDB connection keeps the collation that the server gives it"
+        (let [spec      (sql-jdbc.conn/connection-details->spec :mysql (:details (mt/db)))
+              collation #(jdbc/query % ["SELECT @@collation_connection AS c"])]
+          (is (= (collation (dissoc spec :initSql))
+                 (collation spec)))))
+      (testing "text can be combined with a column in the collation that connections had with the 2.x client"
+        (do-with-column-table
+         "VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+         (fn [spec]
+           (jdbc/execute! spec ["INSERT INTO column_types VALUES ('a')"])
+           (are [sql] (= [["a"]] (mt/rows (run-native sql)))
+             "SELECT c FROM column_types WHERE c = CAST('a' AS CHAR)"
+             "SELECT c FROM column_types UNION SELECT CAST('a' AS CHAR)")))))))
 
 (tx/defdataset json-datetime-test
   [["json_datetime_test"

@@ -785,6 +785,25 @@
         (set-prog-nm-fn))
       (set-prog-nm-fn)))) ; additional-options did not contain connectionAttributes at all; set it
 
+(def ^:private set-mysql-collation-sql
+  "SQL that gives a connection to MySQL 8+ the collation that the MariaDB client 2.x gave it.
+  That is the server's own, unless it is one of the `0900` collations that MySQL 8 added.
+
+  On a connection with a `0900` collation, `CAST(x AS CHAR)` can't be compared, or combined in a `UNION`, with a column
+  in the `utf8mb4_unicode_ci` collation."
+  ;; Only MySQL 8+ runs what is in the comment. MariaDB skips it, and needs a statement to be left. A failure here
+  ;; fails the connection, so that statement has to be one that every server accepts: a new connection has autocommit
+  ;; on already.
+  (str "SET autocommit = 1 /*!80000 , collation_connection = IF("
+       "@@collation_server LIKE 'utf8mb4%' AND @@collation_server NOT LIKE '%0900%',"
+       " @@collation_server, 'utf8mb4_unicode_ci') */"))
+
+(defn- maybe-set-collation [jdbc-spec additional-options]
+  (cond-> jdbc-spec
+    ;; an `initSql` in the options would replace ours anyway
+    (not (some->> additional-options (re-find #"(?i)collation|initSql")))
+    (assoc :initSql set-mysql-collation-sql)))
+
 (defn- set-local-infile
   "Pin `allowLocalInfile` to `allowed?` on `spec`'s connection string.
 
@@ -868,6 +887,7 @@
                          (dissoc :ssl)))]
        (-> (driver-api/spec :mysql details)
            (maybe-add-program-name-option addl-opts-map)
+           (maybe-set-collation additional-options)
            (sql-jdbc.common/handle-additional-options details)
            ;; after `:additional-options`, so that ours wins over the same spelling. Other spellings are refused by
            ;; `driver/disallowed-connection-parameters`.
