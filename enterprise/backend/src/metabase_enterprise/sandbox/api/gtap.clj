@@ -2,6 +2,7 @@
   "`/api/mt/gtap` endpoints, for CRUD operations and the like on GTAPs (Group Table Access Policies)."
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase-enterprise.sandbox.downgrade :as sandbox.downgrade]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
    [metabase-enterprise.sandbox.questions :as sandbox.questions]
    [metabase-enterprise.sandbox.schema :as sandbox.schema]
@@ -42,6 +43,12 @@
             (sandbox.questions/assoc-questions {:states? true})
             first)
     (sandbox.questions/assoc-questions (sandbox.db/sandboxes))))
+
+(api.macros/defendpoint :get "/downgrade" :- [:sequential ::sandbox.downgrade/blocked-sandbox]
+  "The sandboxes that `migrate down` to the version before sandbox questions will remove, blocking their group's access
+  to their table, each with the reason."
+  []
+  (sandbox.downgrade/sandboxes-to-block))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
