@@ -463,22 +463,44 @@
     (catch FailsafeException e
       (throw (or (ex-cause e) e)))))
 
+(defn- hold-entry!
+  [box {:keys [token-hash] :as new-entry}]
+  (swap-state! box (fn [{:keys [entry] :as state}]
+                     (cond-> (assoc state :entry new-entry, :last-failure nil)
+                       ;; A transaction's entry is held just before it commits, while other threads still read the old
+                       ;; token.
+                       (not= token-hash (:token-hash entry)) (assoc :previous-entry entry)))))
+
+(defn- transaction-entry
+  "The entry for a token that the current transaction has saved, or nil."
+  []
+  (some-> (app-db/transaction-state) deref ::entry))
+
+(defn- hold-entry-in-transaction!
+  "Keep `entry` to the transaction `txn` until it is about to commit, so that a rollback leaves the entry held for the
+  committed token alone."
+  [txn box entry]
+  ;; a nested rollback restores the entry and drops the callback together
+  (locking txn
+    (when-not (::entry @txn)
+      (app-db/do-before-commit #(hold-entry! box (::entry @txn))))
+    (swap! txn assoc ::entry entry)))
+
 (defn- install!
-  [box token status]
+  "Hold `status` for `token`. `saving?` says that the current transaction, if any, is saving the token."
+  [box token status & {:keys [saving?]}]
   ;; the token may have been replaced while its status was being fetched
   (when (= token (premium-features.settings/premium-embedding-token))
     (let [token-hash  (hash-token token)
-          status-hash (hash-token-status status)]
-      (swap-state! box (fn [{:keys [entry] :as state}]
-                         (cond-> (assoc state
-                                        :entry        {:token-hash  token-hash
-                                                       :status      status
-                                                       :status-hash status-hash
-                                                       :fetched-at  (t/instant)}
-                                        :last-failure nil)
-                           ;; A transaction that changes the token installs its status before it commits. Until then
-                           ;; other threads read the old token, and they still do if it rolls back.
-                           (not= token-hash (:token-hash entry)) (assoc :previous-entry entry))))
+          status-hash (hash-token-status status)
+          entry       {:token-hash  token-hash
+                       :status      status
+                       :status-hash status-hash
+                       :fetched-at  (t/instant)}
+          txn         (app-db/transaction-state)]
+      (if (and txn (or saving? (transaction-entry)))
+        (hold-entry-in-transaction! txn box entry)
+        (hold-entry! box entry))
       (try
         (premium-features-cache/save-token-status-cache! token-hash status-hash)
         (catch Throwable e
@@ -670,7 +692,8 @@
   (when-let [token (premium-features.settings/premium-embedding-token)]
     (let [{:keys [entry previous-entry]} (state)
           configured-hash                (hash-token token)
-          {:keys [status fetched-at]}    (u/seek #(= configured-hash (:token-hash %)) [entry previous-entry])]
+          {:keys [status fetched-at]}    (u/seek #(= configured-hash (:token-hash %))
+                                                 [(transaction-entry) entry previous-entry])]
       (if (nil? fetched-at)
         (do (tick-for-new-token! configured-hash)
             nil)
@@ -726,7 +749,7 @@
                    (validated-status new-value))]
       (setting/set-value-of-type! :string :premium-embedding-token new-value)
       (when status
-        (install! (state-box) new-value status)))
+        (install! (state-box) new-value status :saving? true)))
     (events.impl/publish-event! :event/premium-token-update {})
     (catch Throwable e
       (log/errorf "Error setting premium features token: %s" (ex-message e))

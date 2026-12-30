@@ -1087,3 +1087,33 @@
               (is (= {:during {:writer #{"audit-app"}, :others #{"sandboxes"}}
                       :after  (if rollback? #{"sandboxes"} #{"audit-app"})}
                      {:during @during, :after (features)})))))))))
+
+(deftest rolled-back-token-saves-keep-the-committed-token-features-test
+  (let [features (fn [] (token-check/*token-features*))
+        save!    (fn [] (premium-features.settings/premium-embedding-token! (tu/random-token)))
+        roll-back! (fn [thunk]
+                     (t2/with-transaction [_conn nil {:rollback-only true}]
+                       (thunk)))]
+    (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
+      (with-store [_ (constantly {:valid true :status "ok" :features ["sandboxes"]})]
+        (token-check/refresh-now!))
+      (let [held (:entry @@(token-check/state-handle))]
+        (with-store [_ (constantly {:valid true :status "ok" :features ["audit-app"]})]
+          (testing "two saves that each roll back"
+            (roll-back! save!)
+            (roll-back! save!)
+            (is (= #{"sandboxes"} (features))))
+          (testing "two saves in one transaction"
+            (is (= {:writer #{"audit-app"}, :others #{"sandboxes"}}
+                   (roll-back! (fn []
+                                 (save!)
+                                 (save!)
+                                 {:writer (features), :others (test.util/on-other-thread features)}))))
+            (is (= #{"sandboxes"} (features))))
+          (testing "a nested save that rolls back in a transaction that commits"
+            (t2/with-transaction [_conn]
+              (roll-back! save!)
+              (is (= #{"sandboxes"} (features))))
+            (is (= #{"sandboxes"} (features))))
+          (is (= held (:entry @@(token-check/state-handle)))
+              "none of them touches the shared entry"))))))
