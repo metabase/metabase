@@ -124,6 +124,8 @@
   Designed to be called once at application startup (or in tests)."
   [pgvector index-metadata embedding-model & {:as opts}]
   (let [embedding-model (semantic.embedding/resolve-model embedding-model)]
+    ;; An expired run must not wait for the migration lock.
+    (search.deadline/check!)
     (semantic.db.connection/with-migrate-tx [tx pgvector]
       ;; The deadline can pass while this waits for the migration lock.
       (search.deadline/check!)

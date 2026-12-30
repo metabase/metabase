@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [honey.sql :as sql]
+   [metabase-enterprise.search.semantic.db.locking :as semantic.db.locking]
    [metabase-enterprise.search.semantic.dlq :as semantic.dlq]
    [metabase-enterprise.search.semantic.env :as semantic.env]
    [metabase-enterprise.search.semantic.index :as semantic.index]
@@ -115,14 +116,20 @@
   (let [pgvector          (semantic.env/get-pgvector-datasource!)
         model             semantic.tu/mock-embedding-model
         initialize-index! (mt/original-fn #'semantic.pgvector-api/initialize-index!)]
-    (doseq [[label initial-state expected-calls] [["while waiting for the migration lock" :timed-out 0]
-                                                  ["during the migration"                 :running   1]]]
+    (doseq [[label initial-state expected-locks expected-calls] [["before taking the migration lock" :timed-out 0 0]
+                                                                 ["during the migration"             :running   1 1]]]
       (testing label
         (let [index-metadata (semantic.tu/unique-index-metadata)
               state          (atom initial-state)
+              locks          (atom 0)
               calls          (atom 0)]
           (try
-            (mt/with-dynamic-fn-redefs [semantic.pgvector-api/initialize-index!
+            (mt/with-dynamic-fn-redefs [semantic.db.locking/acquire-migration-lock!
+                                        (let [acquire! (mt/original-fn #'semantic.db.locking/acquire-migration-lock!)]
+                                          (fn [& args]
+                                            (swap! locks inc)
+                                            (apply acquire! args)))
+                                        semantic.pgvector-api/initialize-index!
                                         (fn [& args]
                                           (swap! calls inc)
                                           (u/prog1 (apply initialize-index! args)
@@ -130,6 +137,7 @@
               (is (thrown-with-msg? Exception #"deadline exceeded"
                                     (binding [search.deadline/*run-context* {:state state}]
                                       (semantic.pgvector-api/init-semantic-search! pgvector index-metadata model)))))
+            (is (= expected-locks @locks))
             (is (= expected-calls @calls))
             (is (false? (semantic.util/table-exists? pgvector (:metadata-table-name index-metadata)))
                 "no migration was committed")
