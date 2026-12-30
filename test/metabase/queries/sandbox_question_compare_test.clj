@@ -53,7 +53,9 @@
     (let [{:keys [top]}      (nested!)
           {:keys [copy-ids]} (queries.tu/copy-question! top)]
       (mt/with-dynamic-fn-redefs [card/create-cards! (fn [& _] (throw (ex-info "The comparison wrote a Card." {})))]
-        (is (= no-differences (differences (copy-ids top))))))))
+        (is (= no-differences (differences (copy-ids top))))
+        (is (= (zipmap (vals copy-ids) (repeat {:state :current}))
+               (queries/snapshot-states (t2/select :model/Card :id [:in (vals copy-ids)]))))))))
 
 (deftest several-copies-are-compared-together-test
   (mt/with-model-cleanup [:model/Card]
@@ -129,3 +131,18 @@
       (testing "a copy whose source question is deleted"
         (t2/delete! :model/Card :id original)
         (is (= :missing-question (refusal-reason (copy-ids original))))))))
+
+(deftest snapshot-states-statement-count-test
+  (mt/with-model-cleanup [:model/Card]
+    (let [snapshots (vec (repeatedly 6 #(let [lower              (queries.tu/card! (-> (queries.tu/table-query :venues) (lib/limit 3)))
+                                              upper              (queries.tu/card! (queries.tu/card-query lower))
+                                              {:keys [copy-ids]} (queries.tu/copy-question! upper)]
+                                          (t2/delete! :model/Card :id lower)
+                                          (t2/select-one :model/Card :id (copy-ids upper)))))
+          counted   (fn [snapshots] (events.tu/statement-count! #(queries/snapshot-states snapshots)))]
+      (testing "a snapshot whose source question cannot be copied now is changed, with the reason"
+        (is (=? {:state :changed, :error {:reason :missing-question}}
+                (get (queries/snapshot-states snapshots) (:id (first snapshots))))))
+      (testing "the statements do not grow with the snapshots that cannot be copied"
+        (counted (subvec snapshots 0 1))
+        (is (= (counted (subvec snapshots 0 2)) (counted snapshots)))))))
