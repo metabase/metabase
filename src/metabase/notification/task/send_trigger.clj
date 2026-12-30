@@ -114,6 +114,8 @@
 
 (defn init-send-notification-triggers!
   "Initialize all notification subscription triggers.
+  Triggers that already exist move to the current timezone, since it may have changed while they couldn't be updated,
+  for example through `MB_REPORT_TIMEZONE`.
 
   Called when starting the instance."
   []
@@ -128,4 +130,5 @@
     (doseq [subscription-id to-delete]
       (delete-trigger-for-subscription! subscription-id))
     (doseq [subscription-id to-create]
-      (create-new-trigger! (get subscription-id->subscription subscription-id)))))
+      (create-new-trigger! (get subscription-id->subscription subscription-id))))
+  (update-send-notification-triggers-timezone!))

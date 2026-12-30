@@ -135,6 +135,8 @@
 
 (defn init-dashboard-subscription-triggers!
   "Update send pulse triggers for all active pulses.
+  Triggers that already exist move to the current timezone, since it may have changed while they couldn't be updated,
+  for example through `MB_REPORT_TIMEZONE`.
   Called once when Metabase starts up to create triggers for all existing PulseChannels"
   []
   (assert (task/scheduler) "Scheduler must be started before initializing SendPulse triggers")
@@ -142,4 +144,5 @@
                                (group-by #(select-keys % [:pulse_id :schedule_type :schedule_day :schedule_hour :schedule_frame]) results)
                                (update-vals results #(map :id %)))]
     (doseq [[{:keys [pulse_id] :as schedule-map} pc-ids] trigger-slot->pc-ids]
-      (update-send-pulse-trigger-if-needed! pulse_id schedule-map :add-pc-ids (set pc-ids)))))
+      (update-send-pulse-trigger-if-needed! pulse_id schedule-map :add-pc-ids (set pc-ids))))
+  (update-send-pulse-triggers-timezone!))
