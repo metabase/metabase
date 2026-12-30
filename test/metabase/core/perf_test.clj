@@ -10,8 +10,9 @@
    [metabase.util :as u])
   (:import
    (clojure.lang ExceptionInfo)
-   (java.io File)
+   (java.io File IOException)
    (java.nio.file Path)
+   (java.util.concurrent ScheduledThreadPoolExecutor)
    (jdk.jfr FlightRecorder Recording RecordingState)))
 
 (set! *warn-on-reflection* true)
@@ -110,3 +111,50 @@
           ;; so a failure here cannot leave an unbounded recording running for the rest of the test run
           (doseq [^Recording recording (set/difference (running-recordings) before)]
             (.close recording)))))))
+
+(defn- do-with-rolling-recording!
+  "Call `(f dir-path)` while a recording runs in rolling mode, and close every recording it leaves."
+  [f]
+  (let [before (running-recordings)]
+    (mt/with-temp-dir [dir "perf-test"]
+      (try
+        (#'perf/start-recording! dir)
+        (f (Path/of dir (into-array String [])))
+        (finally
+          (#'perf/stop-recording!)
+          (doseq [^Recording recording (set/difference (running-recordings) before)]
+            (.close recording)))))))
+
+(deftest failed-rotation-keeps-the-new-recording-test
+  (testing "a rotation that cannot write its file closes the old recording, and the new one is the current one"
+    (let [before (running-recordings)]
+      (do-with-rolling-recording!
+       (fn [^Path dir]
+         (is (thrown? IOException (#'perf/rotate-recording! (.resolve dir "missing"))))
+         (is (= #{@@#'perf/recording-atom} (set/difference (running-recordings) before))))))))
+
+(deftest stopping-waits-for-a-running-rotation-test
+  (testing "a rotation that is running when monitoring stops leaves no recording behind"
+    (let [before   (running-recordings)
+          create   (mt/original-fn #'perf/create-recording!)
+          rotating (promise)
+          resume   (promise)]
+      (do-with-rolling-recording!
+       (fn [dir]
+         (let [executor ^ScheduledThreadPoolExecutor @@#'perf/dump-executor-atom]
+           (.execute executor
+                     (fn []
+                       (mt/with-dynamic-fn-redefs [perf/create-recording! (fn []
+                                                                            (deliver rotating true)
+                                                                            (deref resume 10000 nil)
+                                                                            (create))]
+                         (#'perf/rotate-recording! dir))))
+           (is (true? (deref rotating 10000 ::timeout)))
+           (let [stopping (future (#'perf/stop-recording!))]
+             ;; the stop has reached the executor, and the rotation has yet to replace the recording
+             (is (true? (u/poll {:thunk #(.isShutdown executor), :done? true?, :timeout-ms 10000, :interval-ms 10})))
+             (deliver resume true)
+             (is (not= ::timeout (deref stopping 20000 ::timeout))))
+           (is (= {:left-running #{}, :recording nil}
+                  {:left-running (set/difference (running-recordings) before)
+                   :recording    @@#'perf/recording-atom}))))))))

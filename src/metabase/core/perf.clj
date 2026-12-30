@@ -98,6 +98,21 @@
     (.start recording)
     recording))
 
+(defn- rotate-recording!
+  "Replace the current recording with a new one, then dump the old one to a timestamped file in `dir-path`."
+  [^Path dir-path]
+  (let [new-recording                (create-recording!)
+        ;; before the dump, so a dump that fails leaves the new recording as the one to rotate or stop next
+        [^Recording old-recording _] (reset-vals! recording-atom new-recording)]
+    (try
+      (let [^String filename (generate-timestamped-filename)
+            output-file      (.resolve dir-path filename)]
+        (.stop old-recording)
+        (.dump old-recording output-file)
+        (log/infof "Performance info written to: %s" (str output-file)))
+      (finally
+        (.close old-recording)))))
+
 (defn- start-rolling-mode!
   "Start rolling directory mode. Every `interval-minutes`, dumps the current recording
    to a timestamped file in `dir-path` and starts a new recording. Data is only written
@@ -112,15 +127,7 @@
      executor
      ^Runnable (fn []
                  (try
-                   (let [^Recording old-recording @recording-atom
-                         ^String filename (generate-timestamped-filename)
-                         output-file (.resolve dir-path filename)
-                         new-recording (create-recording!)]
-                     (.stop old-recording)
-                     (.dump old-recording output-file)
-                     (.close old-recording)
-                     (reset! recording-atom new-recording)
-                     (log/infof "Performance info written to: %s" (str output-file)))
+                   (rotate-recording! dir-path)
                    (catch Throwable e
                      (log/warnf "Error during rolling performance dump: %s" (ex-message e)))))
      interval-minutes
@@ -128,14 +135,24 @@
      TimeUnit/MINUTES)
     (reset! dump-executor-atom executor)))
 
+(defn- stop-dump-executor!
+  "Stop the scheduled dumps, waiting a few seconds for one that is running."
+  []
+  (when-let [^ScheduledThreadPoolExecutor executor (first (reset-vals! dump-executor-atom nil))]
+    (.shutdown executor)
+    (when-not (.awaitTermination executor 5 TimeUnit/SECONDS)
+      (.shutdownNow executor))))
+
 (defn- stop-recording!
   "Stops and closes the JFR recording if one is active."
   []
+  ;; before the recording is read, since a rotation that is running can replace it
+  (try
+    (stop-dump-executor!)
+    (catch Throwable e
+      (log/warnf "Error stopping the performance dumps: %s" (ex-message e))))
   (when-let [^Recording recording @recording-atom]
     (try
-      (when-let [^ScheduledThreadPoolExecutor executor @dump-executor-atom]
-        (.shutdownNow executor)
-        (reset! dump-executor-atom nil))
       (.stop recording)
       ;; In rolling mode, dump the final partial recording before closing
       (when-let [^Path dir-path @rolling-dir-atom]
