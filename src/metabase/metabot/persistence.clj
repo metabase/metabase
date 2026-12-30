@@ -42,8 +42,9 @@
 (def persisted-structured-output-keys
   "Subset of `:structured-output` that must survive persistence so
   `metabase-enterprise.metabot-analytics.queries` can surface generated
-  queries on the admin detail page."
-  [:query-id :query-content :query :database :chart-type])
+  queries on the admin detail page, and so that [[tool-part->llm-messages]] can name the query and the chart of a
+  `run_query` call whose results are hidden."
+  [:query-id :query-content :query :database :chart-id :chart-type])
 
 (defn- trim-structured-output [structured]
   (when (map? structured)
@@ -101,7 +102,8 @@
   pairs merge into a single `tool-<name>` part whose `:state` reflects the
   status; the stored `:output` is the trimmed result map
   (see [[tool-result->storable-output]]). A failed call becomes an `output-error` part. That part keeps the text,
-  the class and the code of the failure (see [[storable-error]]), but not its message for the user."
+  the class and the code of the failure (see [[storable-error]]), but not its message for the user. A failed call that
+  kept a query, such as a `run_query` call whose new query timed out, stores it in `:structuredOutput`."
   [parts]
   (let [outputs (into {}
                       (comp (filter #(= :tool-output (:type %)))
@@ -120,7 +122,9 @@
                                ;; From the result, not the part: a failed call carries its `:error`
                                ;; there and nowhere else. Reading the part stored every failure as
                                ;; `output-available`, so history and replay saw a success.
-                               error  (get-in output [:result :error])]
+                               error  (get-in output [:result :error])
+                               kept   (when error
+                                        (trim-structured-output (get-in output [:result :structured-output])))]
                            (cond-> {:type       (str "tool-" (:function part))
                                     :toolCallId (:id part)
                                     :state      (cond
@@ -143,7 +147,10 @@
                              (assoc :errorText (tool-result->error-text (:result output)))
 
                              (some? error)
-                             (merge (storable-error error))))
+                             (merge (storable-error error))
+
+                             kept
+                             (assoc :structuredOutput kept)))
                          :data {:type (str "data-" (or (:data-type part) "data"))
                                 :data (:data part)}
                          (do (log/warn "Dropping internal part with no v2 storage representation"
@@ -534,6 +541,21 @@
   (and (not (metabot.settings/metabot-query-execution-enabled?))
        (metabot.tools/query-result-tool? (schema.v2/tool-part-name part))))
 
+(defn- hidden-failed-run
+  "The note replayed for a hidden failure of a query that the call kept, whose text can quote the database."
+  [{:keys [query-id]}]
+  (str "Query " query-id " failed. Its error is hidden: query execution is turned off."))
+
+(defn- hidden-new-query-run
+  "The note replayed for a hidden `run_query` call that built a new query, so the model keeps the query's ID, and the
+  ID of the chart that the call showed."
+  [output]
+  (let [{:keys [query-id chart-id]} (:structured_output output)]
+    (str (if query-id (str "Query " query-id) "A query")
+         " was run"
+         (when chart-id (str " and shown to the user as chart " chart-id))
+         ". Its results are hidden: query execution is turned off.")))
+
 (defn tool-part->llm-messages
   "A stored v2 tool part → LLM history pair: the assistant tool call plus its
   tool result. An unresolved (`input-available`) call is paired with a
@@ -548,7 +570,8 @@
   The result text is the text that the adapters sent in the turn that stored the part (see
   [[metabase.metabot.self.core/tool-result-text]]), so the next turn's request starts with the same bytes. There are
   three exceptions:
-  - While query execution is off, a stored query result is replaced with a note that it is hidden.
+  - While query execution is off, a stored query result is replaced with a note that it is hidden. For a `run_query`
+    call that built a new query, the note keeps the query's ID. When the run of that query failed, the note says so.
   - A row stored while persistence kept only the first sentence of an undeclared failure's text, not the text that was
     sent, replays that stored sentence.
   - A successful result whose `:output` (or the result itself, when it is not a map) is not a string replays as the
@@ -557,14 +580,26 @@
   ([part] (tool-part->llm-messages part nil))
   ([part {:keys [on-unresolved]}]
    (when (schema.v2/tool-part? part)
-     (let [{:keys [state input output errorText toolCallId]} part
+     (let [{:keys [state input output errorText structuredOutput toolCallId]} part
            error   (when (= "output-error" state) (replayed-error part))
            content (case state
-                     "output-available" (if (hidden-query-results? part)
-                                          hidden-query-results
-                                          (self.core/tool-result-text output))
-                     "output-error"     (if (str/blank? errorText)
+                     "output-available" (cond
+                                          (not (hidden-query-results? part))
+                                          (self.core/tool-result-text output)
+
+                                          (metabot.tools/new-query-run? (schema.v2/tool-part-name part) input)
+                                          (hidden-new-query-run output)
+
+                                          :else
+                                          hidden-query-results)
+                     "output-error"     (cond
+                                          (and structuredOutput (hidden-query-results? part))
+                                          (hidden-failed-run structuredOutput)
+
+                                          (str/blank? errorText)
                                           self.core/failed-tool-result-text
+
+                                          :else
                                           errorText)
                      "input-available"  (when-not (= on-unresolved :skip)
                                           "Tool execution interrupted by user")
