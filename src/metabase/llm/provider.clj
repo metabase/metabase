@@ -239,6 +239,8 @@
     ;; A service account key authenticates on its own (it can carry the project); an OAuth token needs the project
     ;; named beside it.
     :required-any  [[:service-account-key] [:oauth-access-token :project-id]]
+    ;; not :location, which only picks among Google's own hosts
+    :routing-fields [:project-id :endpoint-id]
     :fields        [{:key         :project-id
                      :label       (deferred-tru "Project ID")
                      :type        :text
@@ -511,6 +513,10 @@
               (map :key))
         (:fields (provider-type type-name))))
 
+(defn- routing-field-keys
+  [type-name]
+  (into [:base-url] (:routing-fields (provider-type type-name))))
+
 (defn singleton-type?
   "Whether at most one connection of `type-name` can exist. True for the Metabase-managed provider, which is a
   property of the instance's subscription rather than a credential an admin can hold several of."
@@ -567,6 +573,21 @@
     (let [parts (map #(if (string? %) % (u/trimmed-string (get config %))) field-keys)]
       (when (every? some? parts)
         (str/join "/" parts)))))
+
+(defn assert-model-matches-config!
+  "Throw a 400 when `model` has the shape of a model a `type-name` connection names in its own `config`, like Google's
+  `endpoints/{id}`, and `config` names another model or none. Such a model decides where the connection's credentials
+  go, so only an edit of the connection, which asks for them again, can change it."
+  [type-name config model]
+  (let [[prefix] (model-fields type-name)]
+    (when (and (string? prefix)
+               (str/starts-with? (str model) (str prefix "/"))
+               (not= model (connection-model type-name config)))
+      (throw (ex-info (tru "This connection does not serve {0}. Change it in the provider connection settings."
+                           (pr-str model))
+                      {:status-code 400
+                       :api-error   true
+                       :error-code  :llm-model-not-in-connection-config})))))
 
 (defn- validate-field-value!
   "Run one field's `:validate` hook against the value `config` supplies for it, if it has both."
@@ -886,7 +907,7 @@
   "Drop `conn`'s stored base URL when layering `env-config` over it would send an environment-supplied secret to a
   URL that came from the app DB, leaving the type's default to stand in.
 
-  [[assert-base-url-change-authorized!]] refuses to point a connection somewhere new while carrying a secret the API
+  [[assert-routing-change-authorized!]] refuses to point a connection somewhere new while carrying a secret the API
   caller did not freshly supply, and a secret the environment supplies can never be re-supplied through the API at
   all. That check runs when the base URL is written, so it cannot account for a variable set afterwards.
   Deciding it again here makes the rule hold whichever order the two arrived in.
@@ -1236,16 +1257,49 @@
       (or (u/trimmed-string (setting/env-var-value setting-kw))
           (get (with-field-defaults group-type {}) field)))))
 
-(defn assert-base-url-change-authorized!
-  "Reject moving a connection while carrying a secret that the API caller did not freshly supply.
+(defn- routing-change-message
+  [type-name field env-secret? legacy-setting?]
+  (let [base-url? (= :base-url field)
+        label     (str (:label (field-descriptor type-name field)))
+        env-var   (get (connection-env-vars type-name) field)]
+    (cond
+      env-secret?
+      (cond
+        ;; the message names the variable because the operator can change only that. A create has no base URL of
+        ;; its own to change.
+        base-url?
+        (tru "This connection''s credentials come from environment variables, so its base URL has to as well. Set {0}."
+             (or env-var "the matching base URL variable"))
+
+        env-var
+        (tru "This connection''s credentials come from environment variables, so its {0} has to as well. Set {1}."
+             label env-var)
+
+        :else
+        (tru "This connection''s credentials come from environment variables, so its {0} cannot be changed here."
+             label))
+
+      legacy-setting?
+      (if base-url?
+        (tru "Use the provider connection settings to change the base URL and enter the credentials again.")
+        (tru "Use the provider connection settings to change the {0} and enter the credentials again." label))
+
+      :else
+      (if base-url?
+        (tru "Enter this connection''s credentials again to point it at a different base URL.")
+        (tru "Enter this connection''s credentials again to change where its requests go.")))))
+
+(defn assert-routing-change-authorized!
+  "Reject a change to where a connection's requests go while it carries a secret that the API caller did not freshly
+  supply.
 
   `old-config` and `new-config` are the effective configs before and after the edit, including environment overlays;
-  registry defaults and normalization are applied here before comparing their base URLs. `submitted-config` is the
-  unmerged client input, so an omitted secret or one echoed back masked does not count as fresh. `env-fields` names
-  values the client cannot re-supply and gets a more actionable error. `legacy-setting?` says the caller is a
-  one-setting-at-a-time API that cannot submit the URL and credentials together."
+  registry defaults and normalization are applied here before comparing them. `submitted-config` is the unmerged
+  client input, so an omitted secret or one echoed back masked does not count as fresh. `env-fields` names values the
+  client cannot re-supply and gets a more actionable error. `legacy-setting?` says the caller is a
+  one-setting-at-a-time API that cannot submit the field and credentials together."
   ([type-name old-config new-config submitted-config env-fields]
-   (assert-base-url-change-authorized! type-name old-config new-config submitted-config env-fields nil))
+   (assert-routing-change-authorized! type-name old-config new-config submitted-config env-fields nil))
   ([type-name old-config new-config submitted-config env-fields {:keys [legacy-setting?]}]
    (let [old-config      (with-field-defaults type-name old-config)
          new-config      (with-field-defaults type-name new-config)
@@ -1255,33 +1309,25 @@
          fresh-secret?   (fn [field]
                            (and (not (contains? env-fields field))
                                 (typed-value submitted-config field)))
-         missing-secrets (remove fresh-secret? carried-secrets)]
-     (when (and (not= (:base-url old-config) (:base-url new-config))
-                (seq missing-secrets))
-       (let [env-secret? (some env-fields missing-secrets)]
-         (throw (ex-info (cond
-                           env-secret?
-                           ;; the message names the variable because the operator can change only that. A create has
-                           ;; no base URL of its own to change.
-                           (tru "This connection''s credentials come from environment variables, so its base URL has to as well. Set {0}."
-                                (get (connection-env-vars type-name) :base-url "the matching base URL variable"))
-
-                           legacy-setting?
-                           (tru "Use the provider connection settings to change the base URL and enter the credentials again.")
-
-                           :else
-                           (tru "Enter this connection''s credentials again to point it at a different base URL."))
-                         {:status-code   400
-                          :api-error     true
-                          :error-code    :llm-base-url-change-requires-credentials
-                          :field         :base-url
-                          :secrets       (mapv name missing-secrets)
-                          :response/keys #{:field}})))))))
+         missing-secrets (remove fresh-secret? carried-secrets)
+         changed-field   (some #(when (not= (get old-config %) (get new-config %)) %)
+                               (routing-field-keys type-name))]
+     (when (and changed-field (seq missing-secrets))
+       (throw (ex-info (routing-change-message type-name changed-field (some env-fields missing-secrets)
+                                               legacy-setting?)
+                       {:status-code   400
+                        :api-error     true
+                        :error-code    (if (= :base-url changed-field)
+                                         :llm-base-url-change-requires-credentials
+                                         :llm-routing-change-requires-credentials)
+                        :field         changed-field
+                        :secrets       (mapv name missing-secrets)
+                        :response/keys #{:field}}))))))
 
 (defn- assert-credential-write-authorized!
   "Reject adding a secret to a connection sitting on a base URL this API cannot show the caller.
 
-  [[assert-base-url-change-authorized!]] binds the two together from the base URL's side. This is the other side:
+  [[assert-routing-change-authorized!]] binds the two together from the base URL's side. This is the other side:
   the per-provider settings write one field at a time, so a credential entered here arrives with no sight of where
   it will be sent. The connection settings submit the whole connection, base URL included, so they are where a
   connection on a custom URL takes its credentials.
@@ -1331,9 +1377,9 @@
       (log/infof "Attempted to set %s to an obfuscated value. Ignoring change." (name setting-kw))
       (do
         (when (request.current/current-request)
-          (if (= field :base-url)
+          (if (some #{field} (routing-field-keys group-type))
             (do
-              (when (contains? (:env-fields live) field)
+              (when (and (= field :base-url) (contains? (:env-fields live) field))
                 ;; Persisting an inert value underneath the environment overlay would make it live if the operator
                 ;; later removed that variable, carrying any stored credentials to a URL the API caller planted
                 ;; earlier.
@@ -1347,8 +1393,8 @@
                     new-config     (if value
                                      (assoc current-config field value)
                                      (dissoc current-config field))]
-                (assert-base-url-change-authorized! group-type current-config new-config {field value}
-                                                    (:env-fields live) {:legacy-setting? true})))
+                (assert-routing-change-authorized! group-type current-config new-config {field value}
+                                                   (:env-fields live) {:legacy-setting? true})))
             (when value
               (assert-credential-write-authorized! group-type field live)
               ;; with nothing stored yet, the connection this write creates, which runs on the default base URL

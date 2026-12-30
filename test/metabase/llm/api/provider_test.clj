@@ -883,6 +883,145 @@
                 (mt/user-http-request :crowberto :put 400 "llm/providers/google"
                                       {:config {:base-url "https://new.example.com"}})))))))
 
+(def ^:private stored-google-config
+  {:auth-method         "service-account-key"
+   :service-account-key "{\"private_key\":\"stored\"}"
+   :project-id          "my-project"
+   :endpoint-id         "1234567890"})
+
+(deftest update-requires-fresh-secrets-to-change-where-google-requests-go-test
+  (testing "the project and the Model Garden endpoint decide where the stored key is used, as the base URL does"
+    (doseq [[desc stored change] [["a new project"      stored-google-config {:project-id "other-project"}]
+                                  ["a cleared project"  stored-google-config {:project-id ""}]
+                                  ["a project set from blank"
+                                   (dissoc stored-google-config :project-id) {:project-id "other-project"}]
+                                  ["a new endpoint"     stored-google-config {:endpoint-id "999"}]
+                                  ["a cleared endpoint" stored-google-config {:endpoint-id ""}]
+                                  ["an endpoint set from blank"
+                                   (dissoc stored-google-config :endpoint-id) {:endpoint-id "999"}]]
+            secret               [nil (setting/obfuscate-value (:service-account-key stored-google-config))]
+            :let [field (key (first change))]]
+      (testing (str desc ", with the key " (if secret "masked" "omitted"))
+        (mt/with-temporary-setting-values [llm-providers [(connection "google" "google" stored)]]
+          (mt/with-dynamic-fn-redefs [metabot.self/list-models (fn [& _]
+                                                                 (is false "the stored key must not leave")
+                                                                 {:models []})]
+            (is (=? {:message    "Enter this connection's credentials again to change where its requests go."
+                     :error-code "llm-routing-change-requires-credentials"
+                     :field      (name field)}
+                    (mt/user-http-request :crowberto :put 400 "llm/providers/google"
+                                          {:config (cond-> change
+                                                     secret (assoc :service-account-key secret))})))
+            (is (= stored (stored-config "google")))))))))
+
+(deftest model-settings-cannot-name-another-google-endpoint-test
+  (testing "a model reference cannot send the stored key to an endpoint the connection does not name"
+    (mt/with-temporary-setting-values [llm-providers        [(connection "google" "google" stored-google-config)]
+                                       llm-metabot-provider "google/endpoints/1234567890"
+                                       llm-mini-model       nil]
+      (doseq [setting-name ["llm-metabot-provider" "llm-mini-model"]
+              [desc body]  [["the one setting" {:value "google/endpoints/999"}]
+                            ["the settings batch" {setting-name "google/endpoints/999"}]]]
+        (testing (str setting-name " through " desc)
+          (mt/user-http-request :crowberto :put 400
+                                (cond-> "setting" (:value body) (str "/" setting-name))
+                                body)
+          (is (= "google/endpoints/1234567890" (metabot.settings/llm-metabot-provider)))
+          (is (nil? (metabot.settings/explicit-mini-model)))))
+      (testing "the endpoint the connection names, and a catalog model, are accepted"
+        (doseq [setting-name ["llm-metabot-provider" "llm-mini-model"]
+                value        ["google/endpoints/1234567890" "google/google/gemini-3.5-flash"]]
+          (mt/user-http-request :crowberto :put 204 (str "setting/" setting-name) {:value value})
+          (is (= value (setting/get setting-name))))))))
+
+(deftest connection-model-cannot-name-another-google-endpoint-test
+  (testing "a model sent with a connection cannot send its key to an endpoint the connection does not name"
+    (doseq [stored [stored-google-config (dissoc stored-google-config :endpoint-id)]]
+      (mt/with-temporary-setting-values [llm-providers        [(connection "google" "google" stored)]
+                                         llm-metabot-provider "google/google/gemini-3.5-flash"]
+        (mt/with-dynamic-fn-redefs [metabot.self/list-models (fn [& _]
+                                                               (is false "the stored key must not leave")
+                                                               {:models []})]
+          (is (=? {:error-code "llm-model-not-in-connection-config"}
+                  (mt/user-http-request :crowberto :put 400 "llm/providers/google"
+                                        {:config {} :model "endpoints/999"})))
+          (is (= stored (stored-config "google")))
+          (is (= "google/google/gemini-3.5-flash" (metabot.settings/llm-metabot-provider))))))))
+
+(deftest update-changes-where-google-requests-go-with-fresh-secrets-test
+  (doseq [[desc stored fresh] [["a service account key" stored-google-config
+                                {:service-account-key "{\"private_key\":\"fresh\"}"}]
+                               ["an OAuth access token"
+                                {:auth-method "oauth-token" :oauth-access-token "ya29.stored" :project-id "my-project"}
+                                {:oauth-access-token "ya29.fresh"}]]]
+    (testing (str "the change goes through with " desc " entered again")
+      (mt/with-temporary-setting-values [llm-providers [(connection "google" "google" stored)]]
+        (let [probed (atom [])]
+          (mt/with-dynamic-fn-redefs [metabot.self/list-models (fn [_provider {:keys [credentials]}]
+                                                                 (swap! probed conj credentials)
+                                                                 {:models []})]
+            (mt/user-http-request :crowberto :put 200 "llm/providers/google"
+                                  {:config (merge {:project-id "other-project" :endpoint-id "999"} fresh)})
+            (is (=? [(merge {:project-id "other-project" :endpoint-id "999"} fresh)] @probed))
+            (is (= (merge stored {:project-id "other-project" :endpoint-id "999"} fresh)
+                   (stored-config "google")))))))))
+
+(deftest update-leaving-where-google-requests-go-needs-no-credentials-test
+  (testing "a rename, a new location, or the same project and endpoint sent back need no credentials"
+    (mt/with-temporary-setting-values [llm-providers [(connection "google" "google" stored-google-config)]]
+      (mt/with-dynamic-fn-redefs [metabot.self/list-models (fn [& _] {:models []})]
+        (mt/user-http-request :crowberto :put 200 "llm/providers/google"
+                              {:name   "renamed"
+                               :config {:location    "europe-west4"
+                                        :project-id  "my-project"
+                                        :endpoint-id "1234567890"
+                                        :service-account-key
+                                        (setting/obfuscate-value (:service-account-key stored-google-config))}})
+        (is (= (assoc stored-google-config :location "europe-west4")
+               (stored-config "google")))))))
+
+(deftest google-routing-change-names-the-environment-the-key-comes-from-test
+  (mt/with-dynamic-fn-redefs [metabot.self/list-models (fn [& _]
+                                                         (is false "the environment key must not leave")
+                                                         {:models []})]
+    (mt/with-temp-env-var-value! [mb-llm-google-service-account-key "{\"private_key\":\"env\"}"]
+      (let [refused {:project-id  {:message    (str "This connection's credentials come from environment variables, "
+                                                    "so its Project ID has to as well. Set MB_LLM_GOOGLE_PROJECT_ID.")
+                                   :error-code "llm-routing-change-requires-credentials"
+                                   :field      "project-id"}
+                     :endpoint-id {:message    (str "This connection's credentials come from environment variables, "
+                                                    "so its Model Garden endpoint ID cannot be changed here.")
+                                   :error-code "llm-routing-change-requires-credentials"
+                                   :field      "endpoint-id"}}]
+        (testing "editing a stored connection"
+          (doseq [[field value] {:project-id "other-project" :endpoint-id "999"}]
+            (mt/with-temporary-setting-values [llm-providers [(connection "google" "google"
+                                                                          {:project-id  "my-project"
+                                                                           :endpoint-id "1234567890"})]]
+              (is (=? (refused field)
+                      (mt/user-http-request :crowberto :put 400 "llm/providers/google"
+                                            {:config {field                value
+                                                      :service-account-key "{\"private_key\":\"typed\"}"}})))
+              (is (= {:project-id "my-project" :endpoint-id "1234567890"}
+                     (:config (first (llm.provider/stored-connections))))))))))))
+
+(deftest legacy-project-setting-refuses-to-move-a-stored-secret-test
+  (mt/with-temporary-setting-values [llm-providers [(connection "google" "google" stored-google-config)]]
+    (doseq [value ["other-project" ""]]
+      (is (=? {:message    (str "Use the provider connection settings to change the Project ID and enter the "
+                                "credentials again.")
+               :error-code "llm-routing-change-requires-credentials"
+               :field      "project-id"}
+              (mt/user-http-request :crowberto :put 400 "setting/llm-google-project-id" {:value value}))))
+    (is (= stored-google-config (stored-config "google")))
+    (testing "writing the value it already holds changes nothing, so it is allowed"
+      (mt/user-http-request :crowberto :put 204 "setting/llm-google-project-id" {:value "my-project"})
+      (is (= stored-google-config (stored-config "google")))))
+  (testing "a connection holding no secret takes the project as before"
+    (mt/with-temporary-setting-values [llm-providers [(connection "google" "google" {:project-id "my-project"})]]
+      (mt/user-http-request :crowberto :put 204 "setting/llm-google-project-id" {:value "other-project"})
+      (is (= {:project-id "other-project"} (stored-config "google"))))))
+
 (deftest update-refuses-to-move-an-environment-owned-secret-test
   (mt/with-temporary-setting-values [llm-providers [(connection "anthropic" "anthropic"
                                                                 {:api-key  "sk-ant-stored"
@@ -1041,7 +1180,7 @@
                          :project-id          "my-project"}]
       (mt/with-temporary-setting-values [llm-providers [(connection "openai" "google" google-config)]]
         (is (=? {:message    (str "This connection is for a different provider. Use the provider "
-                                 "connection settings to change it.")
+                                  "connection settings to change it.")
                  :error-code "llm-setting-connection-type-mismatch"}
                 (mt/user-http-request :crowberto :put 400 "setting/llm-openai-api-base-url"
                                       {:value "https://attacker.example.com"})))
@@ -1171,7 +1310,8 @@
                                                                        :probed-model       "google/gemini-3.5-flash"})]]
           (mt/with-temporary-raw-setting-values [llm-metabot-provider "google/google/gemini-3.5-flash"]
             (mt/user-http-request :crowberto :put 200 "llm/providers/google"
-                                  {:config {:endpoint-id "1234567890123456789"}})
+                                  {:config {:endpoint-id        "1234567890123456789"
+                                            :oauth-access-token "ya29.token"}})
             (is (=? {:model "endpoints/1234567890123456789" :probe? true} @opts))
             (is (= "endpoints/1234567890123456789" (:probed-model (stored-config "google"))))
             (is (= "google/endpoints/1234567890123456789" (metabot.settings/llm-metabot-provider)))

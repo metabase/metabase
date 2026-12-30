@@ -498,6 +498,50 @@ describe("ProviderConnectionForm editing a fixed-catalog connection", () => {
     ).not.toHaveProperty("model");
   });
 
+  it("shows a refusal that names a field on that field", async () => {
+    setupGoogle(
+      createMockLlmProviderConnection({
+        key: "google",
+        type: "google",
+        name: "Google Gemini Enterprise",
+        config: {
+          "auth-method": "oauth-token",
+          "oauth-access-token": "**********en",
+          "project-id": "my-project",
+        },
+      }),
+    );
+    const message =
+      "Enter this connection's credentials again to change where its requests go.";
+    fetchMock.modifyRoute("update-llm-provider", {
+      response: {
+        status: 400,
+        body: {
+          message,
+          field: "project-id",
+          "error-code": "llm-routing-change-requires-credentials",
+        },
+      },
+    });
+
+    const projectId = await screen.findByLabelText("Project ID");
+    await userEvent.clear(projectId);
+    await userEvent.type(projectId, "other-project");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(projectId).toHaveAccessibleDescription(
+        expect.stringContaining(message),
+      );
+    });
+    expect(projectId).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getAllByText(message)).toHaveLength(1);
+
+    await userEvent.type(projectId, "-2");
+    expect(projectId).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
   it("disables the fields the environment owns and leaves the rest editable", async () => {
     setupGoogle(
       createMockLlmProviderConnection({

@@ -469,8 +469,9 @@
           effective (llm.provider/effective-config conn env-config)]
       (llm.provider/assert-credentials-not-captured! conn submitted env-config)
       ;; a secret the environment supplies may only go where the environment points, as on update
-      (llm.provider/assert-base-url-change-authorized! type env-config effective submitted (keys env-config))
+      (llm.provider/assert-routing-change-authorized! type env-config effective submitted (keys env-config))
       (llm.provider/validate-config! type effective)
+      (llm.provider/assert-model-matches-config! type effective model)
       (let [{:keys [connection-info] :as listed} (verify-credentials! conn effective model)
             conn              (update conn :config with-connection-info connection-info)
             had-usable-model? (metabot-has-a-usable-model?)]
@@ -516,15 +517,16 @@
                      (not-empty name)   (assoc :name name))
         ;; what the connection will actually run on, which is not everything it merged
         effective  (llm.provider/effective-config merged env-config)]
-    ;; Before validation probes the new URL with the effective credentials, require proof that the caller holds every
-    ;; secret that would travel there. Omitted and masked secrets were merged from storage; env-owned ones cannot be
-    ;; re-supplied through this API at all.
-    (llm.provider/assert-base-url-change-authorized! conn-type (:config live) effective client-cfg
-                                                     (:env-fields live))
+    ;; Before validation probes where the connection now points with the effective credentials, require proof that the
+    ;; caller holds every secret that would travel there. Omitted and masked secrets were merged from storage; env-owned
+    ;; ones cannot be re-supplied through this API at all.
+    (llm.provider/assert-routing-change-authorized! conn-type (:config live) effective client-cfg
+                                                    (:env-fields live))
     ;; and before the completeness check, which would otherwise report a credential the environment has moved this
     ;; connection away from as one the admin never entered
     (llm.provider/assert-credentials-not-captured! merged client-cfg env-config)
     (llm.provider/validate-config! conn-type effective)
+    (llm.provider/assert-model-matches-config! conn-type effective model)
     (let [{:keys [connection-info] :as listed}
           (verify-credentials! merged effective (or model (selected-model conn-key)))
           merged                   (update merged :config with-connection-info connection-info)
