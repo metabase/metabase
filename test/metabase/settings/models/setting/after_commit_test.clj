@@ -207,6 +207,25 @@
       (is (= :reloaded (setting.cache/force-restore-cache!)))
       (is (= "remote" (after-commit-b))))))
 
+(deftest overlapping-direct-writes-make-a-check-due-test
+  (testing "when another write makes this write's reload obsolete, the next read checks the app DB"
+    (with-ab
+      (let [select!     (mt/original-fn #'settings.db/setting-values-by-key)
+            state       (setting.cache/current-state)
+            intervened? (atom false)]
+        (t2/update! :model/Setting :key "after-commit-b" {:value "winner"})
+        ;; recent, so that a check is due only if the write makes it so
+        (.set ^AtomicLong (:last-update-check state) (System/nanoTime))
+        (mt/with-dynamic-fn-redefs [settings.db/setting-values-by-key
+                                    (fn []
+                                      (let [values (select!)]
+                                        (when (compare-and-set! intervened? false true)
+                                          (setting.cache/update-cache! "after-commit-b" "loser"))
+                                        values))]
+          (setting.cache/update-settings-last-updated!))
+        (is (true? @intervened?))
+        (is (= "winner" (after-commit-b)))))))
+
 (deftest reload-during-a-private-write-test
   (with-ab
     (t2/with-transaction [_conn]

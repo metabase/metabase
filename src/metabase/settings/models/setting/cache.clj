@@ -254,7 +254,11 @@
   (store-marker!)
   ;; The whole cache, not just the marker: the write above replaced the marker of any instance that committed since
   ;; this cache was loaded, so this cache would otherwise miss that instance's values until the marker next changes.
-  (restore-cache!))
+  (let [state (current-state)]
+    ;; Overlapping writes can each make the other's reload obsolete, which leaves the cache without a marker and maybe
+    ;; with the value that lost. So make a check due now.
+    (when (= :not-checked (restore-cache! state))
+      (.set ^AtomicLong (:last-update-check state) 0))))
 
 (defn cached-marker
   "The `settings-last-updated` marker that the cache in `state` (by default, the state for the application DB this
