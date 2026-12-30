@@ -414,6 +414,7 @@ export const createMockSettings = (
   "site-url": "http://localhost:3000",
   "site-uuid": "1234",
   "slack-app-token": null,
+  "slack-configured?": false,
   "slack-token-valid?": false,
   "start-of-week": "sunday",
   "security-center-email-recipients": null,

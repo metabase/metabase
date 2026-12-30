@@ -20,6 +20,7 @@
         "This should be used for all new Slack integrations starting in Metabase v0.42.0."))
   :encryption :when-encryption-key-set
   :visibility :settings-manager
+  :sensitive? true
   :getter (fn []
             (-> (setting/get-value-of-type :string :slack-app-token)
                 (u.str/mask 9))))
@@ -403,9 +404,10 @@
 (defsetting slack-configured?
   "Is Slack integration configured?"
   :type       :boolean
-  :visibility :internal
-  :getter     (fn [] (boolean (slack-app-token)))
+  :visibility :settings-manager
+  :getter     (fn [] (boolean (unobfuscated-slack-app-token)))
   :export?    false
+  :doc        false
   :setter     :none)
 
 ;;; Retry settings for delivering notifications via channels. The retry machinery itself lives in
