@@ -71,11 +71,7 @@ const loadAppliedSeqByPluginId = new Map<CustomVizPluginId, number>();
 
 const inFlightPluginLoads = new Map<
   CustomVizPluginId,
-  {
-    hash: string | null;
-    bundleUrl: string;
-    promise: Promise<VisualizationDisplay | null>;
-  }
+  { hash: string | null; promise: Promise<VisualizationDisplay | null> }
 >();
 
 /**
@@ -359,20 +355,11 @@ export async function loadCustomVizPlugin(
 
   const inFlight = inFlightPluginLoads.get(plugin.id);
   if (inFlight && inFlight.hash === currentHash) {
-    const display = await inFlight.promise;
-    // Each guest token has its own bundle url, so another token's failed load
-    // says nothing about this one.
-    return display || inFlight.bundleUrl === plugin.bundle_url
-      ? display
-      : loadCustomVizPlugin(plugin, options);
+    return inFlight.promise;
   }
 
   const promise = fetchAndRegisterCustomVizPlugin(plugin, options);
-  inFlightPluginLoads.set(plugin.id, {
-    hash: currentHash,
-    bundleUrl: plugin.bundle_url,
-    promise,
-  });
+  inFlightPluginLoads.set(plugin.id, { hash: currentHash, promise });
   try {
     return await promise;
   } finally {
