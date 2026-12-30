@@ -3684,7 +3684,8 @@
            settings
            util
            warehouses
-           warehouses.schema}
+           warehouses.schema
+           warehouses.secrets}
    :model-exports #{:model/DatabaseRouter}
    :model-imports #{:model/Database :model/Transform}}
 
