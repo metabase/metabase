@@ -99,10 +99,6 @@ export function addSummaryValue(name: string) {
   pickSummaryOption("values", name);
 }
 
-export function addSummaryGrouping(name: string) {
-  pickSummaryOption("columns", name);
-}
-
 export function addSummaryRow(name: string) {
   pickSummaryOption("rows", name);
 }

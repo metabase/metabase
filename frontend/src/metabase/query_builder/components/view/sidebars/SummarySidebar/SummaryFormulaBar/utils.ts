@@ -149,7 +149,6 @@ function withPreviousBucket(
 ): Lib.ColumnMetadata {
   const temporalBucket =
     previousBreakout && Lib.temporalBucket(previousBreakout);
-  const binning = previousBreakout && Lib.binning(previousBreakout);
   if (temporalBucket) {
     const bucket = findBucket(
       query,
@@ -159,17 +158,6 @@ function withPreviousBucket(
     );
     if (bucket) {
       return Lib.withTemporalBucket(column, bucket);
-    }
-  }
-  if (binning) {
-    const bucket = findBucket(
-      query,
-      stageIndex,
-      Lib.availableBinningStrategies(query, stageIndex, column),
-      binning,
-    );
-    if (bucket) {
-      return Lib.withBinning(column, bucket);
     }
   }
   return Lib.withDefaultBucket(query, stageIndex, column);
