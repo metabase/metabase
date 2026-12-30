@@ -31,7 +31,6 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.match :as match]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -121,8 +120,12 @@
           upstream-in-sandbox?    (or in-sandbox? (some? sandboxed-table-id))
           ad-hoc?                 (not (or upstream-source-card-id in-sandbox?))]
       (apply merge-with merge-source-ids
-             (when card-id
+             ;; a Card a Sandbox reads is the Sandbox's, which the user need not read
+             (when (and card-id (not upstream-in-sandbox?))
                {:card-ids #{card-id}})
+             (when-let [referenced (and (not upstream-in-sandbox?)
+                                        (not-empty (:query-permissions/referenced-card-ids stage)))]
+               {:referenced-card-ids (set referenced)})
              (when sandboxed-table-id
                (cond-> {:table-ids #{sandboxed-table-id}}
                  ad-hoc? (assoc :table-query-ids #{sandboxed-table-id})))
@@ -158,8 +161,8 @@
 
   1. Does the stage have a :qp/stage-is-from-source-card key?
 
-     If there's no parent-source-card-id, add the source-card id to the card-ids set and
-     continue the match setting parent-source-card-id.
+     Unless the stage comes from a Sandbox (it, or a stage it feeds, has a :query-permissions/sandboxed-table key),
+     add the source-card id to the card-ids set. Continue the match setting parent-source-card-id.
 
   2. Does the stage have a :query-permissions/sandboxed-table key?
 
@@ -177,7 +180,7 @@
      to the table-query-ids set."
   [query :- ::query]
   (let [query (->mbql5 query)]
-    (cond-> (stages-source-ids (:stages query) nil false)
+    (cond-> (dissoc (stages-source-ids (:stages query) nil false) :referenced-card-ids)
       (lib/native-only-query? query) (assoc :native? true))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
@@ -240,10 +243,11 @@
     (preprocess-query query)))
 
 (defn- referenced-card-ids
-  "Return the union of all the `:query-permissions/referenced-card-ids` sets anywhere in the query."
+  "The union of the `:query-permissions/referenced-card-ids` of `query`, a preprocessed query, and of its stages that do
+  not come from a Sandbox."
   [query]
-  (not-empty (into #{} cat (match/match-all query
-                             {:query-permissions/referenced-card-ids ids} ids))))
+  (not-empty (into (set (:query-permissions/referenced-card-ids query))
+                   (:referenced-card-ids (stages-source-ids (:stages (->mbql5 query)) nil false)))))
 
 (def ResolvedSourceIds
   "Everything [[required-perms-for-query]] and the data-access lens read from a preprocessed query."
