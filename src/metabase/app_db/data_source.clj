@@ -175,7 +175,8 @@
   (let [{:keys [subprotocol subname], :as spec} (mdb.spec/spec db-type (set/rename-keys details {:dbname :db}))
         _                                       (assert subprotocol)
         _                                       (assert subname)
-        url                                     (format "jdbc:%s:%s" subprotocol subname)
+        url                                     (cond-> (format "jdbc:%s:%s" subprotocol subname)
+                                                  (= db-type :mysql) mdb.spec/add-mysql-app-db-url-options)
         properties                              (some-> (not-empty (dissoc spec :classname :subprotocol :subname))
                                                         remove-shadowed-azure-managed-identity-client-id
                                                         connection-pool/map->properties)]

@@ -53,7 +53,7 @@
    :subprotocol                   "mysql"
    :subname                       (str "//localhost:3306/" db
                                        "?permitMysqlScheme=true&nullCatalogMeansCurrent=true"
-                                       "&connectionCollation=utf8mb4_unicode_ci&readOnlyPropagatesToServer=false")})
+                                       "&readOnlyPropagatesToServer=false")})
 
 (deftest mysql-default-port-test
   (testing "Check that we default to port 3306 for MySQL databases, if `:port` is `nil`"
@@ -67,24 +67,29 @@
 
 (deftest ^:parallel add-mysql-url-options-test
   (testing "an option that is already in the URL wins"
-    (is (= (str "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true&nullCatalogMeansCurrent=true"
-                "&connectionCollation=utf8mb4_unicode_ci")
+    (is (= "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true&nullCatalogMeansCurrent=true"
            (mdb.spec/add-mysql-url-options
             "jdbc:mysql://localhost/db?permitMysqlScheme&readOnlyPropagatesToServer=true"))))
   (testing "a database named like an option does not count as the option"
     (is (= (str "//localhost/permitMysqlScheme?permitMysqlScheme=true&nullCatalogMeansCurrent=true"
-                "&connectionCollation=utf8mb4_unicode_ci&readOnlyPropagatesToServer=false")
+                "&readOnlyPropagatesToServer=false")
            (mdb.spec/add-mysql-url-options "//localhost/permitMysqlScheme"))))
   (testing "the client's other name for an option counts as the option"
-    (is (= (str "//localhost/db?nullDatabaseMeansCurrent=false&permitMysqlScheme=true"
-                "&connectionCollation=utf8mb4_unicode_ci&readOnlyPropagatesToServer=false")
+    (is (= "//localhost/db?nullDatabaseMeansCurrent=false&permitMysqlScheme=true&readOnlyPropagatesToServer=false"
            (mdb.spec/add-mysql-url-options "//localhost/db?nullDatabaseMeansCurrent=false"))))
   (testing "the client only accepts permitMysqlScheme in this case"
     (is (str/includes? (mdb.spec/add-mysql-url-options "//localhost/db?PERMITMYSQLSCHEME=true")
                        "&permitMysqlScheme=true"))))
 
+(deftest ^:parallel add-mysql-app-db-url-options-test
+  (testing "the app DB's connections get the collation of its tables, unless the URL has one"
+    (is (= (str (mdb.spec/add-mysql-url-options "//localhost/db") "&connectionCollation=utf8mb4_unicode_ci")
+           (mdb.spec/add-mysql-app-db-url-options "//localhost/db")))
+    (is (= (mdb.spec/add-mysql-url-options "//localhost/db?connectionCollation=utf8mb4_bin")
+           (mdb.spec/add-mysql-app-db-url-options "//localhost/db?connectionCollation=utf8mb4_bin")))))
+
 (deftest ^:parallel update-mysql-url-options-test
-  (are [expected url] (= (mdb.spec/add-mysql-url-options expected)
+  (are [expected url] (= (mdb.spec/add-mysql-app-db-url-options expected)
                          (mdb.spec/update-mysql-url-options url))
     "jdbc:mysql://h/db"               "jdbc:mysql://h/db"
     "jdbc:mysql://h/db?useSSL=true"   "jdbc:mysql://h/db?useSSL=true"

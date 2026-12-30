@@ -60,22 +60,34 @@
    ;; sync would list the tables of every database the user can read. Sync can't pass the current database's name
    ;; instead, because on a PlanetScale replica that name has a routing suffix that matches no schema (#75929).
    ["nullCatalogMeansCurrent" "true" #"(?i)null(?:Catalog|Database)MeansCurrent"]
-   ;; The collation of string literals and casts, and of the app DB's tables. For MySQL 8 and later, 2.x used this one
-   ;; and 3.x uses the server's default, which can't be combined with those tables in a UNION.
-   ["connectionCollation" "utf8mb4_unicode_ci" #"(?i)connectionCollation"]
    ;; Keep `.setReadOnly` a local hint. Otherwise each call is an extra statement, and the server rejects writes from
    ;; native queries that work today.
    ["readOnlyPropagatesToServer" "false" #"(?i)readOnlyPropagatesToServer"]])
 
-(defn add-mysql-url-options
-  "Add the options the MariaDB client 3.x needs to a MySQL JDBC URL or subname. Options that are already there win."
-  [url]
+(def ^:private mysql-app-db-url-options
+  "Options for a connection to the app DB only, in the form of [[mysql-url-options]]."
+  [;; Give string literals and casts the collation of the app DB's tables. The server's default, which the client uses
+   ;; otherwise, can't be combined with those tables in a UNION. A warehouse's tables can have any collation, so its
+   ;; connections keep the server's default.
+   ["connectionCollation" "utf8mb4_unicode_ci" #"(?i)connectionCollation"]])
+
+(defn- add-url-options [url options]
   (reduce (fn [url [option value names]]
             (if (re-find (re-pattern (str "[?&](?:" names ")(?:=|&|$)")) url)
               url
               (str url (if (str/includes? url "?") "&" "?") option "=" value)))
           url
-          mysql-url-options))
+          options))
+
+(defn add-mysql-url-options
+  "Add the options the MariaDB client 3.x needs to a MySQL JDBC URL or subname. Options that are already there win."
+  [url]
+  (add-url-options url mysql-url-options))
+
+(defn add-mysql-app-db-url-options
+  "Add the options that a connection to the app DB needs to a MySQL JDBC URL. Options that are already there win."
+  [url]
+  (-> url add-mysql-url-options (add-url-options mysql-app-db-url-options)))
 
 (defn remove-preferred-ssl-mode
   "Remove `sslMode=PREFERRED` from `options`, a string like `a=1&b=2`."
@@ -86,12 +98,12 @@
        (str/join "&")))
 
 (defn update-mysql-url-options
-  "Change the options of a `jdbc:mysql:` URL written for the MariaDB client 2.x to ones that 3.x accepts."
+  "Change the options of an app DB's `jdbc:mysql:` URL written for the MariaDB client 2.x to ones that 3.x accepts."
   [url]
   (let [[address options] (str/split url #"\?" 2)
         options           (some-> options remove-preferred-ssl-mode not-empty)]
-    (add-mysql-url-options (cond-> address
-                             options (str "?" options)))))
+    (add-mysql-app-db-url-options (cond-> address
+                                    options (str "?" options)))))
 
 (defmethod spec :mysql
   [_ {:keys [host port db aws-iam ssl-cert]

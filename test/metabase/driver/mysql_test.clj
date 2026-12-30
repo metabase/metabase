@@ -436,8 +436,7 @@
             (sql-jdbc.conn/connection-details->spec :mysql sample-connection-details)))))
 
 (def ^:private url-options
-  (str "permitMysqlScheme=true&nullCatalogMeansCurrent=true&connectionCollation=utf8mb4_unicode_ci"
-       "&readOnlyPropagatesToServer=false"))
+  "permitMysqlScheme=true&nullCatalogMeansCurrent=true&readOnlyPropagatesToServer=false")
 
 (deftest ^:parallel connection-spec-test-3
   (testing "Connections that are `:ssl false` but with `useSSL` in the additional options should be treated as SSL (see #9629)"
@@ -943,15 +942,6 @@
         (testing "even when there are no values to tell from"
           (is (=? [{:base_type :type/Text}]
                   (mt/cols (run-native (str sql " WHERE 1 = 0"))))))))))
-
-(deftest text-literals-combine-with-utf8mb4-unicode-ci-columns-test
-  (testing "literals and casts have the collation they had with the 2.x client, which app DB tables use too"
-    (mt/test-driver :mysql
-      (do-with-column-table
-       "VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-       (fn [spec]
-         (is (= [{:c "1"}]
-                (jdbc/query spec ["SELECT LOWER(c) AS c FROM column_types UNION ALL SELECT CAST(1 AS CHAR)"]))))))))
 
 (deftest write-on-a-read-only-connection-test
   (testing "read-only is a hint to the client, so a native query that writes still runs"
