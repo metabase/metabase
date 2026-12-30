@@ -17,6 +17,7 @@ import {
   createMockCard,
   createMockCardQueryMetadata,
   createMockTable,
+  createMockUnsavedCard,
 } from "metabase-types/api/mocks";
 
 import { DataAttributeMappingEditor } from "./DataAttributeMappingEditor";
@@ -26,7 +27,7 @@ const tablePolicy: GroupTableAccessPolicy = {
   permission_id: 1,
   table_id: 1,
   group_id: 3,
-  card_id: null,
+  questions: [],
   attribute_remappings: {
     color: ["dimension", ["field", 11, null]],
   },
@@ -37,12 +38,14 @@ const cardPolicy: GroupTableAccessPolicy = {
   permission_id: 2,
   table_id: 0,
   group_id: 3,
-  card_id: 2,
+  questions: [],
   attribute_remappings: {
     color: ["dimension", ["field", 22, null]],
   },
 };
 const policyTable = createMockTable();
+
+const QUERY_CARD = createMockUnsavedCard();
 
 const options = ["type", "color", "personal", "other"];
 
@@ -71,7 +74,7 @@ const Wrapper = ({
       policyTable={policyTable}
       onChange={handleChange}
       shouldUseSavedQuestion={shouldUseSavedQuestion}
-      policy={policy}
+      queryCard={shouldUseSavedQuestion ? QUERY_CARD : null}
       attributesOptions={options.filter(
         (option) => !valueAttrs.includes(option),
       )}
@@ -84,8 +87,7 @@ const setup = async ({
 }: {
   shouldUseSavedQuestion: boolean;
 }) => {
-  // Unjustified type cast. FIXME
-  const card = createMockCard({ id: cardPolicy.card_id as number });
+  const card = createMockCard({ id: 2 });
   const cardQueryMetadata = createMockCardQueryMetadata({});
   setupTableQueryMetadataEndpoint(createMockTable());
   setupCardQueryMetadataEndpoint(card, cardQueryMetadata);
