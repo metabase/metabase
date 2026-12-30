@@ -811,11 +811,12 @@
     (URLDecoder/decode (str/replace (.getPath url) "+" "%2B") "UTF-8")))
 
 (defn- ensure-ssl-cert-readable!
-  "Throw unless `readable-paths` allows what the client reads for `ssl-cert`. Mirrors the client's own reading of
-  `serverSslCert`: inline PEM only when it starts with exactly `-----BEGIN CERTIFICATE-----`, then a URL if it parses
-  as one, and only otherwise a file on the Metabase host. A `file:` URL reads its local path; any other URL reads from
-  outside the allowlist, so is allowed only if every path is."
+  "Throw unless `readable-paths` allows what the client reads for `ssl-cert`: an inline PEM certificate, a URL, or a
+  file on the Metabase host.
+  A `file:` URL reads its local path. Any other URL reads from outside the allowlist, so is allowed only if every path
+  is."
   [^String ssl-cert]
+  ;; Stricter than the client, which takes anything that starts with `-----` as PEM.
   (when-not (str/starts-with? ssl-cert "-----BEGIN CERTIFICATE-----")
     (if-let [url (try (URL. ssl-cert) (catch MalformedURLException _ nil))]
       (when-not (driver-api/readable-path? (or (ssl-cert-url-local-path url) "/"))
@@ -858,6 +859,9 @@
                              :sslMode "VERIFY_CA"
                              :wrapperPlugins "iam")
                       (dissoc :auth-provider :use-auth-provider))
+
+                     additional-options
+                     (update :additional-options driver-api/remove-preferred-ssl-mode)
 
                      true
                      (-> (set/rename-keys {:dbname :db})

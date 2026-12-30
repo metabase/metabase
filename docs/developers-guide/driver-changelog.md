@@ -10,8 +10,12 @@ nav: false
 
 - `metabase.driver.sql-jdbc.execute/execute-update!` `[driver stmt sql]` -- new multimethod that executes a write and
   returns the number of rows it affected. The `:sql-jdbc` default calls `.executeUpdate`, so most drivers need no
-  change. Override it if your JDBC driver throws for a write that returns rows, and you want such writes to run. An
-  override may return 0 for them.
+  change. Override it if your JDBC driver throws after running a write that returns rows, because Metabase then reports
+  a failure for a write that was saved. An override may return 0 for such writes. When the query has parameters, `stmt`
+  is a `PreparedStatement` that already holds the SQL, so don't pass `sql` to it.
+
+- Drivers with `:mysql` as a parent now use version 3 of the MariaDB client, which has other classes, options and
+  defaults than version 2. Check any client classes and connection options that your driver uses.
 
 - `metabase.driver/current-user-table-privileges`: data tests now read a database's default-login privileges only for
   action tests. A method that takes no options, which gets an arity error, now gets only the action tests on its

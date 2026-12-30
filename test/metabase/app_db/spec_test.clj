@@ -1,5 +1,6 @@
 (ns metabase.app-db.spec-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.app-db.spec :as mdb.spec]
    [metabase.config.core :as config]))
@@ -72,4 +73,22 @@
   (testing "a database named like an option does not count as the option"
     (is (= (str "//localhost/permitMysqlScheme?permitMysqlScheme=true&nullCatalogMeansCurrent=true"
                 "&readOnlyPropagatesToServer=false")
-           (mdb.spec/add-mysql-url-options "//localhost/permitMysqlScheme")))))
+           (mdb.spec/add-mysql-url-options "//localhost/permitMysqlScheme"))))
+  (testing "the client's other name for an option counts as the option"
+    (is (= "//localhost/db?nullDatabaseMeansCurrent=false&permitMysqlScheme=true&readOnlyPropagatesToServer=false"
+           (mdb.spec/add-mysql-url-options "//localhost/db?nullDatabaseMeansCurrent=false"))))
+  (testing "the client only accepts permitMysqlScheme in this case"
+    (is (str/includes? (mdb.spec/add-mysql-url-options "//localhost/db?PERMITMYSQLSCHEME=true")
+                       "&permitMysqlScheme=true"))))
+
+(deftest ^:parallel update-mysql-url-test
+  (are [expected url] (= (mdb.spec/add-mysql-url-options expected)
+                         (mdb.spec/update-mysql-url url))
+    "jdbc:mysql://h/db"               "jdbc:mysql://h/db"
+    "jdbc:mysql://h/db?useSSL=true"   "jdbc:mysql://h/db?useSSL=true"
+    ;; 3.x refuses this value, which 2.x ignored
+    "jdbc:mysql://h/db"               "jdbc:mysql://h/db?sslMode=PREFERRED"
+    "jdbc:mysql://h/db?a=1&b=2"       "jdbc:mysql://h/db?a=1&sslmode=preferred&b=2"
+    "jdbc:mysql://h/db?sslMode=trust" "jdbc:mysql://h/db?sslMode=trust"
+    ;; 3.x has no aurora mode
+    "jdbc:mysql://h1,h2:3307/db?a=1"  "jdbc:mysql:aurora://h1,h2:3307/db?a=1"))

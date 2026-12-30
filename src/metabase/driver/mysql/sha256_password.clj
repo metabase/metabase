@@ -2,8 +2,8 @@
   "A MariaDB client plugin for MySQL users who log in with `sha256_password`, which the 3.x client does not support.
 
   The client finds plugins with a `ServiceLoader` on its own classloader.
-  Only the uberjar registers this one (see `build.uberjar`), because that classloader can't load a `gen-class` that was
-  not compiled ahead of time, and a registered class that is missing breaks every MySQL connection.
+  Only the uberjar registers this one, because from source the class does not exist, and a registered class that is
+  missing breaks every MySQL connection.
   When running from source, these users can't log in."
   (:gen-class
    :name metabase.driver.mysql.Sha256PasswordPluginFactory

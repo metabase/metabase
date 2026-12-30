@@ -50,27 +50,47 @@
    (dissoc opts :host :port :db :aws-iam)))
 
 (def ^:private mysql-url-options
-  "Options that keep the MariaDB client 3.x behaving as 2.x did, in the order they are added to the URL."
-  [;; 3.x only accepts a `jdbc:mysql:` URL that contains this. It has to be in the URL, not the `Properties`.
-   ["permitMysqlScheme" "true"]
-   ;; A nil catalog in a `DatabaseMetaData` call means the current database, not every database on the server, which is
-   ;; the 3.x default. Liquibase's fresh-install check would otherwise find another database's DATABASECHANGELOG, and
+  "Options that keep the MariaDB client 3.x behaving as 2.x did, in the order they are added to the URL.
+  Each is a name, a value, and a pattern for the names that mean the option is already set."
+  [;; 3.x only accepts a `jdbc:mysql:` URL that contains this. It has to be in the URL, not the `Properties`, and unlike
+   ;; the other options it has to be in this exact case.
+   ["permitMysqlScheme" "true" #"permitMysqlScheme"]
+   ;; In 3.x a nil catalog in a `DatabaseMetaData` call means every database on the server. This makes it mean the
+   ;; current one. Liquibase's fresh-install check would otherwise find another database's DATABASECHANGELOG, and
    ;; sync would list the tables of every database the user can read. Sync can't pass the current database's name
    ;; instead, because on a PlanetScale replica that name has a routing suffix that matches no schema (#75929).
-   ["nullCatalogMeansCurrent" "true"]
+   ["nullCatalogMeansCurrent" "true" #"(?i)null(?:Catalog|Database)MeansCurrent"]
    ;; Keep `.setReadOnly` a local hint. Otherwise each call is an extra statement, and the server rejects writes from
    ;; native queries that work today.
-   ["readOnlyPropagatesToServer" "false"]])
+   ["readOnlyPropagatesToServer" "false" #"(?i)readOnlyPropagatesToServer"]])
 
 (defn add-mysql-url-options
   "Add the options the MariaDB client 3.x needs to a MySQL JDBC URL or subname. Options that are already there win."
   [url]
-  (reduce (fn [url [option value]]
-            (if (re-find (re-pattern (str "(?i)[?&]" option "(?:=|&|$)")) url)
+  (reduce (fn [url [option value names]]
+            (if (re-find (re-pattern (str "[?&](?:" names ")(?:=|&|$)")) url)
               url
               (str url (if (str/includes? url "?") "&" "?") option "=" value)))
           url
           mysql-url-options))
+
+(defn remove-preferred-ssl-mode
+  "Remove `sslMode=PREFERRED` from `options`, a string like `a=1&b=2`."
+  [options]
+  ;; MySQL's own client has this value. The MariaDB client 2.x ignored it, and 3.x refuses to connect with it.
+  (->> (str/split options #"&")
+       (remove #(re-matches #"(?i)sslMode=PREFERRED" %))
+       (str/join "&")))
+
+(defn update-mysql-url
+  "Change a `jdbc:mysql:` URL written for the MariaDB client 2.x into one that 3.x accepts."
+  [url]
+  (let [[address options] (str/split url #"\?" 2)
+        options           (some-> options remove-preferred-ssl-mode not-empty)]
+    (add-mysql-url-options
+     ;; 3.x has no `aurora` mode
+     (cond-> (str/replace-first address #"^jdbc:mysql:aurora:" "jdbc:mysql:")
+       options (str "?" options)))))
 
 (defmethod spec :mysql
   [_ {:keys [host port db aws-iam ssl-cert]

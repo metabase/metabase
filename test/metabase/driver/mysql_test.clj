@@ -53,7 +53,8 @@
    (java.io File)
    (java.sql Connection DatabaseMetaData PreparedStatement SQLException SQLTimeoutException SQLTransientConnectionException)
    (java.util Properties)
-   (org.mariadb.jdbc Configuration)))
+   (org.mariadb.jdbc Configuration)
+   (org.mariadb.jdbc.export SslMode)))
 
 (set! *warn-on-reflection* true)
 
@@ -469,6 +470,19 @@
       (.setProperty props (name k) (str v)))
     (Configuration/parse (str "jdbc:" subprotocol ":" subname) props)))
 
+(deftest ^:parallel preferred-ssl-mode-is-ignored-test
+  (testing "the client refuses sslMode=PREFERRED, so `:ssl` decides, as it did with the 2.x client"
+    (are [expected ssl? additional-options]
+         (= expected
+            (.sslMode (spec->client-config
+                       (sql-jdbc.conn/connection-details->spec
+                        :mysql
+                        (assoc sample-connection-details :ssl ssl? :additional-options additional-options)))))
+      SslMode/DISABLE false "sslMode=PREFERRED"
+      SslMode/DISABLE false "tinyInt1isBit=false&sslmode=preferred"
+      SslMode/TRUST   true  "sslMode=PREFERRED&trustServerCertificate=true"
+      SslMode/TRUST   false "sslMode=trust")))
+
 (defn- spec->allow-local-infile?
   "Whether the MariaDB client would let a server ask `spec`'s connection to read a file off the Metabase host."
   [spec]
@@ -851,7 +865,7 @@
           (jdbc/execute! spec ["INSERT INTO json_value_is_text VALUES (?, X'0102')" json])
           (testing "by a native query"
             (is (= [[json]]
-                   (mt/rows (qp/process-query (mt/native-query {:query sql}))))))
+                   (mt/rows (qp/process-query (lib/native-query (mt/metadata-provider) sql))))))
           (testing "by clojure.java.jdbc, as in row actions"
             (is (= [{:j json}]
                    (jdbc/query spec [sql]))))
@@ -884,29 +898,67 @@
                        rs   (sql-jdbc.execute/execute-prepared-statement! :mysql stmt)]
              (is (= expected (row-count rs))))))))))
 
-(deftest native-column-types-test
+(defn- do-with-column-table
+  "Call `f` with a connection spec while the table `column_types` exists with one column, `c`, of `column-type`."
+  [column-type f]
+  (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
+    (try
+      (jdbc/execute! spec [(format "CREATE TABLE column_types (c %s)" column-type)])
+      (f spec)
+      (finally
+        (jdbc/execute! spec ["DROP TABLE IF EXISTS column_types"])))))
+
+(defn- run-native [sql]
+  (qp/process-query (lib/native-query (mt/metadata-provider) sql)))
+
+(deftest tinyint-1-is-boolean-test
+  (testing "TINYINT(1) is a Boolean even when there are no values to tell from"
+    (mt/test-driver :mysql
+      (do-with-column-table
+       "TINYINT(1)"
+       (fn [_spec]
+         (is (=? [{:base_type :type/Boolean, :database_type "BIT"}]
+                 (mt/cols (run-native "SELECT c FROM column_types")))))))))
+
+(deftest year-is-a-number-test
+  (testing "YEAR is a number, and the year 0 is a value"
+    (mt/test-driver :mysql
+      (do-with-column-table
+       "YEAR"
+       (fn [spec]
+         (jdbc/execute! spec ["INSERT INTO column_types (c) VALUES (0), (2020), (NULL)"])
+         (is (= [[nil] [0] [2020]]
+                (mt/rows (run-native "SELECT c FROM column_types ORDER BY c")))))))))
+
+(deftest mariadb-uuid-is-text-test
   (mt/test-driver :mysql
-    (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
-          run  (fn [sql]
-                 (qp/process-query (mt/native-query {:query sql})))]
-      (try
-        (jdbc/execute! spec ["CREATE TABLE native_column_types (b TINYINT(1), y YEAR)"])
-        (testing "TINYINT(1) is a Boolean even when there are no values to tell from"
-          (is (=? [{:base_type :type/Boolean, :database_type "BIT"}]
-                  (mt/cols (run "SELECT b FROM native_column_types")))))
-        (testing "YEAR is a number, and the year 0 is a value"
-          (jdbc/execute! spec ["INSERT INTO native_column_types (y) VALUES (0), (2020), (NULL)"])
-          (is (= [[nil] [0] [2020]]
-                 (mt/rows (run "SELECT y FROM native_column_types ORDER BY y")))))
-        (finally
-          (jdbc/execute! spec ["DROP TABLE IF EXISTS native_column_types"]))))
     (when (and (mysql/mariadb? (mt/db))
                (driver.u/semantic-version-gte (get-in (mt/db) [:dbms_version :semantic-version]) [10 7]))
-      (testing "a MariaDB UUID is text"
-        (is (=? {:data {:rows [["123e4567-e89b-12d3-a456-426614174000"]]
-                        :cols [{:base_type :type/Text}]}}
-                (qp/process-query
-                 (mt/native-query {:query "SELECT CAST('123e4567-e89b-12d3-a456-426614174000' AS UUID) AS u"}))))))))
+      (let [sql "SELECT * FROM (SELECT CAST('123e4567-e89b-12d3-a456-426614174000' AS UUID) AS u) t"]
+        (testing "a MariaDB UUID is text"
+          (is (=? {:data {:rows [["123e4567-e89b-12d3-a456-426614174000"]]
+                          :cols [{:base_type :type/Text}]}}
+                  (run-native sql))))
+        (testing "even when there are no values to tell from"
+          (is (=? [{:base_type :type/Text}]
+                  (mt/cols (run-native (str sql " WHERE 1 = 0"))))))))))
+
+(deftest write-on-a-read-only-connection-test
+  (testing "read-only is a hint to the client, so a native query that writes still runs"
+    (mt/test-driver :mysql
+      (do-with-column-table
+       "INT"
+       (fn [spec]
+         (sql-jdbc.execute/do-with-connection-with-options
+          :mysql (mt/id) {:write? false}
+          (fn [^Connection conn]
+            (is (.isReadOnly conn))
+            (with-open [stmt (.createStatement conn)]
+              (.execute stmt "INSERT INTO column_types VALUES (1)"))
+            (when-not (.getAutoCommit conn)
+              (.commit conn))))
+         (is (= [{:c 1}]
+                (jdbc/query spec ["SELECT c FROM column_types"]))))))))
 
 (tx/defdataset json-datetime-test
   [["json_datetime_test"

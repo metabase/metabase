@@ -156,7 +156,8 @@
   ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
   ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
   ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
-  ;; On MySQL the client applies the JDBC cap itself, after the server sends every match, so always add a SQL LIMIT.
+  ;; On a MySQL server the client applies the JDBC cap itself, after the server sends every match, so always add a SQL
+  ;; LIMIT. MariaDB servers apply the cap, and the LIMIT does no harm there.
   (when (pos? search.config/*db-max-results*)
     (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
                          (appdb.query/base-filtered-query index-table search-ctx search-string

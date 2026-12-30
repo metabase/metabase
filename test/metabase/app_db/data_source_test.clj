@@ -197,6 +197,16 @@
                   {"user" "cam"})
                  (mdb.data-source/raw-connection-string->DataSource (str subprotocol "://cam@localhost/metabase?password=1234")))))))))
 
+(deftest ^:parallel mysql-connection-string-for-the-2x-client-test
+  (testing "the client accepts URLs that worked with 2.x"
+    (are [url] (= (->DataSource (mdb.spec/add-mysql-url-options "jdbc:mysql://localhost:3306/metabase")
+                                {"user" "cam", "password" "1234"})
+                  (mdb.data-source/raw-connection-string->DataSource url))
+      "mysql://cam:1234@localhost:3306/metabase"
+      "jdbc:mysql:aurora://cam:1234@localhost:3306/metabase"
+      "mysql:aurora://cam:1234@localhost:3306/metabase"
+      "jdbc:mysql://cam:1234@localhost:3306/metabase?sslMode=PREFERRED")))
+
 (deftest ^:parallel raw-connection-string-with-separate-username-and-password-test
   (testing "Raw connection string should support separate username and/or password (#20122)"
     (testing "username and password"

@@ -114,6 +114,11 @@
    (let [s     (cond-> s
                  (str/starts-with? s "postgres:")   (str/replace-first #"^postgres:" "postgresql:")
                  (not (str/starts-with? s "jdbc:")) (str/replace-first #"^" "jdbc:"))
+         _     (when (str/starts-with? s "jdbc:mysql:aurora:")
+                 (log/warn "The aurora mode in MB_DB_CONNECTION_URI is no longer supported, so Metabase connects to the"
+                           "first host that answers. Use jdbc:mysql:// with the cluster's writer endpoint."))
+         s     (cond-> s
+                 (str/starts-with? s "jdbc:mysql:") mdb.spec/update-mysql-url)
          ;; Even tho they're invalid we need to handle strings like `postgres://user:password@host:port` for legacy
          ;; reasons. (I think this is also how some places like Heroku ship them in order to make our lives hard) So
          ;; strip those out with the absolute minimum of parsing we can get away with and then pass them in separately
@@ -131,8 +136,6 @@
                          (when (seq password)
                            {:password password}))]
                  [s nil])
-         s     (cond-> s
-                 (str/starts-with? s "jdbc:mysql:") mdb.spec/add-mysql-url-options)
          ;; these can't be i18n'ed because the app DB isn't set up yet
          _     (when (and (:user m) (seq username))
                  (log/error "Connection string contains a username, but MB_DB_USER is specified. MB_DB_USER will be used."))
