@@ -1480,8 +1480,8 @@
       (mt/with-actions [_ {:type :model :dataset_query (mt/mbql-query categories)}
                         {action-id :action-id} {:type :implicit :kind "row/update"}]
         (mt/with-temp-vals-in-db :model/Table (mt/id :categories)
-          {:required_filter_field_id (mt/id :categories :name)
-           :required_filter_set_at   (t/offset-date-time)}
+                                 {:required_filter_field_id (mt/id :categories :name)
+                                  :required_filter_set_at   (t/offset-date-time)}
           (is (= {:id 1, :name "African"}
                  (mt/user-http-request :crowberto :post 200 (format "action/%d/execute/values" action-id)
                                        {:parameters {"id" 1}}))))))))

@@ -343,8 +343,8 @@
   (testing "POST /api/metric/dataset rejects a measure with no filter on its Table's required field"
     (let [mp (mt/metadata-provider)]
       (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
-        {:required_filter_field_id (mt/id :orders :created_at)
-         :required_filter_set_at   (t/minus (t/offset-date-time) (t/minutes 1))}
+                               {:required_filter_field_id (mt/id :orders :created_at)
+                                :required_filter_set_at   (t/minus (t/offset-date-time) (t/minutes 1))}
         (mt/with-temp [:model/Measure measure {:name       "Number of orders"
                                                :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                                                (lib/aggregate (lib/count)))}]

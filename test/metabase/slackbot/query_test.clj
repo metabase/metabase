@@ -61,8 +61,8 @@
 (deftest execute-adhoc-query-required-filter-test
   (testing "execute-adhoc-query rejects a query with no filter on its Table's required field"
     (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
-      {:required_filter_field_id (mt/id :orders :created_at)
-       :required_filter_set_at   (t/offset-date-time)}
+                             {:required_filter_field_id (mt/id :orders :created_at)
+                              :required_filter_set_at   (t/offset-date-time)}
       (mt/with-current-user (mt/user->id :rasta)
         (let [mp (mt/metadata-provider)]
           (is (=? {:status :failed

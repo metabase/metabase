@@ -103,8 +103,8 @@
 (deftest read-source-table-with-required-filter-test
   (testing "a user's run of a Python transform reads a source Table with a required filter"
     (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
-      {:required_filter_field_id (mt/id :orders :created_at)
-       :required_filter_set_at   (t/offset-date-time)}
+                             {:required_filter_field_id (mt/id :orders :created_at)
+                              :required_filter_set_at   (t/offset-date-time)}
       (mt/with-current-user (mt/user->id :crowberto)
         (let [mp   (mt/metadata-provider)
               file (jsonl-temp-file "")]

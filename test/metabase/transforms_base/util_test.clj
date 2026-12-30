@@ -241,8 +241,8 @@
 (deftest get-source-range-params-required-filter-test
   (testing "a user's run of an incremental transform reads the range of a source Table with a required filter"
     (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
-      {:required_filter_field_id (mt/id :orders :created_at)
-       :required_filter_set_at   (t/offset-date-time)}
+                             {:required_filter_field_id (mt/id :orders :created_at)
+                              :required_filter_set_at   (t/offset-date-time)}
       (mt/with-current-user (mt/user->id :crowberto)
         (let [mp    (mt/metadata-provider)
               query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
