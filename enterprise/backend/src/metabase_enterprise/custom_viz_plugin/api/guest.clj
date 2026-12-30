@@ -108,8 +108,9 @@
        :body   (tru "Not found.")})))
 
 (defn- check-and-unsign [token]
-  (embedding.validation/check-embedding-enabled)
-  (embedding.jwt/unsign token))
+  ;; unsign first, or a forged token would reveal whether embedding is on
+  (u/prog1 (embedding.jwt/unsign token)
+    (embedding.validation/check-embedding-enabled)))
 
 (api.macros/defendpoint :get "/:token/list" :- [:sequential GuestPluginResponse]
   "List the custom visualization plugins used by the question or dashboard signed in `token`."
