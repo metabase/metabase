@@ -283,8 +283,9 @@ it.
 Confirmation that an action worked is a toast, not a banner in the page or modal.
 
 A failure or a form error is generally not a toast. Its message is specific and sits next to the thing that failed,
-so that the user can see where the problem is and what to fix. Several failures are listed one by one. A section
-that failed to load looks like a failure, not like a normal card of content.
+so that the user can see where the problem is and what to fix. Several failures are listed one by one, each on the
+row it belongs to. A section that failed to load looks like a failure, not like a normal card of content. A request
+that fails ends the loading state: the page shows the error and a way to retry, not a skeleton that never resolves.
 
 - **From the diff:** A success message rendered in the page or modal with a dismiss button. An error toast for a
   failure that belongs to a field, a row or a section on screen, or one with a generic message.
@@ -313,12 +314,15 @@ An item that is being acted on says so in words. A card that only fades while it
 it needs a label such as "Deleting…".
 
 An action that cannot run says so. It does not do nothing when clicked, and its button does not disappear without
-a reason given.
+a reason given. A button that is disabled while something else runs (every other card's "Revoke access" during one
+revoke) says why.
 
 - **From the diff:** A button that is removed, or only disabled, while its request is pending. A button with a
   pending state whose failure is reported somewhere else. A confirmation dialog that closes as soon as its button is
   clicked, before the request returns. A handler with a branch that returns without telling the user. A `loading`
   button that hides its label in place of changing it is a nit.
+- **Not a finding:** A disabled button with no tooltip, when the screen makes the reason plain: "Download" while
+  the filters match no logs. A tooltip there over-explains.
 
 ### Forms and settings
 
@@ -554,6 +558,7 @@ sign that nobody edited the text.
   subject. A paraphrase where the product already has a noun. A group title that names only some of the controls
   under it: "Required filter" over a required field and a default segment that people can remove.
 - **Rendered:** Cover the content. If the heading alone does not say what is under it, it is a finding.
+- **Nit:** A section title written as an instruction with a full stop: "Create a Slack app and connect to it."
 - **Exception:** Button and menu labels, helper text, modal titles and confirmation dialog titles.
 - **Exception:** A label written to be read together with the options under it: "Generate" over the checkboxes
   "Semantic types", "Data sensitivities" and "Descriptions".
@@ -569,8 +574,9 @@ noun: "6 passed", "1 failed" under "Tests summary", not "6 tests passed".
   Linter tests" on the Tests tab of Project Linter), the heading restates its context and should say what the
   content is. Helper text that restates its field's label ("How
   sensitive this data is" under "Data sensitivity") is a nit, even when a sibling field does the same. So is the
-  empty option of a select that repeats the field's label ("No required field" under "Required field"). A tooltip
-  that repeats text the same item already shows, or shows when expanded, is a finding.
+  empty option of a select that repeats the field's label ("No required field" under "Required field"). So is a
+  tooltip on an icon or logo that repeats a name the item already shows. An info icon whose only content is text
+  the item already shows, or shows when expanded, is a finding: the icon adds nothing.
 
 #### A label does not say what the control's form already shows
 
@@ -631,7 +637,8 @@ options", not "Sync options".
 
 #### Sentence case everywhere
 
-Buttons, headings, labels, menu items and tabs. Only proper nouns keep their capitals: "Download app icon".
+Buttons, headings, labels, menu items and tabs. Only proper nouns keep their capitals: "Download app icon". A label
+copied from another product is still in sentence case: "Client secret", though Slack writes "Client Secret".
 
 - **From the diff:** A translated string in which a word after the first is capitalized and is not a proper noun.
   Read the siblings the new label sits beside (the other tabs, the other menu items): one in title case, such as
