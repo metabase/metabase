@@ -244,6 +244,19 @@
                     (is (= 1 (:metabase-search/semantic-fallback-triggered @metrics)))
                     (is (= 1 (:metabase-search/semantic-results-before-fallback @metrics)))))))))))))
 
+(deftest fallback-keeps-indexed-entities-of-other-model-indexes-test
+  (testing "indexed entities with the same primary key in different model indexes are different results"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temporary-setting-values [semantic-search-min-results-threshold 3]
+        (let [indexed  (fn [model-index-id name]
+                         (assoc (make-card-result 7 name :model "indexed-entity") :model_index_id model-index-id))
+              semantic (indexed 1 "semantic row of index 1")]
+          (with-search-engine-mocks! [semantic] [(indexed 1 "fallback row of index 1")
+                                                 (indexed 2 "fallback row of index 2")]
+            (fn []
+              (is (= ["semantic row of index 1" "fallback row of index 2"]
+                     (map :name (semantic.core/results search-context)))))))))))
+
 (deftest metabot-search-is-not-topped-up-test
   (testing "a Metabot search that finds fewer results than the threshold returns only what semantic search found"
     (mt/with-premium-features #{:semantic-search}

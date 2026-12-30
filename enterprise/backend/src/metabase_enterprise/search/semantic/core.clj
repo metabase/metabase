@@ -35,6 +35,12 @@
 (defn- fallback-engine []
   (search.engine/fallback-engine :search.engine/semantic))
 
+(defn- result-identity
+  "What makes two results the same entity. Results carry the model's primary key as the id of an indexed entity, so
+  rows of two model indexes can share it; their model index tells them apart."
+  [{:keys [model id model_index_id]}]
+  [model id (when (= "indexed-entity" model) model_index_id)])
+
 (defn- fallback-results [ctx fallback]
   (search.engine/results (assoc ctx :search-engine fallback, :telemetry-engine :search.engine/semantic)))
 
@@ -155,7 +161,7 @@
                   _                (analytics/observe! :metabase-search/semantic-fallback-results-usage
                                                        (min total-limit (count fallback-results)))
                   combined-results (concat results (with-zero-semantic-distance-score search-ctx fallback-results))
-                  deduped-results  (m/distinct-by (juxt :model :id) combined-results)
+                  deduped-results  (m/distinct-by result-identity combined-results)
                   ;; Like the row cap in search, this counts the rows the limit cut before search scores and
                   ;; checks them, so the result reads as cut when a dropped row could have matched.
                   [kept extra]     (split-at total-limit deduped-results)]
