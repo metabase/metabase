@@ -27,6 +27,7 @@
    [metabase.mq.test-util :as mq.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.users.models.user :as user]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)))
@@ -46,9 +47,7 @@
   and hand them to `f`. Cleans up afterwards; deleting the Exploration cascades to its threads,
   pages and queries."
   [f]
-  (let [user   (first (t2/insert-returning-instances!
-                       :model/User (assoc (mt/with-temp-defaults :model/User)
-                                          :email (str (random-uuid) "@example.com"))))
+  (let [user   (first (user/create-users! [{:email (str (random-uuid) "@example.com")}]))
         card   (first (t2/insert-returning-instances!
                        :model/Card (assoc (mt/with-temp-defaults :model/Card)
                                           :type          :metric
