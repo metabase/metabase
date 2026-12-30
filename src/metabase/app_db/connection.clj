@@ -15,6 +15,7 @@
    [toucan2.jdbc.connection :as t2.jdbc.conn]
    [toucan2.pipeline :as t2.pipeline])
   (:import
+   (java.sql Savepoint)
    (java.util.concurrent.locks ReentrantReadWriteLock)))
 
 (set! *warn-on-reflection* true)
@@ -279,10 +280,41 @@
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *open-savepoints* nil)
 
+;; A savepoint made with SQL, which the connection's own savepoint methods don't accept.
+(deftype ^:private SqlSavepoint [savepoint-name]
+  Savepoint
+  (getSavepointName [_] savepoint-name))
+
+(defn- execute-sql! [^java.sql.Connection connection ^String sql]
+  (with-open [stmt (.createStatement connection)]
+    (.execute stmt sql)))
+
+(defn- create-savepoint!
+  "Create a savepoint on `connection`, where `open-count` savepoints are open."
+  ^Savepoint [^java.sql.Connection connection open-count]
+  ;; In the MariaDB client, `.setSavepoint` is the one savepoint method that doesn't take the connection's lock. If
+  ;; another thread in the transaction is running a query, each can read the other's reply, and then the connection
+  ;; hangs or fails. Statements take the lock.
+  (if (.isWrapperFor connection org.mariadb.jdbc.Connection)
+    (let [savepoint-name (str "metabase_" open-count)]
+      (execute-sql! connection (str "SAVEPOINT " savepoint-name))
+      (->SqlSavepoint savepoint-name))
+    (.setSavepoint connection)))
+
+(defn- rollback-savepoint! [^java.sql.Connection connection ^Savepoint savepoint]
+  (if (instance? SqlSavepoint savepoint)
+    (execute-sql! connection (str "ROLLBACK TO SAVEPOINT " (.getSavepointName savepoint)))
+    (.rollback connection savepoint)))
+
+(defn- release-savepoint! [^java.sql.Connection connection ^Savepoint savepoint]
+  (if (instance? SqlSavepoint savepoint)
+    (execute-sql! connection (str "RELEASE SAVEPOINT " (.getSavepointName savepoint)))
+    (.releaseSavepoint connection savepoint)))
+
 (defn- set-savepoint! [^java.sql.Connection connection]
   (let [open *open-savepoints*]
     (locking open
-      (let [savepoint (.setSavepoint connection)]
+      (let [savepoint (create-savepoint! connection (count @open))]
         (swap! open conj {:savepoint savepoint, :finished? false})
         savepoint))))
 
@@ -292,7 +324,7 @@
   (let [open *open-savepoints*]
     (locking open
       (try
-        (.rollback connection savepoint)
+        (rollback-savepoint! connection savepoint)
         (finally
           (swap! open (fn [entries]
                         (into [] (take-while #(not (identical? (:savepoint %) savepoint)) entries)))))))))
@@ -315,7 +347,7 @@
           ;; copy rather than keep the subvec view of the discarded entries
           (reset! open (into [] (subvec entries 0 first-releasable)))
           (try
-            (.releaseSavepoint connection (:savepoint (nth entries first-releasable)))
+            (release-savepoint! connection (:savepoint (nth entries first-releasable)))
             (catch Throwable e
               ;; Either the savepoint is already gone -- DDL commits implicitly on H2 and MySQL -- or, on postgres,
               ;; the transaction is already aborted because a scope swallowed a SQL error. Nothing to undo either
