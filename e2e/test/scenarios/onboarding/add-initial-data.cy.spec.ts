@@ -227,6 +227,25 @@ describe("Add data modal", () => {
   });
 
   describe("'CSV' tab", () => {
+    afterEach(() => {
+      cy.log("Drop tables uploaded to the shared sample database");
+      cy.signInAsAdmin();
+      H.activateToken("pro-self-hosted");
+      cy.request<{ id: number; db_id: number }[]>(
+        "GET",
+        "/api/ee/upload-management/tables",
+      ).then(({ body }) => {
+        body
+          .filter((table) => table.db_id === SAMPLE_DB_ID)
+          .forEach((table) => {
+            cy.request(
+              "DELETE",
+              `/api/ee/upload-management/tables/${table.id}`,
+            );
+          });
+      });
+    });
+
     it("admins should be able to enable uploads initially", () => {
       cy.signInAsAdmin();
       cy.visit("/");
@@ -276,14 +295,13 @@ describe("Add data modal", () => {
         .findByText("Start exploring")
         .click();
 
-      cy.log("Assert that we loaded the model created from CSV");
+      cy.log("Assert that we loaded the question created from CSV");
       cy.findByTestId("question-row-count")
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("head-crumbs-container")
-        .should("contain", "Our analytics")
-        .and("contain", "Foo Bar");
+      H.appBar().should("contain", "Our analytics");
+      cy.findByTestId("qb-header").should("contain", "Foo Bar");
 
       H.tableInteractiveHeader()
         .should("contain", "Header1")
@@ -359,14 +377,13 @@ describe("Add data modal", () => {
         .findByText("Start exploring")
         .click();
 
-      cy.log("Assert that we loaded the model created from CSV");
+      cy.log("Assert that we loaded the question created from CSV");
       cy.findByTestId("question-row-count")
         .findByText("Showing 1 row")
         .should("be.visible");
 
-      cy.findByTestId("head-crumbs-container")
-        .should("contain", "Second collection")
-        .and("contain", "Foo Bar");
+      H.appBar().should("contain", "Second collection");
+      cy.findByTestId("qb-header").should("contain", "Foo Bar");
 
       H.tableInteractiveHeader()
         .should("contain", "Header1")

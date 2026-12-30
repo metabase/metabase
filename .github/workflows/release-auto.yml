@@ -177,7 +177,6 @@ jobs:
       id-token: write
       contents: write
       checks: write
-      issues: write
       actions: read
     uses: ./.github/workflows/tag-for-release.yml
     secrets: inherit

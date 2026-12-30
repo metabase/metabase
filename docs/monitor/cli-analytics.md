@@ -67,7 +67,7 @@ You can sort by **Created at**, **Operation**, **Client**, **User**, **Status**,
 
 Metabase reads the `User-Agent` header the caller sends. A caller that identifies itself as `metabase-cli/<version>` shows up as **Metabase CLI**; everything else, including callers that send no user agent at all, shows up as **Other**.
 
-Clients report their own user agent, so treat the Client column as a usage signal, not a security control. Metabase never uses the client name to decide what a caller is allowed to do. Permissions are handled by the [permissions](../permissions/start.md) of the person who authenticated the CLI or [API key](../people-and-groups/api-keys.md) behind the call.
+Clients report their own user agent, so treat the Client column as a usage signal, not a security control. Metabase never uses the client name to decide what a caller is allowed to do. Permissions are handled by the [permissions](../permissions/start.md) of the person who authenticated the CLI or [API key](../authentication/api-keys.md) behind the call.
 
 ## Turn on PII retention to see IP addresses and error messages
 

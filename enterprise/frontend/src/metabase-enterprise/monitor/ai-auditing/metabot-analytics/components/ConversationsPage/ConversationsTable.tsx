@@ -13,6 +13,7 @@ import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
 import { useNavigate } from "metabase/router";
 import {
   Badge,
+  type BadgeCategoryColor,
   Card,
   Center,
   Ellipsified,
@@ -23,6 +24,7 @@ import {
   TreeTable,
   type TreeTableColumnDef,
   TreeTableSkeleton,
+  getBadgeCategoryColors,
   useTreeTableInstance,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -76,7 +78,14 @@ export function ConversationsTable({
       conversations.map((convo) => ({ ...convo, id: convo.conversation_id })),
     [conversations],
   );
-  const columns = useMemo(() => getColumns(), []);
+  const profileColors = useMemo(
+    () =>
+      getBadgeCategoryColors(
+        conversations.flatMap((convo) => convo.profile_id ?? []),
+      ),
+    [conversations],
+  );
+  const columns = useMemo(() => getColumns(profileColors), [profileColors]);
 
   const { sortingState, onSortingChange } = useSortingStateChange({
     sortingOptions,
@@ -157,7 +166,9 @@ export function ConversationsTable({
   );
 }
 
-function getColumns(): TreeTableColumnDef<ConversationRow>[] {
+function getColumns(
+  profileColors: Map<string, BadgeCategoryColor>,
+): TreeTableColumnDef<ConversationRow>[] {
   return [
     {
       id: "title",
@@ -198,7 +209,7 @@ function getColumns(): TreeTableColumnDef<ConversationRow>[] {
       accessorFn: (convo) => convo.profile_id ?? "",
       cell: ({ row }) =>
         row.original.profile_id ? (
-          <Badge color="brand" variant="filled">
+          <Badge color={profileColors.get(row.original.profile_id)} size="md">
             {renderMetabotProfileLabel(row.original.profile_id)}
           </Badge>
         ) : (

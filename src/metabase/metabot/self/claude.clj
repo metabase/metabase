@@ -392,12 +392,14 @@
   `list-models` returns the intersection of this map with the account's `/v1/models` catalog."
   {"claude-fable-5-1"           {:display-name "Claude Fable 5.1"  :context-window 1000000}
    "claude-fable-5"             {:display-name "Claude Fable 5"    :context-window 1000000}
+   "claude-opus-5-6"            {:display-name "Claude Opus 5.6"   :context-window 1000000}
    "claude-opus-5-5"            {:display-name "Claude Opus 5.5"   :context-window 1000000}
    "claude-opus-5"              {:display-name "Claude Opus 5"     :context-window 1000000}
    "claude-opus-4-8"            {:display-name "Claude Opus 4.8"   :context-window 1000000}
    "claude-opus-4-7"            {:display-name "Claude Opus 4.7"   :context-window 1000000}
    "claude-opus-4-6"            {:display-name "Claude Opus 4.6"   :context-window 1000000}
    "claude-opus-4-5-20251101"   {:display-name "Claude Opus 4.5"   :context-window  200000}
+   "claude-sonnet-5-6"          {:display-name "Claude Sonnet 5.6" :context-window 1000000}
    "claude-sonnet-5-5"          {:display-name "Claude Sonnet 5.5" :context-window 1000000}
    "claude-sonnet-5"            {:display-name "Claude Sonnet 5"   :context-window 1000000}
    "claude-sonnet-4-6"          {:display-name "Claude Sonnet 4.6" :context-window 1000000}
@@ -449,7 +451,7 @@
   [model :- [:maybe :string]]
   (get-in supported-models [(supported-model-id model) :context-window]))
 
-(defn- claude-model-version
+(defn claude-model-version
   "`[family major minor]` for a Claude opus/sonnet/haiku/fable/mythos model id, or nil.
   The minor version is one or two digits, so a date suffix doesn't read as one: `claude-opus-5-20261005` is 5.0."
   [model]
@@ -488,7 +490,7 @@
    "fable"  [5 1]
    "mythos" [5 1]})
 
-(defn- model-supports-forced-tool-choice?
+(defn model-supports-forced-tool-choice?
   "Whether `model` accepts a forced `tool_choice` (`any`, or a named tool).
   True for a model id that isn't a recognizable Claude version."
   [model]

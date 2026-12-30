@@ -2,12 +2,12 @@
 import { t } from "ttag";
 
 import remoteSyncUpsellImage from "assets/img/data-studio-remote-sync-upsell.svg";
+import { useDefaultUpsellFlow } from "metabase/common/components/upsells";
 import { DottedBackground } from "metabase/common/components/upsells/components/DottedBackground";
 import { LineDecorator } from "metabase/common/components/upsells/components/LineDecorator";
 import { UpsellCardContent } from "metabase/common/components/upsells/components/UpsellCardContent";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
-import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Stack } from "metabase/ui";

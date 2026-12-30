@@ -15,10 +15,10 @@
 (set! *warn-on-reflection* true)
 
 (defn- format-chart-output
-  [{:keys [chart-id] :as structured}]
-  (let [chart-xml (llm-shape/chart->xml structured)]
-    (str "<result>\n" chart-xml "\n</result>\n"
-         "<instructions>\n" (instructions/chart-created-instructions chart-id) "\n</instructions>")))
+  [structured]
+  ;; The chart ID is in the result, and the system prompt says how to link a chart.
+  (str "<result>\n" (llm-shape/chart->xml structured) "\n</result>\n"
+       "<instructions>\n" instructions/not-saved-instruction "\n</instructions>"))
 
 (def ^:private chart-type-enum
   (into [:enum] shared/chart-types))
@@ -75,7 +75,9 @@
   tools/Tool
   (declaration [_]
     {:name        "edit_chart"
-     :description (str "Change the visualization type of an existing chart.\n\n"
+     :description (str "Change the chart type of an existing chart. Only the type can be set, not the data, colors, "
+                       "labels or number formats. The result is a new chart without the old chart's custom colors or "
+                       "settings. Keep the chart's title and description unless the user asks for new ones.\n\n"
                        "`title` is shown above the chart. `description` says what the chart shows; if the chart is "
                        "saved, the saved question keeps it.")
      :scope       scope/agent-viz-edit

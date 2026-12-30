@@ -17,6 +17,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.search :as search]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.permissions.core :as perms]
@@ -372,6 +373,33 @@
                                retry-note
                                "</no-results>"]}
                (explain #'search/search-tool {:keyword_queries ["zzz" "broken"]} {:use_verified_content true})))))))
+
+(deftest empty-search-has-no-instructions-test
+  (mt/with-dynamic-fn-redefs [search/search (constantly [])]
+    (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["brex cards"]}))]
+      (is (str/includes? output "<no-results>"))
+      (is (str/includes? output retry-note))
+      (is (not (str/includes? output "<instructions>"))))))
+
+(deftest search-result-has-no-instructions-test
+  (mt/with-test-user :rasta
+    (do-with-search-stub!
+     [:search.engine/appdb]
+     {"orders" (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})}
+     (fn []
+       (let [output (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))]
+         (is (str/includes? output "Total results: 3"))
+         (is (str/ends-with? output "</result>"))
+         (is (not (str/includes? output "<instructions>"))))))))
+
+(deftest ^:parallel search-descriptions-hold-the-result-rules-test
+  (let [description #(:description (tools/declaration %))]
+    (doseq [tool [search/search-tool search/nlq-search-tool]]
+      (doseq [text ["ranked" "`can_write=true`" "fallback"]]
+        (is (str/includes? (description tool) text) text)))
+    (is (str/includes? (description search/sql-search-tool) "ranked"))
+    (doseq [tool [search/search-tool search/nlq-search-tool search/sql-search-tool]]
+      (is (not (str/includes? (description tool) "](metabase://"))))))
 
 (deftest ^:parallel unsupported-search-entity-types-test
   (mt/with-dynamic-fn-redefs [search/search (fn [_] (throw (ex-info "Search must not run" {})))]
@@ -732,6 +760,45 @@
                                         :term-queries     ["a" "b"]
                                         :entity-types     ["question"]
                                         :partial-results? true}))))))))))
+
+(deftest semantic-and-keyword-groups-run-concurrently-test
+  (mt/with-test-user :rasta
+    (testing "the semantic and keyword searches overlap, and ties still put the semantic group's hit first"
+      (let [started  {"meaning" (promise), "orders" (promise)}
+            other    {"meaning" "orders", "orders" "meaning"}
+            overlap? (atom {})]
+        (do-with-search-stub!
+         [:search.engine/semantic :search.engine/appdb]
+         (fn [query]
+           ;; If the groups ran one after the other, the first search would wait out its timeout.
+           (deliver (started query) true)
+           (swap! overlap? assoc query (deref (started (other query)) 5000 false))
+           [{:id (if (= "meaning" query) 1 2), :model "card", :name query}])
+         (fn []
+           (let [results (search/search {:semantic-queries ["meaning"]
+                                         :term-queries     ["orders"]
+                                         :entity-types     ["question"]})]
+             (is (= {"meaning" true, "orders" true} @overlap?))
+             (is (= [1 2] (map :id results)))
+             (is (= {:total 2, :strong-total 2, :failed-queries []} (meta results))))))))
+    (testing "both groups together still hold at most the turns there are"
+      (let [running (atom 0)
+            peak    (atom 0)]
+        (do-with-search-turns
+         2 10000
+         (fn [_]
+           (do-with-search-stub!
+            [:search.engine/semantic :search.engine/appdb]
+            (fn [query]
+              (swap! peak max (swap! running inc))
+              (Thread/sleep 20)
+              (swap! running dec)
+              [{:id 1, :model "card", :name query}])
+            (fn []
+              (search/search {:semantic-queries ["a" "b" "c"]
+                              :term-queries     ["d" "e" "f"]
+                              :entity-types     ["question"]})))))
+        (is (<= @peak 2))))))
 
 (deftest repeated-queries-are-searched-once-test
   (testing "a repeated keyword or semantic query is searched once, so its ranking enters the fusion once"

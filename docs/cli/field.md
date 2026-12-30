@@ -1,18 +1,21 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb field"
-summary: "Manage Metabase fields."
+summary: "Manage fields."
 ---
 
 # mb field
 
-Manage Metabase fields.
+Manage fields.
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
 Agent skills:
 
 - `mb skills get metadata`: semantic types, FK targets, visibility, dropdown behavior
+
+A field belongs to a table, so there\'s no `mb field list`: list a table\'s fields with `mb table fields <table-id>`. Don\'t list the fields of a whole database, which floods your context.
 
 ## mb field get
 
@@ -39,7 +42,7 @@ mb field get 100 --json
 
 Fetch the cached distinct values for a field (FieldValues list).
 
-Returns `{ values, field_id, has_more_values }`; `values` is empty on a field whose `has_field_values` is `none` or `search`.
+Reads the cached set, which the server first fills from the warehouse when it holds none, so the values can be stale. Returns `{ values, field_id, has_more_values }`: `has_more_values: true` means the cache holds only part of the values, and `values` is empty on a field whose `has_field_values` is `none` or `search`.
 
 ```sh
 mb field values <id> [flags]
@@ -60,7 +63,7 @@ mb field values 100 --json
 
 Get the row count and distinct count for a field.
 
-Metabase returns the two counts as an array of pairs; the command returns them as `{ field_id, count, distincts }`.
+Counts the live column and returns `{ field_id, count, distincts }`.
 
 ```sh
 mb field summary <id> [flags]
@@ -81,7 +84,7 @@ mb field summary 100 --json
 
 Update a field (description, semantic_type, FK target, visibility, etc.).
 
-A `data_sensitivity` key (a label, or `null` to withdraw one; see `mb field set-sensitivity`) is refused before the request (exit 2) on a server without `fieldDataSensitivity` (v64+).
+Patches metadata only: set a column\'s `semantic_type` or its foreign-key target (`fk_target_field_id`) here. `base_type` can\'t be edited. A `data_sensitivity` key (a label, or `null` to withdraw one; see `mb field set-sensitivity`) is refused before the request (exit 2) on a server without `fieldDataSensitivity` (v64+).
 
 ```sh
 mb field update <id> [flags]
@@ -111,13 +114,14 @@ Each row is a distinct pair of a value of `<id>` and the value of `<search-id>` 
 mb field search <id> <search-id> [flags]
 ```
 
-| Argument or flag   | Description                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------- |
-| `<id>`             | Field id whose values are answered.                                                               |
-| `<search-id>`      | Field id whose values are searched.                                                               |
-| `--limit <value>`  | Max items to return; required without \--value (with it, default: as many as fit the output cap). |
-| `--offset <value>` | Start at this item index; pass the previous run\'s `next_offset` to continue. Default: `0`.       |
-| `--value <value>`  | Text the searched values must contain (case-insensitive).                                         |
+| Argument or flag  | Description                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------- |
+| `<id>`            | Field id whose values are answered.                                                               |
+| `<search-id>`     | Field id whose values are searched.                                                               |
+| `--limit <value>` | Max items to return; required without \--value (with it, default: as many as fit the output cap). |
+| `--value <value>` | Text the searched values must contain (case-insensitive).                                         |
+
+Also takes the [list](start.md#list-flags) flags.
 
 Examples:
 

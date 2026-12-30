@@ -841,7 +841,7 @@
        :postgres ["a" "b" "c"] ["a" "b"]
        (fn [{:keys [db-id wsd-id url]}]
          (let [calls  (atom [])
-               cancel (fn [sql-state]
+               cancel (fn [^String sql-state]
                         (reify provisioning/Provisioner
                           (details [_ _ _ _] {:schema "mb_iso_stub" :database_details {:user "u" :password "p"}})
                           (init! [_ _ _ _] nil)

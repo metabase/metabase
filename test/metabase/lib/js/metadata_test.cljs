@@ -1,6 +1,7 @@
 (ns metabase.lib.js.metadata-test
   (:require
    [clojure.test :refer [deftest is testing]]
+   [goog.object :as gobject]
    [metabase.lib.core :as lib]
    [metabase.lib.js.metadata :as lib.js.metadata]
    [metabase.lib.metadata :as lib.metadata]
@@ -134,3 +135,109 @@
                2 {:schema "PUBLIC"}}
               (update-vals parsed-fragment deref)))
       (is (not (contains? @(get parsed-fragment 1) :schema-name))))))
+
+(defn- deep-frozen
+  "Freeze `x` and every JS array and object inside it, as Immer does to the Redux store, and return `x`. Use it only on
+  objects the test creates."
+  [x]
+  (when (or (array? x)
+            (object? x))
+    (doseq [k (js-keys x)]
+      (deep-frozen (gobject/get x k)))
+    (js/Object.freeze x))
+  x)
+
+(deftest ^:parallel parse-frozen-nfc-path-test
+  (testing "a frozen JS `nfc_path` array is converted, so the column hashes the same every time (#90629)"
+    (let [field (deep-frozen #js {"id"           22
+                                  "table_id"     2
+                                  "name"         "DATA → a"
+                                  "base_type"    "type/Text"
+                                  "nfc_path"     #js ["DATA" "a"]
+                                  "json_unfolding" false})
+          col-1 (lib.js.metadata/parse-column field)
+          col-2 (lib.js.metadata/parse-column field)]
+      (is (= ["DATA" "a"]
+             (:nfc-path col-1)))
+      (is (vector? (:nfc-path col-1)))
+      (is (= (hash col-1)
+             (hash col-2))))))
+
+(def ^:private unfolded-json-keys
+  "More than 8 unfolded columns, so that sets of visible columns are hash sets rather than array maps."
+  (mapv #(str "k" %) (range 10)))
+
+(defn- unfolded-json-metadata
+  "JS metadata as the FE metadata store hands it to Lib: plain store records, deeply frozen. Table 1 (ORDERS) has an
+  FK to table 2 (USERS), whose JSON column DATA is unfolded into one column per key in [[unfolded-json-keys]]."
+  []
+  (let [field  (fn [id table-id field-name base-type & {:as extra}]
+                 (clj->js (merge {"id"               id
+                                  "table_id"         table-id
+                                  "name"             field-name
+                                  "display_name"     field-name
+                                  "base_type"        base-type
+                                  "effective_type"   base-type
+                                  "visibility_type"  "normal"
+                                  "has_field_values" "none"
+                                  "active"           true
+                                  "position"         id}
+                                 extra)))
+        fields (concat
+                [(field 10 1 "ID" "type/BigInteger" "semantic_type" "type/PK")
+                 (field 11 1 "USER_ID" "type/Integer" "semantic_type" "type/FK" "fk_target_field_id" 20)
+                 (field 20 2 "ID" "type/BigInteger" "semantic_type" "type/PK")
+                 (field 21 2 "DATA" "type/JSON" "json_unfolding" true)]
+                (map-indexed (fn [i k]
+                               (field (+ 30 i) 2 (str "DATA → " k) "type/Text"
+                                      "nfc_path" ["DATA" k]))
+                             unfolded-json-keys))]
+    (deep-frozen
+     #js {:databases #js {"1" #js {:id       1
+                                   :engine   "postgres"
+                                   :name     "db"
+                                   :features #js ["foreign-keys" "left-join" "nested-field-columns"]}}
+          :tables    #js {"1" #js {:id 1, :db_id 1, :name "ORDERS", :display_name "Orders", :schema "PUBLIC"}
+                          "2" #js {:id 2, :db_id 1, :name "USERS", :display_name "Users", :schema "PUBLIC"}}
+          :fields    (clj->js (into {}
+                                    (map (juxt #(str (gobject/get % "id")) identity))
+                                    fields))})))
+
+(defn- join-field-names [query]
+  (let [fields (lib/join-fields (first (lib/joins query -1)))]
+    (if (keyword? fields)
+      fields
+      (into #{}
+            (map (fn [[_tag _opts id]]
+                   (:name (lib.metadata/field query id))))
+            fields))))
+
+(defn- joined-column [query column-name]
+  (let [a-join (first (lib/joins query -1))]
+    (some #(when (= (:name %) column-name) %)
+          (lib/join-fieldable-columns query -1 a-join))))
+
+(deftest ^:parallel toggle-joined-unfolded-json-column-test
+  (testing "selecting and deselecting one unfolded JSON column of a joined table changes only that column (#90629)"
+    (let [mp            (lib.js.metadata/metadata-provider 1 (unfolded-json-metadata))
+          query         (lib/join (lib/query mp (lib.metadata/table mp 1))
+                                  (lib/join-clause (lib.metadata/table mp 2)
+                                                   [(lib/= (lib.metadata/field mp 11)
+                                                           (lib.metadata/field mp 20))]))
+          all-names     (into #{"ID" "DATA"}
+                              (map #(str "DATA → " %))
+                              unfolded-json-keys)
+          k3            "DATA → k3"]
+      (is (= :all
+             (join-field-names query)))
+      (testing "deselect one column when all are selected"
+        (is (= (disj all-names k3)
+               (join-field-names (lib/remove-field query -1 (joined-column query k3))))))
+      (testing "select one column when none are selected"
+        (let [none-query (lib/replace-clause query -1
+                                             (first (lib/joins query -1))
+                                             (lib/with-join-fields (first (lib/joins query -1)) :none))]
+          (is (= :none
+                 (join-field-names none-query)))
+          (is (= #{k3}
+                 (join-field-names (lib/add-field none-query -1 (joined-column none-query k3))))))))))

@@ -2,10 +2,12 @@
   (:require
    [clojure.core.cache :as cache]
    [clojure.test :refer :all]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib-be.metadata.jvm :as metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.models.interface :as mi]
    [metabase.queries.models.card :as card]
    [metabase.queue-listener.core :as queue-listener]
    [metabase.search.appdb.index :as search.index]
@@ -133,6 +135,113 @@
     (let [spec {:attrs {:native-query {:fn (fn [_] (throw (ex-info "boom" {})))}}}]
       (is (= {:native_query nil}
              (#'search.ingestion/execute-all-function-attrs spec {}))))))
+
+(deftest rebuild-function-attribute-failure-test
+  (binding [search.ingestion/*fail-on-error* true]
+    (testing "a required attribute failure aborts a rebuild"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn (fn [_] (throw (ex-info "boom" {})))}}} {}))))
+    (testing "an optional attribute still propagates interruption through a wrapper"
+      (is (thrown-with-msg? InterruptedException #"cancelled"
+                            (#'search.ingestion/execute-all-function-attrs
+                             {:attrs {:native-query {:fn             (fn [_]
+                                                                       (throw (ex-info "wrapper" {}
+                                                                                       (InterruptedException. "cancelled"))))
+                                                     :omit-on-error? true}}}
+                             {}))))))
+
+(deftest rebuild-skips-failed-documents-within-budget-test
+  (let [records (fn [n] (for [id (range n)] {:id id, :model "card"}))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                              (if (zero? (:id m))
+                                                                (throw (ex-info "bad document" {}))
+                                                                m))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild skips a document that fails to build"
+          (is (= (range 1 20)
+                 (map :id (into [] (#'search.ingestion/query->documents (records 20)))))))))
+    (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [_ _] (throw (ex-info "bad document" {})))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a rebuild aborts once more documents fail than it allows"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 11 of 11 documents"
+                                (into [] (#'search.ingestion/query->documents (records 11))))))))))
+
+(deftest rebuild-isolates-a-failed-batch-attribute-test
+  (let [batch-attrs (fn [records]
+                      (if (some (comp #{2} :id) records)
+                        (throw (ex-info "bad record in batch" {}))
+                        (repeat (count records) {:batch_value true})))]
+    (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs batch-attrs
+                                search.ingestion/->document (fn
+                                                              ([m] (assoc m :batch-results (first (batch-attrs [m]))))
+                                                              ([m batch-results] (assoc m :batch-results batch-results)))]
+      (binding [search.ingestion/*fail-on-error* true]
+        (testing "a failed batch attribute fails only the documents whose own values fail"
+          (is (= [{:id 1, :model "card", :batch-results {:batch_value true}}
+                  {:id 3, :model "card", :batch-results {:batch_value true}}]
+                 (into [] (#'search.ingestion/query->documents
+                           (for [id [1 2 3]] {:id id, :model "card"}))))))))))
+
+(deftest rebuild-budget-grows-with-the-document-count-test
+  (mt/with-dynamic-fn-redefs [search.ingestion/->document (fn [m _]
+                                                            (if (< (:id m) 15)
+                                                              (throw (ex-info "bad document" {}))
+                                                              m))]
+    (binding [search.ingestion/*fail-on-error* true]
+      (testing "up to 10 documents may fail, however small the rebuild"
+        (is (= 5 (count (into [] (#'search.ingestion/query->documents
+                                  (for [id (range 5 20)] {:id id, :model "card"})))))))
+      (testing "1% of a large rebuild may fail, beyond the floor of 10"
+        (is (= 1485 (count (into [] (#'search.ingestion/query->documents
+                                     (for [id (range 1500)] {:id id, :model "card"})))))))
+      (testing "one more failure than 1% aborts"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failed to build 15 of 1400 documents"
+                              (into [] (#'search.ingestion/query->documents
+                                        (for [id (range 1400)] {:id id, :model "card"})))))))))
+
+(deftest rebuild-survives-a-failed-attribute-query-test
+  (testing "A failed attribute query does not abort the transaction that streams a rebuild's records"
+    (binding [search.ingestion/*fail-on-error* true]
+      (mt/with-dynamic-fn-redefs [search.ingestion/execute-batch-function-attrs
+                                  (fn [records]
+                                    (t2/query {:select [:*] :from [:no_such_table_for_search_attributes]})
+                                    (repeat (count records) {}))
+                                  search.ingestion/->document (fn
+                                                                ([m] m)
+                                                                ([m _] m))]
+        (t2/with-transaction [_conn]
+          (is (= [1 2 3]
+                 (map :id (into [] (#'search.ingestion/query->documents
+                                    (for [id [1 2 3]] {:id id, :model "card"}))))))
+          (testing "and the transaction can still query"
+            (is (= 1 (:one (t2/query-one {:select [[1 :one]]}))))))))))
+
+(deftest rebuild-indexes-card-with-malformed-native-query-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (let [[document] (into [] (#'search.ingestion/query->documents
+                                 (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))]
+        (is (= "Legacy SQL card" (:name document)))
+        (is (nil? (:native_query document)))))))
+
+(deftest rebuild-propagates-interruption-from-native-query-decoding-test
+  (binding [search.ingestion/*disable-updates* true
+            search.ingestion/*fail-on-error*   true]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Legacy SQL card"}]
+      (t2/update! (t2/table-name :model/Card) :id card-id {:dataset_query "{}", :query_type "native"})
+      (mt/with-dynamic-fn-redefs [mi/json-out-without-keywordization
+                                  (fn [_]
+                                    (throw (ex-info "Read interrupted" {} (InterruptedException. "cancelled"))))]
+        (try
+          (is (thrown-with-msg? InterruptedException #"cancelled"
+                                (into [] (#'search.ingestion/query->documents
+                                          (#'search.ingestion/spec-index-reducible "card" [:= :this.id card-id])))))
+          (finally
+            ;; The document builder restores the interrupt; clear it so it does not reach the fixture cleanup.
+            (Thread/interrupted)))))))
 
 (deftest execute-all-function-attrs-metric-reference-cycle-test
   (testing "a card whose metric references form a cycle yields a document without temporal keys, instead of throwing (#74954)"
@@ -357,6 +466,58 @@
               (is (=? {:model "table", :curated true, :data_layer "final"}
                       result)))))))))
 
+(deftest moved-collection-reindexes-subcollection-items-test
+  (search.tu/with-appdb-search-if-available-without-fallback
+    (mt/with-premium-features #{:remote-sync}
+      (doseq [[how move!] {"through the API"
+                           (fn [id parent-id]
+                             (mt/user-http-request :crowberto :put 200 (str "collection/" id) {:parent_id parent-id}))
+                           "by an import"
+                           (fn [id parent-id]
+                             (collection/update-collections! [{:id id, :location (if parent-id (str "/" parent-id "/") "/")}]
+                                                             {:writer :import}))}]
+        (testing (str "The items at every level under a collection moved " how " follow the synced state of its new parent")
+          (mt/with-temp [:model/Collection {synced-id :id}     {:name "Synced target" :is_remote_synced true}
+                         :model/Collection {parent-id :id}     {:name "Moved parent"}
+                         :model/Collection {child-id :id}      {:name "Moved child" :location (str "/" parent-id "/")}
+                         :model/Collection {grandchild-id :id} {:name     "Moved grandchild"
+                                                                :location (str "/" parent-id "/" child-id "/")}
+                         :model/Card       {parent-card :id}   {:name "Subtree move card" :collection_id parent-id}
+                         :model/Card       {child-card :id}    {:name "Subtree move card" :collection_id child-id}
+                         :model/Dashboard  {child-dash :id}    {:name "Subtree move dashboard" :collection_id child-id}
+                         :model/Card       {deep-card :id}     {:name "Subtree move card" :collection_id grandchild-id}
+                         :model/Dashboard  {deep-dash :id}     {:name "Subtree move dashboard" :collection_id grandchild-id}]
+            (search/reindex! {:async? false :in-place? true})
+            (let [items  [["card" parent-card] ["card" child-card] ["dashboard" child-dash]
+                          ["card" deep-card] ["dashboard" deep-dash]]
+                  flags  (fn []
+                           (into {}
+                                 (for [[model id] items]
+                                   [[model id] (t2/select-one [(search.index/active-table) :is_remote_synced :curated]
+                                                              :model model :model_id (str id))])))
+                  ;; the subcollections' own documents
+                  locations (fn []
+                              (mapv #(t2/select-one-fn :collection_location (search.index/active-table)
+                                                       :model "collection" :model_id (str %))
+                                    [child-id grandchild-id]))
+                  below  (fn [prefix]
+                           [(str prefix parent-id "/") (str prefix parent-id "/" child-id "/")])
+                  expect (fn [synced?]
+                           (zipmap items (repeat {:is_remote_synced synced? :curated synced?})))]
+              (testing "before the move, no item is synced or curated"
+                (is (= (expect false) (flags))))
+              (testing "after the move in, every item is"
+                (move! parent-id synced-id)
+                (is (= (expect true) (flags)))
+                (is (= (below (str "/" synced-id "/")) (locations))))
+              ;; so that the move out starts from a right index, whatever the move in did
+              (search/reindex! {:async? false :in-place? true})
+              (is (= (expect true) (flags)))
+              (testing "after the move out, no item is"
+                (move! parent-id nil)
+                (is (= (expect false) (flags)))
+                (is (= (below "/") (locations)))))))))))
+
 (defn- queued-updates!
   "Run `f` with a fresh ingestion queue swapped in, and return the updates that end up on it."
   [f]
@@ -568,3 +729,25 @@
                                 (constantly {:attrs {:size {:batch-fn (fn [_] (throw (ex-info "boom" {})))}}})]
       (is (= [{:size nil} {:size nil}]
              (#'search.ingestion/execute-batch-function-attrs [{:model "a" :id 1} {:model "a" :id 2}]))))))
+
+(deftest existing-doc-ids-matches-compound-ids-on-their-columns-test
+  (mt/with-temp [:model/Card {card-id :id} {:name "Indexed Model", :type :model}]
+    (let [mi-id (t2/insert-returning-pk! :model/ModelIndex {:model_id   card-id
+                                                            :pk_ref     (mt/$ids $venues.id)
+                                                            :value_ref  (mt/$ids $venues.name)
+                                                            :schedule   "0 0 0 * * ? *"
+                                                            :state      "indexed"
+                                                            :creator_id (mt/user->id :rasta)})]
+      (try
+        (t2/insert! :model/ModelIndexValue [{:model_index_id mi-id, :model_pk 1, :name "Red Medicine"}
+                                            {:model_index_id mi-id, :model_pk 2, :name "Stout Burgers"}])
+        (testing "the selector compares the columns, which the unique key covers"
+          (is (= [:or [:and [:= :model_index_id mi-id] [:= :model_pk 1]]]
+                 (search.ingestion/doc-id-selector "indexed-entity" [(str mi-id ":1")]))))
+        (is (= #{(str mi-id ":1") (str mi-id ":2")}
+               (search.ingestion/existing-doc-ids "indexed-entity" (map #(str mi-id ":" %) [1 2 3]))))
+        (testing "an id the expression never produces falls back to comparing it whole"
+          (doseq [suffix [":x" ":1:" ":01"]]
+            (is (= #{} (search.ingestion/existing-doc-ids "indexed-entity" [(str mi-id suffix)])))))
+        (finally
+          (t2/delete! :model/ModelIndex :id mi-id))))))

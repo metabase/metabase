@@ -14,13 +14,13 @@
    [metabase.driver.util :as driver.u]
    [metabase.global-system.system :as global-system]
    [metabase.global-system.test-util :as global-system.tu]
-   [metabase.search.engine :as search.engine]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u])
   (:import
    (com.mchange.v2.c3p0 DataSources)
-   (io.prometheus.client Collector GaugeMetricFamily)
+   (io.prometheus.client Collector Collector$MetricFamilySamples Collector$MetricFamilySamples$Sample
+                         CollectorRegistry GaugeMetricFamily)
    (java.lang.management ManagementFactory)))
 
 (set! *warn-on-reflection* true)
@@ -261,6 +261,54 @@
   ([expected actual epsilon]
    (< (abs (- actual expected)) epsilon)))
 
+(defn counter-total
+  "The sum of every series of the counter `metric` in `system`, whatever its labels."
+  [system metric]
+  ;; The Prometheus client drops a `_total` suffix from a counter's family name and adds it back to its samples.
+  (let [family-name (-> (str (namespace metric) "_" (name metric))
+                        (str/replace "-" "_")
+                        (str/replace #"_total$" ""))
+        sample-name (str family-name "_total")]
+    (->> (enumeration-seq (.metricFamilySamples ^CollectorRegistry (registry/raw (:registry system))))
+         (filter #(= family-name (.name ^Collector$MetricFamilySamples %)))
+         (mapcat #(.samples ^Collector$MetricFamilySamples %))
+         (filter #(= sample-name (.name ^Collector$MetricFamilySamples$Sample %)))
+         (map #(.value ^Collector$MetricFamilySamples$Sample %))
+         (reduce + 0.0))))
+
+(deftest counter-total-sums-every-series-test
+  (testing "counter-total sums a counter across all its label values"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-notification/send-ok {:payload-type :notification/card} 1)
+      (prometheus/inc! :metabase-notification/send-ok {:payload-type :notification/dashboard} 2)
+      (is (approx= 3 (counter-total system :metabase-notification/send-ok))))))
+
+(deftest counter-total-unlabeled-counter-test
+  (testing "counter-total reads a counter without labels"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-email/messages)
+      (prometheus/inc! :metabase-email/messages)
+      (is (approx= 2 (counter-total system :metabase-email/messages))))))
+
+(deftest counter-total-counter-named-total-test
+  (testing "counter-total reads a counter whose name ends in -total"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-sql-tools/operations-total {:parser "macaw" :operation "replace-names"} 1)
+      (prometheus/inc! :metabase-sql-tools/operations-total {:parser "sqlglot" :operation "returned-columns"} 1)
+      (is (approx= 2 (counter-total system :metabase-sql-tools/operations-total))))))
+
+(deftest counter-total-ignores-other-counters-test
+  (testing "counter-total counts only the given counter"
+    (mt/with-prometheus-system! [_ system]
+      (prometheus/inc! :metabase-email/message-errors)
+      (is (approx= 0 (counter-total system :metabase-email/messages)))
+      (is (approx= 1 (counter-total system :metabase-email/message-errors))))))
+
+(deftest counter-total-without-series-test
+  (testing "counter-total is 0 for a labeled counter that has no series"
+    (mt/with-prometheus-system! [_ system]
+      (is (approx= 0 (counter-total system :metabase-source-swap/regenerating-rename-failures))))))
+
 (deftest inc!-test
   (testing "inc throws when called with an unknown metric"
     (mt/with-prometheus-system! [_ _system]
@@ -349,28 +397,6 @@
           (finally
             (remove-method prometheus/pull-collector ::throttled)
             (swap! @#'prometheus/pull-collector-next-runs dissoc ::throttled)))))))
-
-(deftest search-engine-metrics-test
-  (let [metrics       (#'prometheus/initial-labelled-metric-values)
-        engine->value (fn [metric] (u/index-by (comp :engine :labels) :value (filter (comp #{metric} :metric) metrics)))
-        engines       (fn [metric] (keys (engine->value metric)))
-        value         (fn [metric engine] (get (engine->value metric) (name engine)))
-        sum           (fn [metric] (reduce + 0 (vals (engine->value metric))))]
-    (testing "A consistent set of engines is enumerated"
-      (is (= (engines :metabase-search/engine-active)
-             (engines :metabase-search/engine-default))))
-    (testing "The values are boolean"
-      (is (set/superset? #{0 1} (set (vals (engine->value :metabase-search/engine-active)))))
-      (is (set/superset? #{0 1} (set (vals (engine->value :metabase-search/engine-default))))))
-    (testing "The default engine is active"
-      (is (= 1 (value :metabase-search/engine-active (search.engine/default-engine)))))
-    (testing "In-place can always serve, so it is always active"
-      (is (= 1 (value :metabase-search/engine-active :in-place))))
-    (testing "Beyond in-place, engines are active iff their index is maintained"
-      (is (= (inc (count (remove #{:search.engine/in-place} (search.engine/active-engines))))
-             (sum :metabase-search/engine-active))))
-    (testing "There is only one default"
-      (is (= 1 (sum :metabase-search/engine-default))))))
 
 (deftest embedding-response-metrics-test
   (testing "Embedding metrics are correctly tracked"

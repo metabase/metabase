@@ -160,6 +160,7 @@ config:
     enable-public-sharing: true
     enable-xrays: true
     explorations-worker-count: 2
+    fingerprint-driver-timeout-seconds: 60
     fingerprint-max-fields-per-table: 10000
     follow-up-email-sent: false
     git-sync-auto-import: false
@@ -170,6 +171,7 @@ config:
     git-sync-task-time-limit-ms: 300000
     git-sync-timeout-seconds: 60
     git-sync-token: null
+    git-sync-transforms: false
     git-sync-type: read-only
     git-sync-url: null
     google-auth-auto-create-accounts-domain: null
@@ -243,7 +245,7 @@ config:
     llm-google-oauth-access-token: null
     llm-google-project-id: null
     llm-google-service-account-key: null
-    llm-metabot-provider: anthropic/claude-sonnet-4-6
+    llm-metabot-provider: anthropic/claude-sonnet-5-5
     llm-mini-model: null
     llm-mistral-api-base-url: https://api.mistral.ai/v1
     llm-mistral-api-key: null
@@ -346,6 +348,7 @@ config:
     scim-enabled: null
     sdk-encryption-validation-key: null
     search-language: null
+    search-reindex-timeout-minutes: 60
     search-typeahead-enabled: true
     send-new-sso-user-admin-email?: null
     session-cookie-samesite: lax

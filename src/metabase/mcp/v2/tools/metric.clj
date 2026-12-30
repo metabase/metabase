@@ -15,7 +15,6 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.mcp.db :as mcp.db]
-   [metabase.mcp.query-guards :as query-guards]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
    [metabase.mcp.v2.projections :as projections]
@@ -24,6 +23,7 @@
    [metabase.mcp.v2.resolve :as v2.resolve]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.queries.core :as queries]
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]
@@ -110,7 +110,7 @@
   ;; Whole-tree, not lib/native-only-query? (which sees only a single pure-native stage): a
   ;; definition with a native stage anywhere — e.g. native + an appended MBQL stage — is still SQL
   ;; a metric must refuse, and would otherwise fall through to the generic "can't be saved" message.
-  (when (query-guards/native-query? dataset-query)
+  (when (native-sql/native-query? dataset-query)
     (common/throw-teaching-error
      (message/msg [(str "A metric can't be built from a native (SQL) query — metrics are "
                         "MBQL so other queries can reuse them. Save it with question_write "

@@ -25,12 +25,12 @@ import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 import { MetricTabs } from "./MetricTabs";
 
 const urls: MetricUrls = {
-  about: (id) => `/metric/${id}`,
-  overview: (id) => `/metric/${id}/overview`,
-  query: (id) => `/metric/${id}/query`,
-  dimensions: (id) => `/metric/${id}/dimensions`,
-  dependencies: (id) => `/metric/${id}/dependencies`,
-  history: (id) => `/metric/${id}/history`,
+  about: ({ id }) => `/metric/${id}`,
+  overview: ({ id }) => `/metric/${id}/overview`,
+  query: ({ id }) => `/metric/${id}/query`,
+  dimensions: ({ id }) => `/metric/${id}/dimensions`,
+  dependencies: ({ id }) => `/metric/${id}/dependencies`,
+  history: ({ id }) => `/metric/${id}/history`,
 };
 
 describe("MetricTabs", () => {
@@ -220,7 +220,7 @@ describe("MetricTabs", () => {
   describe("Tests tab", () => {
     const urlsWithTests: MetricUrls = {
       ...urls,
-      tests: (id) => `/metric/${id}/tests`,
+      tests: ({ id }) => `/metric/${id}/tests`,
     };
 
     afterEach(() => {

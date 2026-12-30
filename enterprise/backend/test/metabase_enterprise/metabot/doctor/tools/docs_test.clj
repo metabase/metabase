@@ -3,10 +3,16 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.docs-test :as docs-test]
+   [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.malli.registry :as mr]))
+
+;; a test stores a secret setting in the app DB
+(use-fixtures :once (fixtures/initialize :db))
 
 (defn- search-output [& queries]
   (:output (tools.core/call doctor.tools.docs/search-docs-tool {:queries (vec queries)} nil)))
@@ -218,6 +224,16 @@
         (testing "the text of a cut page comes before its list"
           (is (re-find #"(?s)yyy.*\[The page is cut here.*Sections of this page.*environment-variable-number-0"
                        (read-output "many.md"))))))))
+
+(deftest docs-not-redacted-test
+  (testing "a secret of the instance does not change the public docs, as a redacted word would tell the secret"
+    (docs-test/with-docs docs-test/fixture-pages
+      (fn []
+        (mt/with-temporary-setting-values [email-smtp-password "schedule"]
+          (is (contains? (set (redact/secret-values)) "schedule"))
+          (is (str/includes? (search-output "sync schedule") "match: Change the sync schedule of a database."))
+          (is (str/includes? (read-output "troubleshooting-guide/sync.md")
+                             "Change the sync schedule of a database.")))))))
 
 (deftest ^:parallel no-docs-test
   (docs-test/with-docs {}

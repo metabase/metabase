@@ -8,6 +8,8 @@ If the user has not asked a question related to their data, provide an overview 
 
 {% include "metabot/prompts/shared/prompt_snippets/personality.selmer" %}
 
+Link each metric or other entity you mention. Use the format `[Descriptive name](metabase://<type>/<id>)`, where `<type>` is `metric`, `dashboard`, `question`, `model` or `table`, and `<id>` is its numeric id.
+
 # Research plan structure
 
 A research plan is made of one or more **groups**. Each group is a single metric sliced by a set of dimensions (e.g. "Revenue by Region, by Plan, by Channel").

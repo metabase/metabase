@@ -49,23 +49,21 @@
         :else                    (str "{ " (str/join ", " entries) " }")))))
 
 (defn- file
-  "The generated file at `path`, which `mb data-app <command>` writes from the app's `source` files, with an export for
+  "The text of a generated file, which `mb data-app <command>` writes from the app's `source` files, with an export for
   each of `definitions`, pairs of an export name and the map that `define` takes."
-  [path command source define definitions]
-  {:path     path
-   :contents (str "// Generated from the app's " source " files by `mb data-app " command " <slug>`. "
-                  "Do not edit: change those files and run the command again.\n"
-                  "import { " define " } from \"@metabase/embedding-sdk-react/data-app\";\n"
-                  (str/join (for [[export-name definition] definitions]
-                              (str "\nexport const " export-name " = " define "(" (literal "" definition) ");\n"))))})
+  [command source define definitions]
+  (str "// Generated from the app's " source " files by `mb data-app " command " <slug>`. "
+       "Do not edit: change those files and run the command again.\n"
+       "import { " define " } from \"@metabase/embedding-sdk-react/data-app\";\n"
+       (str/join (for [[export-name definition] definitions]
+                   (str "\nexport const " export-name " = " define "(" (literal "" definition) ");\n")))))
 
 (defn queries
-  "The `metabase.queries.ts` file with a `defineQuery` export for each of `questions`, with the columns its query
-  returns."
+  "The text of the `metabase.queries.ts` file with a `defineQuery` export for each of `questions`, with the columns
+  its query returns."
   [questions]
   (lib-be/with-metadata-provider-cache
-    (file "src/metabase.queries.ts"
-          "generate-queries"
+    (file "generate-queries"
           "question"
           "defineQuery"
           (for [{export-name :name, :keys [entity_id query]} questions]
@@ -79,16 +77,16 @@
                                               :jsType      (column-js-type column)}]))}]))))
 
 (defn actions
-  "The `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with the parameters its
-  runs take as its form settings leave them: none for a field they hide, and an optional one for a field they give a
-  default. An action that updates a row requires only its row key, since it leaves alone the columns it is not given."
+  "The text of the `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with the
+  parameters its runs take as its form settings leave them: none for a field they hide, and an optional one for a
+  field they give a default. An action that updates a row requires only its row key, since it leaves alone the columns
+  it is not given."
   [implicit-actions]
   (let [adhoc (for [{:keys [name kind table_id visualization_settings]} implicit-actions]
                 (cond-> {:name name, :type :implicit, :kind kind, :table_id table_id}
                   visualization_settings (assoc :visualization_settings visualization_settings)))]
     (actions/check-implicit-actions-table-pk adhoc)
-    (file "src/metabase.actions.ts"
-          "generate-actions"
+    (file "generate-actions"
           "action"
           "defineAction"
           (map (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters], :as action}]

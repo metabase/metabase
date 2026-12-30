@@ -160,13 +160,11 @@
     (format-with-instructions content instructions/answer-sources-instructions)))
 
 (defn- format-field-metadata-output
-  ;; NOTE: keep in sync with read_resource.clj/format-content :field-metadata branch
+  ;; NOTE: keep in sync with the :field-metadata branch of metabase.metabot.tools.resources/format-content
   [{:keys [field_id value_metadata portable_fk reference reference_name source_table table_reference]}]
-  (format-with-instructions
-   (llm-shape/field-metadata->xml {:field_id field_id :value_metadata value_metadata
-                                   :portable_fk portable_fk :reference reference :reference_name reference_name
-                                   :source_table source_table :table_reference table_reference})
-   instructions/field-metadata-instructions))
+  (llm-shape/field-metadata->xml {:field_id field_id :value_metadata value_metadata
+                                  :portable_fk portable_fk :reference reference :reference_name reference_name
+                                  :source_table source_table :table_reference table_reference}))
 
 (defn- add-output
   "Add :output to a tool result that has :structured-output, using the given format-fn."
@@ -234,7 +232,8 @@
   tools/Tool
   (declaration [_]
     {:name "get_field_values"
-     :description "Return metadata for a given field of a given data source."
+     :description (str "Return metadata for a given field of a given data source.\n\n"
+                       instructions/field-values-sample-rule)
      :scope scope/agent-metadata-read
      :args get-field-values-schema})
   (handle [_ {data-source :data_source source-id :source_id field-id :field_id} _ctx]

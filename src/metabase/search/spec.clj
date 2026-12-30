@@ -56,7 +56,8 @@
   [:union :boolean :keyword vector? :map
    [:map
     [:fn fn?]
-    [:fields {:optional true} [:vector :keyword]]]
+    [:fields {:optional true} [:vector :keyword]]
+    [:omit-on-error? {:optional true} :boolean]]
    [:map
     [:batch-fn fn?]
     [:fields {:optional true} [:vector :keyword]]]])
@@ -120,6 +121,7 @@
    :last-editor-id          :pk
    :last-viewed-at          :timestamp
    :name                    :text
+   :display-name            :text
    :native-query            nil
    :official-collection     :boolean
    :is-remote-synced        :boolean
@@ -150,6 +152,7 @@
        (into
         [:id                                                ;;  in addition to being a filter, this is a key property
          :name
+         :display-name                                      ;; table search term, also scored as a title
          :official-collection
          :is-remote-synced
          :dashboard-id
@@ -397,8 +400,9 @@
   Attribute value formats:
   - `true` - Use column with same name (snake_case)
   - `:column_name` - Use specified database column
-  - `{:fn function :fields [:field1 :field2]}` - Execute a clojure function at index time; its scalar
-    return value is written to the column named after the attr key (snake_case).
+  - `{:fn function :fields [:field1 :field2]}` - Write the function result to the attribute's
+    snake_case column. Set `:omit-on-error?` for optional text derived from stored content.
+    An extraction error leaves that column nil. Interruptions still abort the rebuild.
   - `{:batch-fn function :fields [:field1 :field2]}` - Execute a clojure function at index time on a batch of records,
     once per batch, returning one value per record, in order, each written as an `:fn` value is.
 
@@ -428,10 +432,8 @@
   "The validated, completed specification of every search model that a model defines, after loading every model
   namespace."
   []
-  (into {}
-        (map (fn [[search-model [model model-spec]]]
-               [search-model (complete-spec model search-model model-spec)]))
-        (models.resolution/spec-entries-by-name spec)))
+  (u/for-map [[search-model [model model-spec]] (models.resolution/spec-entries-by-name spec)]
+    [search-model (complete-spec model search-model model-spec)]))
 
 (def ^:private specifications*
   ;; The key is only an invalidation token, as for `model-hooks*`: the value comes from the static search-models list,
@@ -516,6 +518,23 @@
                [search-model (insert-values where :updated @raw-values)])))
           (get (model-hooks) (t2/model instance)))))
 
+(def ^:private moved-collection-columns
+  "The columns that a move changes in the Collections under the moved one."
+  #{:location :is_remote_synced})
+
+(defn collection-location-columns
+  "The `[search-model column]` pairs of every search model whose documents change when a Collection above theirs moves,
+  with the column that holds the `location` of their Collection: their own for Collections, that of the joined
+  Collection otherwise.
+  Leaves out the search models that read no column of the Collection that the move changes."
+  []
+  (for [[search-model {:keys [model joins] :as spec}] (specifications)
+        :let [fields (find-fields spec)]
+        [table-alias table-model] (cons [:this model] (update-vals joins first))
+        :when (and (= :model/Collection table-model)
+                   (some moved-collection-columns (fields table-alias)))]
+    [search-model (add-table table-alias :location)]))
+
 (comment
   (methods spec)
   (model-hooks)
@@ -582,3 +601,9 @@
    Includes the specifications with their functions named, default-attrs, and attr-types."
   []
   (index-version-hash* *testing-only-index-version-hash*))
+
+(defn effective-index-version
+  "The app-db index compatibility identity shared by metadata and rebuild leases."
+  []
+  ;; Increment when data, layout, or coordination changes outside the specification hash.
+  (str (index-version-hash) "-lease-1"))

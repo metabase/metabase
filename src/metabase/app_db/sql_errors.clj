@@ -109,3 +109,12 @@
               (or (str/starts-with? state "22")
                   (str/starts-with? state "23"))))
          (exception-chain e))))
+
+(defn program-limit-exceeded?
+  "Whether `e` was caused by a value over a fixed limit of the app DB (SQLSTATE class 54), as when PostgreSQL rejects a
+  `tsvector` longer than 1 MB. Walks the full cause and JDBC next-exception chains."
+  [e]
+  (boolean
+   (some #(when (instance? SQLException %)
+            (some-> (.getSQLState ^SQLException %) (str/starts-with? "54")))
+         (exception-chain e))))

@@ -85,38 +85,35 @@ SELECT CAST('${POSITIVE_DECIMAL_VALUE}' AS DECIMAL) AS NUMBER`,
 
     function testFilter({
       filterOperator,
-      setFilterValue,
+      filterValues,
       filterDisplayName,
       filteredRowCount,
     }: {
       filterOperator: string;
-      setFilterValue: () => void;
+      filterValues: string[];
       filterDisplayName: string;
       filteredRowCount: number;
     }) {
       cy.log("add a filter");
-      H.filter({ mode: "notebook" });
-      H.popover().within(() => {
-        cy.findByText("NUMBER").click();
-        cy.findByLabelText("Filter operator").click();
+      H.getNotebookStep("filter").find(".ProseMirror").focus();
+      H.addFilterBarFilter({
+        column: "NUMBER",
+        operator: filterOperator,
+        values: filterValues,
       });
-      H.popover().eq(1).findByText(filterOperator).click();
-      H.popover().within(() => {
-        setFilterValue();
-        cy.button("Add filter").click();
+      H.getNotebookStep("filter").within(() => {
+        H.filterPill(filterDisplayName).should("be.visible");
       });
-      H.getNotebookStep("filter")
-        .findByText(filterDisplayName)
-        .should("be.visible");
       H.visualize();
       H.assertQueryBuilderRowCount(filteredRowCount);
 
       cy.log("remove the filter");
       H.openNotebook();
-      H.getNotebookStep("filter")
-        .findByText(filterDisplayName)
-        .icon("close")
-        .click();
+      H.getNotebookStep("filter").within(() => {
+        H.filterPill(filterDisplayName)
+          .findByLabelText("Remove filter")
+          .click();
+      });
     }
 
     function testFilters({
@@ -130,23 +127,21 @@ SELECT CAST('${POSITIVE_DECIMAL_VALUE}' AS DECIMAL) AS NUMBER`,
     }) {
       cy.log("setup");
       setupQuestion({ sourceQuestionDetails });
+      H.filter({ mode: "notebook" });
 
       cy.log("= operator");
       testFilter({
-        filterOperator: "Equal to",
-        setFilterValue: () => cy.findByLabelText("Filter value").type(maxValue),
-        filterDisplayName: `NUMBER is equal to ${maxValue}`,
+        filterOperator: "equal to",
+        filterValues: [maxValue],
+        filterDisplayName: `NUMBER = ${maxValue}`,
         filteredRowCount: 1,
       });
 
       cy.log("between operator - min and max values");
       testFilter({
-        filterOperator: "Between",
-        setFilterValue: () => {
-          cy.findByPlaceholderText("Min").type(minValue);
-          cy.findByPlaceholderText("Max").type(maxValue);
-        },
-        filterDisplayName: `NUMBER is between ${minValue} and ${maxValue}`,
+        filterOperator: "between",
+        filterValues: [minValue, maxValue],
+        filterDisplayName: `NUMBER between ${minValue} and ${maxValue}`,
         filteredRowCount: 3,
       });
     }
@@ -260,7 +255,7 @@ SELECT CAST('${POSITIVE_DECIMAL_VALUE}' AS DECIMAL) AS NUMBER`,
       if (withDrillThru) {
         cy.log("drill-thru");
         H.getDashboardCard().findByText("MBQL").click();
-        H.queryBuilderFiltersPanel().findByText(`ID is ${value}`);
+        H.filterPill(`ID = ${value}`).should("be.visible");
         H.queryBuilderMain()
           .findByTestId("scalar-value")
           .should("have.text", "1");
@@ -425,7 +420,7 @@ SELECT CAST('${POSITIVE_DECIMAL_VALUE}' AS DECIMAL) AS NUMBER`,
       if (withDrillThru) {
         cy.log("drill-thru");
         H.getDashboardCard().findByText("MBQL").click();
-        H.queryBuilderFiltersPanel().findByText(filterDisplayName);
+        H.filterPill(filterDisplayName).should("be.visible");
         H.queryBuilderMain()
           .findByTestId("scalar-value")
           .should("have.text", String(filteredRowCount));
@@ -451,7 +446,7 @@ SELECT CAST('${POSITIVE_DECIMAL_VALUE}' AS DECIMAL) AS NUMBER`,
         parameterName: "Equal to",
         setParameterValue: () =>
           cy.findByPlaceholderText("Enter a number").type(maxValue),
-        filterDisplayName: `NUMBER is equal to ${maxValue}`,
+        filterDisplayName: `NUMBER = ${maxValue}`,
         filterArgsDisplayName: formattedMaxValue,
         filteredRowCount: 1,
         withDrillThru,
@@ -464,7 +459,7 @@ SELECT CAST('${POSITIVE_DECIMAL_VALUE}' AS DECIMAL) AS NUMBER`,
           cy.findAllByPlaceholderText("Enter a number").eq(0).type(minValue);
           cy.findAllByPlaceholderText("Enter a number").eq(1).type(maxValue);
         },
-        filterDisplayName: `NUMBER is between ${minValue} and ${maxValue}`,
+        filterDisplayName: `NUMBER between ${minValue} and ${maxValue}`,
         filterArgsDisplayName: "2 selections",
         filteredRowCount: 3,
         withDrillThru,

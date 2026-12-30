@@ -31,7 +31,6 @@ permissions:
   id-token: write
   contents: write
   checks: write
-  issues: write
   actions: read
 
 jobs:

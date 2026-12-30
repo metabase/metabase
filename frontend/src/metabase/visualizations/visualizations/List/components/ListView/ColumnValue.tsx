@@ -95,7 +95,7 @@ export function ColumnValue({
     return (
       <Badge
         className={styles.badge}
-        size="lg"
+        size="sm"
         c="text-primary"
         variant="outline"
         style={{
@@ -123,7 +123,7 @@ export function ColumnValue({
         return (
           <Badge
             className={styles.badge}
-            size="lg"
+            size="sm"
             variant="outline"
             fw={400}
             leftSection={<Icon name="label" size={12} />}
@@ -139,7 +139,7 @@ export function ColumnValue({
       return (
         <Badge
           className={styles.badge}
-          size="lg"
+          size="sm"
           variant="outline"
           style={{
             background: "var(--mb-color-background_page-primary)",
@@ -165,7 +165,7 @@ export function ColumnValue({
       return (
         <Badge
           className={styles.badge}
-          size="lg"
+          size="sm"
           variant="outline"
           style={{
             background: "var(--mb-color-background_page-primary)",
@@ -231,7 +231,7 @@ export function ColumnValue({
     case isPercentage(column): {
       return (
         <Badge
-          size="lg"
+          size="sm"
           className={styles.badge}
           variant="outline"
           style={{

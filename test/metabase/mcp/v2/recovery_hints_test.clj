@@ -36,3 +36,15 @@
     (is (nil? (recovery-hints/recovery-hint {:error          :metric-as-source-card
                                              :metric-ids     [7]
                                              :usable-sources {}})))))
+
+(deftest ^:parallel refused-query-hint-test
+  (doseq [[error advice] {:query-not-permitted       "Tell the user that they need access to that data. "
+                          :query-access-rules-failed (str "Tell the user to ask an admin to check the access rules for "
+                                                          "this data: the user's groups and attributes, the setup of "
+                                                          "the rule, and the paid plan. ")
+                          :query-source-unavailable  "Tell the user why the query cannot run. "}]
+    (testing error
+      (is (= (str advice
+                  "Do not retry with another query on the same data. "
+                  "If the query joins other data, a query without it may still run.")
+             (some-> (recovery-hints/recovery-hint {:error error}) message/render))))))

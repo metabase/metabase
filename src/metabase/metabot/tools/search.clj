@@ -19,7 +19,6 @@
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.shared :as shared]
-   [metabase.metabot.tools.shared.instructions :as instructions]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
@@ -392,37 +391,38 @@
           (.release permits))))))
 
 (defn- run-searches
-  "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
-  `search-fn` returns `{:ranked results, :engine engine}`.
-  Return a vector with one outcome per query, in order.
-  The outcome of a query that fails or cannot get a turn is `{:error e}`.
+  "Execute multiple searches in parallel, at most [[max-concurrent-searches]] at a time across every call.
+  Each of `searches` is a `[search-engine query]` pair, and `(search-fn query search-engine)` returns
+  `{:ranked results, :engine engine}`.
+  Return a vector with one outcome per search, in order.
+  The outcome of a search that fails or cannot get a turn is `{:error e}`.
   An interrupt stops the search: it throws `InterruptedException` with the interrupt flag set, and cancels the
   workers."
-  [telemetry-caller search-fn search-engine all-queries models]
-  (let [attempt (fn [query]
-                  (try
-                    (with-search-turn telemetry-caller query models #(search-fn query search-engine))
-                    (catch InterruptedException e
-                      (throw e))
-                    (catch Exception e
-                      {:error e})))
-        queries (vec all-queries)]
-    ;; Zero queries case is handled nicely by the >1 branch
-    (if (= 1 (count queries))
-      [(attempt (first queries))]
-      ;; A few workers take the call's queries in turn, so a call with many queries waits for at most that many turns
-      ;; at once. The turns are handed out in order of asking, so a later call's search gets the next free turn
+  [telemetry-caller search-fn searches models]
+  (let [attempt  (fn [[search-engine query]]
+                   (try
+                     (with-search-turn telemetry-caller query models #(search-fn query search-engine))
+                     (catch InterruptedException e
+                       (throw e))
+                     (catch Exception e
+                       {:error e})))
+        searches (vec searches)]
+    ;; Zero searches case is handled nicely by the >1 branch
+    (if (= 1 (count searches))
+      [(attempt (first searches))]
+      ;; A few workers take the call's searches in turn, so a call with many searches waits for at most that many
+      ;; turns at once. The turns are handed out in order of asking, so a later call's search gets the next free turn
       ;; instead of waiting for this call's whole backlog.
-      (let [results (object-array (count queries))
+      (let [results (object-array (count searches))
             next-i  (atom -1)
             work    (fn []
                       (loop []
                         (let [i (swap! next-i inc)]
-                          (when (< i (count queries))
-                            (aset results i (attempt (nth queries i)))
+                          (when (< i (count searches))
+                            (aset results i (attempt (nth searches i)))
                             (recur)))))]
         (let [workers (mapv (fn [_] (future (work)))
-                            (range (min max-concurrent-searches (count queries))))]
+                            (range (min max-concurrent-searches (count searches))))]
           (try
             (run! deref workers)
             (catch InterruptedException e
@@ -553,14 +553,23 @@
                             (log/infof "[METABOT-SEARCH] Query returned entity types: %s"
                                        (frequencies (map :model ranked)))
                             {:ranked ranked, :engine (:search-engine search-context)}))
-        ranked-fn*      (fn [search-engine queries]
-                          (let [searches (search.engine/disjunction search-engine queries)
-                                ;; An engine may fold the queries into one search; a failure is then charged to
-                                ;; every query that search held.
-                                covered  (if (= 1 (count searches)) [queries] (map vector queries))]
-                            (mapv #(assoc %1 :queries %2)
-                                  (run-searches telemetry-caller ranked-fn search-engine searches search-models)
-                                  covered)))
+        ;; Takes `[search-engine queries]` groups and returns, per group with queries, its outcomes. The searches of
+        ;; every group share one fan-out, so the groups run at the same time within the same turns, and a call costs
+        ;; about its slowest search rather than the sum of each group's.
+        ranked-groups   (fn [groups]
+                          (let [searches (for [[group [search-engine queries]] (map-indexed vector groups)
+                                               :when (seq queries)
+                                               :let  [folded  (search.engine/disjunction search-engine queries)
+                                                      ;; An engine may fold the queries into one search; a failure
+                                                      ;; is then charged to every query that search held.
+                                                      covered (if (= 1 (count folded)) [queries] (map vector queries))]
+                                               [search-string held] (map vector folded covered)]
+                                           {:group group, :search [search-engine search-string], :queries held})
+                                outcomes (run-searches telemetry-caller ranked-fn (map :search searches) search-models)]
+                            (->> (map vector searches outcomes)
+                                 (partition-by (comp :group first))
+                                 (mapv (partial mapv (fn [[{:keys [queries]} outcome]]
+                                                       (assoc outcome :queries queries)))))))
         ;; NOTE: if we add more semantic engines, e.g. 3rd party vector dbs, we'll need to make this more maintainable
         semantic?       #{:search.engine/semantic}
         semantic-engine (u/seek semantic? (search.engine/active-engines))
@@ -575,14 +584,13 @@
 
                           ;; Perform semantic and non-semantic search respectively, then fuse results.
                           semantic-engine
-                          (into []
-                                (keep (fn [[engine queries]] (when (seq queries) (ranked-fn* engine queries))))
-                                {semantic-engine phrases
-                                 fallback-engine terms})
+                          ;; The semantic group comes first: fusion breaks ties by the order of the groups.
+                          (ranked-groups [[semantic-engine phrases]
+                                          [fallback-engine terms]])
 
                           ;; Search for all the terms on equal footing, using the default engine.
                           :else
-                          [(ranked-fn* nil (distinct (concat terms phrases)))])
+                          (ranked-groups [[nil (distinct (concat terms phrases))]]))
         outcomes        (apply concat engine-outcomes)
         page-engines    (into #{} (keep :engine) outcomes)
         failed          (filter :error outcomes)
@@ -824,9 +832,7 @@
             (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
                  "If that also finds nothing, tell the user instead of searching again."))
         "</no-results>"])
-     "</result>"
-     "<instructions>"
-     instructions/search-result-instructions "</instructions>")))
+     "</result>")))
 
 ;; Field-level descriptions surface to the model as JSON-Schema `description`s on the
 ;; tool's input parameters (via `malli.json-schema` in `metabase.metabot.self.claude`).
@@ -1053,10 +1059,19 @@
                      (contains? args :database_id) (assoc :database-id database_id))
                    args)))))
 
+(def ^:private result-rules
+  "How to use search results."
+  (str "Results are ranked, best first. Check that a result fits the request (description, fields) before you use "
+       "it. Prefer verified or curated dashboards, questions and metrics; treat models as a fallback. Only a result "
+       "with `can_write=true` can be a place to save to."))
+
 (def search-tool
   "The general `search` tool."
   (->SearchTool
-   "Find tables, models, metrics, measures, segments, dashboards, documents, and saved questions by topic across the instance. Use it when you don't know where something lives; once you have a hit, drill into it with read_resource rather than searching the same concept again."
+   (str "Find tables, models, metrics, measures, segments, dashboards, documents, and saved questions by topic "
+        "across the instance. Use it when you don't know where something lives; once you have a hit, pass its `uri` "
+        "to read_resource rather than searching the same concept again.\n\n"
+        result-rules)
    search-schema general-entity-types {}))
 
 (def ^:private sql-search-schema
@@ -1070,7 +1085,8 @@
 (def sql-search-tool
   "The SQL `search` tool."
   (->SearchTool
-   "Find SQL-queryable data sources (tables and models) within a specific database by topic."
+   (str "Find SQL-queryable data sources (tables and models) within a specific database by topic.\n\n"
+        "Results are ranked, best first. Check the fields of a result before you use it.")
    sql-search-schema (sorted-set "model" "table") {}))
 
 (def ^:private nlq-search-schema
@@ -1083,5 +1099,6 @@
 (def nlq-search-tool
   "The NLQ `search` tool."
   (->SearchTool
-   "Find NLQ-queryable data sources by topic, or find dashboards and documents as save destinations."
+   (str "Find NLQ-queryable data sources by topic, or find dashboards and documents as save destinations.\n\n"
+        result-rules)
    nlq-search-schema ["metric" "measure" "segment" "model" "question" "table"] {:profile-id "nlq"}))

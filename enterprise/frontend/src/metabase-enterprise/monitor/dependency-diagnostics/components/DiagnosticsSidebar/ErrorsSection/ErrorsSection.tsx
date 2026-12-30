@@ -72,7 +72,7 @@ function ErrorList({ title, items, "aria-label": ariaLabel }: ErrorListProps) {
   return (
     <Stack role="region" aria-label={ariaLabel}>
       <Group gap="sm" wrap="nowrap">
-        <Badge color="negative" size="sm">
+        <Badge color="negative" size="lg">
           {items.length}
         </Badge>
         <Title order={5}>{title}</Title>

@@ -1,12 +1,13 @@
 ---
 # Generated in https://github.com/metabase/metabase-cli. Edit it there: a change made here is lost.
+generated: true
 title: "mb card"
-summary: "Manage Metabase cards (questions, models, metrics)."
+summary: "Manage cards (questions, models, metrics)."
 ---
 
 # mb card
 
-Manage Metabase cards (questions, models, metrics).
+Manage cards (questions, models, metrics).
 
 Every command on this page takes the [output](start.md#output-flags), [profile](start.md#profile-flags), and [connection](start.md#connection-flags) flags.
 
@@ -61,7 +62,7 @@ mb card get 1 --json
 
 Run a saved card and return results (json envelope, or stream CSV/JSON/XLSX via \--export-format).
 
-With `--export-format`, the export streams to stdout, capped at the server\'s download row limit, and `--full`, `--fields`, `--max-bytes`, `--limit` and `--ignore-cache` are refused (exit 2).
+With `--export-format`, the export streams to stdout, capped at the server\'s download row limit, and `--full`, `--fields`, `--max-bytes`, `--limit` and `--ignore-cache` are refused (exit 2). A stream runs for as long as the server keeps sending. One that sends nothing for 30000 ms, or breaks off, exits 1 and leaves what arrived on stdout, so check the exit code before you use the output.
 
 Without `--export-format`, text output is a table of the rows, and JSON output is the result (`status`, `row_count`, `data: { rows, cols }`, …), which `--full` prints as Metabase sends it. Rows stop at the server\'s row limit; when they\'re cut, `data.rows_truncated` (`pivot_rows_truncated` for a pivot) gives the limit. A cached result carries the time it was computed in `cached`.
 
@@ -120,7 +121,7 @@ mb card alerts 94 --include-inactive --json
 
 Create a card (question, model, or metric) from JSON.
 
-The JSON body needs `name`, `display` (the visualization — e.g. table, bar, scalar), `dataset_query` (the query powering the card), and `visualization_settings` (`{}` is fine). When `dataset_query` is an MBQL 5 query it is checked against a bundled JSON Schema (print it with `mb schema query`) before sending — fix the reported errors, or pass \--skip-validate to send anyway. Native-SQL and legacy queries are sent unchecked.
+The JSON body needs `name`, `display` (the visualization — e.g. table, bar, scalar), `dataset_query` (the query powering the card: the `mbql/query` object itself, not wrapped in another), and `visualization_settings` (`{}` is fine; its keys depend on `display`, and nothing checks them before sending). When `dataset_query` is an MBQL 5 query it is checked against a bundled JSON Schema (print it with `mb schema query`) before sending — fix the reported errors, or pass \--skip-validate to send anyway. Native-SQL and legacy queries are sent unchecked.
 
 ```sh
 mb card create [flags]
@@ -149,7 +150,7 @@ mb card create --file card.json --skip-validate
 
 Update a card by id (partial).
 
-Patches only the fields you send (any of `name`, `display`, `dataset_query`, `collection_id`, `archived`, …). When `dataset_query` is an MBQL 5 query it is checked against a bundled JSON Schema (print it with `mb schema query`) before sending; pass \--skip-validate to bypass.
+Patches only the fields you send (any of `name`, `display`, `dataset_query`, `collection_id`, `archived`, …). The keys of `visualization_settings` depend on `display`, and nothing checks them before sending. When `dataset_query` is an MBQL 5 query it is checked against a bundled JSON Schema (print it with `mb schema query`) before sending; pass \--skip-validate to bypass.
 
 ```sh
 mb card update <id> [flags]
@@ -177,7 +178,7 @@ mb card update 1 --file patch.json --skip-validate
 
 Mark a card verified, or withdraw the mark with \--remove.
 
-Records a moderation review on the card (admins only). Verified content carries a check mark in the product and ranks higher in search. Each call adds a review and makes it the card\'s most recent one; `--remove` records a review with no status, which withdraws the verification, as does changing the card\'s query. `--text` stores a note with the review. `card get <id> --fields moderation_reviews` reads the reviews, newest first. Prints the review.
+Records a moderation review on the card (admins only). Verify only what you checked and the user approved. Verified content carries a check mark in the product and ranks higher in search. Each call adds a review and makes it the card\'s most recent one; `--remove` records a review with no status, which withdraws the verification, as does changing the card\'s query. `--text` stores a note with the review. `card get <id> --fields moderation_reviews` reads the reviews, newest first. Prints the review.
 
 The review\'s `status` is `verified`, or `null` after `--remove`.
 
@@ -207,7 +208,7 @@ mb card verify 1 --remove
 
 Archive (soft-delete) a card by id.
 
-Sets `archived: true`. The card stays readable through `card list --filter archived` and `card get <id>`; `mb card update <id> --body '{"archived":false}'` restores it.
+The only way to remove a card, since there\'s no delete. Sets `archived: true`. The card stays readable through `card list --filter archived` and `card get <id>`; `mb card update <id> --body '{"archived":false}'` restores it.
 
 ```sh
 mb card archive <id> [flags]

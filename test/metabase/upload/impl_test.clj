@@ -1165,7 +1165,8 @@
            {:schema-name schema-name, :auxiliary-sync-steps :synchronous}
            (fn [model]
              (with-upload-table! [new-table (card->table model)]
-               (is (=? {:display       :table
+               (is (=? {:type          :question
+                        :display       :table
                         :database_id   db-id
                         :dataset_query {:database db-id
                                         :stages   [{:source-table (:id new-table)}]
@@ -1174,7 +1175,7 @@
                         :name          #"(?i)example csv file(.*)"
                         :collection_id nil}
                        (t2/select-one :model/Card :table_id (:id new-table)))
-                   "A new model is created")
+                   "A new question is created")
                (is (=? {:name           #"(?i)example(.*)"
                         :schema         (re-pattern (str "(?i)" schema-name))
                         :is_upload      true
@@ -1970,10 +1971,34 @@
                     (is (some (fn [[_ row-name age]]
                                 (and (= "Luke Skywalker" row-name)
                                      (= 57 age)))
-                              (rows-for-model (:db_id table) model-id)))))))
+                              (rows-for-model (:db_id table) model-id))))
+                  (testing "The stored metadata of the question has the new column"
+                    (is (some #{"age"}
+                              (map (comp u/lower-case-en :name)
+                                   (t2/select-one-fn :result_metadata :model/Card :id question-id))))))))
             (io/delete-file file)))))))
 
-(deftest invalidate-cached-models-statement-count-does-not-grow-with-models-test
+(deftest append-refreshes-upload-question-metadata-test
+  (testing "Appending a CSV with a new column adds the column to the stored metadata of the upload's question"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["name,age" "Luke,57"])}
+       (fn [card]
+         (let [stored-names (fn []
+                              (set (map (comp u/lower-case-en :name)
+                                        (t2/select-one-fn :result_metadata :model/Card :id (:id card)))))]
+           (is (= :question (:type card)))
+           (testing "Before the append the stored metadata has no city column"
+             (is (contains? (stored-names) "age"))
+             (is (not (contains? (stored-names) "city"))))
+           (is (= {:row-count 1}
+                  (update-csv! :metabase.upload/append {:file     (csv-file-with ["name,age,city" "Han,30,Hoth"])
+                                                        :table-id (:table_id card)})))
+           (testing "After the append the stored metadata has the city column"
+             (is (contains? (stored-names) "city")))))))))
+
+(deftest invalidate-cached-cards-statement-count-does-not-grow-with-cards-test
   (testing "refreshing the models of an appended table reads and writes them in as many statements for many as for few"
     (mt/test-driver :h2
       (mt/with-dynamic-fn-redefs [queries/refresh-metadata (constantly [])]
@@ -1988,7 +2013,7 @@
                                                               :dataset_query (mbql mp table))))
                              (try
                                (t2/with-call-count [call-count]
-                                 (#'upload/invalidate-cached-models! table)
+                                 (#'upload/invalidate-cached-cards! table)
                                  (call-count))
                                (finally
                                  (t2/delete! :model/Card :table_id (:id table)))))))]
@@ -2097,7 +2122,7 @@
                     file     (csv-file-with csv-rows)]
                 (testing "The new row is inserted with the values correctly reordered"
                   (is (= {:row-count 1} (update-csv! action {:file file, :table-id (:id table)})))
-                  (is (= (header-with-auto-pk ["name" "α"])
+                  (is (= (header-with-auto-pk ["Name" (u/upper-case-en "α")])
                          (column-display-names-for-table table)))
                   (is (= (set (updated-contents action
                                                 [["Obi-Wan Kenobi" nil]]
@@ -2122,8 +2147,7 @@
                     file     (csv-file-with csv-rows)]
                 (testing "The new row is inserted with the values correctly reordered"
                   (is (= {:row-count 1} (update-csv! action {:file file, :table-id (:id table)})))
-                  ;; It's a historic quirk that added columns don't get humanized display names
-                  (is (= (header-with-auto-pk [(u/upper-case-en "α") "ϐ"])
+                  (is (= (header-with-auto-pk [(u/upper-case-en "α") (u/upper-case-en "ϐ")])
                          (column-display-names-for-table table)))
                   (is (= (set (updated-contents action
                                                 [["Obi-Wan Kenobi" nil]]
@@ -2591,6 +2615,39 @@
                        (column-display-names-for-table table))))
               (io/delete-file file))))))))
 
+(deftest upload-question-keeps-humanized-display-names-after-append-test
+  (testing "The upload's question shows humanized column names after an append with a lower-case header"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["name,age" "Luke,57"])}
+       (fn [card]
+         (is (= :question (:type card)))
+         (testing "Before the append"
+           (is (= (header-with-auto-pk ["Name" "Age"])
+                  (column-display-names-for-model (:database_id card) (:id card)))))
+         (is (= {:row-count 1}
+                (update-csv! :metabase.upload/append {:file     (csv-file-with ["name,age" "Han,30"])
+                                                      :table-id (:table_id card)})))
+         (testing "After the append"
+           (is (= (header-with-auto-pk ["Name" "Age"])
+                  (column-display-names-for-model (:database_id card) (:id card))))))))))
+
+(deftest append-keeps-distinct-display-names-for-headers-that-humanize-alike-test
+  (testing "Headers that differ only in case keep distinct display names, so later appends still match their columns"
+    (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
+      (do-with-uploaded-example-csv!
+       {:user-id (mt/user->id :crowberto)
+        :file    (csv-file-with ["Name,name" "Luke,Skywalker"])}
+       (fn [card]
+         (doseq [row ["Han,Solo" "Leia,Organa"]]
+           (testing (str "Appending " row)
+             (is (= {:row-count 1}
+                    (update-csv! :metabase.upload/append {:file     (csv-file-with ["Name,name" row])
+                                                          :table-id (:table_id card)})))
+             (is (= (header-with-auto-pk ["Name" "Name 2"])
+                    (column-display-names-for-table (t2/select-one :model/Table :id (:table_id card))))))))))))
+
 (deftest append-with-really-long-names-that-duplicate-test
   (testing "Upload a CSV file with unique column names that get sanitized to the same string\n"
     (mt/test-drivers (mt/normal-drivers-with-feature :uploads)
@@ -2609,9 +2666,9 @@
               (try
                 (testing "Column names get deduplicated"
                   (update-csv! :metabase.upload/append {:file file, :table-id (:id table)})
-                  (is (= (rows-with-auto-pk (concat (csv/read-csv original-row)
-                                                    (csv/read-csv appended-row)))
-                         (rows-for-table table))))
+                  (is (= (frequencies (rows-with-auto-pk (concat (csv/read-csv original-row)
+                                                                 (csv/read-csv appended-row))))
+                         (frequencies (rows-for-table table)))))
                 (finally
                   (io/delete-file file))))))))))
 

@@ -92,6 +92,7 @@
    [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.warehouses.core :as warehouses]
    [ring.util.codec :as codec]
@@ -1070,13 +1071,13 @@
       :can_write   (boolean (:can_write document))
       :description (if (seq blocks)
                      (str "Top-level blocks, listed as `[index] type`. Inserting at `position` i "
-                          "places new content before the block currently at index i:\n"
-                          (str/join "\n" (map-indexed document-block-line blocks)))
-                     "The document is empty.")})))
+                          "places new content before the block currently at index i:")
+                     "The document is empty.")
+      :lines       (map-indexed document-block-line blocks)})))
 
 (def ^:private query-withheld-message
-  "Names no particular grant: the body is withheld both for an unreadable database and for a
-  403 on a card, measure or segment inside the query."
+  "Names no particular grant: the body is withheld whenever [[shared.content-store/query-for-export]]
+  refuses the query, whatever the missing permission."
   "The query is hidden because it references content the user cannot read.")
 
 (defn- export-state-query
@@ -1096,11 +1097,12 @@
   as a chart mention). A query the user may not see is withheld."
   [query-id]
   (if-let [query (get (shared/current-queries-state) query-id)]
-    (entity-result
-     {:type        "conversation-query"
-      :id          query-id
-      :description (or (export-state-query query-id query)
-                       query-withheld-message)})
+    (let [query-text (export-state-query query-id query)]
+      (entity-result
+       {:type        "conversation-query"
+        :id          query-id
+        :description (when-not query-text query-withheld-message)
+        :query_text  query-text}))
     ;; The ids are the agent's own — it minted them in this conversation — so echoing them back is
     ;; not instance content.
     (not-in-conversation! {:id        query-id
@@ -1126,9 +1128,9 @@
                           (or (some-> (get-in chart [:visualization_settings :chart_type]) name)
                               "table")
                           (cond
-                            (nil? query) "\nNo query is attached to this chart."
-                            query-text   (str "\nQuery:\n" query-text)
-                            :else        (str "\n" query-withheld-message)))}))
+                            (nil? query)      ". No query is attached to this chart."
+                            (nil? query-text) (str ". " query-withheld-message)))
+        :query_text  query-text}))
     (fetch-conversation-query chart-id)))
 
 ;; ----- Dispatch -----
@@ -1372,25 +1374,30 @@
 
 ;;; ------------------------------------------ The tool ------------------------------------------------------------
 
-(defn- format-with-instructions
-  "Wrap content in `<result>` / `<instructions>` tags."
-  [content instruction-text]
-  (str "<result>\n" content "\n</result>\n"
-       "<instructions>\n" instruction-text "\n</instructions>"))
-
 (defn- format-content
   "Render a successful read's structured output as text by `:result-type`."
   [structured]
   (case (:result-type structured)
-    ;; NOTE: keep in sync with agent/tools/metadata.clj/format-field-metadata-output
-    :field-metadata (format-with-instructions
-                     (llm-shape/field-metadata->xml structured)
-                     instructions/field-metadata-instructions)
+    ;; NOTE: keep in sync with metabase.metabot.tools.metadata/format-field-metadata-output
+    :field-metadata (llm-shape/field-metadata->xml structured)
     :entity         (llm-shape/entity->xml structured)
     :metabot-list   (llm-shape/metabot-list->xml structured)
     :metabot-entity (llm-shape/metabot-entity->xml structured)
     ;; fallback — should not happen, but better than EDN
     (llm-shape/entity->xml structured)))
+
+(mu/defn- with-linked-fields-listed-once :- [:sequential :map]
+  "Return the `entries` of one call with the fields of each linked table written in one place only.
+
+  Only the `:output` text changes, never the `:structured-output`.
+  See [[metabase.metabot.tools.shared.llm-shape/list-linked-fields-once]]."
+  [entries :- [:sequential :map]]
+  (let [originals (mapv #(when-not (:failed? %) (:structured-output %)) entries)]
+    (mapv (fn [entry original listed-once]
+            (cond-> entry
+              (not= (first (llm-shape/list-linked-fields-once [original])) listed-once)
+              (assoc :output (format-content listed-once))))
+          entries originals (llm-shape/list-linked-fields-once originals))))
 
 (defn- resource-element
   "Wrap a resource body in XML, escaping its URI attribute."
@@ -1409,9 +1416,11 @@
   "What a caller is told `read_resource` is."
   []
   (str "Read detailed information about Metabase resources. Copy URIs from `search` or navigation results.\n"
-       "Entity IDs are numeric. Use `collection/root` for the root collection. Schema names are case-sensitive\n"
-       "and URI path segments must be URL-encoded.\n\n"
+       "Copy URIs as they are. For the columns of a table, model or question, add `/fields` to its URI.\n"
+       "Entity IDs are numeric, never a `portable_entity_id`. Use `collection/root` for the root collection.\n"
+       "Schema names are case-sensitive and URI path segments must be URL-encoded.\n\n"
        "Shortened URI echoes and error text end with ...[truncated]. Reuse the original URI for another read.\n\n"
+       instructions/field-values-sample-rule "\n\n"
        "SUPPORTED URI FORMS:\n"
        (str/join "\n" (for [[_kind templates] (sort-by key uri-templates)
                             uri templates]
@@ -1420,6 +1429,20 @@
        (str/join "\n" (for [[kind aliases] (sort-by key uri-aspect-aliases)
                             [alias canonical] (sort-by key aliases)]
                         (str "- metabase://" kind "/{id}/" alias " is an alias for /" canonical)))
+       "\n\nREADING TIPS:\n"
+       "- Read a URI that you already have instead of searching again for the same thing.\n"
+       "- Collections never appear in search results. Reach one from `metabase://collections`,\n"
+       "  `metabase://collections?tree=true` or a parent collection's `/subcollections`.\n"
+       "- An empty `/schemas` list means that the database has no schemas visible to you: read its `/tables` instead.\n"
+       "- Before you build on a raw table, read its `/derived`: the questions, models and metrics built on it, and\n"
+       "  the Python transforms that read it. A `query` transform is never in `/derived`, and its `/sources` gives\n"
+       "  only its database: read the transform itself to see which tables its query reads.\n"
+       "- A dashboard's `/items` lists its cards, headings, text cards, link cards and action buttons in layout\n"
+       "  order, each with its `dashcard_id`, position and size. On a dashboard with tabs it also lists every tab.\n"
+       "- `truncated=\"false\"` means only that no page comes after this one. A list with `pages=\"1\"` is\n"
+       "  complete. On the last of several pages, you have the whole list only if you also read the earlier\n"
+       "  pages. If you did not, read the list again without its `page` parameter and follow its\n"
+       "  `next-page-uri`. Before you say that something is missing, do this or narrow the request."
        "\n\nDocuments return a name and an indexed outline of top-level blocks."
        " The indices are valid\n"
        "`position` values for `save_entity` document destinations.\n\n"
@@ -1497,7 +1520,7 @@
           error-length (quot max-batch-error-length (max 1 (count (filter :failed? entries))))]
       (cond-> {:output (str "<resources>\n"
                             (str/join "\n"
-                                      (for [{:keys [item output failed?]} entries]
+                                      (for [{:keys [item output failed?]} (with-linked-fields-listed-once entries)]
                                         (resource-element (:uri item)
                                                           (if failed?
                                                             (str "**Error:** " (text-preview output error-length count))

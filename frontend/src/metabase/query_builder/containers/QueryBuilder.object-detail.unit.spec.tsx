@@ -2,6 +2,11 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import _ from "underscore";
 
+import {
+  getPillTexts,
+  selectTextBeforeCaret,
+  typeText,
+} from "__support__/filter-bar";
 import { setupFieldValuesEndpoint } from "__support__/server-mocks";
 import {
   fireEvent,
@@ -504,12 +509,59 @@ function getDetailLabels(detail: HTMLElement, labels: string[]) {
     .map((element) => element.textContent);
 }
 
+type OpenDetailOfFilteredOrdersOpts = {
+  syncWindowLocation?: boolean;
+};
+
+async function openDetailOfFilteredOrders({
+  syncWindowLocation = false,
+}: OpenDetailOfFilteredOrdersOpts = {}) {
+  setupFieldValuesEndpoint(ORDER_QUANTITY_VALUES);
+  setupOrdersEndpoint();
+  const card = createMockUnsavedCard({
+    display: "table",
+    dataset_query: Lib.toJsQuery(
+      Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [{ source: { type: "table", id: ORDERS_ID } }],
+      }),
+    ),
+  });
+  await setup({
+    card,
+    database: AUTO_RUN_DATABASE,
+    dataset: getOrdersDataset(card.dataset_query),
+    syncWindowLocation,
+  });
+  await screen.findByText("Showing 9 rows");
+
+  await userEvent.click(
+    within(screen.getByTestId("table-root")).getByText("Quantity"),
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: /Filter by this column/ }),
+  );
+  const addPopover = await screen.findByTestId("number-filter-picker");
+  await userEvent.click(await within(addPopover).findByLabelText("2"));
+  await userEvent.click(
+    within(addPopover).getByRole("button", { name: "Add filter" }),
+  );
+  expect(await screen.findByText("Showing 6 rows")).toBeInTheDocument();
+
+  await userEvent.click(within(getRow(5)).getByTestId("detail-shortcut"));
+  const detail = await screen.findByTestId("object-detail");
+  expect(
+    within(detail).getByRole("heading", { name: "6" }),
+  ).toBeInTheDocument();
+}
+
 describe("QueryBuilder > object detail", () => {
   beforeEach(() => {
     mockGetBoundingClientRect({ width: 4000, height: 800 });
   });
 
   afterEach(() => {
+    delete window.overrideIsWithinIframe;
+    window.history.replaceState(null, "", "/");
     jest.restoreAllMocks();
   });
 
@@ -792,41 +844,36 @@ describe("QueryBuilder > object detail", () => {
   });
 
   it("keeps the filter header usable while the detail view is open (metabase#66957)", async () => {
-    setupFieldValuesEndpoint(ORDER_QUANTITY_VALUES);
-    setupOrdersEndpoint();
-    const card = createMockUnsavedCard({
-      display: "table",
-      dataset_query: Lib.toJsQuery(
-        Lib.createTestQuery(SAMPLE_PROVIDER, {
-          stages: [{ source: { type: "table", id: ORDERS_ID } }],
-        }),
-      ),
-    });
-    await setup({
-      card,
-      database: AUTO_RUN_DATABASE,
-      dataset: getOrdersDataset(card.dataset_query),
-    });
-    await screen.findByText("Showing 9 rows");
+    await openDetailOfFilteredOrders();
 
+    expect(getPillTexts()).toEqual(["Quantity=2"]);
     await userEvent.click(
-      within(screen.getByTestId("table-root")).getByText("Quantity"),
+      within(screen.getByTestId("filter-pill")).getByText("2"),
     );
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Filter by this column/ }),
-    );
-    const addPopover = await screen.findByTestId("number-filter-picker");
-    await userEvent.click(await within(addPopover).findByLabelText("2"));
-    await userEvent.click(
-      within(addPopover).getByRole("button", { name: "Add filter" }),
-    );
-    expect(await screen.findByText("Showing 6 rows")).toBeInTheDocument();
+    await typeText("3");
+    await userEvent.keyboard("{Enter}");
 
-    await userEvent.click(within(getRow(5)).getByTestId("detail-shortcut"));
-    const detail = await screen.findByTestId("object-detail");
-    expect(
-      within(detail).getByRole("heading", { name: "6" }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(getPillTexts()).toEqual(["Quantity=2, 3"]));
+    await waitFor(() =>
+      expect(getRunQuantityFilterValues().slice(0, 3)).toEqual([
+        null,
+        [2],
+        [2, 3],
+      ]),
+    );
+    // the row count is hidden while the detail view is open
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("listbox")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("object-detail")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(await screen.findByText("Showing 8 rows")).toBeInTheDocument();
+  });
+
+  it("keeps the legacy filter header usable in embedding while the detail view is open (metabase#66957)", async () => {
+    window.overrideIsWithinIframe = true;
+    await openDetailOfFilteredOrders({ syncWindowLocation: true });
 
     const filtersPanel = screen.getByTestId("qb-filters-panel");
     await userEvent.click(
@@ -904,17 +951,11 @@ describe("QueryBuilder > object detail", () => {
     expect(getDetailVisualizationValues().get("ID")).toBe("14");
 
     await userEvent.click(
-      within(screen.getByTestId("qb-filters-panel")).getByText(
-        "ID is less than 15",
-      ),
+      within(screen.getByTestId("filter-pill")).getByText("15"),
     );
-    const picker = await screen.findByTestId("number-filter-picker");
-    const input = within(picker).getByLabelText("Filter value");
-    await userEvent.clear(input);
-    await userEvent.type(input, "10");
-    await userEvent.click(
-      within(picker).getByRole("button", { name: "Update filter" }),
-    );
+    selectTextBeforeCaret(2);
+    await typeText("10");
+    await userEvent.keyboard("{Enter}");
 
     expect(
       await within(screen.getByTestId("pagination-footer")).findByText(

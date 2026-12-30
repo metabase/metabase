@@ -9,6 +9,7 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.field-stats :as field-stats]
    [metabase.metabot.tools.metadata :as metadata-tools]
@@ -114,7 +115,7 @@
                 data-source ["question" "report"]]
           (is (string? field-id))
           (is (=? {:structured-output {:field_id field-id :result-type :field-metadata}
-                   :output #(str/includes? % "<result>")}
+                   :output #(str/includes? % "<field-metadata")}
                   (invoke-metadata profile "get_field_values"
                                    {:data_source data-source :source_id card-id :field_id field-id}))))))))
 
@@ -211,6 +212,23 @@
               (invoke-metadata profile "get_field_values"
                                {:data_source "table" :source_id (str (mt/id :products))
                                 :field_id (str (mt/id :products :category))}))))))
+
+(deftest get-field-values-holds-no-sample-advice-test
+  (let [sample-rule (str "Field values and statistics come from a sample. Use them to plan a query (value format, "
+                         "empty values), never to answer the question. Use the user's value even when the sample does "
+                         "not have it, in the format that the sample shows, and say so in your answer.")]
+    (testing "the result has the field and no advice on sample values"
+      (mt/as-admin
+        (doseq [profile [:document-generate-content :slackbot]]
+          (let [{:keys [output]} (invoke-metadata profile "get_field_values"
+                                                  {:data_source "table" :source_id (mt/id :products)
+                                                   :field_id (mt/id :products :category)})]
+            (is (str/includes? output "<field-metadata"))
+            (is (not (str/includes? output "are sample data")))
+            (is (not (str/includes? output sample-rule)))
+            (is (not (str/includes? output "<instructions>")))))))
+    (testing "the description states the rule once for every call"
+      (is (str/includes? (:description (tools/declaration metadata-tools/get-field-values-tool)) sample-rule)))))
 
 (deftest numeric-column-aliases-keep-their-identity-test
   (mt/with-test-user :crowberto

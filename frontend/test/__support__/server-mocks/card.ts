@@ -4,6 +4,7 @@ import type {
   Card,
   CardId,
   CardQueryMetadata,
+  CardType,
   CollectionItem,
   DashboardId,
   Dataset,
@@ -212,6 +213,14 @@ export function setupCardsForTableEndpoint(
   });
 }
 
+export function setupCardsByTypeEndpoint(type: CardType, cards: Card[]) {
+  fetchMock.get({
+    url: "path:/api/card",
+    query: { type },
+    response: cards,
+  });
+}
+
 export function setupCardCreateEndpoint() {
   fetchMock.post(
     "path:/api/card",
@@ -414,6 +423,21 @@ export function setupCardQueryEndpoints(
       ...resolvedDataset,
       json_query: { ...resolvedDataset.json_query, parameters },
     };
+  });
+}
+
+/**
+ * Answers `POST /api/card/:id/query` the way the query processor does when a
+ * query fails: the status code (500 by default) and a body with the error
+ * message.
+ */
+export function setupCardQueryErrorEndpoint(
+  card: Card,
+  { status = 500, error }: { status?: number; error: string },
+) {
+  fetchMock.post(`path:/api/card/${card.id}/query`, {
+    status,
+    body: { status: "failed", error },
   });
 }
 

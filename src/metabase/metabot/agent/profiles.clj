@@ -10,6 +10,7 @@
    [malli.error :as me]
    [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
+   [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.capabilities :as capabilities]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
@@ -77,8 +78,9 @@
     per-profile decision: the same skill can be inlined here and on-demand elsewhere.
   - :skills? - Optional boolean (default true). When false, the profile opts out of the skills
     system entirely: no skill catalog, no always-on inlining, and `load_skill` is not injected —
-    even if the profile's tools would otherwise match skills (e.g. `read_resource`). Use for
+    even if the profile's tools would otherwise match skills (e.g. `construct_notebook_query`). Use for
     specialized profiles that carry their own tool guidance and must not invite `load_skill` calls.
+    Such a profile cannot have SQL-writing tools, since their dialect preload calls `load_skill`.
   - :terminal-tools - Optional set of tool-name strings whose **successful** call ends the agent
     turn for this profile. Lets a `:required-tool-call?` profile stop as soon as it produces its
     answer (e.g. `:sql` after `edit_sql_query`) instead of being forced to keep calling tools.
@@ -147,6 +149,9 @@
     (when (and (false? (:skills? profile)) (:skill-dir profile))
       (throw (ex-info "Profile disables skills but has a :skill-dir"
                       {:profile (:name profile) :skill-dir (:skill-dir profile)})))
+    (when (and (false? (:skills? profile)) (some prompts/sql-generation-tool-names tool-names))
+      (throw (ex-info "Profile disables skills but has SQL-writing tools, whose dialect preload calls load_skill"
+                      {:profile (:name profile)})))
     ;; A profile can inline one of its own skills, which are not registered yet.
     (when-let [unknown (seq (remove #(or (own-skill-ids %) (skills/get-skill %)) (:always-on-skills profile)))]
       (throw (ex-info "Profile references unknown always-on skill ids"
@@ -243,7 +248,8 @@
   :required-tool-call? true
   ;; The SQL editor is a focused, tool-heavy flow: this guidance is relevant on essentially every
   ;; turn, so inline it rather than make the model spend iterations loading it. Other profiles that
-  ;; share these tools (e.g. :internal) keep them on-demand by not listing them here.
+  ;; share the SQL tools (e.g. :internal) keep those skills on-demand by not listing them here. The
+  ;; read-resource skill is for this profile only (its `profiles: [sql]` frontmatter).
   :always-on-skills    [:read-resource
                         :create-sql-query
                         :edit-sql-query
@@ -487,8 +493,8 @@
   Returns a map of tool-name -> tool-var.
   Takes the resolved profile (not an id) so callers that also need the profile's prompt resolve it once via
   [[get-profile]] — its nlq availability redirect must be probed a single time, or the prompt and tools
-  could disagree. When the profile exposes any skills, `load_skill` is injected for on-demand loading.
-  Profiles with `:skills? false` never get `load_skill` (see [[metabase.metabot.skills/build-skill-manifest]])."
+  could disagree. `load_skill` is injected when the profile exposes any skills, or has a SQL-writing tool,
+  whose dialect preload calls it. Profiles with `:skills? false` never get `load_skill`."
   [profile capabilities]
   (when profile
     (let [base     (-> profile
@@ -498,11 +504,12 @@
                        tool-map)
           manifest (skills/build-skill-manifest profile (keys base) capabilities)]
       (cond-> base
-        ;; Register load_skill whenever the profile has ANY skills — on-demand (catalog) or
-        ;; always-on. Always-on bodies are inlined, but their presence still implies a
-        ;; skill-bearing, possibly dialect-capable profile whose `dialect-preload-parts` emit a
-        ;; synthetic `load_skill` call that must resolve to a registered tool.
-        (or (seq (:catalog manifest)) (seq (:always-on manifest)))
+        (and (not (false? (:skills? profile)))
+             (or (seq (:catalog manifest))
+                 (seq (:always-on manifest))
+                 ;; The SQL dialect preload is a synthetic `load_skill` call (see `messages/dialect-preload`).
+                 ;; A turn that can send it declares the tool, even with no skill to list.
+                 (prompts/sql-generation-tools? base)))
         (assoc "load_skill" #'tools/load-skill-tool)))))
 
 (defn get-tools-for-profile

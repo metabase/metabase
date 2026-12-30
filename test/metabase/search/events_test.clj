@@ -151,6 +151,21 @@
       (is (nil? (#'search.events/capture-dependents [(assoc card-delete :operation :create)])))
       (is (nil? (#'search.events/capture-dependents [(assoc card-delete :operation :update)]))))))
 
+(deftest capture-stops-at-the-ceiling-test
+  (testing "a delete of many rows stops enumerating dependents once a partition reaches the ceiling"
+    (search.tu/with-appdb-search-if-available-without-fallback
+      (let [enumerated (atom [])]
+        (mt/with-dynamic-fn-redefs [search/cascading-documents (fn [instances]
+                                                                 (swap! enumerated into (map :id) instances)
+                                                                 {"action" (into #{} (map :id) instances)})]
+          ;; Value vars, not functions: with-dynamic-fn-redefs has nothing to intercept.
+          (with-redefs [mdb/delete-partition-size                 1
+                        search.ingestion/max-enumerated-documents 2]
+            (is (= {"action" #{1 2}}
+                   (#'search.events/capture-dependents
+                    (for [id (range 1 5)] (assoc card-delete :previous-object {:id id})))))
+            (is (= [1 2] @enumerated))))))))
+
 (deftest capture-per-statement-test
   (testing "a delete of several rows enumerates their dependents once, with a number of queries that does not grow with the rows"
     (letfn [(capture-queries [n]

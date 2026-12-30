@@ -131,6 +131,11 @@
 (defn- quote-schema [s] (sql.u/quote-name :sqlserver :schema s))
 (defn- quote-field  [s] (sql.u/quote-name :sqlserver :field s))
 
+(defn- sql-string-literal
+  "A SQL Server `N'...'` string literal for trusted `s`, escaping embedded quotes."
+  [s]
+  (str "N" (sql.u/quote-literal s :ansi)))
+
 (defmethod driver/prettify-native-form :sqlserver
   [_ native-form]
   (sql.u/format-sql-and-fix-params :tsql native-form))
@@ -1397,18 +1402,25 @@
 
 (defmethod driver/create-schema-if-needed! :sqlserver
   [driver conn-spec schema]
-  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = %s) EXEC('CREATE SCHEMA %s;');"
-                      (sql.u/quote-literal schema :ansi)
-                      (sql.u/escape-sql (quote-schema schema) :ansi))]]]
+  ;; Without the N prefix, the name in the check loses each character that is not in the database's code page, never
+  ;; matches, and a second call fails because the schema exists.
+  (let [sql [[(format "IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = %s) EXEC(%s);"
+                      (sql-string-literal schema)
+                      (sql-string-literal (str "CREATE SCHEMA " (quote-schema schema) ";")))]]]
     (driver/execute-raw-queries! driver conn-spec sql)))
 
 (defmethod driver/rename-table! :sqlserver
   [_driver db-id old-table-name new-table-name]
   (jdbc/with-db-transaction [conn (sql-jdbc.conn/db->pooled-connection-spec (driver.u/lib-database db-id))]
     (with-open [stmt (.createStatement ^java.sql.Connection (:connection conn))]
-      (let [sql (format "EXEC sp_rename %s, %s;"
-                        (sql.u/quote-literal (name old-table-name) :ansi)
-                        (sql.u/quote-literal (name new-table-name) :ansi))]
+      ;; sp_rename parses the old name as an identifier, and looks in the connection's default schema when the name
+      ;; has no schema. It takes the new name as it is, and the table stays in its schema. Without the N prefix, SQL
+      ;; Server replaces each character that is not in the database's code page with `?`.
+      (let [old-parts (cond->> [(name old-table-name)]
+                        (namespace old-table-name) (cons (namespace old-table-name)))
+            sql       (format "EXEC sp_rename %s, %s;"
+                              (sql-string-literal (apply sql.u/quote-name :sqlserver :table old-parts))
+                              (sql-string-literal (name new-table-name)))]
         (.execute stmt sql)))))
 
 (defmethod driver/table-name-length-limit :sqlserver
@@ -1879,11 +1891,6 @@
             (quote-field index-name)
             target
             cols)))
-
-(defn- sql-string-literal
-  "A SQL Server `N'...'` string literal for trusted `s`, escaping embedded quotes."
-  [s]
-  (str "N" (sql.u/quote-literal s :ansi)))
 
 (defmethod driver/compile-create-index :sqlserver
   [_driver schema table {index-name :name, :keys [if-not-exists] :as structured}]

@@ -1,5 +1,6 @@
 ---
 summary: Run Metabase's development automation tasks with `./bin/mage`, and set up shell autocomplete for them.
+nav: false
 ---
 
 # MAGE - Development Automation

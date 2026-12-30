@@ -86,11 +86,13 @@
   {;; Anthropic Messages, direct: the catalog's own dated and undated spellings
    :anthropic         {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-8"              32000
                        "claude-opus-4-7"              32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -139,11 +141,13 @@
    ;; Azure: the bare deployment name, dateless, and cased however the admin named it
    :azure-anthropic   {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-8"              32000
                        "claude-opus-4-7"              32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -171,9 +175,11 @@
    ;; Vertex: partner ids; Haiku 4.5 also in the retired `@`-dated spelling a saved selection may still hold
    :vertex-claude     {"claude-fable-5-1"             32000
                        "claude-fable-5"               32000
+                       "claude-opus-5-6"              32000
                        "claude-opus-5-5"              32000
                        "claude-opus-5"                32000
                        "claude-opus-4-6"              32000
+                       "claude-sonnet-5-6"            32000
                        "claude-sonnet-5-5"            32000
                        "claude-sonnet-5"              32000
                        "claude-sonnet-4-6"            32000
@@ -221,6 +227,8 @@
                        "openai/gpt-5.4"                   32000
                        "openai/gpt-5.4-mini"              32000
                        "openai/gpt-5.4-pro"               32000
+                       "mistralai/mistral-5-flash"        32000
+                       "mistralai/mistral-large-4-0"      32000
                        "mistralai/mistral-medium-3-5"     32000
                        "moonshotai/kimi-k3"               32000
                        ;; ids no catalog names get the default too

@@ -188,7 +188,9 @@ function getColumns(): TreeTableColumnDef<TaskRun>[] {
       enableSorting: true,
       sortDescFirst: false,
       accessorFn: (taskRun) => taskRun.status,
-      cell: ({ row }) => <TaskRunStatusBadge taskRun={row.original} />,
+      cell: ({ row }) => (
+        <TaskRunStatusBadge taskRun={row.original} size="md" />
+      ),
     },
     {
       id: "task_count",

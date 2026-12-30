@@ -26,6 +26,17 @@
   [e]
   (= ::serialization.schema/read-error (error-type e)))
 
+(defn duplicate-entity-error
+  "The error of the file at `path` holding the same entity, with the `[model ref]` key `k`, as another file, with
+  `message` and the `cause`."
+  [message path k cause]
+  (ex-info message {:type ::serialization.schema/duplicate-entity :file path :key k} cause))
+
+(defn duplicate-entity-error?
+  "Whether `e` is a [[duplicate-entity-error]]."
+  [e]
+  (= ::serialization.schema/duplicate-entity (error-type e)))
+
 (defn schema-error
   "The error of a value not matching its schema, with the humanized `errors` of the schema."
   ([message errors]

@@ -21,7 +21,7 @@ You'll write a query or a Python script in Metabase, a transform will run this q
   - A job runs on a schedule (e.g., every day at midnight) and executes all transforms that have been assigned a specific tag.
 - Each execution of a transform is a **run**. A run replaces the target table with fresh results. You can review the history of runs to monitor their success or failure.
 - You can **inspect** a transform to analyze its data flow, join behavior, and column distributions. See [Transform inspector](inspector.md).
-- You can **test** a query transform by running it on test data and checking its output, without touching your real tables. See [Transform tests](tests.md).
+- You can **test** a query transform by running it on test data and checking its output, without touching your real tables. See [Data tests](../tools/tests.md).
 
 ## Databases that support transforms
 
@@ -37,7 +37,7 @@ Currently, Metabase can create transforms on the following databases:
 - Snowflake
 - SQL Server
 
-You can't create transforms on databases that have [Database routing](../../permissions/database-routing.md) enabled, or on Metabase's Sample Database (which is SQLite).
+You can't create transforms on databases that have [Database routing](../../databases/database-routing.md) enabled, or on Metabase's Sample Database (which is SQLite).
 
 Transforms will create tables in your database, so the database user you use for your connection must have [appropriate privileges](../../databases/users-roles-privileges.md). We suggest using a [Writable connection](../../databases/writable-connection.md) for your database.
 
@@ -234,7 +234,7 @@ The [transform inspector](./inspector.md) lets you poke at the input and outputs
 
 _Data Studio > Data transformation > [transform name] > Tests_
 
-[Transform tests](./tests.md) run a query transform on test data you provide and check that the output is what you expect. Tests use temporary tables, so your real tables aren't touched.
+[Data tests](../tools/tests.md) run a query transform on test data you provide and check that the output is what you expect. Tests use temporary tables, so your real tables aren't touched.
 
 ## Transform dependencies
 

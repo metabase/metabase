@@ -11,6 +11,7 @@ import {
   setupLibraryEndpoints,
   setupListDatabaseSchemasEndpoint,
   setupSegmentStoreEndpoints,
+  setupTableListEndpoint,
   setupTableQueryMetadataEndpoint,
   setupUserAcknowledgementEndpoints,
   setupUsersEndpoints,
@@ -119,6 +120,7 @@ function setup({
   // The segments tab, where a removal lands, is the data model page.
   setupDatabasesEndpoints([SAMPLE_DB]);
   setupLibraryEndpoints();
+  setupTableListEndpoint([ordersTable, PRODUCTS_TABLE, PEOPLE_TABLE]);
   setupUsersEndpoints([createMockUserListResult()]);
   setupUserAcknowledgementEndpoints({
     key: "seen-publish-tables-info",
@@ -306,7 +308,9 @@ describe("segment pages in the data model", () => {
 
       expect(await screen.findByText("Segment created")).toBeInTheDocument();
       await waitFor(() => {
-        expect(getPathname()).toBe(segmentUrl(ORDERS_ID, NEW_SEGMENT_ID));
+        expect(getPathname()).toBe(
+          `${segmentUrl(ORDERS_ID, NEW_SEGMENT_ID)}-premium-orders`,
+        );
       });
       expect(
         await screen.findByDisplayValue("Premium Orders"),

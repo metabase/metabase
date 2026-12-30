@@ -73,7 +73,7 @@ export function AdvisoryList({
       {affecting.length > 0 && (
         <Box>
           <Group gap="sm" mb="lg" align="center">
-            <Badge size="sm">{affecting.length}</Badge>
+            <Badge size="lg">{affecting.length}</Badge>
             <Title order={4}>{t`Issues impacting your instance`}</Title>
           </Group>
           <AdvisorySection

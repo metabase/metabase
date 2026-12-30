@@ -375,8 +375,7 @@
   "Observe initial values. Some values need a baseline otherwise their first observed value won't register as a
   deviation from that baseline. See #52834. It's possible that before setting these baselines, some of these values
   will be observed. Most initial values are 0 and `(inc r m ls 0)` is a no-op as to the value, but ensures the metric
-  will be scraped. Search engine uses a bit field 1 or 0 for active and default. But this is the only place these are
-  observed so it's not a double inc."
+  will be scraped."
   []
   (let [registry (:registry system)]
     (if-not registry

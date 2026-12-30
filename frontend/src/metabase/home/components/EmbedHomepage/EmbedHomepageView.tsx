@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { UpsellEmbedHomepage } from "metabase/common/components/upsells/UpsellEmbedHomepage";
 import { Box, Card, Flex, Stack, Text, Title } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type { EmbeddingHomepageDismissReason } from "metabase-types/api";
 
 import { EmbedJsContent } from "./EmbedJsContent";
@@ -41,7 +42,7 @@ export const EmbedHomepageView = (props: EmbedHomepageViewProps) => {
   } = props;
 
   const exampleDashboardLink = exampleDashboardId
-    ? `/dashboard/${exampleDashboardId}`
+    ? Urls.dashboard({ id: exampleDashboardId })
     : undefined;
 
   const content = match(variant)

@@ -1,9 +1,10 @@
 (ns metabase-enterprise.metabot.doctor.tools.question
   "The doctor tool that reads one saved question: `question_status`.
 
-  Its output holds the name, the kind and the database of the question, the state in Metabase of the source table of
-  the question, and the newest runs of the question with the error of each failed run. Metabase stores that error
-  text as the database wrote it, so it can hold table names, column names and values from the query.
+  Its output holds the name, the kind, the database and the collection id of the question, the state in Metabase of
+  the source table of the question, and the newest runs of the question with the error of each failed run. Metabase
+  stores that error text as the database wrote it, so it can hold table names, column names and values from the
+  query. A destination database of database routing is named only by its id.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -33,6 +34,12 @@
        ", " (case type :model "a model" :metric "a metric" "a saved question")
        (case query_type :native ", written in SQL" :query ", built in the query builder" "")
        (when archived ", in the trash")))
+
+(defn- collection-line
+  "The Collection of `card`, by its id, to check who can see the question with `permission_status`."
+  [{:keys [collection_id]}]
+  (str "Collection: " (if collection_id (str "id " collection_id) "Our analytics (the root collection, \"root\")")
+       ". Call permission_status with this collection_id to check who can see the question."))
 
 (defn- table-line
   "The state in Metabase of the source table of `card`. Only a question that is built in the query builder records a
@@ -100,8 +107,9 @@
      "\n"
      (concat
       [(question-line card)
-       (str "Database: " (doctor.common/label (warehouses/get-database database_id
-                                                                       {:include-destination-databases? true})))
+       (str "Database: " (doctor.common/database-label (warehouses/get-database database_id
+                                                                                {:include-destination-databases? true})))
+       (collection-line card)
        (table-line card)
        (newest-sync-line database_id)
        (str "Newest runs of this question, newest first (up to " recent-run-count "):")]

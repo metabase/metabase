@@ -100,7 +100,7 @@ export const ChartTypeOption = ({
           >
             <Badge
               color="brand"
-              size="sm"
+              size="lg"
               variant="outline"
               aria-label={t`This is a development version of the visualization`}
             >{t`Dev`}</Badge>

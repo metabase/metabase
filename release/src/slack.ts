@@ -10,8 +10,7 @@ import _githubSlackMap from "../github-slack-map.json";
 
 const githubSlackMap: Record<string, string> = _githubSlackMap;
 
-import { findMilestone } from "./github";
-import type { Issue, ReleaseProps } from "./types";
+import type { Issue } from "./types";
 import { getGenericVersion } from "./version-helpers";
 
 const slack = new WebClient(process.env.SLACK_BOT_TOKEN);
@@ -104,77 +103,6 @@ export async function sendBackportReminder({
     blocks,
     attachments,
     text: `${backports.length} open backports`,
-  });
-}
-
-export async function sendPreReleaseStatus({
-  channelName,
-  version,
-  date,
-  openIssues,
-  closedIssueCount,
-  milestoneId,
-}: {
-  channelName: string;
-  version: string;
-  date: string;
-  openIssues: Issue[];
-  closedIssueCount: number;
-  milestoneId: number;
-}) {
-  const blockerText = `* ${openIssues.length} Blockers*
-    ${openIssues.map((issue) => `  • <${issue.html_url}|#${issue.number} - ${issue.title}> - ${mentionUserByGithubLogin(issue.assignee?.login)}`).join("\n")}`;
-
-  const blocks = [
-    {
-      type: "header",
-      text: {
-        type: "plain_text",
-        text: `:rocket:  Upcoming ${version} Release Status`,
-        emoji: true,
-      },
-    },
-    {
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: `_<https://github.com/metabase/metabase/milestone/${milestoneId}|:direction-sign: Milestone> targeted for release on ${date}_ ${mentionSlackTeam("release-managers")}`,
-      },
-    },
-  ];
-
-  const attachments = [
-    {
-      color: "#32a852",
-      blocks: [
-        {
-          type: "section",
-          text: {
-            type: "mrkdwn",
-            text: `*${closedIssueCount} Closed Issues*`,
-          },
-        },
-      ],
-    },
-    {
-      color: "#a83632",
-      blocks: [
-        {
-          type: "section",
-          text: {
-            type: "mrkdwn",
-            text: blockerText,
-          },
-        },
-      ],
-    },
-  ];
-
-  return slack.chat.postMessage({
-    channel: channelName,
-    blocks,
-    attachments,
-    text: `${version} is scheduled for release on ${date}`,
   });
 }
 
@@ -478,7 +406,6 @@ export async function sendAutoReleaseFailureMessage(
 }
 
 export async function sendPreReleaseMessage({
-  github,
   owner,
   repo,
   version,
@@ -486,22 +413,15 @@ export async function sendPreReleaseMessage({
   releaseSha,
   channelName,
   userName,
-}: ReleaseProps & {
+}: {
+  owner: string;
+  repo: string;
   version: string;
   runId: string;
   releaseSha: string;
   channelName: string;
   userName: string;
 }) {
-  const milestone = await findMilestone({ version, github, owner, repo });
-  console.log("Milestone", milestone);
-  const milestoneLink = milestone?.number
-    ? slackLink(
-        `_:direction-sign: Milestone_`,
-        `https://github.com/${owner}/${repo}/milestone/${milestone.number}?closed=1`,
-      )
-    : "";
-
   const releaseCommitLink = slackLink(
     `_:merged: Release Commit_`,
     `https://github.com/${owner}/${repo}/commit/${releaseSha}`,
@@ -511,7 +431,6 @@ export async function sendPreReleaseMessage({
 
   const message = [
     releaseCommitLink,
-    milestoneLink,
     githubBuildLink,
     userName
       ? `started from ${owner}/${repo} by ${mentionUserByGithubLogin(userName)}`

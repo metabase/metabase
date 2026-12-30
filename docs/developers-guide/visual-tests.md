@@ -1,6 +1,7 @@
 ---
 title: Visual Tests
 summary: Catch unintended visual changes in Metabase components with Loki and Storybook snapshots.
+nav: false
 ---
 
 # Visual Tests
