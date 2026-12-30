@@ -24,8 +24,8 @@
 
 (defn- schema-size
   "How much compiling `schema` builds up front, as `{:visits n, :expanded {registry-key n}}`.
-  `:visits` counts each schema a walk visits, expanding bare registry keywords but not `[:ref ...]`, whose targets
-  compile lazily and once, and `:expanded` counts the bare keywords it expanded.
+  The `:visits` count is each schema a walk visits, expanding bare registry keywords but not `[:ref ...]`, whose
+  targets compile lazily and once, and `:expanded` counts the bare keywords it expanded.
   The walk stops past `max-visits`, so a schema over it reports `(inc max-visits)` visits."
   [schema]
   (let [visits   (volatile! 0)
@@ -44,7 +44,7 @@
           (throw e))))
     {:visits @visits, :expanded @expanded}))
 
-(defn- instrumented-namespaces
+(defn- require-instrumented-namespaces!
   "Require and return the source namespaces whose `ns` form has `:instrument/args` or `:instrument/always` metadata.
   Some load only on demand in the app, so they are found from source rather than from what is loaded."
   []
@@ -74,7 +74,9 @@
     {:checked [(symbol (str ns-symb) (str var-symb)) i]
      :schema  schema}))
 
-(defn- endpoint-request-schemas []
+(defn- endpoint-request-schemas
+  "Each endpoint's route, query, body and request schema."
+  []
   (for [nmspace            (all-ns)
         [_ {:keys [form]}] (api.macros/ns-routes nmspace)
         param              [:route :query :body :request]
@@ -117,22 +119,42 @@
 (mr/def ::leaf
   (into [:map] (for [k (range 200)] [(keyword (str "k" k)) :int])))
 
+(mr/def ::cheap
+  :int)
+
 (deftest schema-size-test
   (testing "a bare keyword that repeats a large schema goes over the limit, and `[:ref ...]` does not"
     (let [row (fn [child] (into [:map] (for [k (range 300)] [(keyword (str "c" k)) child])))]
       (is (> (:visits (schema-size (row ::leaf))) max-visits))
       (is (< (:visits (schema-size (row [:ref ::leaf]))) 1000)))))
 
-(deftest checked-schemas-stay-small-test
+(deftest oversized-test
+  (let [row (into [:map [:cheap (into [:tuple] (repeat 400 ::cheap))]]
+                  (for [k (range 300)] [(keyword (str "c" k)) ::leaf]))]
+    (testing "an oversized schema names first the bare keyword that expands most, not the most frequent"
+      (is (= [{:checked :row, :visits (inc max-visits), :largest-bare-keywords [::leaf ::cheap]}]
+             (oversized [{:checked :row, :schema row}
+                         {:checked :small, :schema [:map [:a ::leaf]]}])))))
+  (testing "a schema that fails to build is reported"
+    (is (=? [{:checked :broken, :error string?}]
+            (oversized [{:checked :broken, :schema [:map [:a ::no-such-schema]]}])))))
+
+(def ^:private oversized-message
+  (str "Each of these compiles into a validator that prod keeps cached. Refer to a large schema that repeats with"
+       " `[:ref ::x]` instead of a bare keyword, or fix the schema that fails to build. See \"Big or recursive"
+       " schemas\" in .claude/skills/_shared/clojure-style-guide.md."))
+
+(deftest argument-schemas-stay-small-test
   (load-everything!)
-  (let [namespaces (instrumented-namespaces)]
+  (let [namespaces (require-instrumented-namespaces!)]
     (testing "the scan finds the namespaces it should"
       (is (some #{'metabase.search.db} namespaces)))
-    (doseq [[what checked-schemas] {"`mu/defn` arguments in instrumented namespaces" (argument-schemas namespaces)
-                                    "endpoint request schemas"                       (endpoint-request-schemas)}]
-      (testing what
-        (is (seq checked-schemas))
-        (is (= [] (oversized checked-schemas))
-            (str "Each of these compiles into a validator that prod keeps cached. Refer to a large schema that repeats"
-                 " with `[:ref ::x]` instead of a bare keyword. See \"Big or recursive schemas\" in"
-                 " .claude/skills/_shared/clojure-style-guide.md."))))))
+    (let [checked-schemas (argument-schemas namespaces)]
+      (is (seq checked-schemas))
+      (is (= [] (oversized checked-schemas)) oversized-message))))
+
+(deftest endpoint-request-schemas-stay-small-test
+  (load-everything!)
+  (let [checked-schemas (endpoint-request-schemas)]
+    (is (seq checked-schemas))
+    (is (= [] (oversized checked-schemas)) oversized-message)))
