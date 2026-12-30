@@ -790,22 +790,16 @@ SELECT TO_CHAR(date_day, 'YYYYMMDD')::int AS date_key, date_day FROM date_spine 
 
 (deftest join-steps-with-the-macaw-backend-test
   (mt/test-driver :h2
-    (binding [sql-tools.settings/*parser-backend-override* :macaw]
-      (let [steps #(sql-tools/join-steps driver/*driver* (lib/native-query (mt/metadata-provider) %))]
-        (testing "the steps are built from Macaw's AST, with the matched count of an outer join from its condition"
-          (is (=? {:from  {:source :table, :table "ORDERS", :alias "O"}
-                   :steps [{:source   :table
-                            :table    "PEOPLE"
-                            :alias    "P"
-                            :strategy :left-join
-                            :sql      #"(?i)SELECT COUNT\(\*\), COUNT\(CASE WHEN .* THEN 1 END\) FROM .*LEFT JOIN.*"}]}
-                  (steps "select o.id from orders o left join people p on p.id = o.user_id"))))
-        (testing "a subquery source is refused"
-          (is (= {:unsupported :unsupported-source}
-                 (steps "select 1 from orders o join (select 1 as id) d on d.id = o.id"))))
-        (testing "SQL Macaw cannot parse is refused"
-          (is (= {:unsupported :unparseable}
-                 (steps "select from where"))))))))
+    (testing "with Macaw selected, the steps are the ones sqlglot builds"
+      (let [query (lib/native-query (mt/metadata-provider)
+                                    (str "select o.id from orders o "
+                                         "left join people p on cast(p.id as varchar) = cast(o.user_id as varchar)"))
+            steps (fn [backend]
+                    (binding [sql-tools.settings/*parser-backend-override* backend]
+                      (sql-tools/join-steps driver/*driver* query)))]
+        (is (=? {:steps [{:strategy :left-join, :sql string?}]}
+                (steps :macaw)))
+        (is (= (steps :sqlglot) (steps :macaw)))))))
 
 (deftest join-steps-without-a-sqlglot-dialect-test
   (mt/test-driver :h2

@@ -88,7 +88,8 @@
    "full"  :full-join
    "cross" :cross-join})
 
-(defmethod sql-tools/join-steps-impl :sqlglot
+(defn join-steps
+  "The implementation of [[metabase.sql-tools.core/join-steps]] for the sqlglot `backend`."
   [backend driver query]
   (let [parser    (sql-parsing/parser backend)
         dialect   (driver->dialect driver)
