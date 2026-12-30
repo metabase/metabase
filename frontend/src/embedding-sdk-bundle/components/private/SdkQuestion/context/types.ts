@@ -215,7 +215,7 @@ export type SdkQuestionProviderProps = PropsWithChildren<
 
 export type SdkQuestionContextType = Omit<
   LoadQuestionHookResult,
-  "loadAndQueryQuestion"
+  "loadAndQueryQuestion" | "renameQuestion"
 > &
   Pick<
     SdkQuestionConfig,
@@ -240,4 +240,6 @@ export type SdkQuestionContextType = Omit<
     onReset: () => void;
     onCreate: (question: Question) => Promise<Question>;
     onSave: (question: Question) => Promise<void>;
+    onRename: (name: string) => Promise<void>;
+    isRenaming: boolean;
   };

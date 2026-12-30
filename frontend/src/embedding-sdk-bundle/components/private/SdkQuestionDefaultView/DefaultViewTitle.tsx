@@ -1,3 +1,7 @@
+import {
+  EditableQuestionTitle,
+  useCanRenameQuestion,
+} from "embedding-sdk-bundle/components/private/EditableQuestionTitle";
 import { getQuestionTitle } from "embedding-sdk-bundle/lib/sdk-question/get-question-title";
 import { useTranslateContent } from "metabase/content-translation/hooks";
 import { Stack, Text } from "metabase/ui";
@@ -18,6 +22,7 @@ const DefaultViewTitleText = ({ title: Title }: DefaultViewTitleTextProps) => {
 
 export const DefaultViewTitle = ({ title }: SdkQuestionDefaultViewProps) => {
   const { question } = useSdkQuestionContext();
+  const canRename = useCanRenameQuestion();
   const tc = useTranslateContent();
 
   if (title === false) {
@@ -25,6 +30,23 @@ export const DefaultViewTitle = ({ title }: SdkQuestionDefaultViewProps) => {
   }
 
   if (title === undefined || title === true) {
+    if (canRename) {
+      return (
+        <DefaultViewTitleText
+          title={
+            <Text
+              component="div"
+              fw={700}
+              fz="xl"
+              style={{ color: "var(--mb-color-text-primary)" }}
+            >
+              <EditableQuestionTitle />
+            </Text>
+          }
+        />
+      );
+    }
+
     const titleText = getQuestionTitle(question, tc);
 
     if (titleText === null) {

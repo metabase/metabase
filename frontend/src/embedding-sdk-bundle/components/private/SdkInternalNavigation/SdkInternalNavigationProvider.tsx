@@ -168,6 +168,17 @@ const SdkInternalNavigationProviderInner = ({
     [stack.length],
   );
 
+  const renameQuestionEntry = useCallback((ids: unknown[], name: string) => {
+    setStack((prev) =>
+      prev.map((entry) =>
+        (entry.type === "question" && ids.includes(entry.id)) ||
+        (entry.type === "open-card" && ids.includes(entry.cardId))
+          ? { ...entry, name }
+          : entry,
+      ),
+    );
+  }, []);
+
   // "Virtual" entries are entries that are rendered by the previous entity (ie: drills, new question from dashboard)
   // we don't have to render them, but we need them in the stack to make the back button work correctly
   const nonVirtualEntries = useMemo(
@@ -201,9 +212,17 @@ const SdkInternalNavigationProviderInner = ({
       // the breadcrumbs.
       canGoBack: stack.filter((e) => e.type !== "metabase-browser").length > 1,
       initWithDashboard,
+      renameQuestionEntry,
       hasNavigatedToEntity,
     }),
-    [stack, push, pop, initWithDashboard, hasNavigatedToEntity],
+    [
+      stack,
+      push,
+      pop,
+      initWithDashboard,
+      renameQuestionEntry,
+      hasNavigatedToEntity,
+    ],
   );
 
   const shouldRenderBackButton = match(stack.at(-1)?.type ?? null)

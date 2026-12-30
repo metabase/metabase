@@ -16,6 +16,7 @@ import { SdkQuestionAlertListModal } from "embedding-sdk-bundle/components/priva
 import { QuestionAlertModalProvider } from "embedding-sdk-bundle/components/private/notifications/context/QuestionAlertModalProvider";
 import { useExtractResourceIdFromJwtToken } from "embedding-sdk-bundle/hooks/private/use-extract-resource-id-from-jwt-token";
 import { useLoadQuestion } from "embedding-sdk-bundle/hooks/private/use-load-question";
+import { useSdkBreadcrumbs } from "embedding-sdk-bundle/hooks/private/use-sdk-breadcrumb";
 import { useSdkControlledSqlParameters } from "embedding-sdk-bundle/hooks/private/use-sdk-controlled-sql-parameters";
 import { useSetupContentTranslations } from "embedding-sdk-bundle/hooks/private/use-setup-content-translations";
 import { useWarnConflictingParameterProps } from "embedding-sdk-bundle/hooks/private/use-warn-conflicting-parameter-props";
@@ -36,6 +37,7 @@ import {
 } from "embedding-sdk-bundle/store/selectors";
 import type { NavigateToNewCardParams } from "embedding-sdk-bundle/types";
 import type { MetabasePluginsConfig } from "embedding-sdk-bundle/types/plugins";
+import { useUpdateCardMutation } from "metabase/api";
 import { transformSdkQuestion } from "metabase/embedding-sdk/lib/transform-question";
 import type { MetabasePluginsConfig as InternalMetabasePluginsConfig } from "metabase/embedding-sdk/types/plugins";
 import { EmbeddingEntityContextProvider } from "metabase/embedding/context";
@@ -46,6 +48,7 @@ import {
 } from "metabase/query_builder";
 import { getQuestionGoalSourcesScope } from "metabase/querying/goal-source-results";
 import { EmbeddingDataPickerContextProvider } from "metabase/querying/notebook/components/NotebookDataPicker/EmbeddingDataPicker/context";
+import { cardRenamed } from "metabase/redux/cards";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -159,6 +162,8 @@ export const SdkQuestionProvider = ({
 
   const handleCreateQuestion = useCreateQuestion();
   const handleSaveQuestion = useSaveQuestion();
+  const [updateCard] = useUpdateCardMutation();
+  const { renameQuestionLocation } = useSdkBreadcrumbs();
 
   const handleSave = async (question: Question) => {
     if (isSaveEnabled) {
@@ -208,6 +213,7 @@ export const SdkQuestionProvider = ({
 
     queryQuestion,
     replaceQuestion,
+    renameQuestion,
     loadAndQueryQuestion,
     updateQuestion,
     updateParameterValues,
@@ -222,6 +228,34 @@ export const SdkQuestionProvider = ({
     targetDashboardId,
     initialVisualization,
   });
+
+  const [isRenaming, setIsRenaming] = useState(false);
+
+  // Sends only the name, so unsaved changes to the question stay unsaved
+  const handleRename = async (name: string) => {
+    if (!question) {
+      return;
+    }
+
+    const id = question.id();
+    const saveContext = { isNewQuestion: false };
+    const sdkQuestion = transformSdkQuestion(question.setDisplayName(name));
+
+    // Save would send the old name while the rename saves
+    setIsRenaming(true);
+    try {
+      await onBeforeSave?.(sdkQuestion, saveContext);
+      await updateCard({ id, name }).unwrap();
+      dispatch(cardRenamed({ id, name }));
+      onSave?.(sdkQuestion, saveContext);
+
+      renameQuestion({ id, name });
+      navigation?.renameQuestionEntry([questionId, id], name);
+      renameQuestionLocation([questionId, id], { id, name });
+    } finally {
+      setIsRenaming(false);
+    }
+  };
 
   useWarnConflictingParameterProps({
     initialParameters: initialSqlParameters,
@@ -351,6 +385,8 @@ export const SdkQuestionProvider = ({
     queryResults,
     mode,
     onSave: handleSave,
+    onRename: handleRename,
+    isRenaming,
     onCreate: handleCreate,
     isSaveEnabled,
     targetCollection,

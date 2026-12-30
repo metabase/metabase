@@ -68,7 +68,7 @@ describe("scenarios > embedding-sdk > interactive-question", () => {
       cy.wait("@schema");
 
       H.NativeEditor.value().should("equal", "select * from ORDERS limit 5");
-      cy.findByRole("textbox").should("be.visible").click();
+      H.NativeEditor.get().should("be.visible").click();
 
       H.NativeEditor.type("{movetoend}{backspace}10");
 

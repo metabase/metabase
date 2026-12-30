@@ -503,6 +503,7 @@ const SdkDashboardInner = ({
         sdkNavigation?.push({
           type: "open-card",
           virtual: true,
+          cardId: opts.previousCard.id,
           name: opts.previousCard.name ?? t`Question`,
           onPop: () => onNavigateBackToDashboard(),
         });
@@ -524,6 +525,7 @@ const SdkDashboardInner = ({
       sdkNavigation?.push({
         type: "open-card",
         virtual: true,
+        cardId: question.id(),
         name: question.displayName() ?? t`Question`,
         onPop: () => onNavigateBackToDashboard(),
       });

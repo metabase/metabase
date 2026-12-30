@@ -46,4 +46,10 @@ export interface SdkBreadcrumbsContextType {
    * Report current location to the breadcrumb stack.
    */
   reportLocation: (item: SdkBreadcrumbItem) => void;
+
+  /** Updates the label of a renamed question, metric or model */
+  renameQuestionLocation: (
+    previousIds: unknown[],
+    item: Pick<SdkBreadcrumbItem, "id" | "name">,
+  ) => void;
 }

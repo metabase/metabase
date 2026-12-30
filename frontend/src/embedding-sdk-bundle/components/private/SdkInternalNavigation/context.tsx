@@ -63,6 +63,7 @@ export type SdkInternalNavigationEntry =
       /** Opening a card from dashboard (clicking card title or click behavior) */
       type: "open-card";
       virtual: true;
+      cardId?: number;
       name: string;
       onPop?: () => void;
     })
@@ -86,6 +87,8 @@ export type SdkInternalNavigationContextValue = {
   canGoBack: boolean;
   previousEntry: SdkInternalNavigationStackEntry | undefined;
   initWithDashboard: (dashboard: { id: SdkDashboardId; name: string }) => void;
+  /** Updates the back button label of a renamed question */
+  renameQuestionEntry: (ids: unknown[], name: string) => void;
   /**
    * True when nav stack has pushed beyond the original entity. SdkDashboard reads
    * this to skip its own styled wrapper so the outer wrapper from the provider

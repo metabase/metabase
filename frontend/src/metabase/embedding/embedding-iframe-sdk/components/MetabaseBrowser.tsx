@@ -4,6 +4,7 @@ import { P, match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 
+import { QuestionTitleLockContext } from "embedding-sdk-bundle/components/private/EditableQuestionTitle";
 import { withPublicComponentWrapper } from "embedding-sdk-bundle/components/private/PublicComponentWrapper";
 import {
   SdkBreadcrumbs,
@@ -299,16 +300,19 @@ function MetabaseBrowserContent({ settings }: MetabaseBrowserProps) {
 }
 
 const MetabaseBrowserInner = ({ settings }: MetabaseBrowserProps) => (
-  <SdkInternalNavigationProvider
-    keepChildrenMounted
-    // Needed so dashboards and questions opened via click behavior can scroll
-    style={{ height: "100%" }}
-  >
-    {/*  re-mount breadcrumbs when initial collection changes */}
-    <SdkBreadcrumbsProvider key={settings.initialCollection}>
-      <MetabaseBrowserContent settings={settings} />
-    </SdkBreadcrumbsProvider>
-  </SdkInternalNavigationProvider>
+  // Question titles can be edited only with read-only="false"
+  <QuestionTitleLockContext.Provider value={settings.readOnly ?? true}>
+    <SdkInternalNavigationProvider
+      keepChildrenMounted
+      // Needed so dashboards and questions opened via click behavior can scroll
+      style={{ height: "100%" }}
+    >
+      {/*  re-mount breadcrumbs when initial collection changes */}
+      <SdkBreadcrumbsProvider key={settings.initialCollection}>
+        <MetabaseBrowserContent settings={settings} />
+      </SdkBreadcrumbsProvider>
+    </SdkInternalNavigationProvider>
+  </QuestionTitleLockContext.Provider>
 );
 
 export const MetabaseBrowser = withPublicComponentWrapper(

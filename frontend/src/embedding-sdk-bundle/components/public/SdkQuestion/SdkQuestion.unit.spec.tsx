@@ -121,6 +121,7 @@ function makeMockNavigation(
     currentEntry: undefined,
     previousEntry: undefined,
     initWithDashboard: jest.fn(),
+    renameQuestionEntry: jest.fn(),
     hasNavigatedToEntity: false,
     ...overrides,
   };
