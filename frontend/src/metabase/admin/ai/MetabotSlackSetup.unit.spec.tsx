@@ -24,8 +24,8 @@ import { MetabotSlackSetup } from "./MetabotSlackSetup";
 
 const CONFIGURED = {
   clientId: "123.456",
-  clientSecret: "secret123",
-  signingSecret: "signing123",
+  clientSecret: "**********23",
+  signingSecret: "**********23",
 } as const;
 
 const MISSING_SCOPES = createMockSlackAppInfo({
@@ -63,8 +63,9 @@ const setup = async ({
     "encryption-enabled": isEncryptionEnabled,
     "llm-metabot-configured?": isMetabotConfigured,
     "slack-connect-client-id": clientId,
-    "slack-connect-client-secret": clientSecret,
-    "metabot-slack-signing-secret": signingSecret,
+    "metabot-slack-configured?": Boolean(
+      clientId && clientSecret && signingSecret,
+    ),
     "slack-connect-enabled": isEnabled,
   });
 
@@ -244,8 +245,11 @@ describe("MetabotSlackSetup", () => {
       await userEvent.click(await screen.findByText("View connection details"));
 
       expect(await clientIdInput()).toBeDisabled();
+      expect(await clientIdInput()).toHaveValue("123.456");
       expect(await clientSecretInput()).toBeDisabled();
+      expect(await clientSecretInput()).toHaveValue("**********23");
       expect(await signingSecretInput()).toBeDisabled();
+      expect(await signingSecretInput()).toHaveValue("**********23");
     });
 
     it("shows Basic Information link with app_id", async () => {
