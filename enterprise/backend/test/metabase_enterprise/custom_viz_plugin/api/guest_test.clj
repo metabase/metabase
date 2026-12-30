@@ -24,16 +24,16 @@
 
 (defn- plugin-row
   "A CustomVizPlugin row that an admin uploaded: active, enabled, with a bundle that reads `(bundle-code identifier)`."
-  [identifier & [{:keys [code] :as overrides}]]
+  [identifier & [overrides]]
   (let [bundle (cvp.tu/make-tgz-bytes [["metabase-plugin.json" (json/encode {:name identifier})]
-                                       ["dist/index.js" (or code (bundle-code identifier))]])]
+                                       ["dist/index.js" (bundle-code identifier)]])]
     (merge {:identifier   identifier
             :display_name identifier
             :status       :active
             :enabled      true
             :bundle       bundle
             :bundle_hash  (cvp.tu/bundle-hash bundle)}
-           (dissoc overrides :code))))
+           overrides)))
 
 (defn- do-with-guest-embedding! [f]
   (mt/with-premium-features #{:custom-viz}
