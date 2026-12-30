@@ -137,3 +137,10 @@
     align-items: baseline;
   }
 }
+
+/* The title's text box in the loading skeleton: the height EditableText gives
+   the real title, without its border */
+.SkeletonCaption {
+  padding: calc(0.25rem + 1px);
+  line-height: 1.57;
+}

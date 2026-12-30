@@ -26,7 +26,10 @@ import {
   within,
 } from "__support__/ui";
 import { deserializeCardFromUrl } from "metabase/common/utils/card";
-import { fetchCardData } from "metabase/dashboard/actions/data-fetching";
+import {
+  fetchCardData,
+  fetchCardDataAction,
+} from "metabase/dashboard/actions/data-fetching";
 import {
   MockDashboardContext,
   type MockDashboardContextProps,
@@ -1030,6 +1033,47 @@ describe("DashCard", () => {
 
       await user.hover(getTitle());
       expect(getTitle()).toHaveAttribute("href", "/question/10-map-chart");
+    });
+
+    it("should link the title hovered while its card loads once the card has loaded", async () => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const card = createMockCard({
+        id: 11,
+        name: "Loading card",
+        display: "table",
+        dataset_query: ORDERS_QUERY,
+      });
+      const dashcard = createMockDashboardCard({ card_id: card.id, card });
+
+      const { store } = setup({
+        dashboard: createMockDashboard({ dashcards: [dashcard] }),
+        dashcard,
+        dashcardData: {},
+        withMetadata: true,
+      });
+
+      const getTitle = () => screen.getByRole("link", { name: "Loading card" });
+      await user.hover(getTitle());
+      expect(getTitle()).toHaveAttribute("href", "#");
+
+      act(() => {
+        store.dispatch(
+          fetchCardDataAction.fulfilled(
+            {
+              dashcard_id: dashcard.id,
+              card_id: card.id,
+              result: createMockDataset(),
+            },
+            "request-id",
+            { card, dashcard, options: {} },
+          ),
+        );
+      });
+
+      // The pointer hasn't moved, so no new mouseenter builds the href
+      await waitFor(() =>
+        expect(getTitle()).toHaveAttribute("href", "/question/11-loading-card"),
+      );
     });
 
     it("should keep the funnel chart title a placeholder link until it is hovered", async () => {

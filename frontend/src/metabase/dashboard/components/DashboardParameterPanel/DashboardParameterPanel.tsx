@@ -2,6 +2,7 @@ import cx from "classnames";
 import { useRef } from "react";
 
 import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardSketch } from "metabase/dashboard/hooks/use-dashboard-sketch";
 import { useIsParameterPanelSticky } from "metabase/dashboard/hooks/use-is-parameter-panel-sticky";
 import { getDashboardHeaderValuePopulatedParameters } from "metabase/dashboard/selectors";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
@@ -24,6 +25,7 @@ export function DashboardParameterPanel() {
 
   const { dashboard, dashboardId, hideParameters, isEditing } =
     useDashboardContext();
+  const { sketch } = useDashboardSketch(dashboardId);
 
   const visibleParameters = getVisibleParameters(parameters, hideParameters);
   const hasVisibleParameters = visibleParameters.length > 0;
@@ -38,9 +40,11 @@ export function DashboardParameterPanel() {
   });
 
   if (!dashboard) {
+    // Not swapped for the filters with a crossfade: a wrapper around the
+    // panel would bound its sticky positioning to the panel's own height
     return (
       <DashboardParameterPanelSkeleton
-        dashboardId={dashboardId}
+        sketch={sketch}
         hideParameters={hideParameters}
       />
     );
