@@ -311,8 +311,10 @@
         (is (= {:host "old" :user "old"} (used email/check-smtp-connection)))))))
 
 (deftest smtp-digest-uses-one-configuration-test
-  (let [digest-of #(mt/with-temporary-setting-values [email-smtp-host % email-smtp-username %]
-                     (email/smtp-settings-digest))]
+  (let [digest-of (fn [host username]
+                    (mt/with-temporary-setting-values [email-smtp-host host email-smtp-username username]
+                      (email/smtp-settings-digest)))]
     (mt/with-temp-env-var-value! [mb-email-smtp-host nil mb-email-smtp-username nil]
-      (is (not= (digest-of "old") (digest-of "new")))
-      (is (= (digest-of "old") (do-with-racing-smtp-save! email/smtp-settings-digest))))))
+      (is (not= (digest-of "old" "old") (digest-of "old" "new"))
+          "control: mixing two configurations changes the digest")
+      (is (= (digest-of "old" "old") (do-with-racing-smtp-save! email/smtp-settings-digest))))))
