@@ -203,6 +203,15 @@
                 tables (table-utils/used-tables query)]
             (is (not-any? #(= inactive-id (:id %)) tables))))))))
 
+(deftest used-tables-fail-on-parse-error-test
+  (mt/with-test-user :crowberto
+    (let [query (lib/native-query (mt/metadata-provider) "SELECT COUNT(* FROM orders")]
+      (testing "SQL that the parser cannot read gives no table"
+        (is (empty? (table-utils/used-tables query))))
+      (testing "with the option, it throws the error of the parser"
+        (is (thrown-with-msg? Exception #"ParseError"
+                              (table-utils/used-tables query {:fail-on-parse-error? true})))))))
+
 (deftest used-tables-from-ids-test
   (testing "used-tables-from-ids function"
     (mt/with-temp [:model/Database {db-id :id} {}

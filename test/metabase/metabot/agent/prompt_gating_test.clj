@@ -325,6 +325,7 @@
 (deftest ^:parallel prompt-gates-query-results-grounding-test
   (testing "without run_query the model is told it cannot see query results"
     (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query"])]
+      (is (re-find #"build the visualization directly" rendered))
       (is (re-find #"# Hard constraint: you cannot see query results" rendered))
       (is (not (re-find #"run_query" rendered)))))
   (testing "with only the dashboard card runner, results stay hidden apart from the dashboard's cards"
@@ -336,7 +337,7 @@
       (is (re-find #"# You can see results only by running a query" rendered))
       (is (re-find #"To read a saved question or model, run it with `run_query`" rendered))
       (is (re-find #"Every call to `construct_notebook_query` takes `show_chart`" rendered))
-      (is (re-find #"Pass `show_chart: true` when the user asked to see the data" rendered))
+      (is (re-find #"Choose the tool for a new notebook query by whether your answer states values of it" rendered))
       (is (not (re-find #"you cannot see query results" rendered)))
       (is (not (re-find #"run_dashboard_card" rendered)))))
   (testing "with run_query and the dashboard card runner, the model is told which one applies dashboard filters"
@@ -344,6 +345,38 @@
                                              ["construct_notebook_query" "run_query" "run_dashboard_card"])]
       (is (re-find #"\n\nTo read a card on the dashboard the user is viewing[^\n]*\n\n" rendered))
       (is (re-find #"or a dashboard are not applied when you run its query with `run_query`" rendered)))))
+
+(deftest ^:parallel prompt-names-run-query-for-a-new-query-test
+  (testing "with the notebook builder and run_query, a new query's values are read by passing it to run_query"
+    (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query" "create_chart"])]
+      (is (re-find #"pass it to `run_query` as `query`" rendered))
+      (testing "a query that the user sees too goes to run_query with `chart`, and one that only they see to the builder"
+        (is (re-find #"pass it to `run_query` as `query` with `chart`" rendered))
+        (is (re-find #"call `construct_notebook_query` with `show_chart: true`" rendered)))
+      (testing "and the natural-language section sends a question that asks for values to run_query"
+        (is (re-find #"Natural-language querying is your default[^\n]*`run_query`" rendered))
+        (is (not (re-find #"When you build a query only to read its values" rendered)))
+        (is (not (re-find #"after you have explored with hidden ones" rendered))))))
+  (testing "without create_chart, no text tells the model to call it"
+    (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
+      (is (re-find #"pass it to `run_query` as `query`" rendered))
+      (is (not (re-find #"create_chart" rendered)))))
+  (testing "with SQL execution, SQL written only to read values is still built hidden and run by its ID"
+    (let [rendered (render-internal-template all-yes-perms (conj active-sql-tool-names "run_query" "create_chart"))]
+      (is (re-find #"pass it to `run_query` as `query`" rendered))
+      (is (re-find #"When you write SQL only to read its values, pass `show_chart: false`" rendered))
+      (testing "and the SQL section does not send a new notebook query to the builder"
+        (is (re-find #"Prefer a notebook query, which the user can explore" rendered))
+        (is (not (re-find #"notebook query built with `construct_notebook_query`" rendered))))
+      (testing "a query that the user already sees as a chart can still be read by its ID"
+        (is (re-find #"For a new question, don't build a query there and then run it" rendered))
+        (is (not (re-find #"Never build a query there" rendered))))))
+  (testing "without the notebook builder, no text names a `query` for run_query"
+    (let [rendered (render-internal-template no-nql-perms (conj active-sql-tool-names "run_query"))]
+      (is (re-find #"run_query" rendered))
+      (is (not (re-find #"as `query`" rendered)))
+      (testing "and the show_chart text is master's"
+        (is (re-find #"When you build a query only to read its values, pass `show_chart: false`" rendered))))))
 
 (deftest ^:parallel prompt-answers-questions-about-the-screen-from-it-test
   (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
@@ -432,7 +465,9 @@
           (is (re-find #"don't combine data from two databases in Metabase" rendered)))
         (testing "a profile that can read rows runs one query per database, and refuses only when a result is truncated"
           (is (= readable?
-                 (some? (re-find #"build one query for each database and run each one with `run_query`" rendered))))
+                 (some? (re-find (re-pattern (str "(build one query for each database and run each one with"
+                                                  "|pass one notebook `query` for each database to) `run_query`"))
+                                 rendered))))
           (is (= readable?
                  (some? (re-find #"If a result is truncated, the rows you can't see can change the answer" rendered)))))
         (testing "a profile that can't read rows tells the user that it can't combine the data"
@@ -498,3 +533,15 @@
       (is (str/includes? rendered "Before you filter on a categorical field, check its actual values"))
       (is (not (str/includes? rendered "Before any filtering, check actual field values")))
       (is (not (str/includes? rendered "relationships, and actual values"))))))
+
+(deftest ^:parallel sql-editor-table-metadata-guidance-test
+  (let [rendered (render-template "sql-querying-only.selmer" all-yes-perms active-sql-tool-names)]
+    (testing "the prompt does not promise table metadata that the context can lack"
+      (is (not (str/includes? rendered "You will be provided with the metadata for tables and models"))))
+    (testing "tables in the context need no search"
+      (is (str/includes? rendered "When the context has \"Tables used\"")))
+    (testing "a table that the context does not show is read first, and searched only when the read does not show it"
+      (is (str/includes? rendered "When the SQL names a table that \"Tables used\" does not show"))
+      (is (str/includes? rendered "`metabase://database/{id}/schemas/{schema}/tables`"))
+      (is (str/includes? rendered "`metabase://database/{id}/tables` when the SQL names no schema"))
+      (is (str/includes? rendered "Search for the table only if that read fails, or if the list is truncated")))))

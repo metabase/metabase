@@ -533,6 +533,13 @@
   [version :- :string]
   (t2/delete! :model/SearchIndexMetadata :version version))
 
+(mu/defn delete-index-metadata-by-locale!
+  "Delete the SearchIndexMetadata rows of `engine` and `lang-code`, of every version and in every worktree."
+  [engine    :- :keyword
+   lang-code :- :string]
+  (mdb/with-all-worktrees-scope
+    (t2/delete! :model/SearchIndexMetadata :engine engine :lang_code lang-code)))
+
 (mu/defn delete-index-metadata-by-name!
   "Delete the SearchIndexMetadata rows named `index-name` using `conn`."
   [conn       :- (ms/InstanceOfClass java.sql.Connection)
@@ -921,6 +928,13 @@
    owner     :- [:maybe :string]]
   (t2/delete! :conn conn :search_index_lease
               :engine engine :version version :lang_code lang-code :owner owner))
+
+(mu/defn delete-leases-by-locale!
+  "Delete the leases of `engine` and `lang-code`, of every version, whoever holds them.
+  Runs on the caller's transaction, if there is one."
+  [engine    :- :string
+   lang-code :- :string]
+  (t2/delete! :search_index_lease :engine engine :lang_code lang-code))
 
 (mu/defn collect-expired-leases!
   "Collect at most eight expired leases other than `coordinate`.

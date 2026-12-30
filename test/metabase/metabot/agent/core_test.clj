@@ -27,6 +27,7 @@
    [metabase.metabot.api :as metabot.api]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.query-execution :as query-execution]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.self :as self]
    [metabase.metabot.self.claude :as claude]
@@ -404,6 +405,162 @@
           (testing "without run_query, as in a conversation someone else started, no SQL tool declares it"
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
               (is (= (all-of false) (declared someone))))))))))
+
+(defn- declared-property
+  "The JSON schema that the turn's `tools` declare for the argument `arg` of `tool-name`, or nil."
+  [tools tool-name arg]
+  (some-> (get tools tool-name) :declaration deref (get-in [:parameters :properties arg])))
+
+(deftest run-query-declares-query-only-in-profiles-with-the-notebook-builder-test
+  (let [rasta (mt/user->id :rasta)]
+    (mt/with-temp [:model/MetabotConversation {own :id} {:user_id rasta}]
+      (mt/with-current-user rasta
+        (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+          (doseq [profile-id [:internal :nlq]]
+            (testing (str profile-id ": run_query declares a `query` with the required keys of the one that"
+                          " construct_notebook_query declares")
+              (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) profile-id)]
+                (is (= "object" (:type (declared-property tools "run_query" :query))))
+                (is (= (:required (declared-property tools "construct_notebook_query" :query))
+                       (:required (declared-property tools "run_query" :query)))))))
+          (testing ":internal-sql: run_query declares no `query`"
+            (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal-sql)]
+              (is (contains? tools "run_query"))
+              (is (nil? (declared-property tools "run_query" :query)))
+              (is (nil? (declared-property tools "run_query" :chart))))))))))
+
+(defn- orders-count-tool-query
+  "The count of test-data ORDERS as a notebook query that the model writes."
+  []
+  {:lib/type "mbql/query"
+   :stages   [{:lib/type     "mbql.stage/mbql"
+               :source-table [(t2/select-one-fn :name :model/Database :id (mt/id)) "PUBLIC" "ORDERS"]
+               :aggregation  [["count" {}]]}]})
+
+(defn- run-mocked-turn
+  "Run an agent turn of :internal in `conversation-id`, starting from `state`, in which the mocked LLM answers each
+   call with the next of `responses`. Each response is a function of the request. Returns the turn's parts."
+  [conversation-id state responses]
+  (let [calls (atom 0)]
+    (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [request]
+                                                        (let [respond (nth responses (dec (swap! calls inc)))]
+                                                          (respond request)))]
+      (into [] (run-agent-loop {:messages        [{:role :user :content "How many orders, and chart it"}]
+                                :state           state
+                                :profile-id      :internal
+                                :conversation-id conversation-id})))))
+
+(defn- tool-result
+  "The result of the tool call `call-id` in `parts`."
+  [parts call-id]
+  (some #(when (and (= :tool-output (:type %)) (= call-id (:id %))) (:result %)) parts))
+
+(defn- turn-state
+  "The agent state at the end of the turn of `parts`."
+  [parts]
+  (some #(when (= "state" (:data-type %)) (:data %)) parts))
+
+(deftest fresh-query-id-resolves-in-create-chart-and-later-turn-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :crowberto)}]
+      (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                         llm-metabot-provider             test-provider
+                                         metabot-query-execution-enabled? true]
+        (let [query-id  (atom nil)
+              tool-call (fn [id function arguments]
+                          (constantly (mut/mock-llm-response [{:type :tool-input, :id id, :function function
+                                                               :arguments arguments}])))
+              answer    (constantly (mut/mock-llm-response [{:type :text :text "Done."}]))
+              chart     (fn [request]
+                          (reset! query-id (second (re-find #"query_results query_id=\\\"([^\\\"]+)" (pr-str request))))
+                          (mut/mock-llm-response [{:type      :tool-input
+                                                   :id        "chart"
+                                                   :function  "create_chart"
+                                                   :arguments {:data_source  {:query_id @query-id}
+                                                               :viz_settings {:chart_type "scalar"}
+                                                               :title        "Orders"
+                                                               :description  "The number of orders."}}]))
+              first-turn (run-mocked-turn conversation-id {}
+                                          [(tool-call "run" "run_query" {:query (orders-count-tool-query)})
+                                           chart
+                                           answer])]
+          (testing "run_query with a new query returns rows under a new query ID"
+            (is (nil? (:error (tool-result first-turn "run"))))
+            (is (string? @query-id)))
+          (testing "create_chart in the next iteration resolves that ID"
+            (is (nil? (:error (tool-result first-turn "chart"))))
+            (is (= @query-id (get-in (tool-result first-turn "chart") [:structured-output :query-id]))))
+          (testing "the turn's state holds the query"
+            (is (contains? (:queries (turn-state first-turn)) @query-id)))
+          (testing "a later turn runs it by its ID"
+            (let [later (run-mocked-turn conversation-id (turn-state first-turn)
+                                         [(tool-call "again" "run_query" {:query_id @query-id})
+                                          answer])]
+              (is (nil? (:error (tool-result later "again"))))
+              (is (str/starts-with? (:output (tool-result later "again"))
+                                    (str "<query_results query_id=\"" @query-id "\""))))))))))
+
+(deftest fresh-query-chart-id-resolves-in-edit-chart-and-later-turn-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :crowberto)}]
+      (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                         llm-metabot-provider             test-provider
+                                         metabot-query-execution-enabled? true]
+        (let [chart-id   (atom nil)
+              query      (orders-count-tool-query)
+              by-month   (assoc-in query [:stages 0 :breakout]
+                                   [["field" {"temporal-unit" "month"}
+                                     (conj (get-in query [:stages 0 :source-table]) "CREATED_AT")]])
+              tool-call  (fn [id function arguments]
+                           (mut/mock-llm-response [{:type :tool-input, :id id, :function function
+                                                    :arguments arguments}]))
+              run        (fn [_request]
+                           (tool-call "run" "run_query" {:query by-month
+                                                         :chart {:display     "line"
+                                                                 :title       "Orders"
+                                                                 :description "Orders per month."}}))
+              edit       (fn [request]
+                           ;; The model reads the chart ID in the result of its first call
+                           (when-not @chart-id
+                             (reset! chart-id (second (re-find #"with `chart_id` `([^`]+)`" (pr-str request)))))
+                           (tool-call "edit" "edit_chart" {:chart_id         (str @chart-id)
+                                                           :new_viz_settings {:chart_type "bar"}
+                                                           :title            "Orders"
+                                                           :description      "Orders per month."}))
+              answer     (constantly (mut/mock-llm-response [{:type :text :text "Done."}]))
+              edited?    (fn [parts]
+                           (let [result (tool-result parts "edit")]
+                             (and (some? result) (nil? (:error result)))))
+              first-turn (run-mocked-turn conversation-id {} [run edit answer])]
+          (testing "the result of run_query names the chart, and the turn's state holds it"
+            (is (string? @chart-id))
+            (is (contains? (:charts (turn-state first-turn)) @chart-id)))
+          (testing "edit_chart in the next iteration resolves that ID"
+            (is (edited? first-turn)))
+          (testing "edit_chart in a later turn resolves it too"
+            (is (edited? (run-mocked-turn conversation-id (turn-state first-turn) [edit answer])))))))))
+
+(deftest repeated-kept-failure-ends-turn-test
+  (testing "a new query that times out each time ends the turn after 3 steps, as a run by `query_id` does"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :crowberto)}]
+        (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                           llm-metabot-provider             test-provider
+                                           metabot-query-execution-enabled? true]
+          (mt/with-dynamic-fn-redefs [query-execution/execute-page!
+                                      (fn [& _]
+                                        (throw (ex-info "timed out" {:error :query-timed-out, :timeout-ms 90000})))]
+            (let [run   (fn [_request]
+                          (mut/mock-llm-response [{:type      :tool-input
+                                                   :id        (str (random-uuid))
+                                                   :function  "run_query"
+                                                   :arguments {:query (orders-count-tool-query)}}]))
+                  parts (run-mocked-turn conversation-id {} (repeat 30 run))]
+              (is (= 3 (count (filter #(= :tool-output (:type %)) parts))))
+              (is (some #(str/starts-with? (str (:text %)) "I stopped because the same step failed repeatedly.")
+                        parts))
+              (testing "and the state holds the query of each failed run"
+                (is (= 3 (count (:queries (turn-state parts)))))))))))))
 
 (deftest document-sql-chart-tool-requires-native-permission-test
   (mt/with-no-data-perms-for-all-users!
@@ -3098,11 +3255,11 @@
 
 (defn- built-history
   "The replayed messages of a turn whose call `call-id` of the tool `tool-name` returned `content`, then the user
-  message of this turn."
+  message of this turn. A call can also give its `arguments`, as JSON text."
   [& calls]
   (-> [{:role :user :content "Show the count of orders."}]
-      (into (mapcat (fn [[call-id tool-name content]]
-                      [{:role :assistant :tool_calls [{:id call-id :name tool-name :arguments "{}"}]}
+      (into (mapcat (fn [[call-id tool-name content arguments]]
+                      [{:role :assistant :tool_calls [{:id call-id :name tool-name :arguments (or arguments "{}")}]}
                        {:role :tool :tool_call_id call-id :content content}]))
             calls)
       (conj {:role :assistant :content "Here is the chart."}
@@ -3160,6 +3317,22 @@
     (let [block (later-turn-block (built-history ["c1" "run_query" (built-result "query-1")])
                                   (built-state "query-1"))]
       (is (not (str/includes? block "which you built"))))))
+
+(deftest query-built-by-run-query-is-named-test
+  (let [block (fn [content arguments]
+                (later-turn-block (built-history ["c1" "run_query" content (json/encode arguments)])
+                                  (built-state "query-1")))
+        rows  (str "<query_results query_id=\"query-1\" returned=\"1\" truncated=\"false\">\n</query_results>\n"
+                   "The user is now viewing this query as a chart, with `chart_id` `chart-1`.")]
+    (testing "the block names a chart that `run_query` showed of a new query"
+      (doseq [content [rows
+                       (str "Query query-1 was run and shown to the user as chart chart-1. Its results are hidden:"
+                            " query execution is turned off.")]]
+        (let [block (block content {:query {:stages []}})]
+          (is (str/includes? block built-line))
+          (is (not (re-find #"(?m)^Query:" block))))))
+    (testing "a run by `query_id` built nothing, so the query goes out in full"
+      (is (re-find #"(?m)^Query:" (block rows {:query_id "query-1"}))))))
 
 (deftest sql-edit-under-the-built-id-sends-the-query-test
   (testing "a later SQL tool result that names the built query goes out in full"
@@ -3233,6 +3406,74 @@
       (let [block (later-turn-block history (two-chart-state) :chart-configs [])]
         (is (str/includes? block (str "This is chart chart-2, which you built in this conversation."
                                       " The query is the same as query query-1.")))))))
+
+(defn- equal-queries-state
+  "A state that holds the count of ORDERS under each of `query-ids`, and one chart per `[chart-id query-id chart-type]`
+  of `charts`."
+  [query-ids charts]
+  {:queries (zipmap query-ids (repeat (orders-count-query)))
+   :charts  (into {}
+                  (map (fn [[chart-id query-id chart-type]]
+                         [chart-id {:chart_id               chart-id
+                                    :query_id               query-id
+                                    :queries                [(orders-count-query)]
+                                    :visualization_settings {:chart_type chart-type}}]))
+                  charts)})
+
+(defn- new-query-run
+  "The call `call-id` of `run_query` with a new query, stored as `query-id` (see [[built-history]]). With `chart-id`,
+  the call also showed that chart."
+  ([call-id query-id]
+   (new-query-run call-id query-id nil))
+  ([call-id query-id chart-id]
+   [call-id "run_query"
+    (cond-> (format "<query_results query_id=\"%s\" returned=\"1\" truncated=\"false\">\n</query_results>" query-id)
+      chart-id (str (format "\nThe user is now viewing this query as a chart, with `chart_id` `%s`." chart-id)))
+    (json/encode {:query {:stages []}})]))
+
+(deftest built-query-names-the-chart-of-an-equal-query-test
+  (let [construct ["c1" "construct_notebook_query" (built-result "query-1")]]
+    (testing "`run_query` ran the query of the chart on screen again, as `query-2`, with no chart"
+      (let [history (built-history construct (new-query-run "c2" "query-2"))
+            state   (equal-queries-state ["query-1" "query-2"] [["chart-1" "query-1" "line"]])]
+        (testing "the line names the chart, with the query that it shows"
+          (is (str/includes? (later-turn-block history state) built-line)))
+        (testing "with another type on screen, the line names no chart, and the query named last"
+          (let [block (later-turn-block history state :chart-configs [{:display_type "bar"}])]
+            (is (str/includes? block "This query is the same as query query-2, which you built in this conversation."))
+            (is (not (str/includes? block "chart-1")))))))
+    (testing "`run_query` also showed `query-2` as a bar chart: the line names the chart of the type on screen"
+      (let [history (built-history construct (new-query-run "c2" "query-2" "chart-2"))
+            state   (equal-queries-state ["query-1" "query-2"]
+                                         [["chart-1" "query-1" "line"] ["chart-2" "query-2" "bar"]])]
+        (is (str/includes? (later-turn-block history state) built-line))
+        (is (str/includes? (later-turn-block history state :chart-configs [{:display_type "bar"}])
+                           (str "This is chart chart-2 (bar), which you built in this conversation."
+                                " The query is the same as query query-2.")))))))
+
+(deftest built-query-with-two-equal-charts-of-one-type-test
+  (testing "two equal queries each have a line chart: the line names the one that the history names last"
+    (is (str/includes? (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                                                        (new-query-run "c2" "query-2" "chart-2"))
+                                         (equal-queries-state ["query-1" "query-2"] [["chart-1" "query-1" "line"]
+                                                                                     ["chart-2" "query-2" "line"]]))
+                       (str "This is chart chart-2 (line), which you built in this conversation."
+                            " The query is the same as query query-2.")))))
+
+(deftest built-query-skips-the-chart-of-a-query-that-sql-changed-test
+  (let [history (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                               ["c2" "edit_sql_query" "<query type=\"sql\" id=\"query-1\">SELECT 1</query>"]
+                               (new-query-run "c3" "query-2"))
+        state   (equal-queries-state ["query-1" "query-2"] [["chart-1" "query-1" "line"]])
+        sql     (dissoc (lib/native-query (mt/metadata-provider) "SELECT 1") :lib/metadata)]
+    (doseq [[case-name turn-state] {"the state holds the SQL under the old ID"
+                                    (assoc-in state [:queries "query-1"] sql)
+                                    "only the replayed result of the SQL tool names the old ID"
+                                    state}]
+      (testing case-name
+        (let [block (later-turn-block history turn-state)]
+          (is (str/includes? block "This query is the same as query query-2, which you built in this conversation."))
+          (is (not (str/includes? block "chart-1"))))))))
 
 (deftest built-query-names-no-chart-of-another-type-test
   (testing "the user switched the only built chart from line to bar in the UI: the line names no chart"

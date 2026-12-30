@@ -540,6 +540,26 @@
       (finally
         (.stop server)))))
 
+(deftest ^:parallel lite-aisdk-xf-missing-bracket-test
+  (testing "adds the one closing bracket that the model left out of a tool input"
+    (let [arguments (fn [& deltas]
+                      (->> (concat [{:type :tool-input-start :toolCallId "call-1" :toolName "search"}]
+                                   (for [delta deltas]
+                                     {:type :tool-input-delta :toolCallId "call-1" :inputTextDelta delta})
+                                   [{:type :tool-input-available :toolCallId "call-1" :toolName "search"}])
+                           (into [] (self.core/lite-aisdk-xf))
+                           first
+                           :arguments))]
+      (is (= {:query {"stages" [{"aggregation" [["count" {}]]}]}, :chart {"title" "T"}}
+             (arguments "{\"query\": {\"stages\": [{\"aggregation\": [[\"count\", {}]]]},"
+                        " \"chart\": {\"title\": \"T\"}}")))
+      (testing "but not to an input that was cut off, that lacks more than one, or that can have two meanings"
+        (doseq [raw ["{\"query\": {\"stages\": [1, 2"
+                     "{\"query\": [[1, 2}"
+                     (str "{\"query\": {\"stages\": [{\"filters\": [[\"or\", {}, [\"a\", {}, 1], [\"b\", {}, 2],"
+                          " [\"c\", {}, 3]]}]}}")]]
+          (is (= {::self.core/raw-arguments raw} (arguments raw))))))))
+
 (deftest lite-aisdk-xf-test
   (testing "streams text deltas immediately instead of batching"
     (let [chunks [{:type :start :messageId "msg-1"}

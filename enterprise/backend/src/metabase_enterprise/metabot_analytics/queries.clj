@@ -1,7 +1,6 @@
 (ns metabase-enterprise.metabot-analytics.queries
   "Extracts the queries metabot generated during a conversation, for the
-  conversation detail endpoint. One row per successful query-construction
-  tool call."
+  conversation detail endpoint. One row per tool call that built a query."
   (:require
    [metabase.driver.util :as driver.u]
    [metabase.metabot.schema.v2 :as schema.v2]
@@ -12,15 +11,18 @@
 (set! *warn-on-reflection* true)
 
 (defn- tool-part->structured
-  "Pull the structured output out of a v2 tool part's `:output`. New writes
-  canonicalize the key to `:structured_output`; rows migrated from v1 keep
-  their original result map, which may use kebab-case `:structured-output`
-  instead. Returns nil if the output lacks structured data — that signals a
-  tool that errored out before validating."
-  [part]
-  (let [output (:output part)]
-    (when (map? output)
-      (or (:structured_output output) (:structured-output output)))))
+  "Pull the structured output out of a v2 tool part. A successful call holds it in
+  `:output`. New writes canonicalize the key to `:structured_output`; rows
+  migrated from v1 keep their original result map, which may use kebab-case
+  `:structured-output` instead. A failed call holds it in `:structuredOutput`,
+  only when it built a query that then did not run. Returns nil if the part
+  lacks structured data — that signals a tool that errored out before validating."
+  [{:keys [state output structuredOutput]}]
+  (case state
+    "output-available" (when (map? output)
+                         (or (:structured_output output) (:structured-output output)))
+    "output-error"     structuredOutput
+    nil))
 
 (defn- referenced-table-names
   "Use Macaw to extract distinct referenced table names from a SQL string.
@@ -38,21 +40,16 @@
         []))
     []))
 
-(defn- query-generation-tool?
-  "True when `tool-name` is one of the metabot tools that emits a query."
-  [tool-name]
-  (contains? metabot.tools/query-generation-tool-names tool-name))
+(defn- query-generation-part?
+  "True when the v2 tool `part` is a call that tries to produce a query."
+  [part]
+  (metabot.tools/query-generating-call? (schema.v2/tool-part-name part) (:input part)))
 
 (defn- notebook-tool?
-  "True when `tool-name` is the notebook-query construction tool."
+  "True for the tools whose generated-query rows are notebook queries. Call it only for a part that
+  [[query-generation-part?]] passes, so a `run_query` call here has a new query."
   [tool-name]
-  (= tool-name "construct_notebook_query"))
-
-(defn- successful-tool-part?
-  "True when the call resolved successfully and carries structured output."
-  [part]
-  (and (= "output-available" (:state part))
-       (some? (tool-part->structured part))))
+  (contains? #{"construct_notebook_query" "run_query"} tool-name))
 
 (defn- sql-for-tool-call
   "Best-effort SQL text for a successful SQL tool call. Prefer the structured
@@ -95,18 +92,17 @@
 
 (defn- query-part->row
   "Build a generated-query row from a v2 tool part. Returns nil for tools we
-  don't track or for failed/unresolved calls (errored rows are filtered out at
-  the source — v1 doesn't render them)."
+  don't track and for calls that built no query, such as unresolved calls and
+  most failed ones (v1 doesn't render them)."
   [{:keys [message-id]} part]
   (let [tool-name (schema.v2/tool-part-name part)]
-    (when (and (query-generation-tool? tool-name)
-               (successful-tool-part? part))
-      (let [structured  (tool-part->structured part)
-            query       (:query structured)
-            database-id (or (:database structured) (:database query))]
-        (if (notebook-tool? tool-name)
-          (notebook-query-row {:message-id message-id} tool-name part structured query database-id)
-          (sql-query-row {:message-id message-id} tool-name part structured database-id))))))
+    (when (query-generation-part? part)
+      (when-some [structured (tool-part->structured part)]
+        (let [query       (:query structured)
+              database-id (or (:database structured) (:database query))]
+          (if (notebook-tool? tool-name)
+            (notebook-query-row {:message-id message-id} tool-name part structured query database-id)
+            (sql-query-row {:message-id message-id} tool-name part structured database-id)))))))
 
 (defn- message->generated-queries
   "Extract generated-query rows from a single `MetabotMessage`'s v2 tool parts."
@@ -120,10 +116,23 @@
 (defn messages->generated-queries
   "Walk a seq of `MetabotMessage` instances and return a flat vector of
   generated-query rows in chronological/insertion order, one per
-  query-construction tool call. Failed and slackbot-shape blocks are
-  filtered out."
+  tool call that built a query. Failed calls that built none, and
+  slackbot-shape blocks, are filtered out."
   [messages]
   (into [] (mapcat message->generated-queries) messages))
+
+(defn count-query-generations
+  "Count the v2 tool parts across a seq of `MetabotMessage` instances that are calls that try to produce a query,
+   however the call resolved: the calls of [[metabot.tools/query-generation-tool-names]], and `run_query` calls with
+   a new query."
+  [messages]
+  (transduce
+   (comp (mapcat :data)
+         (filter schema.v2/tool-part?)
+         (filter query-generation-part?))
+   (completing (fn [acc _] (inc acc)))
+   0
+   messages))
 
 (defn count-tool-invocations
   "Count v2 tool parts across a seq of `MetabotMessage` instances, regardless

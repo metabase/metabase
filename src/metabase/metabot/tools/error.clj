@@ -392,6 +392,22 @@
   [e]
   (contains? (ex-data e) error-key))
 
+(defn with-kept-output
+  "The exception for the same failure as `e`, of a call that left something the turn can still use, such as a query
+  that was built but did not run. [[kept-output]] reads it back.
+
+  `:note` is the text that tells the model about it, after the text of the failure. `:structured-output` goes to the
+  consumers of a successful call's `:structured-output`."
+  ^Throwable [e {:keys [note structured-output]}]
+  (ex-info (ex-message e)
+           (assoc (ex-data e) ::kept-output {:note note, :structured-output structured-output})
+           e))
+
+(defn kept-output
+  "The `:note` and `:structured-output` that [[with-kept-output]] added to `e`, or nil."
+  [e]
+  (::kept-output (ex-data e)))
+
 (defn classify
   "The ToolError for `e`.
 

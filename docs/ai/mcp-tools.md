@@ -195,7 +195,7 @@ Arguments:
 | `query`         | object  | A fresh structured query (shape and examples in the tool description): numeric table/field ids from browse_data, never base64, never SQL. Exactly one of query \| query_handle \| cursor. |
 | `query_handle`  | string  | A query_handle from a previous call — re-validates and re-runs the exact stored query. Exactly one of query \| query_handle \| cursor.                                                    |
 | `row_limit`     | integer | Maximum rows to return in this call (default 100, max 2000) — the page size, not a bound on the result; the bound is limit: N in the query's stage.                                       |
-| `validate_only` | boolean | true validates against schema + database metadata and mints a query_handle without executing (default false).                                                                             |
+| `validate_only` | boolean | true validates against schema + database metadata, checks that the user can run the query, and mints a query_handle without executing (default false).                                    |
 
 ## Execute SQL
 
