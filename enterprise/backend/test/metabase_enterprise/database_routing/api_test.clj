@@ -36,6 +36,21 @@
                       :router_database_id (mt/id)
                       :id db-id)))))
 
+(deftest destination-ignores-stored-secret-id-test
+  (mt/with-temp [:model/Database {router-id :id} {:engine :postgres}
+                 :model/DatabaseRouter _ {:database_id router-id :user_attribute "region"}
+                 :model/Secret {secret-id :id} {:name "key" :kind :password :value "saved" :creator_id (mt/user->id :crowberto)}]
+    (mt/with-model-cleanup [:model/Database]
+      (let [tested (atom [])]
+        (with-redefs [driver/can-connect? (fn [_ details] (swap! tested conj details) true)]
+          (mt/user-http-request :crowberto :post 200
+                                "ee/database-routing/destination-database?check_connection_details=true"
+                                {:router_database_id router-id
+                                 :destinations [{:name (mt/random-name) :details {:host "h" :ssl-key-password-id secret-id}}]}))
+        (is (=? {:host "h"} (first @tested)))
+        (is (not-any? :ssl-key-password-id
+                      (conj @tested (t2/select-one-fn :details :model/Database :router_database_id router-id))))))))
+
 (deftest invalid-details-doesnt-matter
   (mt/with-model-cleanup [:model/Database]
     (with-redefs [driver/can-connect? (fn [_ _]

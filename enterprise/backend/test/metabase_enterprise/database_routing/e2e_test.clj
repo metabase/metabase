@@ -16,6 +16,7 @@
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
+   [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
    [metabase.sync.core :as sync]
@@ -436,12 +437,16 @@
                          (merge (:details routed)
                                 (routed-dataset-details driver/*driver*))])))]
               ;; Not synced — routing compiles against the router's metadata, not the destination's.
-              (mt/with-temp [:model/Database _routed {:engine             driver/*driver*
-                                                      :name               routed-name
-                                                      :details            routed-details
-                                                      :router_database_id (u/the-id router)}
+              (mt/with-temp [:model/Database {routed-id :id} {:engine             driver/*driver*
+                                                              :name               routed-name
+                                                              :details            routed-details
+                                                              :router_database_id (u/the-id router)}
                              :model/DatabaseRouter _ {:database_id    (u/the-id router)
                                                       :user_attribute "db_name"}]
+                ;; creating a Database drops the ids of Secrets that exist already, so put those of the physical warehouse
+                ;; back, past the model, which would drop them again
+                (t2/update! (t2/table-name :model/Database) :id routed-id
+                            {:details (mi/encrypted-json-in routed-details)})
                 (met/with-user-attributes! :rasta {"db_name" routed-name}
                   (mt/with-current-user (mt/user->id :crowberto)
                     (is (= [[1 "original-foo"] [2 "original-bar"]]
