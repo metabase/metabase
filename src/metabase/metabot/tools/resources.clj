@@ -70,6 +70,7 @@
    [metabase.api.common :as api]
    [metabase.appearance.core :as appearance]
    [metabase.audit-app.core :as audit]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
    [metabase.documents.prose-mirror :as prose-mirror]
@@ -474,7 +475,7 @@
     :name              name
     :path              (or path-name name)
     :location          location
-    :authority_level   authority_level
+    :authority_level   (collections.curation/effective-authority-level authority_level)
     :is_personal       (boolean personal_owner_id)
     :can_write         (boolean (mi/can-write? (t2/hydrate coll :can_write)))
     :description       description

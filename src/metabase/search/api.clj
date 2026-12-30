@@ -363,8 +363,7 @@
     Matches no items while Git sync marks synced content as official.
   - `curated`: set to true to search for Library content and the official content in effect. When Git sync marks
     synced content as official, synced collections supply the official content. Otherwise, verified items and
-    Official collections do. Published tables qualify only at the `final` data layer. The in-place engine omits
-    Library cards and dashboards.
+    Official collections do. Published tables qualify only at the `final` data layer.
 
   Supported item types vary by filter."
   {:paging [:limit :offset]

@@ -190,11 +190,20 @@
 ;; Curated filters — the browse and search curated filters and Metabot's "verified or curated content" setting.
 ;; The canonical rule is [[metabase.collections.curation/curated?]], which the appdb/semantic engines apply via
 ;; a precomputed `curated` index column.
-;; The legacy in-place engine has no such column, so it approximates the rule in SQL over the signals that are
-;; tractable here: verified + official or remote-synced collection for card-like models, and published-at-final-layer
-;; for tables.
-;; Library-membership-by-root-collection-type is not enforced here; the legacy engine is being retired.
-;; Keep in sync with [[curated?]].
+;; In-place search reads curation signals directly from the app DB.
+
+(defn- library-root-filter
+  "Matches an item whose collection is a Library root or is under one."
+  []
+  [:exists
+   ^:allow-subquery {:select [1]
+                     :from   [[(t2/table-name :model/Collection) :library_root]]
+                     :where  [:and
+                              [:= :library_root.location "/"]
+                              [:in :library_root.type (sort collection/library-collection-types)]
+                              [:or
+                               [:= :collection.id :library_root.id]
+                               [:like :collection.location [:concat "/" :library_root.id "/%"]]]]}])
 
 (defn- curated-card-like-query
   "Build the curated OR clause for a card-like `model` (`item-type` is the moderation_review type)."
@@ -203,13 +212,17 @@
         verified?       (and (counted :verified) (premium-features/has-feature? :content-verification))
         official?       (and (counted :official_collection) (premium-features/has-feature? :official-collections))
         remote-synced?  (and (counted :is_remote_synced) (premium-features/has-feature? :remote-sync))
+        library?        (premium-features/has-feature? :library)
+        ;; The card and dashboard query builders join the containing collection as `:collection`.
         or-clauses      (cond-> []
                           verified?
                           (conj [:= :cur_mr.status "verified"])
                           official?
-                          (conj [:= :cur_coll.authority_level "official"])
+                          (conj [:= :collection.authority_level "official"])
                           remote-synced?
-                          (conj [:= :cur_coll.is_remote_synced true]))]
+                          (conj [:= :collection.is_remote_synced true])
+                          library?
+                          (conj (library-root-filter)))]
     (-> query
         (cond-> verified?
           (sql.helpers/left-join [(t2/table-name :model/ModerationReview) :cur_mr]
@@ -217,10 +230,10 @@
                                   [:= :cur_mr.moderated_item_id (search.config/column-with-model-alias model :id)]
                                   [:= :cur_mr.moderated_item_type item-type]
                                   [:= :cur_mr.most_recent true]]))
-        (cond-> (or official? remote-synced?)
-          (sql.helpers/left-join [(t2/table-name :model/Collection) :cur_coll]
-                                 [:= :cur_coll.id (search.config/column-with-model-alias model :collection_id)]))
-        (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause)))))
+        (sql.helpers/where (if (seq or-clauses) (into [:or] or-clauses) false-clause))
+        ;; Indexed search excludes cards saved inside a Document.
+        (cond-> (#{"card" "dataset" "metric"} model)
+          (sql.helpers/where [:= (search.config/column-with-model-alias model :document_id) nil])))))
 
 (doseq [[model item-type] [["card" "card"] ["dataset" "card"] ["metric" "card"] ["dashboard" "dashboard"]]]
   (defmethod build-optional-filter-query [:curated model]

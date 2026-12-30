@@ -14,6 +14,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
@@ -22,6 +23,7 @@
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.queries.core :as queries.core]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search-core]
@@ -991,6 +993,31 @@
                                                    :moderated_status "verified"
                                                    :authority_level  nil}}
                            (flags-by-id)))))))))))))
+
+(deftest ^:parallel synced-collection-hit-uses-own-id-test
+  (let [synced-id 11
+        hits      [{:id synced-id, :model "collection", :collection {:id "root"}}
+                   {:id 21, :model "metric", :collection {:id synced-id}}
+                   {:id 22, :model "table", :collection {:id synced-id}}]]
+    (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)
+                                queries.core/collection-curation-info-by-id (fn [ids]
+                                                                              (is (= #{synced-id} ids))
+                                                                              {synced-id {:is_remote_synced true}})]
+      (is (= [true true false]
+             (mapv (comp :official #'search/postprocess-search-result)
+                   (#'search/mark-synced-collections hits)))))))
+
+(deftest ^:parallel collection-hit-uses-own-manual-authority-test
+  (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+    (are [own-authority parent-authority official?]
+         (let [hit {:model                      "collection"
+                    :id                         11
+                    :collection_authority_level own-authority
+                    :collection                 {:id 10, :authority_level parent-authority}}]
+           (= official? (:official (#'search/postprocess-search-result hit))))
+      ;; Own authority, parent authority, expected Official status.
+      "official" nil        true
+      nil        "official" false)))
 
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
