@@ -89,19 +89,20 @@
   [url]
   (-> url add-mysql-url-options (add-url-options mysql-app-db-url-options)))
 
-(defn remove-preferred-ssl-mode
-  "Remove `sslMode=PREFERRED` from `options`, a string like `a=1&b=2`."
+(defn remove-unsupported-ssl-mode
+  "Remove an `sslMode` that other clients have and the MariaDB client doesn't from `options`, a string like `a=1&b=2`."
   [options]
-  ;; MySQL's own client has this value. The MariaDB client 2.x ignored it, and 3.x refuses to connect with it.
+  ;; MySQL's own client has `PREFERRED`, and Postgres's has `prefer` and `require`. The MariaDB client 2.x ignored
+  ;; `sslMode`, and 3.x refuses to connect with these values unless `useSSL` is on, when it ignores them too.
   (->> (str/split options #"&")
-       (remove #(re-matches #"(?i)sslMode=PREFERRED" %))
+       (remove #(re-matches #"(?i)\s*sslMode\s*=\s*(?:preferred|prefer|require)\s*" %))
        (str/join "&")))
 
 (defn update-mysql-url-options
   "Change the options of an app DB's `jdbc:mysql:` URL written for the MariaDB client 2.x to ones that 3.x accepts."
   [url]
   (let [[address options] (str/split url #"\?" 2)
-        options           (some-> options remove-preferred-ssl-mode not-empty)]
+        options           (some-> options remove-unsupported-ssl-mode not-empty)]
     (add-mysql-app-db-url-options (cond-> address
                                     options (str "?" options)))))
 

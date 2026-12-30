@@ -861,7 +861,7 @@
                       (dissoc :auth-provider :use-auth-provider))
 
                      additional-options
-                     (update :additional-options driver-api/remove-preferred-ssl-mode)
+                     (update :additional-options driver-api/remove-unsupported-ssl-mode)
 
                      true
                      (-> (set/rename-keys {:dbname :db})

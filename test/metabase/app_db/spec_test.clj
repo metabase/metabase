@@ -95,5 +95,6 @@
     "jdbc:mysql://h/db?useSSL=true"   "jdbc:mysql://h/db?useSSL=true"
     ;; 3.x refuses this value, which 2.x ignored
     "jdbc:mysql://h/db"               "jdbc:mysql://h/db?sslMode=PREFERRED"
+    "jdbc:mysql://h/db"               "jdbc:mysql://h/db?sslMode=require"
     "jdbc:mysql://h/db?a=1&b=2"       "jdbc:mysql://h/db?a=1&sslmode=preferred&b=2"
     "jdbc:mysql://h/db?sslMode=trust" "jdbc:mysql://h/db?sslMode=trust"))

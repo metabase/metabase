@@ -470,8 +470,8 @@
       (.setProperty props (name k) (str v)))
     (Configuration/parse (str "jdbc:" subprotocol ":" subname) props)))
 
-(deftest ^:parallel preferred-ssl-mode-is-ignored-test
-  (testing "the client refuses sslMode=PREFERRED, so `:ssl` decides, as it did with the 2.x client"
+(deftest ^:parallel unsupported-ssl-mode-is-ignored-test
+  (testing "the client refuses the modes of other clients, so `:ssl` decides, as it did with the 2.x client"
     (are [expected ssl? additional-options]
          (= expected
             (.sslMode (spec->client-config
@@ -480,8 +480,11 @@
                         (assoc sample-connection-details :ssl ssl? :additional-options additional-options)))))
       SslMode/DISABLE false "sslMode=PREFERRED"
       SslMode/DISABLE false "tinyInt1isBit=false&sslmode=preferred"
+      SslMode/DISABLE false "sslMode=require"
+      SslMode/DISABLE false "sslMode= prefer &tinyInt1isBit=false"
       SslMode/TRUST   true  "sslMode=PREFERRED&trustServerCertificate=true"
-      SslMode/TRUST   false "sslMode=trust")))
+      SslMode/TRUST   false "sslMode=trust"
+      SslMode/TRUST   false "sslMode=REQUIRED")))
 
 (defn- spec->allow-local-infile?
   "Whether the MariaDB client would let a server ask `spec`'s connection to read a file off the Metabase host."

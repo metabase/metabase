@@ -129,7 +129,7 @@
  mdb/data-source
  mdb/make-subname
  mdb/query-canceled-exception?
- mdb/remove-preferred-ssl-mode
+ mdb/remove-unsupported-ssl-mode
  mdb/spec
  metabase.driver-api.impl/cached
  metabase.driver-api.impl/dispatch-by-clause-name-or-class
