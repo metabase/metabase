@@ -83,13 +83,10 @@
 
       ;; Numbered the way queries group weeks, like the labels from `u.time/format-unit`.
       (= unit :week-of-year)
-      (u.time/format-unit time-config
-                          (cond
-                            (number? value)   value
-                            (u.time/valid? t) t
-                            ;; Not a date. Formatting the input keeps its text.
-                            :else             value)
-                          :week-of-year)
+      (if (or (number? value) (not (u.time/valid? t)))
+        ;; Already a week number, or not a date, which keeps its text.
+        (str value)
+        (u.time/format-unit time-config t :week-of-year))
 
       ;; Weeks in tooltips and cells get formatted specially.
       (and (= unit :week) (#{"tooltip" "cell"} type) (not no-range))

@@ -205,7 +205,9 @@
       52
       53))
   (testing "input that is not a date keeps its text"
-    (is (= "not a date" (format-datetime-with-unit "not a date" {:unit "week-of-year"})))))
+    (are [text] (= text (format-datetime-with-unit text {:unit "week-of-year"}))
+      "not a date"
+      "2024-01-99")))
 
 (deftest ^:parallel format-datetime-with-unit-test-2b
   (testing "general dates"
