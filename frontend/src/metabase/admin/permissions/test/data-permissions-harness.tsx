@@ -501,6 +501,9 @@ export function setupPermissionsGraphServer({
   fetchMock.get("path:/api/mt/gtap", (call) => {
     const groupId = searchParam(call.url, "group_id");
     const tableId = searchParam(call.url, "table_id");
+    if (groupId === 0 || tableId === 0) {
+      return jsonResponse(state.sandboxes);
+    }
     return jsonResponse(
       state.sandboxes.find(
         (sandbox) =>

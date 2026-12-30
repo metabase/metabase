@@ -253,6 +253,17 @@ export const selectQuestionFromCardBuilder = (
 ): CardQuestionBuilder => cardQuestionBuilder(getMetadata(state, opts));
 
 /**
+ * `selectQuestionFromCardBuilder` with the cards of `cardOverrides` in place of
+ * the stored ones, for a component that is not below their provider.
+ */
+export const selectQuestionFromCardBuilderWithCardOverrides = (
+  state: State,
+  cardOverrides: CardMetadataOverrides | null,
+  opts?: MetadataSelectorOpts,
+): CardQuestionBuilder =>
+  cardQuestionBuilder(getOverriddenMetadata(state, opts, cardOverrides));
+
+/**
  * `selectQuestionFromCardBuilder` for components that build at call time: in a
  * callback, in an effect, or once per item in a list. A component that wants
  * one question for one card takes `useQuestionFromCard` instead.
