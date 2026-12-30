@@ -9,7 +9,7 @@ interface Props {
 }
 
 export const hasSlackBot = (state: State): boolean => {
-  return getSetting(state, "slack-token") != null;
+  return !!getSetting(state, "slack-bot-configured?");
 };
 
 export const hasDeprecatedDatabase = (state: State, props: Props): boolean => {

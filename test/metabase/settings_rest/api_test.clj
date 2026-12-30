@@ -8,6 +8,7 @@
    [metabase.settings.models.setting-test :as models.setting-test]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as tu]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.log.capture :as log.capture]))
 
@@ -258,6 +259,23 @@
              (mt/user-http-request :crowberto :put 204 "setting" {:test-sensitive-setting "**********56"})))
       (is (= "123456"
              (models.setting-test/test-sensitive-setting))))))
+
+(deftest slack-secrets-are-obfuscated-test
+  (doseq [[k secret obfuscated] [[:slack-app-token "test-slack-app-token-781236542736-GkwFDQoHqzXDVsC6" "**********C6"]
+                                 [:slack-token "test-slack-token-781236542736-GkwFDQoHqzXDVsD7" "**********D7"]]]
+    (testing k
+      (tu/do-with-temporary-setting-value!
+       k secret
+       (fn []
+         (testing "GET /api/setting/:name returns the standard obfuscated value"
+           (is (= obfuscated (fetch-setting k 200))))
+         (testing "GET /api/setting returns the standard obfuscated value"
+           (is (= obfuscated
+                  (some #(when (= (name k) (:key %)) (:value %))
+                        (mt/user-http-request :crowberto :get 200 "setting")))))
+         (testing "writing the obfuscated value back leaves the stored secret unchanged"
+           (mt/user-http-request :crowberto :put 204 "setting" {k obfuscated})
+           (is (= secret (setting/get-value-of-type :string k)))))))))
 
 ;; there are additional tests for this functionality in [[metabase.models.models.setting-test/set-many!-test]], since
 ;; this API endpoint is just a thin wrapper around that function

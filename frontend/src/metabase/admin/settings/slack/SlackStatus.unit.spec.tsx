@@ -6,27 +6,39 @@ import {
   setupSettingsEndpoints,
   setupSlackSettingsEndpoint,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
-import { createMockSettings } from "metabase-types/api/mocks";
+import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  createMockSettingDefinition,
+  createMockSettings,
+} from "metabase-types/api/mocks";
 
 import { SlackStatus } from "./SlackStatus";
 
 const setup = async ({
   isValid,
   bugReporting,
+  isEnvSetting = false,
 }: {
   isValid: boolean;
   bugReporting?: boolean;
+  isEnvSetting?: boolean;
 }) => {
   const settings = createMockSettings({
-    "slack-app-token": "app-token",
+    "slack-app-configured?": true,
     "slack-token-valid?": isValid,
     "bug-reporting-enabled": !!bugReporting,
     "slack-bug-report-channel": bugReporting ? "bug-reporting-channel" : null,
   });
 
   setupPropertiesEndpoints(settings);
-  setupSettingsEndpoints([]);
+  setupSettingsEndpoints([
+    createMockSettingDefinition({
+      key: "slack-app-token",
+      value: isEnvSetting ? null : "**********en",
+      is_env_setting: isEnvSetting,
+      env_name: "MB_SLACK_APP_TOKEN",
+    }),
+  ]);
 
   setupSlackSettingsEndpoint();
 
@@ -53,6 +65,14 @@ describe("SlackStatus", () => {
 
     const input = await screen.findByLabelText("Slack token");
     expect(input).toBeDisabled();
+    await waitFor(() => expect(input).toHaveValue("**********en"));
+  });
+
+  it("should show the environment variable that sets the token", async () => {
+    await setup({ isValid: true, isEnvSetting: true });
+
+    expect(await screen.findByText("MB_SLACK_APP_TOKEN")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 
   it("should show bug reporting channel if bug reporting is enabled", async () => {

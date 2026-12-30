@@ -14,14 +14,14 @@ import { SlackSetup } from "./SlackSetup";
 
 const setup = async ({
   bugReporting,
-  botToken,
+  hasBotToken,
 }: {
   bugReporting?: boolean;
-  botToken?: boolean;
+  hasBotToken?: boolean;
 }) => {
   const settings = createMockSettings({
-    "slack-app-token": null,
-    "slack-token": botToken ? "bot-token" : null,
+    "slack-app-configured?": false,
+    "slack-bot-configured?": !!hasBotToken,
     "bug-reporting-enabled": !!bugReporting,
   });
 
@@ -50,7 +50,7 @@ describe("SlackSetup", () => {
   });
 
   it("should show notice about legacy bot tokens", async () => {
-    await setup({ bugReporting: false, botToken: true });
+    await setup({ bugReporting: false, hasBotToken: true });
     expect(
       await screen.findByText(/upgrade to Slack Apps/),
     ).toBeInTheDocument();

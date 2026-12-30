@@ -12,11 +12,11 @@ import { SlackSetupForm } from "./SlackSetupForm";
 import S from "./slack.module.css";
 
 export const SlackSetup = () => {
-  const botToken = useSetting("slack-token");
+  const isBotConfigured = useSetting("slack-bot-configured?");
   const isValid = useSetting("slack-token-valid?");
   return (
     <Stack>
-      <SetupHeader isBot={!!botToken} isValid={isValid} />
+      <SetupHeader isBot={isBotConfigured} isValid={isValid} />
       <SetupSection
         title={t`1. Click the button below and create your Slack App`}
       >
