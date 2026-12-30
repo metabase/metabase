@@ -117,11 +117,9 @@
      :offset (request/offset)}))
 
 (defn- check-session-can-start-preview
-  "Throw a 403 unless `request` is authenticated by a login session, not an API key, and not a full-app embedding
-  session."
+  "Throw a 403 unless a login session authenticated `request`."
   [request]
-  (api/check (and (:metabase/authed-session-key-hash request)
-                  (not= :full-app-embed (:metabase-session-type request)))
+  (api/check (request/login-session? request)
              403 (tru "A preview can only be started from a browser session.")))
 
 (defn- check-preview-target

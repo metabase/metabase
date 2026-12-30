@@ -128,7 +128,7 @@
     token-scopes
     (registry/insufficient-scope-detail uri required-scope)))
 
-(defn- handle-resources-read [id params session-id token-scopes]
+(defn- handle-resources-read [id params session-id token-scopes {:keys [oauth-access-token-id]}]
   (let [uri (:uri params)]
     (cond
       ;; `initialize` checks this too, but a session opened before an admin turned MCP off for the user's groups
@@ -148,8 +148,9 @@
       ;; to be unknown or scope-denied. Only [[metabase.mcp.ui-resource/embed-render-fn]] forces it, and
       ;; [[metabase.mcp.v2.resources/read-resource]] withholds it from a token lacking the shell's scope.
       (let [user-id       api/*current-user-id*
-            ui-credential (when user-id
-                            (delay (mcp.session/issue-ui-credential session-id user-id token-scopes)))
+            ui-credential (when (and user-id oauth-access-token-id)
+                            (delay (mcp.session/issue-ui-credential session-id user-id oauth-access-token-id
+                                                                    token-scopes)))
             result        (v2.resources/read-resource uri token-scopes {:ui-credential ui-credential
                                                                         :session-id    session-id})]
         (case (:status result)
@@ -175,7 +176,7 @@
     "tools/list"                (handle-tools-list id params session-id)
     "tools/call"                (handle-tools-call id params session-id token-scopes request-context)
     "resources/list"            (handle-resources-list id params)
-    "resources/read"            (handle-resources-read id params session-id token-scopes)
+    "resources/read"            (handle-resources-read id params session-id token-scopes request-context)
     "ping"                      (handle-ping id params)
     (if id
       (transport/jsonrpc-error id -32601 (message/msg ["Method not found: %s"] method))

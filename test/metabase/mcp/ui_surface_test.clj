@@ -7,6 +7,7 @@
    [metabase.mcp.http-handler :as mcp.http-handler]
    [metabase.mcp.session :as mcp.session]
    [metabase.mcp.ui-surface :as mcp.ui-surface]
+   [metabase.oauth-server.test-util :as oauth-server.tu]
    [metabase.server.middleware.session :as mw.session]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -78,76 +79,80 @@
                                                             "mcp-session-id" session-id}}}))
 
 (deftest ui-credential-authenticates-with-auth-method-mcp-ui-test
-  (init-status/set-complete!)
-  (testing "a resolvable credential on the surface authenticates its user with auth method \"mcp-ui\""
-    (let [user-id    (mt/user->id :crowberto)
-          session-id (mcp.session/create! user-id)
-          credential (mcp.session/issue-ui-credential session-id user-id #{"agent:query:run"})]
-      (is (=? {:metabase-user-id      user-id
-               :embedding/auth-method "mcp-ui"}
-              (#'mw.session/merge-current-user-info
-               mcp.http-handler/options
-               {:request-method :get
-                :uri            "/api/embed-mcp/bootstrap"
-                :headers        {"x-metabase-mcp-ui-auth" credential}}))))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (init-status/set-complete!)
+    (testing "a resolvable credential on the surface authenticates its user with auth method \"mcp-ui\""
+      (let [user-id    (mt/user->id :crowberto)
+            session-id (mcp.session/create! user-id)
+            credential (mcp.session/issue-ui-credential session-id user-id token-id #{"agent:query:run"})]
+        (is (=? {:metabase-user-id      user-id
+                 :embedding/auth-method "mcp-ui"}
+                (#'mw.session/merge-current-user-info
+                 mcp.http-handler/options
+                 {:request-method :get
+                  :uri            "/api/embed-mcp/bootstrap"
+                  :headers        {"x-metabase-mcp-ui-auth" credential}})))))))
 
 (deftest ui-credential-cannot-read-the-profile-test
-  (testing "GHY-4400: `refresh_ui_credential` is not a scope-escalation primitive — the credential cannot read
-            the endpoints a narrow agent token is refused"
-    (let [user-id    (mt/user->id :crowberto)
-          session-id (mcp.session/create! user-id)
-          credential (mcp.session/issue-ui-credential session-id user-id #{"agent:query:run"})]
-      (is (= 401 (:status (request-with-ui-credential
-                           :get 401 "user/current" credential session-id))))
-      (testing "`/api/session/properties` serves anonymous callers, so dropping it from the surface degrades the
-                credential to the public payload rather than refusing it"
-        (let [with-credential (:body (request-with-ui-credential
-                                      :get 200 "session/properties" credential session-id))
-              anonymous       (:body (client/client-full-response :get 200 "session/properties"))
-              authenticated   (mt/user-http-request :rasta :get 200 "session/properties")]
-          (is (= (set (keys anonymous)) (set (keys with-credential)))
-              "the credential buys nothing here")
-          (is (seq (remove (set (keys anonymous)) (keys authenticated)))
-              "and a logged-in user really does see more, so the assertion above is not vacuous")))
-      (is (= 200 (:status (request-with-ui-credential
-                           :get 200 "embed-mcp/bootstrap" credential session-id)))
-          "the purpose-built endpoint serves what the iframe actually needs"))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4400: `refresh_ui_credential` is not a scope-escalation primitive — the credential cannot read
+              the endpoints a narrow agent token is refused"
+      (let [user-id    (mt/user->id :crowberto)
+            session-id (mcp.session/create! user-id)
+            credential (mcp.session/issue-ui-credential session-id user-id token-id #{"agent:query:run"})]
+        (is (= 401 (:status (request-with-ui-credential
+                             :get 401 "user/current" credential session-id))))
+        (testing "`/api/session/properties` serves anonymous callers, so dropping it from the surface degrades the
+                  credential to the public payload rather than refusing it"
+          (let [with-credential (:body (request-with-ui-credential
+                                        :get 200 "session/properties" credential session-id))
+                anonymous       (:body (client/client-full-response :get 200 "session/properties"))
+                authenticated   (mt/user-http-request :rasta :get 200 "session/properties")]
+            (is (= (set (keys anonymous)) (set (keys with-credential)))
+                "the credential buys nothing here")
+            (is (seq (remove (set (keys anonymous)) (keys authenticated)))
+                "and a logged-in user really does see more, so the assertion above is not vacuous")))
+        (is (= 200 (:status (request-with-ui-credential
+                             :get 200 "embed-mcp/bootstrap" credential session-id)))
+            "the purpose-built endpoint serves what the iframe actually needs")))))
 
 (deftest drills-costs-the-query-scope-test
-  (testing "GHY-4400: the scope gate covers the MCP module's own routes, not just the query endpoints"
-    (let [user-id    (mt/user->id :crowberto)
-          session-id (mcp.session/create! user-id)
-          post!      (fn [scopes expected-status]
-                       (client/client-full-response
-                        :post expected-status "embed-mcp/drills"
-                        {:request-options
-                         {:headers {"x-metabase-mcp-ui-auth" (mcp.session/issue-ui-credential
-                                                              session-id user-id scopes)
-                                    "mcp-session-id" session-id}}}
-                        {:encodedQuery "ZW5jb2RlZA=="}))]
-      (is (= 403 (:status (post! #{"agent:content:read"} 403))))
-      (is (= 200 (:status (post! #{"agent:query:run"} 200)))))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4400: the scope gate covers the MCP module's own routes, not just the query endpoints"
+      (let [user-id    (mt/user->id :crowberto)
+            session-id (mcp.session/create! user-id)
+            post!      (fn [scopes expected-status]
+                         (client/client-full-response
+                          :post expected-status "embed-mcp/drills"
+                          {:request-options
+                           {:headers {"x-metabase-mcp-ui-auth" (mcp.session/issue-ui-credential
+                                                                session-id user-id token-id scopes)
+                                      "mcp-session-id" session-id}}}
+                          {:encodedQuery "ZW5jb2RlZA=="}))]
+        (is (= 403 (:status (post! #{"agent:content:read"} 403))))
+        (is (= 200 (:status (post! #{"agent:query:run"} 200))))))))
 
 (deftest dataset-routes-cost-the-query-scope-test
-  (testing "GHY-4400: a route on the surface is refused unless the minting session's signed scopes cover it"
-    (let [user-id    (mt/user->id :crowberto)
-          session-id (mcp.session/create! user-id)
-          ;; spelled out rather than via `mt/mbql-query`, which is deprecated: this test needs
-          ;; nothing from that macro beyond a valid non-native query, so that the only thing
-          ;; separating the two statuses below is the scope gate
-          query      {:database (mt/id)
-                      :type     :query
-                      :query    {:source-table (mt/id :venues), :limit 1}}
-          post!      (fn [credential expected-status]
-                       (client/client-full-response
-                        :post expected-status "dataset"
-                        {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
-                                                     "mcp-session-id" session-id}}}
-                        query))]
-      (is (= 403 (:status (post! (mcp.session/issue-ui-credential session-id user-id #{"agent:content:read"})
-                                 403))))
-      (is (= 202 (:status (post! (mcp.session/issue-ui-credential session-id user-id #{"agent:query:run"})
-                                 202)))))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4400: a route on the surface is refused unless the minting session's signed scopes cover it"
+      (let [user-id    (mt/user->id :crowberto)
+            session-id (mcp.session/create! user-id)
+            ;; spelled out rather than via `mt/mbql-query`, which is deprecated: this test needs
+            ;; nothing from that macro beyond a valid non-native query, so that the only thing
+            ;; separating the two statuses below is the scope gate
+            query      {:database (mt/id)
+                        :type     :query
+                        :query    {:source-table (mt/id :venues), :limit 1}}
+            post!      (fn [credential expected-status]
+                         (client/client-full-response
+                          :post expected-status "dataset"
+                          {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
+                                                       "mcp-session-id" session-id}}}
+                          query))]
+        (is (= 403 (:status (post! (mcp.session/issue-ui-credential session-id user-id token-id #{"agent:content:read"})
+                                   403))))
+        (is (= 202 (:status (post! (mcp.session/issue-ui-credential session-id user-id token-id #{"agent:query:run"})
+                                   202))))))))
 
 ;;; ---------------------------------------- declared-scope collision guard ----------------------------------------
 
@@ -172,36 +177,37 @@
   #{"unsupported_scope" "scope_not_permitted"})
 
 (deftest every-surface-route-survives-the-endpoint-scope-layer-test
-  (testing "GHY-4400: a route the credential is allowed to authenticate must not then be refused by the endpoint
-            scope layer. The two confinement mechanisms are independent — `request-surface` decides what the
-            credential may authenticate, a `defendpoint`'s `:scope` decides what a granted scope set may reach —
-            and the credential carries `::scope/mcp-ui`, which satisfies no declared `:scope` by design.
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4400: a route the credential is allowed to authenticate must not then be refused by the endpoint
+              scope layer. The two confinement mechanisms are independent — `request-surface` decides what the
+              credential may authenticate, a `defendpoint`'s `:scope` decides what a granted scope set may reach —
+              and the credential carries `::scope/mcp-ui`, which satisfies no declared `:scope` by design.
 
-            So declaring a `:scope` on any route of this surface makes the iframe's request 403 while every other
-            caller is unaffected: an ordinary session carries `::scope/unrestricted` and passes. That is invisible
-            in review (the surface and the endpoint live in different modules, and the change merges clean) and
-            invisible at runtime (the iframe simply stops rendering). This is the test that sees it.
+              So declaring a `:scope` on any route of this surface makes the iframe's request 403 while every other
+              caller is unaffected: an ordinary session carries `::scope/unrestricted` and passes. That is invisible
+              in review (the surface and the endpoint live in different modules, and the change merges clean) and
+              invisible at runtime (the iframe simply stops rendering). This is the test that sees it.
 
-            If this goes red, do NOT widen the credential to whatever scope was declared. Name the shared
-            capability, tag the route with it, and mint it into the credential's request-time `:token-scopes` —
-            the grant side of `scope-matches?` is already a set."
-    (testing "every route on the surface has a probe, so adding one cannot silently skip this check"
-      (is (= (set (keys mcp.ui-surface/request-surface))
-             (set (keys surface-probes)))))
-    (let [user-id    (mt/user->id :crowberto)
-          session-id (mcp.session/create! user-id)
-          ;; the scope the whole surface costs, so nothing here is refused by `ui-surface` itself —
-          ;; `dataset-routes-cost-the-query-scope-test` above is what covers that gate
-          credential (mcp.session/issue-ui-credential session-id user-id #{"agent:query:run"})
-          probe!     (fn [[method uri] body]
-                       (let [url (str/replace-first uri #"^/api/" "")]
-                         (apply client/client-full-response method url
-                                {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
-                                                             "mcp-session-id" session-id}}}
-                                (when body [body]))))]
-      (doseq [[route body] (concat surface-probes
-                                   [[[:get (str "/api/embed-mcp/queries/" (random-uuid))] nil]])]
-        (testing (str (first route) " " (second route))
-          (let [{:keys [body]} (probe! route body)]
-            (is (not (contains? scope-rejections (:error body)))
-                "refused by the endpoint scope layer — see this test's docstring")))))))
+              If this goes red, do NOT widen the credential to whatever scope was declared. Name the shared
+              capability, tag the route with it, and mint it into the credential's request-time `:token-scopes` —
+              the grant side of `scope-matches?` is already a set."
+      (testing "every route on the surface has a probe, so adding one cannot silently skip this check"
+        (is (= (set (keys mcp.ui-surface/request-surface))
+               (set (keys surface-probes)))))
+      (let [user-id    (mt/user->id :crowberto)
+            session-id (mcp.session/create! user-id)
+            ;; the scope the whole surface costs, so nothing here is refused by `ui-surface` itself —
+            ;; `dataset-routes-cost-the-query-scope-test` above is what covers that gate
+            credential (mcp.session/issue-ui-credential session-id user-id token-id #{"agent:query:run"})
+            probe!     (fn [[method uri] body]
+                         (let [url (str/replace-first uri #"^/api/" "")]
+                           (apply client/client-full-response method url
+                                  {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
+                                                               "mcp-session-id" session-id}}}
+                                  (when body [body]))))]
+        (doseq [[route body] (concat surface-probes
+                                     [[[:get (str "/api/embed-mcp/queries/" (random-uuid))] nil]])]
+          (testing (str (first route) " " (second route))
+            (let [{:keys [body]} (probe! route body)]
+              (is (not (contains? scope-rejections (:error body)))
+                  "refused by the endpoint scope layer — see this test's docstring"))))))))
