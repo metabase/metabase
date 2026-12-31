@@ -1,0 +1,13 @@
+name: AMOUNT
+display_name: Amount
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- TABLE_DATA_AUTHORITY_INGESTED
+database_type: INTEGER
+base_type: type/Integer
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

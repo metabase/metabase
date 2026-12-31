@@ -12,3 +12,15 @@ data_layer: final
 data_source: ingested
 database_require_filter: true
 is_writable: true
+required_filter_default:
+  args:
+  - Widget
+  operator: contains
+  options:
+    case-sensitive: false
+  type: filter
+required_filter_field_id:
+- Fixture Database
+- null
+- TABLE_ACTIVE
+- CATEGORY

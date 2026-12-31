@@ -875,7 +875,7 @@
                  :model/Field    {other-id :id} {:table_id table-id :base_type :type/DateTime}]
     (let [set-rule! #(t2/update! :model/Table :id table-id
                                  {:required_filter_field_id %
-                                  :required_filter_default  (when % {:type "relative-date" :value -30 :unit "day"})
+                                  :required_filter_default  (when % {:type "filter" :operator "time-interval" :args [-30 "day"]})
                                   :required_filter_set_at   (when % (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0)))})
           rule      #(t2/select-one [:model/Table :required_filter_field_id :required_filter_set_at] :id table-id)
           _         (set-rule! field-id)

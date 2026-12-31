@@ -9,14 +9,22 @@ nav: false
 ## Metabase 0.67.0
 
 - `PUT /api/table/:id` and `PUT /api/table/by-name` accept `required_filter_field_id`, `required_filter_default` and
-  `default_segment_id`. `required_filter_default` is `{"type": "relative-date", "value": -30, "unit": "day"}`, where
-  `unit` is a datetime interval unit. The default can also hold `offset_value` and `offset_unit`, together, or
-  `include_current`, but not both an offset and `include_current`. These endpoints return `400 Bad Request` for a
-  required field that is inactive, sensitive, retired or on another table, for a default segment that is archived or on
-  another table, for a default of another type, with a missing part, with only one part of an offset or with an offset
-  and `include_current`, and for a default without a required field or on a field that is not a date or datetime field.
-  `null` clears the required field or the default segment. Clearing the required field, or deleting its field, also
-  clears the default.
+  `default_segment_id`. `required_filter_default` uses the unified filter shape
+  `{"type": "filter", "operator": "time-interval", "args": [-30, "day"]}` with optional MBQL clause `options` using
+  kebab-case keys (`{"include-current": true}` for `time-interval`, `{"case-sensitive": false}` for string match
+  operators). Supported single-column operators are validated against the required field's effective type:
+  `time-interval` and `relative-time-interval` on date/datetime fields; `=`, `>`, `<`, and `between` with ISO
+  date/datetime literals on date/datetime fields; `>`, `<`, and `between` with ISO time literals on time fields;
+  `=`, `!=`, `in`, `not-in`, `>`, `>=`, `<`, `<=`, and `between` with numeric args on numeric fields; `=` with a
+  boolean arg on boolean fields; `=`, `!=`, `in`, `not-in`, `is-empty`, and `not-empty` on text and text-like fields,
+  plus `contains`, `does-not-contain`, `starts-with`, and `ends-with` on text fields; and `is-null` / `not-null` on
+  any field. These endpoints return `400 Bad Request` for a required field that is inactive, sensitive, retired or on
+  another table, for a default segment that is archived or on another table, for a default that does not match the
+  schema or the field's effective type (including a field-only `PUT` whose stored default no longer fits the new
+  field), and for a default without a required field. `null` clears the required field or the default segment.
+  Clearing the required field, or deleting its field, also clears the default.
+  Users without data-model edit permissions get a `required_filter_default` of `null` when the required field is
+  sensitive, retired, or inactive.
   Table responses, such as `GET /api/table/:id`, `GET /api/table/:id/query_metadata`, `GET /api/database/:id/metadata`
   and the Tables of `GET /api/database` and `GET /api/database/:id` with `include=tables`, return these keys and
   `required_filter_set_at`, the time the server last set or changed the required field. They return a
