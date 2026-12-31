@@ -25,7 +25,12 @@ import {
 import type { SSEEvent } from "metabase/api/ai-streaming/sse-types";
 import { MetabotChainOfThought } from "metabase/metabot/components/MetabotChat/MetabotChainOfThought";
 import { MetabotProvider } from "metabase/metabot/context";
-import { lastReqBody, mockAgentEndpoint } from "metabase/metabot/tests/utils";
+import {
+  erroredResponse,
+  incompleteResponse,
+  lastReqBody,
+  mockAgentEndpoint,
+} from "metabase/metabot/tests/utils";
 import { NativeQueryEditor } from "metabase/querying/components/NativeQueryEditor/NativeQueryEditor";
 import { NATIVE_EDITOR_ICON_SIZE } from "metabase/querying/components/NativeQueryEditor/NativeQueryEditorActionButtons/NativeQueryEditorActionButtons";
 import { checkNotNull } from "metabase/utils/types";
@@ -81,6 +86,38 @@ const TEXT_ONLY_RESPONSE: SSEEvent[] = [
   { type: "text-delta", id: "t1", delta: "I can help with that!" },
   { type: "text-end", id: "t1" },
 ];
+
+const GENERIC_ERROR =
+  "Sorry, I ran into an error. Could you please try that again?";
+
+const textBlock = (text: string): SSEEvent[] => [
+  { type: "text-start", id: text },
+  { type: "text-delta", id: text, delta: text },
+  { type: "text-end", id: text },
+];
+
+const toolCall = (
+  toolName: string,
+  result: { output: string } | { errorText: string },
+  toolCallId = toolName,
+): SSEEvent[] => [
+  {
+    type: "tool-input-available",
+    toolCallId,
+    toolName,
+    input: {},
+  },
+  "output" in result
+    ? { type: "tool-output-available", toolCallId, ...result }
+    : { type: "tool-output-error", toolCallId, ...result },
+];
+
+const NARRATION = textBlock("I'll look up the tables.");
+const NOTICE = textBlock("I stopped.");
+const FAILED_SEARCH = toolCall("search", { errorText: "Search failed" });
+const CLARIFICATION = toolCall("ask_for_sql_clarification", {
+  output: "Which date column?",
+});
 
 // At 10 ms per paced word, this reasoning takes at least 15 s to replay.
 const LONG_REASONING_WORD_COUNT = 1500;
@@ -304,6 +341,14 @@ function queryDiffControls() {
   return screen.queryByTestId("accept-proposed-changes-button");
 }
 
+async function changeDatabase() {
+  await userEvent.click(screen.getByTestId("selected-database"));
+  await userEvent.click(await screen.findByText(OTHER_DB.name));
+  expect(screen.getByTestId("selected-database")).toHaveTextContent(
+    OTHER_DB.name,
+  );
+}
+
 async function expectProposedSqlSoon() {
   await waitFor(
     () => {
@@ -462,7 +507,7 @@ describe("useInlineSQLPrompt", () => {
     expect(queryDiffControls()).not.toBeInTheDocument();
   });
 
-  it("shows an error when the response has no SQL", async () => {
+  it("shows the agent's reply when the response has no SQL", async () => {
     mockAgentEndpoint({ events: TEXT_ONLY_RESPONSE });
     setup();
 
@@ -471,9 +516,151 @@ describe("useInlineSQLPrompt", () => {
     await waitFor(() =>
       expect(
         within(prompt).getByTestId("metabot-inline-sql-error"),
-      ).toHaveTextContent(
-        "Sorry, I ran into an error. Could you please try that again?",
-      ),
+      ).toHaveTextContent("I can help with that!"),
+    );
+    expect(screen.getByTestId("proposed-sql")).toBeEmptyDOMElement();
+  });
+
+  it.each<{ name: string; events: SSEEvent[]; message: string | RegExp }>([
+    {
+      name: "only the text after the last tool call",
+      events: [...NARRATION, ...FAILED_SEARCH, ...NOTICE],
+      message: /^I stopped\.$/,
+    },
+    {
+      name: "the reply when reasoning follows it",
+      events: [
+        ...NOTICE,
+        { type: "reasoning-start", id: "r1" },
+        { type: "reasoning-delta", id: "r1", delta: "Done." },
+        { type: "reasoning-end", id: "r1" },
+      ],
+      message: /^I stopped\.$/,
+    },
+    {
+      name: "the question when Metabot asks for clarification",
+      events: [...NARRATION, ...CLARIFICATION],
+      message: /^Which date column\?$/,
+    },
+    {
+      name: "the question and the notice when another tool fails",
+      events: [...CLARIFICATION, ...FAILED_SEARCH, ...NOTICE],
+      message: /^Which date column\? I stopped\.$/,
+    },
+    {
+      name: "the question when a later clarification call fails",
+      events: [
+        ...CLARIFICATION,
+        ...toolCall(
+          "ask_for_sql_clarification",
+          { errorText: "No question" },
+          "second-question",
+        ),
+      ],
+      message: /^Which date column\?$/,
+    },
+    {
+      name: "the closing text when the clarification call fails",
+      events: [
+        ...NARRATION,
+        ...toolCall("ask_for_sql_clarification", { errorText: "No question" }),
+        ...NOTICE,
+      ],
+      message: /^I stopped\.$/,
+    },
+    {
+      name: "the generic error when no text follows the last tool call",
+      events: [...NARRATION, ...FAILED_SEARCH],
+      message: GENERIC_ERROR,
+    },
+    {
+      name: "the generic error when the stream fails after partial text",
+      events: [...TEXT_ONLY_RESPONSE, ...erroredResponse],
+      message: GENERIC_ERROR,
+    },
+    {
+      name: "the generic error when the reply is cut off",
+      events: incompleteResponse("length"),
+      message: GENERIC_ERROR,
+    },
+  ])("shows $name", async ({ events, message }) => {
+    mockAgentEndpoint({ events });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    await waitFor(() =>
+      expect(
+        within(prompt).getByTestId("metabot-inline-sql-error"),
+      ).toHaveTextContent(message),
+    );
+  });
+
+  it("clears the question when the database changes", async () => {
+    mockAgentEndpoint({ events: CLARIFICATION });
+    setup();
+
+    await sendPrompt("do something");
+    expect(await screen.findByText("Which date column?")).toBeInTheDocument();
+
+    await changeDatabase();
+    expect(screen.getByTestId("metabot-inline-sql-prompt")).toBeInTheDocument();
+    expect(screen.queryByText("Which date column?")).not.toBeInTheDocument();
+  });
+
+  it("ignores a question that arrives after the database changes", async () => {
+    const agent = mockAgentEndpoint({
+      events: CLARIFICATION,
+      waitForResponse: true,
+    });
+    setup();
+
+    await startGenerating();
+    await changeDatabase();
+    agent.sendResponse();
+
+    await expect(
+      screen.findByText("Which date column?", {}, { timeout: 500 }),
+    ).rejects.toThrow();
+    expect(screen.getByTestId("metabot-inline-sql-prompt")).toBeInTheDocument();
+  });
+
+  it("does not repeat the previous reply after a slash command", async () => {
+    const agent = mockAgentEndpoint({ events: TEXT_ONLY_RESPONSE });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+    expect(
+      await within(prompt).findByText("I can help with that!"),
+    ).toBeInTheDocument();
+
+    // userEvent.type drops characters when it replaces the text of this editor
+    const editor = within(prompt).getByRole("textbox");
+    fireEvent.input(editor, { target: { textContent: "/debug" } });
+    await waitFor(() => expect(editor).toHaveTextContent(/^\/debug$/));
+    await userEvent.click(
+      within(prompt).getByRole("button", { name: "Send to Metabot" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        within(prompt).queryByText("I can help with that!"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(await within(prompt).findByText(GENERIC_ERROR)).toBeInTheDocument();
+    expect(agent).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an error when the response has neither SQL nor a reply", async () => {
+    mockAgentEndpoint({ events: [] });
+    setup();
+
+    const prompt = await sendPrompt("do something");
+
+    await waitFor(() =>
+      expect(
+        within(prompt).getByTestId("metabot-inline-sql-error"),
+      ).toHaveTextContent(GENERIC_ERROR),
     );
     expect(screen.getByTestId("proposed-sql")).toBeEmptyDOMElement();
   });
@@ -514,11 +701,7 @@ describe("useInlineSQLPrompt", () => {
     await userEvent.click(await rejectButton());
     await openPrompt();
 
-    await userEvent.click(screen.getByTestId("selected-database"));
-    await userEvent.click(await screen.findByText(OTHER_DB.name));
-    expect(screen.getByTestId("selected-database")).toHaveTextContent(
-      OTHER_DB.name,
-    );
+    await changeDatabase();
     expect(screen.getByTestId("metabot-inline-sql-prompt")).toBeInTheDocument();
 
     const { body } = await generateSql({
