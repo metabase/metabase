@@ -1025,7 +1025,7 @@
                             {:name "t", :schema "db_router_data", :description nil}
                             {:name "times", :schema "diff_time_zones_athena_cases", :description nil}}}
                  filtered-tables)))))
-    (testing "when the dbname is not specified describe-database only returns tables from the databases in the schema filter"
+    (testing "without a dbname, describe-database only returns tables from the databases in the schema filter"
       (doseq [patterns ["db_routed_data,db_router_data" "db_routed_dat*,db_router_dat*"]]
         (testing (pr-str patterns)
           (mt/with-temp [:model/Database db {:engine  :athena
