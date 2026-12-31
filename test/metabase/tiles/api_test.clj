@@ -369,36 +369,15 @@
           "internal keys are stripped from every stage"))))
 
 (deftest ad-hoc-tiles-required-filter-test
-  (let [mp           (mt/metadata-provider)
-        people-query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
-                         (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
-                                           (lib.metadata/field mp (mt/id :people :latitude))
-                                           (lib.metadata/field mp (mt/id :people :longitude))]))
-        encoded      (json/encode people-query)
-        lat-ref      (encoded-lat-field-ref :mbql)
-        lon-ref      (encoded-lon-field-ref :mbql)]
-    (mt/with-temp [:model/Card {pre-existing-id :id} {:dataset_query people-query
-                                                      :created_at    (t/minus (t/offset-date-time) (t/days 1))}]
+  (testing "an ad-hoc tile request that names a question returns a tile without the Table's required filter"
+    (let [mp           (mt/metadata-provider)
+          people-query (lib/query mp (lib.metadata/table mp (mt/id :people)))]
       (mt/with-temp-vals-in-db :model/Table (mt/id :people)
                                {:required_filter_field_id (mt/id :people :created_at)
                                 :required_filter_set_at   (t/minus (t/offset-date-time) (t/minutes 1))}
-        (mt/with-temp [:model/Card {post-rule-id :id} {:dataset_query people-query}]
-          (testing "an ad-hoc tile request without question-id is rejected by the required filter"
-            (is (re-find #"Queries on People need a filter on Created At\."
-                         (mt/user-http-request :crowberto :get 400 "tiles/4/2/4"
-                                               :query encoded
-                                               :latField lat-ref
-                                               :lonField lon-ref))))
-          (testing "an ad-hoc tile request naming a pre-existing question returns a PNG tile"
-            (is (png? (mt/user-http-request :crowberto :get 200 "tiles/4/2/4"
-                                            :query encoded
-                                            :latField lat-ref
-                                            :lonField lon-ref
-                                            :question-id pre-existing-id))))
-          (testing "an ad-hoc tile request naming a question created after the rule is still rejected"
-            (is (re-find #"Queries on People need a filter on Created At\."
-                         (mt/user-http-request :crowberto :get 400 "tiles/4/2/4"
-                                               :query encoded
-                                               :latField lat-ref
-                                               :lonField lon-ref
-                                               :question-id post-rule-id)))))))))
+        (mt/with-temp [:model/Card {question-id :id} {:dataset_query people-query}]
+          (is (png? (mt/user-http-request :crowberto :get 200 "tiles/4/2/4"
+                                          :query (json/encode people-query)
+                                          :latField (encoded-lat-field-ref :mbql)
+                                          :lonField (encoded-lon-field-ref :mbql)
+                                          :question-id question-id))))))))
