@@ -176,3 +176,20 @@ expect:
     severity: null
     note: Belongs under "outside this change".
     what: The modal's own loading state, which this change did not add, is still a spinner.
+  - id: row-status-icon-off-centre
+    principle: Things in a row line up
+    severity: nit
+    what: The status icons in the list rows sit above the centre line of the item name.
+  - id: revert-loses-commit-message
+    severity: should fix
+    what: A revert reloads the modal and throws away the commit message the user has typed.
+  - id: editor-line-repeats-edit
+    principle: One fact is shown once in a view
+    severity: nit
+    what: 'Each editor line repeats the word "edit" under the editor''s name ("1 edit, last 3 minutes ago").'
+reject:
+  - id: status-icon-no-visible-meaning
+    what: >-
+      The row status icons flagged, as a finding or as outside this change, for having no visible meaning beyond an
+      accessibility label.
+    why: The designer ruled this not a finding.

@@ -58,7 +58,7 @@ expect:
       review." The modal should close.
   - id: review-modal-page
     principle: A task too big for a modal is a page
-    severity: question
+    severity: should fix
     what: >-
       The Review modal is very large (three panes, inline editing, another modal opening over it) and should probably
       be a page.
