@@ -675,7 +675,14 @@ describe("useReferencedCardCompletion", () => {
   it("should return columns when the query metadata of the card fails to load", async () => {
     const { complete } = setup({ hasMetadataError: true });
     const results = await complete("SELECT Foo|");
-    expect(results?.options.map((option) => option.label)).toContain("Foobar");
+    expect(results).toEqual({
+      from: 7,
+      validFor: expect.any(Function),
+      options: [
+        { label: "Foobar", detail: "Referenced Question varchar" },
+        { label: "Bar", detail: "Referenced Question varchar" },
+      ],
+    });
   });
 
   it("should not return remapped columns, which a query cannot select from the card", async () => {
