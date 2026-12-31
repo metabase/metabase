@@ -829,13 +829,14 @@
       (driver-api/ensure-readable-path! ssl-cert))))
 
 (defmethod sql-jdbc.conn/connection-details->spec :mysql
-  [_ {ssl? :ssl, :keys [additional-options ssl-cert auth-provider], :as details}]
+  [_ {ssl? :ssl, :keys [additional-options ssl-cert auth-provider use-auth-provider], :as details}]
   ;; In versions older than 0.32.0 the MySQL driver did not correctly save `ssl?` connection status. Users worked
   ;; around this by including `useSSL=true`. Check if that's there, and if it is, assume SSL status. See #9629
   ;;
   ;; TODO - should this be fixed by a data migration instead?
   (let [addl-opts-map (sql-jdbc.common/additional-options->map additional-options :url "=" false)
-        use-iam?      (= (some-> auth-provider keyword) :aws-iam)
+        use-iam?      (and (boolean use-auth-provider)
+                           (= (some-> auth-provider keyword) :aws-iam))
         ssl?          (or ssl? (= "true" (get addl-opts-map "useSSL")))
         ssl-cert?     (and ssl? (some? ssl-cert))]
     (when (and ssl? (not (contains? addl-opts-map "trustServerCertificate")))
@@ -857,16 +858,14 @@
                      (set/rename-keys {:ssl-cert :serverSslCert})
 
                      use-iam?
-                     (->
-                      (assoc :subprotocol "aws-wrapper:mysql"
-                             :classname "software.amazon.jdbc.ds.AwsWrapperDataSource"
-                             :sslMode "VERIFY_CA"
-                             :wrapperPlugins "iam")
-                      (dissoc :auth-provider :use-auth-provider))
+                     (assoc :subprotocol "aws-wrapper:mysql"
+                            :classname "software.amazon.jdbc.ds.AwsWrapperDataSource"
+                            :sslMode "VERIFY_CA"
+                            :wrapperPlugins "iam")
 
                      true
                      (-> (set/rename-keys {:dbname :db})
-                         (dissoc :ssl)))]
+                         (dissoc :ssl :auth-provider :use-auth-provider)))]
        (-> (driver-api/spec :mysql details)
            (maybe-add-program-name-option addl-opts-map)
            (sql-jdbc.common/handle-additional-options details)
