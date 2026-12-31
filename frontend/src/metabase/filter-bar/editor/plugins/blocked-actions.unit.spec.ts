@@ -98,6 +98,39 @@ describe("undo", () => {
     expect(isPageUndoAllowed(editor)).toBe(false);
   });
 
+  it("removes a typed connector on Ctrl+Z before the page undo", () => {
+    const { editor } = setup({ tokensByTree: [[A]] });
+    editor.commands.setTextSelection(1);
+    type(editor, "and ");
+    expect(getTokensByTree(editor)).toEqual([[A, AND]]);
+    expect(isPageUndoAllowed(editor)).toBe(false);
+
+    pressUndo(editor);
+
+    expect(getTokensByTree(editor)).toEqual([[A]]);
+    expect(isPageUndoAllowed(editor)).toBe(true);
+  });
+
+  it("lets the page undo right after a filter next to an and is removed", () => {
+    const { editor } = setup({ tokensByTree: [[A, AND, B]] });
+    editor.commands.setNodeSelection(2);
+    editor.commands.deleteSelection();
+    expect(getTokensByTree(editor)).toEqual([[A, AND]]);
+    expect(isPageUndoAllowed(editor)).toBe(true);
+  });
+
+  it("restores a filter removed after an or on Ctrl+Z", () => {
+    const { editor } = setup({ tokensByTree: [[A, OR, B]] });
+    editor.commands.setNodeSelection(2);
+    editor.commands.deleteSelection();
+    expect(getTokensByTree(editor)).toEqual([[A, OR]]);
+
+    pressUndo(editor);
+
+    expect(getTokensByTree(editor)).toEqual([[A, OR, B]]);
+    expect(isPageUndoAllowed(editor)).toBe(true);
+  });
+
   it.each(["historyUndo", "historyRedo"])(
     "blocks the browser's %s",
     (inputType) => {

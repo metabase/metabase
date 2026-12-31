@@ -203,7 +203,7 @@ export const replaceDocument = <F>(
   });
 };
 
-const hasLooseContent = (doc: PmNode) =>
+export const hasLooseContent = (doc: PmNode) =>
   findChildren(doc, (node) => node.isText || isDraftNode(node)).length > 0;
 
 /**
