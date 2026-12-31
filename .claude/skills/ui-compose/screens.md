@@ -261,7 +261,7 @@ Data Studio, Monitor and the Embedding Hub share one shell, `AreaLayout` from `m
 **Registering the page**:
 
 - A route in `frontend/src/metabase/data-studio/routes.tsx` or the feature's own `routes.tsx`.
-- An `AreaTab` in `frontend/src/metabase/data-studio/app/pages/DataStudioLayout/DataStudioLayout.tsx`.
+- An `AreaLayoutTab` in `frontend/src/metabase/data-studio/app/pages/DataStudioLayout/DataStudioLayout.tsx`.
 - A case in `getCurrentTab` in `frontend/src/metabase/data-studio/app/pages/DataStudioLayout/utils.ts`. Without it the nav highlights Guide while your page is open.
 - A URL helper in `frontend/src/metabase/urls/data-studio.ts`.
 
@@ -320,7 +320,7 @@ Monitor lists keep their search, filters, sort and page in the URL through `useU
 **Registering the page**:
 
 - A route in `frontend/src/metabase/monitor/routes.tsx`.
-- An `AreaTab` in `frontend/src/metabase/monitor/components/MonitorLayout/MonitorLayout.tsx`, whose `onClick` calls `trackMonitorSectionClicked`.
+- An `AreaLayoutTab` in `frontend/src/metabase/monitor/components/MonitorLayout/MonitorLayout.tsx`, whose `onClick` calls `trackMonitorSectionClicked`.
 - The section's name in the `MonitorSection` type in `frontend/src/metabase/common/monitor/analytics.ts`. A new name is a new analytics value; see the analytics-events skill.
 - A URL helper in `frontend/src/metabase/urls/monitor.ts`.
 
