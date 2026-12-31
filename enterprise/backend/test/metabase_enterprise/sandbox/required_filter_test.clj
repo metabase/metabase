@@ -76,7 +76,7 @@
                                                                         (mt/id :orders column)))))}}}
       (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                                {:required_filter_field_id (mt/id :orders :created_at)
-                                :required_filter_default  {:type "relative-date", :value -30, :unit "day"}
+                                :required_filter_default  {:type "filter", :operator "time-interval", :args [-30 "day"]}
                                 :required_filter_set_at   (t/offset-date-time)}
         (mt/with-temp [:model/Card              {card-id :id}        {:type          :metric
                                                                       :dataset_query (lib/aggregate (orders-query)

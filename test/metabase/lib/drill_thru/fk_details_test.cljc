@@ -104,7 +104,7 @@
                          (view-details (lib/query mp (lib.metadata/table mp (meta/id :orders)))))
         id-filter      [:= {} [:field {} (meta/id :people :id)] 7]
         required-field {:required-filter-field-id (meta/id :people :created-at)}
-        default-value  {:required-filter-default {:type "relative-date", :value -30, :unit "day"}}]
+        default-value  {:required-filter-default {:type "filter", :operator "time-interval", :args [-30 "day"]}}]
     (testing "the target table's required filter is added with its default value"
       (is (=? [id-filter
                [:time-interval {} [:field {} (meta/id :people :created-at)] -30 :day]]
