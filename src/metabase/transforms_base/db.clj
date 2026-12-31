@@ -4,8 +4,9 @@
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.transforms-base.schema :as transforms-base.schema]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
 (mu/defn transform-source
@@ -20,19 +21,9 @@
                           transform-ids))
 
 (mu/defn transforms-for-ordering
-  "The id, name, target, target Table id, source Database id, and table dependencies of every Transform."
+  "The id, name, target, target Database id, source Database id, and table dependencies of every Transform."
   []
-  (t2/select [:model/Transform :id :name :target :target_table_id :source_database_id :table_dependencies]))
-
-(mu/defn active-tables-named
-  "The id, Database id, schema and name of the active Tables of the `[database-id schema name]` triples."
-  [triples :- [:sequential {:min 1} [:tuple ::lib.schema.id/database [:maybe :string] :string]]]
-  (let [db-ids (into [] (comp (map first) (distinct)) triples)]
-    (mdb/select-batched #(t2/select [:model/Table :id :db_id :schema :name]
-                                    :active true
-                                    :db_id [:in db-ids]
-                                    :name [:in %])
-                        (into [] (comp (map #(nth % 2)) (distinct)) triples))))
+  (t2/select [:model/Transform :id :name :target :target_db_id :source_database_id :table_dependencies]))
 
 (mu/defn transform
   "The Transform with `transform-id`, or nil."
@@ -79,10 +70,10 @@
                     :table_id table-id :active true
                     {:order-by [[:position :asc]]}))
 
-(mu/defn table-refs-matching
-  "The id, Database id, schema, and name of the Tables matching any of `refs` (each a `[db-id schema table-name]`
-  triple; `schema` may be nil)."
-  [refs :- [:sequential [:tuple ms/PositiveInt [:maybe :string] :string]]]
+(mu/defn- table-refs-matching
+  "The id, Database id, schema, and name of the Tables, active or not, matching any of `refs` (each a
+  `[db-id schema table-name]` tuple; `schema` may be nil)."
+  [refs :- [:sequential ::transforms-base.schema/table-ref]]
   (mdb/select-batched (fn [refs]
                         (t2/select [:model/Table :id :db_id :schema :name]
                                    {:where (into [:or]
@@ -95,6 +86,19 @@
                                                          [:= :name table-name]]))
                                                  refs)}))
                       refs))
+
+(def ^:private refs-per-statement
+  "The number of refs one statement of [[table-ids-by-ref]] matches."
+  ;; Far below `select-partition-size`: with thousands of refs in one OR, MySQL stops using the index and scans
+  ;; `metabase_table`, and Postgres spends seconds compiling the condition.
+  100)
+
+(mu/defn table-ids-by-ref :- [:map-of ::transforms-base.schema/table-ref ::lib.schema.id/table]
+  "The id of the Table that each of `refs`, `[db-id schema table-name]` tuples whose `schema` may be nil, names, by
+  ref. A ref that names no Table has no entry. The Table can be inactive."
+  [refs :- [:sequential ::transforms-base.schema/table-ref]]
+  (u/index-by (juxt :db_id :schema :name) :id
+              (into [] (comp (distinct) (partition-all refs-per-statement) (mapcat table-refs-matching)) refs)))
 
 (mu/defn table-refs
   "The id, Database id, schema, and name of the Tables with `table-ids`."

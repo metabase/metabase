@@ -26,6 +26,10 @@ nav: false
   changed any of them after this one read them. Before, the later write replaced the earlier one. Read the database
   again before you retry. Requests that set neither, such as a new name or sync schedule, are not affected.
 
+- `POST /api/transform` and `PUT /api/transform/:id` return `400 Bad Request` when the `target` of the request names a
+  table that another transform already writes to. Before, two transforms could have the same target. Transforms that
+  already share a target can still be updated, as long as the request doesn't change the target.
+
 - Card, transform, segment and measure tests are no longer refused because of how a database's connections are set up.
   `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/revision/revert` and
   `POST /api/ee/<type>-test/:id/run`, where `<type>` is `transform`, `card`, `segment` or `measure`, no longer answer

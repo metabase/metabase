@@ -125,6 +125,10 @@
    [:query  ::query-source]
    [:python ::python-source]])
 
+(mr/def ::table-ref
+  "The `[db-id schema table-name]` that names a Table. The schema is nil for a Table without one."
+  [:tuple ::lib.schema.id/database [:maybe :string] :string])
+
 (mr/def ::table-dependency
   "A logical table dependency of a transform, computed or stored in its `:table_dependencies`; see
   [[metabase.transforms-base.interface/table-dependencies]]."

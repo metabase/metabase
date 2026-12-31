@@ -487,7 +487,7 @@ LIMIT
 
   describe("tags", () => {
     it("should update tags on all transforms when deleting them from another transform", () => {
-      createMbqlTransform({ name: "Transform B" });
+      createMbqlTransform({ name: "Transform B", targetTable: TARGET_TABLE_2 });
       createMbqlTransform({
         name: "Transform A",
         visitTransform: true,
@@ -1002,7 +1002,10 @@ LIMIT
   });
 
   describe("cancelation", () => {
-    function createSlowTransform(seconds: number = 100) {
+    function createSlowTransform(
+      seconds: number = 100,
+      targetTable: string = TARGET_TABLE,
+    ) {
       H.createTransform(
         {
           name: "Slow transform",
@@ -1019,7 +1022,7 @@ LIMIT
           target: {
             type: "table",
             database: WRITABLE_DB_ID,
-            name: TARGET_TABLE,
+            name: targetTable,
             schema: TARGET_SCHEMA,
           },
           tag_ids: [],
@@ -1047,7 +1050,7 @@ LIMIT
       getRunStatus().should("contain", "Last run was canceled");
 
       cy.log("cancel a SQL transform from the preview (metabase#64474)");
-      createSlowTransform(500);
+      createSlowTransform(500, TARGET_TABLE_2);
       H.DataStudio.Transforms.clickEditDefinition();
       cy.url().should("include", "/edit");
       getQueryEditor().within(() => {

@@ -559,7 +559,10 @@
      :transform    (t2/insert-returning-pk! :model/Transform
                                             {:name   "on the database"
                                              :source {:type :query :query (lib/native-query mp "SELECT * FROM ORDERS")}
-                                             :target {:type "table" :schema "PUBLIC" :name "out" :database db-id}})
+                                             :target {:type     "table"
+                                                      :schema   "PUBLIC"
+                                                      :name     (str "out_" db-id)
+                                                      :database db-id}})
      :segment      (t2/insert-returning-pk! :model/Segment
                                             {:name       "on the database"
                                              :creator_id (mt/user->id :crowberto)

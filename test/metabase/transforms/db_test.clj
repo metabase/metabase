@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [medley.core :as m]
    [metabase.test :as mt]
    [metabase.transforms.db :as transforms.db]))
 
@@ -46,3 +47,9 @@
       (is (t/before? (t/minus (t/instant) (t/minutes 5))
                      (t/instant now)
                      (t/plus (t/instant) (t/minutes 5)))))))
+
+(deftest transform-dependency-rows-test
+  (testing "a row has the target Database, where the ordering looks up the Table that the target names"
+    (mt/with-temp [:model/Transform {transform-id :id} {:target {:type "table" :database (mt/id) :name "t"}}]
+      (is (=? {:id transform-id :target_db_id (mt/id)}
+              (m/find-first #(= transform-id (:id %)) (transforms.db/transform-dependency-rows)))))))

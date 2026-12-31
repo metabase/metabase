@@ -513,6 +513,25 @@
       (when (:router_database_id database)
         (throw (ex-info (tru "Cannot run transforms on a destination database of database routing.") {:status-code 400}))))))
 
+(defn- target-table-ref
+  "The ref of the table that the target of `transform` names, or nil when it has no target Database."
+  [transform]
+  (transforms-base.ordering/target-table-ref (select-keys transform [:target :target_db_id])))
+
+(defn- check-duplicate-targets
+  "Throw a 400 when one of `transforms`, as a write leaves them, has the target table of another of them or of a stored
+  Transform."
+  [transforms]
+  (when-let [table-refs (seq (keep target-table-ref transforms))]
+    (let [written?    (into #{} (keep :id) transforms)
+          stored-refs (into []
+                            (comp (remove (comp written? :id)) (keep target-table-ref))
+                            (transforms.db/transform-targets))
+          ref->count  (frequencies (concat table-refs stored-refs))]
+      (when-let [table-ref (u/seek #(< 1 (ref->count %)) table-refs)]
+        (throw (ex-info (tru "Another transform already writes to the table \"{0}\"." (peek table-ref))
+                        {:status-code 400}))))))
+
 (defn- check-cycles
   "Throws a 400 for the first of the query transforms among `transforms` that has become part of a cycle of transforms
   feeding one another."
@@ -607,30 +626,40 @@
       (transform-transform-tag/create-transform-transform-tags! links))))
 
 (defn- check-new-transforms
-  "Throw unless every Transform of `rows` satisfies the rules of [[check-collections]] for its Collection and of
-  [[check-target-databases]] for its target Database."
-  [rows]
-  (check-collections (map :collection_id rows))
-  (check-target-databases (map (comp :target_db_id derived-columns) rows)))
+  "Throw unless every Transform of `rows` satisfies the rules of [[check-collections]] for its Collection, of
+  [[check-target-databases]] for its target Database and, but for an import, of [[check-duplicate-targets]] for its
+  target."
+  [rows opts]
+  (let [transforms (mapv #(merge % (derived-columns %)) rows)]
+    (check-collections (map :collection_id transforms))
+    (check-target-databases (map :target_db_id transforms))
+    ;; An import writes the new Transform of a target before the old one is deleted.
+    (when-not (= :import (:writer opts))
+      (check-duplicate-targets transforms))))
 
 (defn- create-transform-batch!
   "Check and insert `rows`, one batch of a call, link their tags, and return the inserted Transforms."
-  [rows]
-  (check-new-transforms rows)
+  [rows opts]
+  (check-new-transforms rows opts)
   (let [transforms (transforms.db/insert-transforms! (mapv #(dissoc % :tag_ids) rows))]
     (link-new-tags! transforms rows)
     transforms))
 
 (mu/defn create-transforms! :- [:sequential ::transforms.schema/transform]
   "Insert the Transform `rows` in one transaction, linking the `:tag_ids` of each and publishing their create event,
-  throwing unless the Collection of each can hold Transforms and its target Database can hold the tables of a
-  transform, and return the inserted Transforms."
-  [rows :- [:sequential ::transforms.schema/transform.create]]
-  (t2/with-transaction [_conn]
-    (let [created (into [] (mapcat (comp create-transform-batch! vec)) (partition-all mdb/create-partition-size rows))]
-      (when (seq created)
-        (events/publish-event! :event/transform-create (events/create-event created)))
-      created)))
+  throwing unless the Collection of each can hold Transforms, its target Database can hold the tables of a transform
+  and, but for an import, no other Transform has its target, and return the inserted Transforms."
+  ([rows :- [:sequential ::transforms.schema/transform.create]]
+   (create-transforms! rows nil))
+  ([rows :- [:sequential ::transforms.schema/transform.create]
+    opts :- :metabase.events.schema/write-opts]
+   (t2/with-transaction [_conn]
+     (let [created (into []
+                         (mapcat #(create-transform-batch! (vec %) opts))
+                         (partition-all mdb/create-partition-size rows))]
+       (when (seq created)
+         (events/publish-event! :event/transform-create (events/create-event created opts)))
+       created))))
 
 (defn- moved-collection-ids
   "The ids of the Collections that `id->changes` moves Transforms of `id->stored` into."
@@ -662,12 +691,18 @@
 
   - the Collection that a Transform moves to can hold Transforms
   - the target Database of a changed definition can hold the tables of a transform
+  - no other Transform has a changed target, but for an import
   - the new definition of a query transform causes no cycle"
-  [updates id->stored]
+  [updates id->stored opts]
   (let [id->changes    (id->changes-of updates id->stored)
         id->definition (changed-definitions id->stored id->changes)]
     (check-collections (moved-collection-ids id->stored id->changes))
     (check-target-databases (map :target_db_id (vals id->definition)))
+    (when-not (= :import (:writer opts))
+      (check-duplicate-targets (for [[id definition] id->definition
+                                     :when           (not= (target-table-ref (id->stored id))
+                                                           (target-table-ref definition))]
+                                 definition)))
     (check-cycles (vals id->definition))))
 
 (defn- mark-changed-definitions!
@@ -689,8 +724,8 @@
 (defn- check-and-prepare-transform-updates
   "Check `updates` against `id->stored` with [[check-transform-updates]] and return what [[prepare-transform-updates]]
   makes of them."
-  [updates id->stored]
-  (check-transform-updates updates id->stored)
+  [updates id->stored opts]
+  (check-transform-updates updates id->stored opts)
   (prepare-transform-updates updates id->stored))
 
 (defn- publish-transform-update!
@@ -701,15 +736,15 @@
 
 (mu/defn update-transforms! :- :nil
   "Apply `updates`, each the id of a Transform and the columns to change, in one transaction, publishing their update
-  event, throwing unless the new Collections and target Databases can hold Transforms and the new definitions of query
-  transforms cause no cycle, marking the index requests of a changed definition for revalidation, and filling the
-  Field ids of a merge unique key once its target table exists."
+  event, throwing unless the new Collections and target Databases can hold Transforms, no other Transform has a new
+  target, but for an import, and the new definitions of query transforms cause no cycle, marking the index requests of
+  a changed definition for revalidation, and filling the Field ids of a merge unique key once its target table exists."
   ([updates :- [:sequential ::transforms.schema/transform.update]]
    (update-transforms! updates nil))
   ([updates :- [:sequential ::transforms.schema/transform.update]
     opts    :- :metabase.events.schema/write-opts]
    (mdb/update-batched! :model/Transform updates
-                        {:before-update check-and-prepare-transform-updates
+                        {:before-update #(check-and-prepare-transform-updates %1 %2 opts)
                          :reread?       true
                          :after-update  #(publish-transform-update! opts %1 %2 %3)})))
 
@@ -720,7 +755,7 @@
   (when (seq columns)
     (let [id->stored {(:id stored) stored}
           updates    [(assoc columns :id (:id stored))]]
-      (check-transform-updates updates id->stored)
+      (check-transform-updates updates id->stored opts)
       (let [updates (prepare-transform-updates updates id->stored)]
         (transforms.db/update-transforms! updates)
         (events/update-event id->stored updates
@@ -804,7 +839,7 @@
                          :source_database_id serialization/database-transform
                          :source             transforms.serialization/source-transform
                          :target             transforms.serialization/target-transform}
-   :insert!             create-transforms!
+   :insert!             #(create-transforms! % {:writer :import})
    :update!             #(do (update-transforms! % {:writer :import}) %)
    :delete!             delete-transforms!
    :children            {:tags    :model/TransformTransformTag

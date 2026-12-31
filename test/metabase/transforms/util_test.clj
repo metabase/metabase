@@ -177,7 +177,8 @@
   (testing "batch-lookup-table-ids looks up table IDs from ref maps"
     (mt/with-temp [:model/Database db {}
                    :model/Table    t1 {:db_id (:id db) :name "table_one" :schema nil}
-                   :model/Table    t2 {:db_id (:id db) :name "table_two" :schema "my_schema"}]
+                   :model/Table    t2 {:db_id (:id db) :name "table_two" :schema "my_schema"}
+                   :model/Table    t3 {:db_id (:id db) :name "table_three" :schema "my_schema" :active false}]
       (testing "returns nil for empty input"
         (is (nil? (transforms-base.u/batch-lookup-table-ids [])))
         (is (nil? (transforms-base.u/batch-lookup-table-ids nil))))
@@ -189,6 +190,10 @@
         (let [refs [{:alias "t" :database_id (:id db) :schema "my_schema" :table "table_two"}]
               result (transforms-base.u/batch-lookup-table-ids refs)]
           (is (= {[(:id db) "my_schema" "table_two"] (:id t2)} result))))
+      (testing "looks up inactive table"
+        (let [refs [{:alias "t" :database_id (:id db) :schema "my_schema" :table "table_three"}]
+              result (transforms-base.u/batch-lookup-table-ids refs)]
+          (is (= {[(:id db) "my_schema" "table_three"] (:id t3)} result))))
       (testing "handles mixed refs with and without schema"
         (let [refs [{:alias "t" :database_id (:id db) :schema nil :table "table_one"}
                     {:alias "t" :database_id (:id db) :schema "my_schema" :table "table_two"}]

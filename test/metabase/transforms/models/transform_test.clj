@@ -29,6 +29,7 @@
    [metabase.transforms.models.transform-tag :as transform-tag]
    [metabase.transforms.query-test-util :as query-test-util]
    [metabase.transforms.schema :as transforms.schema]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]
    [toucan2.jdbc.query :as t2.jdbc.query]))
@@ -222,6 +223,55 @@
        (mt/with-temp [:model/Transform {id :id} (python-transform-writing-to (mt/id))]
          (is (= 400 (status-code-of #(transform/update-transforms! [{:id id :target {:type "table" :name "retargeted" :database audit-db}}]))))
          (is (= 400 (status-code-of #(transform/update-transforms! [{:id id :target {:type "table" :name "retargeted" :database dest-db}}])))))))))
+
+(defn- transform-with-target
+  "A Transform row that writes to the table `table-name` in `schema` of the test Database."
+  [schema table-name]
+  (assoc (mt/with-temp-defaults :model/Transform)
+         :name   (str "Transform to " table-name)
+         :target {:type "table" :database (mt/id) :schema schema :name table-name}))
+
+(deftest duplicate-targets-are-refused-test
+  (mt/with-model-cleanup [:model/Transform]
+    (let [orders   (transform-with-target "public" "daily_orders")
+          products (transform-with-target "public" "daily_products")
+          refused  #"Another transform already writes to the table \"daily_orders\""
+          [{orders-id :id} {products-id :id}] (transform/create-transforms! [orders products])]
+      (testing "a new transform with the target of another one"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo refused (transform/create-transforms! [orders])))
+        (is (= 400 (status-code-of #(transform/create-transforms! [orders])))))
+      (testing "two new transforms with one target"
+        (let [weekly (transform-with-target "public" "weekly_orders")]
+          (is (= 400 (status-code-of #(transform/create-transforms! [weekly weekly]))))))
+      (testing "a new transform with the same table name in another schema"
+        (is (= 1 (count (transform/create-transforms! [(transform-with-target "reports" "daily_orders")])))))
+      (testing "an update to the target of another transform"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo refused
+                              (transform/update-transforms! [{:id products-id :target (:target orders)}])))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo refused
+                              (transform/update-transform! products-id {:target (:target orders)}))))
+      (testing "an update that swaps two targets"
+        (transform/update-transforms! [{:id orders-id :target (:target products)}
+                                       {:id products-id :target (:target orders)}])
+        (is (= {orders-id "daily_products", products-id "daily_orders"}
+               (t2/select-pk->fn (comp :name :target) :model/Transform :id [:in [orders-id products-id]])))))))
+
+(deftest stored-duplicate-targets-do-not-block-updates-test
+  (mt/with-temp [:model/Transform {id :id, target :target} (transform-with-target "public" "daily_orders")
+                 :model/Transform _                        (transform-with-target "public" "daily_orders")]
+    (transform/update-transforms! [{:id id :name "Orders" :target target}])
+    (is (= "Orders" (t2/select-one-fn :name :model/Transform :id id)))))
+
+(deftest import-accepts-duplicate-targets-test
+  (testing "an import writes the new transform of a target before a pull deletes the old one"
+    (mt/with-model-cleanup [:model/Transform]
+      (let [[{id :id}] (transform/create-transforms! [(transform-with-target "public" "daily_orders")])
+            entity     (first (serialization/export-batch :model/Transform [(t2/select-one :model/Transform :id id)]))
+            entity-id  (u/generate-nano-id)]
+        (serialization/load :model/Transform [(-> entity
+                                                  (assoc :entity_id entity-id)
+                                                  (assoc-in [:serdes/meta 0 :id] entity-id))])
+        (is (t2/exists? :model/Transform :entity_id entity-id))))))
 
 (deftest schema-checks-source-and-target-test
   (testing "target without a name"
@@ -551,13 +601,34 @@
                      (transform/update-transforms! [{:id reader :last_checkpoint_value "5"}])))))
       (testing "closing a loop from the target side, with the source untouched, is refused"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Cyclic transform definitions detected"
-                              (transform/update-transforms! [{:id reader :target {:schema schema :name "cycle_1" :type "table"}}]))))
+                              (transform/update-transforms!
+                               [{:id reader :target {:schema schema :name "cycle_1" :type "table"}}
+                                {:id writer :target {:schema schema :name "cycle_5" :type "table"}}]))))
       (testing "closing a loop from the source side is refused"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Cyclic transform definitions detected"
                               (transform/update-transforms! [{:id writer :source {:type :query :query (cycle-table-query table-2)}}]))))
       (testing "an update of the source scans once"
         (is (= 1 (with-cycle-scan-count
                    (transform/update-transforms! [{:id reader :source {:type :query :query (cycle-table-query table-3)}}]))))))))
+
+(deftest cycle-check-reads-all-definitions-of-an-update-test
+  (mt/with-temp [:model/Table {raw :id} {:schema "PUBLIC", :name "cycle_raw"}
+                 :model/Field _ {:table_id raw, :name "foo"}
+                 :model/Table {table-1 :id} {:schema "PUBLIC", :name "cycle_1"}
+                 :model/Field _ {:table_id table-1, :name "foo"}
+                 :model/Table {table-2 :id} {:schema "PUBLIC", :name "cycle_2"}
+                 :model/Field _ {:table_id table-2, :name "foo"}]
+    (let [reads (fn [id table-id] {:id id :source {:type :query :query (cycle-table-query table-id)}})]
+      (testing "an update that reverses the order of two transforms that never ran is saved"
+        (mt/with-temp [:model/Transform {a :id} (cycle-transform (cycle-table-query raw) "cycle_1")
+                       :model/Transform {b :id} (cycle-transform (cycle-table-query table-1) "cycle_2")]
+          (transform/update-transforms! [(reads a table-2) (reads b raw)])
+          (is (nil? (ordering/get-transform-cycle (t2/select-one :model/Transform :id a))))))
+      (testing "an update of two transforms that close a cycle only together is refused"
+        (mt/with-temp [:model/Transform {a :id} (cycle-transform (cycle-table-query raw) "cycle_1")
+                       :model/Transform {b :id} (cycle-transform (cycle-table-query raw) "cycle_2")]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Cyclic transform definitions detected"
+                                (transform/update-transforms! [(reads a table-2) (reads b table-1)]))))))))
 
 (deftest cycle-check-runs-once-per-update-test
   (mt/with-temporary-raw-setting-values [transforms-enabled "true"]

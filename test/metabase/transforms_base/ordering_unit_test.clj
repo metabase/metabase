@@ -2,26 +2,47 @@
   "Pure-data unit tests for `transform-ordering`'s closure-walking algorithm.
 
   These tests do not require a real database or query processor — they stub
-  `table-dependencies` via `with-redefs` so the walk can be exercised in isolation
-  on synthetic transform maps. Driver-gated integration tests live in
+  [[transforms-base.i/table-dependencies]] and [[transforms-base.db/table-ids-by-ref]] so the walk
+  can be exercised in isolation on synthetic transform maps. Driver-gated integration tests live in
   `metabase.transforms-base.ordering-test`."
   (:require
    [clojure.test :refer :all]
+   [metabase.test :as mt]
+   [metabase.transforms-base.db :as transforms-base.db]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as ordering]))
 
+(defn- target-table-id
+  "The id of the target table of the synthetic transform with `id`."
+  [id]
+  (* 100 id))
+
 (defn- tx
   "Build a synthetic transform map for tests. `dep-ids` is the set of transform ids this
-  transform should (after resolution) depend on. Each transform gets a unique target_table_id
+  transform should (after resolution) depend on. Each transform gets a unique target table
   so the dep extractor stub can emit `{:table <id>}` deps and `resolve-dependency` can map
-  them back to transform ids via `output-tables`."
+  them back to transform ids by the target table."
   [id dep-ids]
   {:id              id
-   :target_table_id (* 100 id)
+   :target_db_id    1
    :target          {:type "table" :database 1 :schema "public" :name (str "t" id)}
    :source          {:type          :python
                      :body          "pass"
-                     :source-tables (mapv (fn [dep-id] {:alias (str "t" dep-id) :table_id (* 100 dep-id)}) dep-ids)}})
+                     :source-tables (mapv (fn [dep-id]
+                                            {:alias (str "t" dep-id) :table_id (target-table-id dep-id)})
+                                          dep-ids)}})
+
+(defn- transform-ordering
+  "[[ordering/transform-ordering]] with the lookup of target tables stubbed: the target table of transform `id`, named
+  `t<id>` by [[tx]], is the Table [[target-table-id]] gives."
+  [start-ids transforms]
+  (mt/with-dynamic-fn-redefs [transforms-base.db/table-ids-by-ref
+                              (fn [refs]
+                                (into {}
+                                      (map (fn [[_db-id _schema table-name :as table-ref]]
+                                             [table-ref (target-table-id (parse-long (subs table-name 1)))]))
+                                      refs))]
+    (ordering/transform-ordering start-ids transforms)))
 
 (defn- test-deps
   "The table dependencies a synthetic transform built by [[tx]] declares through its source tables."
@@ -36,30 +57,30 @@
     (with-redefs [transforms-base.i/table-dependencies test-deps]
       (testing "empty start-ids returns empty ordering"
         (is (=? {:dependencies {} :not-found #{} :failed #{}}
-                (ordering/transform-ordering #{} [(tx 1 #{})]))))
+                (transform-ordering #{} [(tx 1 #{})]))))
       (testing "single transform with no deps"
         (is (=? {:dependencies {1 #{}} :not-found #{} :failed #{}}
-                (ordering/transform-ordering #{1} [(tx 1 #{})]))))
+                (transform-ordering #{1} [(tx 1 #{})]))))
       (testing "direct dependency is resolved and included in the closure"
         (is (=? {:dependencies {1 #{} 2 #{1}} :not-found #{} :failed #{}}
-                (ordering/transform-ordering #{2} [(tx 1 #{}) (tx 2 #{1})]))))
+                (transform-ordering #{2} [(tx 1 #{}) (tx 2 #{1})]))))
       (testing "transitive dependencies are walked outward"
         (is (=? {:dependencies {1 #{} 2 #{1} 3 #{2}} :not-found #{} :failed #{}}
-                (ordering/transform-ordering #{3} [(tx 1 #{}) (tx 2 #{1}) (tx 3 #{2})]))))
+                (transform-ordering #{3} [(tx 1 #{}) (tx 2 #{1}) (tx 3 #{2})]))))
       (testing "multiple start ids with a shared upstream"
         (is (=? {:dependencies {1 #{} 2 #{1} 3 #{1}} :not-found #{} :failed #{}}
-                (ordering/transform-ordering #{2 3} [(tx 1 #{}) (tx 2 #{1}) (tx 3 #{1})]))))
+                (transform-ordering #{2 3} [(tx 1 #{}) (tx 2 #{1}) (tx 3 #{1})]))))
       (testing "unrelated transforms are never visited or included"
-        (let [{:keys [dependencies]} (ordering/transform-ordering #{2} [(tx 1 #{}) (tx 2 #{}) (tx 3 #{})])]
+        (let [{:keys [dependencies]} (transform-ordering #{2} [(tx 1 #{}) (tx 2 #{}) (tx 3 #{})])]
           (is (= {2 #{}} dependencies))
           (is (not (contains? dependencies 1)))
           (is (not (contains? dependencies 3)))))
       (testing "non-existent start ids are captured in :not-found, not in :dependencies"
         (is (=? {:dependencies {} :not-found #{999} :failed #{}}
-                (ordering/transform-ordering #{999} [(tx 1 #{})]))))
+                (transform-ordering #{999} [(tx 1 #{})]))))
       (testing "a cycle in the dep graph does not infinite-loop"
         (is (=? {:dependencies {1 #{2} 2 #{1}} :not-found #{} :failed #{}}
-                (ordering/transform-ordering #{1} [(tx 1 #{2}) (tx 2 #{1})])))))))
+                (transform-ordering #{1} [(tx 1 #{2}) (tx 2 #{1})])))))))
 
 (deftest transform-ordering-catches-per-transform-failures-test
   (testing "per-transform dep-extraction failures are caught, captured in :failed, and treated as no deps"
@@ -72,7 +93,7 @@
         ;; Transform 1 is tagged but its extractor throws. The walk catches, captures 1 in :failed,
         ;; treats 1 as a leaf, and the supposed downstream dep (2) is never visited.
         (is (=? {:dependencies {1 #{}} :not-found #{} :failed #{1}}
-                (ordering/transform-ordering #{1} [(tx 1 #{2}) (tx 2 #{})])))))
+                (transform-ordering #{1} [(tx 1 #{2}) (tx 2 #{})])))))
     (testing "failure on a discovered upstream: upstream is still included (the parent's deps found it), but has no further deps of its own"
       (with-redefs [transforms-base.i/table-dependencies
                     (fn [transform]
@@ -84,14 +105,14 @@
         ;; treated as a leaf. The parent edge 2→1 is preserved, which is what run-transforms!
         ;; needs for skip-on-failure attribution.
         (is (=? {:dependencies {1 #{} 2 #{1}} :not-found #{} :failed #{1}}
-                (ordering/transform-ordering #{2} [(tx 1 #{}) (tx 2 #{1})])))))))
+                (transform-ordering #{2} [(tx 1 #{}) (tx 2 #{1})])))))))
 
 (deftest passthrough-card-or-snippet-test
   (testing "transforms that read through a card/snippet are omitted from :uncached (they pass through)"
     (with-redefs [transforms-base.i/table-dependencies test-deps
                   ;; pretend transform 1 references a card/snippet
                   ordering/references-card-or-snippet? #(= 1 (:id %))]
-      (let [{:keys [uncached]} (ordering/transform-ordering
+      (let [{:keys [uncached]} (transform-ordering
                                 #{1 2}
                                 [(tx 1 #{}) (tx 2 #{})])]
         (is (not (contains? uncached 1)))
