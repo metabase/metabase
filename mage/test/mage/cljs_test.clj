@@ -34,16 +34,16 @@
 (deftest sha256sums-test
   (let [hex-a  (apply str (repeat 64 \a))
         hex-b  (apply str (repeat 64 \b))
-        sample (str hex-a "  cljs-ts-v0.1.3-darwin-arm64.tar.gz\n"
+        sample (str hex-a "  cljs-ts-v0.1.4-darwin-arm64.tar.gz\n"
                     "malformed line\n"
-                    hex-b " *cljs-ts-v0.1.3-linux-x86_64.tar.gz\n")]
-    (is (= {"cljs-ts-v0.1.3-darwin-arm64.tar.gz" hex-a
-            "cljs-ts-v0.1.3-linux-x86_64.tar.gz" hex-b}
+                    hex-b " *cljs-ts-v0.1.4-linux-x86_64.tar.gz\n")]
+    (is (= {"cljs-ts-v0.1.4-darwin-arm64.tar.gz" hex-a
+            "cljs-ts-v0.1.4-linux-x86_64.tar.gz" hex-b}
            (cljs/sha256sums sample)))
     (is (= {} (cljs/sha256sums nil)))))
 
 (deftest version-from-output-test
-  (is (= "0.1.3" (cljs/version-from-output "cljs_ts 0.1.3\n")))
+  (is (= "0.1.4" (cljs/version-from-output "cljs_ts 0.1.4\n")))
   (is (= "0.2.3-rc1" (cljs/version-from-output "cljs_ts 0.2.3-rc1")))
   (is (nil? (cljs/version-from-output "not a version"))))
 
@@ -167,26 +167,26 @@
     (try
       (let [marker     (fs/file tmp "ext-executed.marker")
             fake-ext   (write-executable! (fs/file tmp "fake-ext")
-                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.3'\n"))
+                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.4'\n"))
             good-ext   (write-executable! (fs/file tmp "good-ext") "#!/bin/sh\necho 'good'\n")
             good-sha   (sha256-of-file good-ext)
-            pins       {"0.1.3" {"darwin-arm64" {:mage.cljs/binary good-sha}}}
+            pins       {"0.1.4" {"darwin-arm64" {:mage.cljs/binary good-sha}}}
             local-bin  (fs/file tmp "local-bin")
             downloaded (atom nil)]
         (is (= (str local-bin)
                (cljs/resolve-binary! {:env             {}
-                                      :version         "0.1.3"
+                                      :version         "0.1.4"
                                       :platform-suffix "darwin-arm64"
                                       :pinned-digests  pins
                                       :which-fn        (constantly (str fake-ext))
                                       :local-bin       (str local-bin)
                                       :download-fn     (fn [dest ver] (reset! downloaded [dest ver]) dest)})))
-        (is (= [(str local-bin) "0.1.3"] @downloaded))
+        (is (= [(str local-bin) "0.1.4"] @downloaded))
         (is (not (fs/exists? marker)) "tampered external PATH binary must not be executed")
         (reset! downloaded nil)
         (is (= (str good-ext)
                (cljs/resolve-binary! {:env             {}
-                                      :version         "0.1.3"
+                                      :version         "0.1.4"
                                       :platform-suffix "darwin-arm64"
                                       :pinned-digests  pins
                                       :which-fn        (constantly (str good-ext))
@@ -201,10 +201,10 @@
     (try
       (let [marker    (fs/file tmp "unsup-executed.marker")
             local-bin (write-executable! (fs/file tmp "local-cljs-ts")
-                                         (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.3'\n"))]
+                                         (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.4'\n"))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unsupported platform"
                               (cljs/resolve-binary! {:env             {}
-                                                     :version         "0.1.3"
+                                                     :version         "0.1.4"
                                                      :platform-suffix "darwin-x86_64"
                                                      :which-fn        (constantly nil)
                                                      :local-bin       (str local-bin)})))
@@ -217,18 +217,18 @@
     (try
       (let [marker     (fs/file tmp "executed.marker")
             local-bin  (write-executable! (fs/file tmp "local-cljs-ts")
-                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.3'\n"))
+                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.4'\n"))
             downloaded (atom nil)]
         (is (= (str local-bin)
                (cljs/resolve-binary! {:env             {}
-                                      :version         "0.1.3"
+                                      :version         "0.1.4"
                                       :platform-suffix "darwin-arm64"
                                       :which-fn        (constantly (str local-bin))
                                       :local-bin       (str local-bin)
                                       :download-fn     (fn [dest ver]
                                                          (reset! downloaded [dest ver])
                                                          dest)})))
-        (is (= [(str local-bin) "0.1.3"] @downloaded))
+        (is (= [(str local-bin) "0.1.4"] @downloaded))
         (is (not (fs/exists? marker)) "tampered cached binary must not be executed"))
       (finally
         (fs/delete-tree tmp)))))
