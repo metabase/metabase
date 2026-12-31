@@ -107,6 +107,29 @@ const SWC_LOADER = {
   },
 };
 
+/**
+ * A notifier that fails to start throws in the `done` hook. The dev server
+ * then waits for that build forever, so a failure here only prints a warning.
+ */
+class SafeWebpackNotifierPlugin extends WebpackNotifierPlugin {
+  hasFailed = false;
+
+  /** @param {import("@rspack/core").Stats} stats */
+  compilationDone(stats) {
+    if (this.hasFailed) {
+      return;
+    }
+    try {
+      super.compilationDone(stats);
+    } catch (error) {
+      this.hasFailed = true;
+      console.warn(
+        `Build notifications are off: ${error instanceof Error ? error.message : error}. Set DISABLE_BUILD_NOTIFICATIONS=1 to hide this warning.`,
+      );
+    }
+  }
+}
+
 class OnScriptError {
   apply(/** @type {import("webpack").Compiler} */ compiler) {
     compiler.hooks.compilation.tap(
@@ -533,7 +556,7 @@ if (isDevMode) {
 
   if (!process.env.DISABLE_BUILD_NOTIFICATIONS) {
     config.plugins.push(
-      new WebpackNotifierPlugin({
+      new SafeWebpackNotifierPlugin({
         excludeWarnings: true,
         skipFirstNotification: true,
       }),
