@@ -5,6 +5,7 @@ import {
   findParentNodeClosestToPos,
 } from "@tiptap/core";
 import type { Node as PmNode, ResolvedPos } from "@tiptap/pm/model";
+import type { Selection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { getDraftPart, getEditedPill } from "../nodes/nodes";
@@ -55,6 +56,10 @@ export const findLooseTextAt = ({
   depth === 0 && nodeBefore?.isText
     ? { from: pos - nodeBefore.nodeSize, to: pos }
     : null;
+
+/** Whether the whole selection is within one draft input */
+export const isInDraftInput = ({ $from, $to }: Selection) =>
+  isDraftInputNode($from.parent) && $from.sameParent($to);
 
 export const findDraftStartingAt = (doc: PmNode, pos: number) => {
   const node = doc.nodeAt(pos);
@@ -163,10 +168,13 @@ const getFieldValues = (
     .otherwise(() => []);
 };
 
-const addListValues = (values: readonly unknown[], text: string) => {
+/** The list values with the `added` ones that aren't in it yet */
+export const addListValues = (
+  values: readonly unknown[],
+  added: readonly string[],
+) => {
   const texts = new Set(values.map(String));
-  const added = parseValues(text).filter((value) => !texts.has(value));
-  return [...values, ...new Set(added)];
+  return [...values, ...new Set(added.filter((value) => !texts.has(value)))];
 };
 
 /**
@@ -192,7 +200,9 @@ export const getCompleteParts = (draft: DraftState): CompleteParts | null => {
     targetTree: column.targetTree,
     operator,
     values:
-      operator.valueKind === "multi" ? addListValues(values, text) : values,
+      operator.valueKind === "multi"
+        ? addListValues(values, parseValues(text))
+        : values,
   };
 };
 

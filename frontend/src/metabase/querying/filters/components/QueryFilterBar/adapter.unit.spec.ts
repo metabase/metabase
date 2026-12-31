@@ -23,6 +23,7 @@ import {
 } from "../FilterPicker/test-utils";
 
 import { createQueryAdapter } from "./adapter";
+import { toFilterColumn } from "./columns";
 import { queryToTrees, toFilterClause } from "./query-to-trees";
 import { treesToQuery } from "./trees-to-query";
 
@@ -121,6 +122,56 @@ describe("QueryFilterBar adapter", () => {
     ]);
     expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
       { type: "opaque", icon: "function", editor: "custom-expression" },
+    );
+  });
+
+  it.each([
+    [["Hope, Bob", "Widget"], '"Hope, Bob", Widget'],
+    [["Hope", "Bob", "Widget"], "Hope, Bob, Widget"],
+    [["Hope, Bob"], '"Hope, Bob"'],
+  ])("shows list values %j as %s", (values, text) => {
+    const query = createQuery();
+    const adapter = createQueryAdapter(query, [0]).tree(0);
+    const column = toFilterColumn(query, 0, findStringColumn(query), "Column");
+    const operator = checkNotNull(
+      adapter
+        .operators(column)
+        .flat()
+        .find((item) => item.operator === "="),
+    );
+
+    expect(adapter.formatValues({ column, operator, values })).toBe(text);
+  });
+
+  describe("pasted values", () => {
+    const query = createQuery();
+    const parse = (
+      column: Lib.ColumnMetadata,
+      texts: string[],
+      numberSeparators?: string,
+    ) =>
+      createQueryAdapter(query, [0], undefined, { numberSeparators })
+        .tree(0)
+        .parsePastedValues?.(toFilterColumn(query, 0, column, "Column"), texts);
+    const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+
+    it("reads numbers with the separators from the settings", () => {
+      const column = findNumericColumn(query);
+      expect(parse(column, ["1.234,5"], ",.")).toEqual(["1234.5"]);
+      expect(parse(column, ["1,234", "5,678"])).toEqual(["1234", "5678"]);
+    });
+
+    it("keeps text", () => {
+      expect(parse(findStringColumn(query), ["1,234"])).toEqual(["1,234"]);
+    });
+
+    it.each(["ID", "PRODUCT_ID"])(
+      "keeps a single line of IDs in %s, but reads each of several lines",
+      (columnName) => {
+        const column = findColumn("ORDERS", columnName);
+        expect(parse(column, ["100,200,300"])).toEqual(["100,200,300"]);
+        expect(parse(column, ["1,234", "5,678"])).toEqual(["1234", "5678"]);
+      },
     );
   });
 

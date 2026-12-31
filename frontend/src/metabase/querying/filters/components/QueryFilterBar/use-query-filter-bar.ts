@@ -35,14 +35,17 @@ export const useQueryFilterBar = ({
   const syncedQueryRef = useRef(query);
   const [defaultValue] = useState(() => queryToTrees(query, stageIndexes));
   const treesRef = useRef(defaultValue);
-  const dateFormatting = useSetting("custom-formatting")?.["type/Temporal"];
+  const formatting = useSetting("custom-formatting");
+  const dateFormatting = formatting?.["type/Temporal"];
+  const numberSeparators = formatting?.["type/Number"]?.number_separators;
   const adapter = useMemo(
     () =>
       createQueryAdapter(query, stageIndexes, dateFormatting, {
         onCustomExpressionCreate: () =>
           trackFilterBarCustomExpressionCreated(location),
+        numberSeparators,
       }),
-    [query, stageIndexes, dateFormatting, location],
+    [query, stageIndexes, dateFormatting, numberSeparators, location],
   );
 
   useEffect(() => {

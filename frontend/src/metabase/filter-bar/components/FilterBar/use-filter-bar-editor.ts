@@ -39,6 +39,7 @@ export const useFilterBarEditor = <F>({
   const popoverKeyHandlerRef = useRef<KeyHandler | null>(null);
 
   const externalEditor = useExternalEditor(adapter);
+  const openExternalEditor = externalEditor.open;
   const valuePicker = useValuePicker(adapter, popoverKeyHandlerRef);
 
   const adapterRef = useLatest(adapter);
@@ -46,13 +47,13 @@ export const useFilterBarEditor = <F>({
     (): EditorContext<F> => ({
       getAdapter: () => adapterRef.current,
       focusHotkey,
-      openExternalEditor: externalEditor.open,
+      openExternalEditor,
       onSuggestionChange: setSuggestion,
       onValuePickerChange: valuePicker.update,
       onPopoverKeyDown: (event) =>
         popoverKeyHandlerRef.current?.(event) ?? false,
     }),
-    [adapterRef, focusHotkey, externalEditor.open, valuePicker.update],
+    [adapterRef, focusHotkey, openExternalEditor, valuePicker.update],
   );
   const extensions = useMemo(
     () => createExtensions(editorContext),
@@ -85,6 +86,7 @@ export const useFilterBarEditor = <F>({
     ref,
     () => ({
       setValue: (value) => {
+        openExternalEditor(null);
         setValue(editor, value);
       },
       focus: () => {
@@ -92,7 +94,7 @@ export const useFilterBarEditor = <F>({
         editor.commands.setTextSelection(editor.state.doc.content.size);
       },
     }),
-    [editor, setValue],
+    [editor, setValue, openExternalEditor],
   );
 
   const hasFilters = useEditorState({

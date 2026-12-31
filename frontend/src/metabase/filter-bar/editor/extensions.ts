@@ -4,19 +4,20 @@ import type { EditorContext } from "./context";
 import { createDraftKeys } from "./draft/plugins/keys";
 import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-suggestion";
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
+import { createDraftPaste } from "./draft/plugins/paste";
 import { createDraftPlaceholders } from "./draft/plugins/placeholders";
 import { createDraftSuggestion } from "./draft/plugins/suggestion";
 import { createDraftTyping } from "./draft/plugins/typing";
 import { createDraftValuePicker } from "./draft/plugins/value-picker";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
+import { createBlockedActions } from "./plugins/blocked-actions";
 import { createCaret } from "./plugins/caret";
 import { createEditorContext } from "./plugins/context";
 import { createDeleteSelection } from "./plugins/delete-selection";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
-import { createNoUndo } from "./plugins/no-undo";
 import { createParens } from "./plugins/parens";
 import { createPrompt } from "./plugins/prompt";
 import { createSelectionBounds } from "./plugins/selection";
@@ -41,7 +42,7 @@ export const createEditorExtensions = <F>({
   return [
     createEditorContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
-    createNoUndo(),
+    createBlockedActions(),
     createDeleteSelection(),
     createFilterBarKeys(),
     createParens(),
@@ -55,6 +56,7 @@ export const createEditorExtensions = <F>({
     createSelectionBounds(),
     createDraftLifecycle(),
     createDraftTyping(),
+    createDraftPaste(),
     createDraftPlaceholders(),
     createDraftKeys(),
     createDraftSuggestion<F>(),

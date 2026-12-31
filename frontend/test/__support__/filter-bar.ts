@@ -68,7 +68,7 @@ export const selectTextBeforeCaret = (length: number) =>
 export const getPillTexts = () =>
   screen.queryAllByTestId("filter-pill").map((pill) => pill.textContent);
 
-export const editPill = async (index: number) => {
+export const selectPill = (index: number) =>
   act(() => {
     const editor = getTiptapEditor();
     const positions: number[] = [];
@@ -83,5 +83,8 @@ export const editPill = async (index: number) => {
       editor.commands.setNodeSelection(pos);
     }
   });
+
+export const editPill = async (index: number) => {
+  selectPill(index);
   await userEvent.keyboard("{ArrowDown}");
 };

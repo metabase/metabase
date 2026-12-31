@@ -20,7 +20,11 @@ import {
   selectText,
   type,
 } from "../../test-utils";
-import type { FilterColumn, FilterOperator } from "../../types";
+import type {
+  FilterBarAdapter,
+  FilterColumn,
+  FilterOperator,
+} from "../../types";
 import { tokensToContent } from "../document";
 
 import { handleNodeClick } from "./click";
@@ -63,11 +67,12 @@ const toOperatorPart = (operator: FilterOperator): OperatorPart => ({
 
 type SetupOpts = {
   tokensByTree: Token<string>[][];
+  adapter?: FilterBarAdapter<string>;
 };
 
-const setup = ({ tokensByTree }: SetupOpts) => {
+const setup = ({ tokensByTree, adapter = TEST_ADAPTER }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createTestExtensions({ getAdapter: () => TEST_ADAPTER }),
+    extensions: createTestExtensions({ getAdapter: () => adapter }),
     content: tokensToContent(tokensByTree),
   });
   return { editor };
@@ -91,8 +96,12 @@ const setupColumnDraft = () => {
   return { editor, read };
 };
 
-const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
-  const { editor } = setup({ tokensByTree: [[A]] });
+const setupPillDraft = (
+  operator: FilterOperator,
+  values: unknown[],
+  adapter?: FilterBarAdapter<string>,
+) => {
+  const { editor } = setup({ tokensByTree: [[A]], adapter });
   const operatorPart = toOperatorPart(operator);
   insertPillDraft(
     editor,
@@ -220,6 +229,115 @@ describe("draft", () => {
         clipboardData: { getData: () => "ta" },
       });
       expect(findDraft(editor)).toEqual({ pos: 1, text: "sta" });
+    });
+
+    const pastePlainText = (editor: Editor, text: string) =>
+      fireEvent.paste(editor.view.dom, {
+        clipboardData: {
+          getData: (format: string) => (format === "text/plain" ? text : ""),
+        },
+      });
+
+    it("turns pasted lines into list values", () => {
+      const { editor, read, inputs } = setupPillDraft(LIST, []);
+      pastePlainText(editor, "Widget\r\n Gizmo \n\nGadget\n");
+      expect(read()).toMatchObject({
+        values: ["Widget", "Gizmo", "Gadget"],
+        texts: [""],
+      });
+      expect(editor.state.selection.from).toBe(inputs()[0].to);
+    });
+
+    it("turns pasted tab-separated cells into list values", () => {
+      const { editor, read } = setupPillDraft(LIST, []);
+      pastePlainText(editor, "a\tb\tc\nd\te");
+      expect(read().values).toEqual(["a", "b", "c", "d", "e"]);
+    });
+
+    it("keeps a pasted line with a comma as one list value", () => {
+      const { editor, read } = setupPillDraft(LIST, []);
+      pastePlainText(editor, "foo\nHope, Bob");
+      expect(read().values).toEqual(["foo", "Hope, Bob"]);
+    });
+
+    it.each([
+      ["1, 2, 3\n", "1, 2, 3"],
+      ['"Hope, Bob"\n', '"Hope, Bob"'],
+    ])("pastes a single line %j as text", (text, expected) => {
+      const { editor, read } = setupPillDraft(LIST, []);
+      pastePlainText(editor, text);
+      expect(read()).toMatchObject({ values: [], texts: [expected] });
+    });
+
+    it.each([
+      ['"Hope, Bob"\n"Widget"', ["Hope, Bob", "Widget"]],
+      ["Widget,\nGizmo,", ["Widget", "Gizmo"]],
+      ['"Hope, Bob",\nWidget', ["Hope, Bob", "Widget"]],
+      ['5" pipe\nWidget', ['5" pipe', "Widget"]],
+      ["1,234\n5,678", ["1,234", "5,678"]],
+    ])("reads pasted lines %j as list values", (text, values) => {
+      const { editor, read } = setupPillDraft(LIST, []);
+      pastePlainText(editor, text);
+      expect(read().values).toEqual(values);
+    });
+
+    describe("with an adapter that converts pasted values", () => {
+      const adapter: FilterBarAdapter<string> = {
+        tree: (index) => ({
+          ...TEST_ADAPTER.tree(index),
+          parsePastedValues: (_column, texts) =>
+            texts.map((text) => (text === "1,234" ? "1234" : text)),
+        }),
+      };
+
+      it("converts pasted lines", () => {
+        const { editor, read } = setupPillDraft(LIST, ["1234"], adapter);
+        pastePlainText(editor, "1,234\n5678");
+        expect(read().values).toEqual(["1234", "5678"]);
+      });
+
+      it.each([
+        ["1,234", "1234"],
+        ["1,234\n", "1234"],
+        ["1, 2, 3", "1, 2, 3"],
+      ])("pastes a single line %j as the text %j", (text, expected) => {
+        const { editor, read } = setupPillDraft(LIST, [], adapter);
+        pastePlainText(editor, text);
+        expect(read()).toMatchObject({ values: [], texts: [expected] });
+      });
+    });
+
+    it("adds pasted lines after the list values, without repeats", () => {
+      const { editor, read } = setupPillDraft(LIST, ["Widget"]);
+      pastePlainText(editor, "Gizmo\nWidget\nGizmo");
+      expect(read().values).toEqual(["Widget", "Gizmo"]);
+    });
+
+    it("turns the text typed around the selection into list values too", () => {
+      const { editor, read, inputs } = setupPillDraft(LIST, []);
+      type(editor, "foo, bar");
+      const [input] = inputs();
+      editor.commands.setTextSelection({
+        from: input.from + 3,
+        to: input.from + 5,
+      });
+      pastePlainText(editor, "Hope, Bob\nAnn");
+      expect(read()).toMatchObject({
+        values: ["foo", "Hope, Bob", "Ann", "bar"],
+        texts: [""],
+      });
+    });
+
+    it("pastes lines into a range input as comma-separated text", () => {
+      const { editor, read } = setupPillDraft(BETWEEN, []);
+      pastePlainText(editor, "1\t2\n3");
+      expect(read().texts[0]).toBe("1, 2, 3");
+    });
+
+    it("pastes lines into the text of a draft with no parts yet", () => {
+      const { editor } = createWithDraft([A], 1, "s");
+      pastePlainText(editor, "a\nb");
+      expect(findDraft(editor)).toEqual({ pos: 1, text: "sa, b" });
     });
   });
 

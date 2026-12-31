@@ -110,6 +110,11 @@ export type FilterBarTreeAdapter<F> = {
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
+  /** Converts pasted values, one per line or cell. If not set, they are kept as is */
+  parsePastedValues?: (
+    column: FilterColumn,
+    texts: readonly string[],
+  ) => readonly string[];
   renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
   renderValuePicker?: (props: ValuePickerProps<F>) => ReactNode;
 };

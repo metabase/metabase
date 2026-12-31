@@ -849,6 +849,18 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("closes when the host replaces the filters", async () => {
+      const { sendValue } = await setup();
+      await openExternalEditor();
+
+      await sendValue([leaf(mockSegment("Active users"))]);
+
+      expect(
+        screen.queryByText("Editor for custom-expression"),
+      ).not.toBeInTheDocument();
+      expect(getPillTexts()).toEqual(["Active users"]);
+    });
+
     it("closes on Escape", async () => {
       await setup();
       await openExternalEditor();

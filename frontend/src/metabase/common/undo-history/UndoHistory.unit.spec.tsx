@@ -35,6 +35,12 @@ const setup = ({ canUndo = true, canRedo = true }: SetupOpts = {}) => {
         <button>Popover button</button>
       </div>
       <div aria-label="Rich editor" contentEditable tabIndex={0} />
+      <div
+        aria-label="Passthrough editor"
+        contentEditable
+        tabIndex={0}
+        {...UNDO_HISTORY_PASSTHROUGH_PROPS}
+      />
       <div aria-label="Code editor" role="textbox" tabIndex={0} />
       <button>Page button</button>
     </UndoHistoryProvider>,
@@ -165,6 +171,20 @@ describe("UndoHistoryShortcuts", () => {
     await userEvent.keyboard("{Meta>}z{/Meta}");
 
     expect(onUndo).not.toHaveBeenCalled();
+  });
+
+  it("undoes and redoes the page change from a passthrough content-editable element", async () => {
+    const { onUndo, onRedo } = setup();
+
+    const editor = screen.getByLabelText("Passthrough editor");
+    await userEvent.click(editor);
+    const undoEvent = pressKeys(editor);
+    const redoEvent = pressKeys(editor, { shiftKey: true });
+
+    expect(undoEvent.defaultPrevented).toBe(true);
+    expect(redoEvent.defaultPrevented).toBe(true);
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    expect(onRedo).toHaveBeenCalledTimes(1);
   });
 
   it("leaves Cmd+Z to a focused element with the textbox role", async () => {

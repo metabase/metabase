@@ -1,11 +1,21 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import {
+  getEditor,
+  getPillTexts,
+  selectPill,
+  typeText,
+} from "__support__/filter-bar";
 import { type TestRouter, act, screen, waitFor, within } from "__support__/ui";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import { createMockCard } from "metabase-types/api/mocks";
+import type { Card, UnsavedCard } from "metabase-types/api";
+import {
+  createMockCard,
+  createMockUnsavedCard,
+} from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
   createSampleDatabase,
@@ -32,11 +42,45 @@ const ORDERS_CARD = createMockCard({
   ),
 });
 
-function setupQueryBuilder() {
+// An unsaved question shows its filter bar expanded
+const FILTERED_ORDERS_CARD = createMockUnsavedCard({
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", name: "QUANTITY" },
+                { type: "literal", value: 4 },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  ),
+});
+
+type SetupQueryBuilderOpts = {
+  card?: Card | UnsavedCard;
+};
+
+function setupQueryBuilder({ card = ORDERS_CARD }: SetupQueryBuilderOpts = {}) {
   return setup({
-    card: ORDERS_CARD,
+    card,
     database: DATABASE,
     syncWindowLocation: true,
+  });
+}
+
+async function removeFirstPill() {
+  selectPill(0);
+  await waitForQueryRun(async () => {
+    await userEvent.keyboard("{Backspace}");
   });
 }
 
@@ -128,6 +172,36 @@ describe("QueryBuilder > undo history", () => {
     await userEvent.type(input, "total");
     await userEvent.keyboard(UNDO_KEYS);
     expect(getChipLabels("columns")).toEqual([CREATED_AT_GROUPING]);
+  });
+
+  it("undoes and redoes a filter change from the filter bar", async () => {
+    await setupQueryBuilder({ card: FILTERED_ORDERS_CARD });
+    const pillTexts = await waitFor(() => {
+      const texts = getPillTexts();
+      expect(texts).toHaveLength(1);
+      return texts;
+    });
+
+    await removeFirstPill();
+    expect(getPillTexts()).toEqual([]);
+
+    await pressUndo();
+    expect(getPillTexts()).toEqual(pillTexts);
+    await pressRedo();
+    expect(getPillTexts()).toEqual([]);
+  });
+
+  it("keeps Cmd+Z from the page while a filter is typed in the filter bar", async () => {
+    await setupQueryBuilder({ card: FILTERED_ORDERS_CARD });
+    await waitFor(() => expect(getPillTexts()).toHaveLength(1));
+    await removeFirstPill();
+    await typeText("qua");
+
+    const runCount = getQueryRunCount();
+    await userEvent.keyboard(UNDO_KEYS);
+    expect(getQueryRunCount()).toBe(runCount);
+    expect(getPillTexts()).toEqual([]);
+    expect(getEditor()).toHaveTextContent("qua");
   });
 
   it("undoes a browser Back as one more step", async () => {
