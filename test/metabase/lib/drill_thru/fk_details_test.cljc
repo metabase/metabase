@@ -8,6 +8,7 @@
    [metabase.lib.drill-thru.test-util.canned :as canned]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.metadata-providers.merged-mock :as merged-mock]))
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
@@ -87,6 +88,41 @@
                                    :filters      [[:= {}
                                                    [:field {} (meta/id :people :id)]
                                                    column-value]]}]}}))))
+
+(deftest ^:parallel apply-fk-details-required-filter-test
+  (let [people-with    (fn [required-filter]
+                         (lib.tu/merged-mock-metadata-provider
+                          meta/metadata-provider
+                          {:tables [(merge {:id (meta/id :people)} required-filter)]}))
+        view-details   (fn [query]
+                         (lib/drill-thru query -1 nil {:lib/type  :metabase.lib.drill-thru/drill-thru
+                                                       :type      :drill-thru/fk-details
+                                                       :column    (lib.metadata/field query (meta/id :orders :user-id))
+                                                       :object-id 7
+                                                       :many-pks? false}))
+        drill-query    (fn [mp]
+                         (view-details (lib/query mp (lib.metadata/table mp (meta/id :orders)))))
+        id-filter      [:= {} [:field {} (meta/id :people :id)] 7]
+        required-field {:required-filter-field-id (meta/id :people :created-at)}
+        default-value  {:required-filter-default {:type "relative-date", :value -30, :unit "day"}}]
+    (testing "the target table's required filter is added with its default value"
+      (is (=? [id-filter
+               [:time-interval {} [:field {} (meta/id :people :created-at)] -30 :day]]
+              (lib/filters (drill-query (people-with (merge required-field default-value)))))))
+    (testing "a required filter with no default value adds no filter"
+      (is (=? [id-filter]
+              (lib/filters (drill-query (people-with required-field))))))
+    (testing "a target table with no required filter gets no extra filter"
+      (is (=? [id-filter]
+              (lib/filters (drill-query (people-with {}))))))
+    (testing "a query that starts from the target table and has no filter on the required field gets no extra filter"
+      (let [mp    (people-with (merge required-field default-value))
+            query (-> (lib/query mp (lib.metadata/table mp (meta/id :people)))
+                      (lib/join (lib/join-clause (lib.metadata/table mp (meta/id :orders))
+                                                 [(lib/= (lib.metadata/field mp (meta/id :people :id))
+                                                         (lib.metadata/field mp (meta/id :orders :user-id)))])))]
+        (is (=? [id-filter]
+                (lib/filters (view-details query))))))))
 
 (deftest ^:parallel fk-details-on-model-test
   (testing "FK details drill should work correctly for native query models (#35689)"
