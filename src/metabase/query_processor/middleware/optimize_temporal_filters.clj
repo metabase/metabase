@@ -81,7 +81,7 @@
 (defn- not-default-bucket-clause?
   [clause]
   (and (vector? clause)
-       (not= :default (get-in clause [2 :temporal-unit]))))
+       (not= :default (get-in clause [1 :temporal-unit]))))
 
 ;; TODO: I believe we do not generate __clauses that have default temporal bucket on column arg which should be
 ;;       optimized__. Unfortunately I'm not certain about that. If I was, the following `can-optimize-clause? :>=` and

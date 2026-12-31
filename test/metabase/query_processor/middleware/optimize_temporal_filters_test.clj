@@ -201,6 +201,17 @@
                     [:absolute-datetime filter-value unit]
                     [:absolute-datetime filter-value unit]]))))))))
 
+(deftest ^:parallel skip-default-bucket-relative-datetime-test
+  (testing "Comparisons on a field with an explicit default bucket should not log errors (#90601)"
+    (doseq [op [lib/< lib/>=]]
+      (let [field (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :default)
+            query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                      (lib/filter (op field (lib/relative-datetime -2 :day))))]
+        (mt/with-log-messages-for-level
+          [messages [metabase.query-processor.middleware.optimize-temporal-filters :error]]
+          (is (= query (optimize-query query)))
+          (is (empty? (messages))))))))
+
 (deftest ^:parallel optimize-less-than-or-equal-to-relative-datetime-test
   (testing "Optimize [:<= x <16 weeks ago>] correctly (#42291)"
     (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
