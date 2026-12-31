@@ -25,6 +25,10 @@
 
 (defmethod driver/database-supports? [::timezone-driver :set-timezone] [_driver _feature _db] true)
 
+(driver/register! ::timezone-sql-driver, :parent :h2)
+
+(defmethod driver/database-supports? [::timezone-sql-driver :set-timezone] [_driver _feature _db] true)
+
 (defn- optimize-filter
   "Optimize `clause`, an MBQL 5 filter clause, in a query of the `orders` table. Returns `clause` itself when it cannot be
   optimized."
@@ -924,3 +928,67 @@
          [false false false]
          [false false false]
          [false false false]]))))
+
+(deftest dst-transition-bounds-test
+  (testing "Optimized temporal filter bounds use the report timezone offset at each bound across DST transitions (#90600)"
+    (let [mp            (lib.tu/mock-metadata-provider
+                         meta/metadata-provider
+                         {:database (assoc meta/database :engine ::timezone-sql-driver)})
+          created-at    (fn
+                          ([] (meta/field-metadata :orders :created-at))
+                          ([unit] (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) unit)))
+          filter-params (fn [zone filter-clause]
+                          (mt/with-report-timezone-id! zone
+                            (->> (-> (lib/query mp (meta/table-metadata :orders))
+                                     (lib/aggregate (lib/count))
+                                     (lib/filter filter-clause)
+                                     qp.compile/compile)
+                                 :params
+                                 (mapv str))))]
+      (are [zone filter-clause expected-params] (= expected-params (filter-params zone filter-clause))
+        ;; Spring forward in America/New_York (2024-03-10: -05:00 -> -04:00)
+        "America/New_York" (lib/= (created-at) "2024-03-10")
+        ["2024-03-10T00:00-05:00" "2024-03-11T00:00-04:00"]
+
+        "America/New_York" (lib/= (created-at :week) "2024-03-10")
+        ["2024-03-10T00:00-05:00" "2024-03-17T00:00-04:00"]
+
+        "America/New_York" (lib/= (created-at :month) "2024-03-01")
+        ["2024-03-01T00:00-05:00" "2024-04-01T00:00-04:00"]
+
+        ;; Mid-month date after spring forward: lower bound must also use pre-DST offset
+        "America/New_York" (lib/= (created-at :month) "2024-03-15")
+        ["2024-03-01T00:00-05:00" "2024-04-01T00:00-04:00"]
+
+        "America/New_York" (lib/= (created-at :quarter) "2024-01-01")
+        ["2024-01-01T00:00-05:00" "2024-04-01T00:00-04:00"]
+
+        ;; Fall back in America/New_York (2024-11-03: -04:00 -> -05:00)
+        "America/New_York" (lib/= (created-at) "2024-11-03")
+        ["2024-11-03T00:00-04:00" "2024-11-04T00:00-05:00"]
+
+        "America/New_York" (lib/= (created-at :month) "2024-11-01")
+        ["2024-11-01T00:00-04:00" "2024-12-01T00:00-05:00"]
+
+        ;; Mid-month date after fall back: lower bound must use pre-DST offset
+        "America/New_York" (lib/= (created-at :month) "2024-11-15")
+        ["2024-11-01T00:00-04:00" "2024-12-01T00:00-05:00"]
+
+        ;; Non-equality operators using upper/lower bounds
+        "America/New_York" (lib/<= (created-at :day) "2024-03-10")
+        ["2024-03-11T00:00-04:00"]
+
+        "America/New_York" (lib/> (created-at :day) "2024-11-03")
+        ["2024-11-04T00:00-05:00"]
+
+        ;; Period without a DST transition keeps the same offset on both bounds
+        "America/New_York" (lib/= (created-at :month) "2024-05-01")
+        ["2024-05-01T00:00-04:00" "2024-06-01T00:00-04:00"]
+
+        ;; Europe/Berlin spring forward (2024-03-31: +01:00 -> +02:00)
+        "Europe/Berlin" (lib/= (created-at) "2024-03-31")
+        ["2024-03-31T00:00+01:00" "2024-04-01T00:00+02:00"]
+
+        ;; Explicit offset literal that does not match the report timezone is not shifted into a different offset
+        "America/New_York" (lib/= (created-at :day) "2024-03-10T05:00:00Z")
+        ["2024-03-10T00:00Z" "2024-03-11T00:00Z"]))))

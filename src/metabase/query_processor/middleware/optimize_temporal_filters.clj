@@ -3,6 +3,8 @@
   `optimize-temporal-clauses` for more details."
   (:refer-clojure :exclude [get-in mapv])
   (:require
+   [java-time.api :as t]
+   [metabase.driver :as driver]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.options :as lib.options]
@@ -11,13 +13,18 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.mbql-clause :as lib.schema.mbql-clause]
    [metabase.lib.walk :as lib.walk]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [get-in mapv]]))
+   [metabase.util.performance :refer [get-in mapv]])
+  (:import
+   (java.time OffsetDateTime ZoneId)))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private optimizable-units
   #{:second :minute :hour :day :week :month :quarter :year})
@@ -136,19 +143,40 @@
 (mr/def ::temporal
   (lib.schema.common/instance-of-class java.time.temporal.Temporal))
 
+(defn- temporal-range
+  "Compute the `[start, end)` range for `t` bucketed by `unit`.
+
+  An `OffsetDateTime` carries a fixed offset rather than timezone rules, so truncating or adding a unit across a DST
+  transition would keep the starting offset and be off by an hour (#90600). When `t`'s offset matches the query's
+  results timezone at `t`, compute the range in that `ZoneId` and convert the bounds back to `OffsetDateTime`."
+  [unit t]
+  (let [time-config (lib-be/time-config)]
+    (if (instance? OffsetDateTime t)
+      (let [^OffsetDateTime odt t
+            ^ZoneId zone-id     (when driver/*driver*
+                                  (t/zone-id (qp.timezone/results-timezone-id)))]
+        (if (and zone-id
+                 (= (.getOffset odt) (.getOffset (.getRules zone-id) (.toInstant odt))))
+          (let [zdt (.atZoneSameInstant odt zone-id)]
+            (-> (u.date/range time-config zdt unit)
+                (update :start t/offset-date-time)
+                (update :end t/offset-date-time)))
+          (u.date/range time-config odt unit)))
+      (u.date/range time-config t unit))))
+
 (mu/defn- temporal-literal-lower-bound :- ::temporal
   [unit :- (into [:enum] u.date/add-units)
    t    :- ::temporal]
   ;; TODO (Chris 2026-09-30) -- thread time-config through from optimize-temporal-clauses instead of
   ;; re-fetching it per clause, the way lib.filter.desugar does.
-  (:start (u.date/range (lib-be/time-config) t unit)))
+  (:start (temporal-range unit t)))
 
 (mu/defn- temporal-literal-upper-bound :- ::temporal
   [unit :- (into [:enum] u.date/add-units)
    t    :- ::temporal]
   ;; TODO (Chris 2026-09-30) -- thread time-config through from optimize-temporal-clauses instead of
   ;; re-fetching it per clause, the way lib.filter.desugar does.
-  (:end (u.date/range (lib-be/time-config) t unit)))
+  (:end (temporal-range unit t)))
 
 (defn- change-temporal-unit-to-default [field]
   (match/replace field
