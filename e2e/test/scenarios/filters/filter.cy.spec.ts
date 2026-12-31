@@ -1208,7 +1208,7 @@ function assertPillValues({
 
 const removeFilterBarPill = (text: string) => {
   H.filterPill(text).findByLabelText("Remove filter").click();
-  H.queryBuilderFiltersPanel().find(".ProseMirror").should("be.focused").blur();
+  H.queryBuilderFiltersPanel().find(".ProseMirror").should("not.be.focused");
 };
 
 function stringFilterPicker() {

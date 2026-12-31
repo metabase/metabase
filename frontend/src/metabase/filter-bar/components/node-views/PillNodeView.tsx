@@ -21,15 +21,13 @@ import PartsS from "../pill/PartsCommon.module.css";
 import { PillFrame } from "../pill/PillFrame/PillFrame";
 import { PillPart } from "../pill/PillPart/PillPart";
 
+import { removeNode } from "./remove-node";
 import { useNodeClick } from "./use-node-click";
 
 export const PillNodeView = (props: NodeViewProps) => {
   const { editor, node, decorations, deleteNode } = props;
   const nodeClick = useNodeClick(props);
-  const handleRemove = () => {
-    deleteNode();
-    editor.commands.focus();
-  };
+  const handleRemove = () => removeNode(editor, deleteNode);
 
   if (isDraftNode(node)) {
     const isText = isTextDraft(node);

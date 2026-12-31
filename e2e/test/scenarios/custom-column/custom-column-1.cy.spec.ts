@@ -61,11 +61,9 @@ describe("scenarios > question > custom column", () => {
     H.openNotebook();
     H.getNotebookStep("filter").within(() => {
       H.filterPill("If is Other").findByLabelText("Remove filter").click();
+      cy.findByTestId("filter-pill").should("not.exist");
     });
-    H.getNotebookStep("filter")
-      .find(".ProseMirror")
-      .should("be.focused")
-      .blur();
+    H.getNotebookStep("filter").find(".ProseMirror").should("not.be.focused");
     H.getNotebookStep("expression").findByText("If").icon("close").click();
 
     cy.log("filters");
@@ -81,11 +79,9 @@ describe("scenarios > question > custom column", () => {
     H.openNotebook();
     H.getNotebookStep("filter").within(() => {
       H.filterPill("If is equal to 2").findByLabelText("Remove filter").click();
+      cy.findByTestId("filter-pill").should("not.exist");
     });
-    H.getNotebookStep("filter")
-      .find(".ProseMirror")
-      .should("be.focused")
-      .blur();
+    H.getNotebookStep("filter").find(".ProseMirror").should("not.be.focused");
 
     cy.log("aggregations");
     H.getNotebookStep("filter").button("Summarize").click();

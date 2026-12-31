@@ -358,8 +358,7 @@ describe(
           H.filterPill(`ID is ${id}`).findByLabelText("Remove filter").click();
           H.queryBuilderFiltersPanel()
             .find(".ProseMirror")
-            .should("be.focused")
-            .blur();
+            .should("not.be.focused");
           H.assertQueryBuilderRowCount(2);
 
           H.openNotebook();
@@ -564,12 +563,8 @@ describe("issue 44415", () => {
       .findByTestId("filter-pill")
       .icon("close")
       .click();
-    H.getNotebookStep("filter")
-      .find(".ProseMirror")
-      .should("be.focused")
-      .blur();
-
     H.getNotebookStep("filter").findByTestId("filter-pill").should("not.exist");
+    H.getNotebookStep("filter").find(".ProseMirror").should("not.be.focused");
 
     H.visualize();
 

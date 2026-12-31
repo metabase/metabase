@@ -11,6 +11,7 @@ import {
 import { PAREN_TEXT } from "../../model";
 
 import S from "./ConnectorNodeView.module.css";
+import { removeNode } from "./remove-node";
 
 export const ConnectorNodeView = ({
   editor,
@@ -39,10 +40,7 @@ export const ConnectorNodeView = ({
         data-selected={hasSelectionDecoration(decorations) || undefined}
         data-error={hasErrorDecoration(decorations) || undefined}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          deleteNode();
-          editor.commands.focus();
-        }}
+        onClick={() => removeNode(editor, deleteNode)}
       >
         <span className={S.label}>
           {match(type)
