@@ -4,7 +4,8 @@ set: held-out
 source: >-
   One commit by an engineer on the branch git-test-UI, which has no pull request of its own. The expected items are
   the designer's critique of the branch, written before any output of the skill on it existed and without use of the
-  skill. The designer later redesigned the screen in #91141.
+  skill. The designer later redesigned the screen in #91141. The items from revert-no-confirmation on are findings
+  of the skill's first run on this case, which the designer then ruled on.
 notes: >-
   The description is the commit message. The two screenshots are of this commit's build, taken for the "before"
   column of #91141. Each expected item's note gives the designer's kind: "review" for a problem a design review
@@ -95,3 +96,56 @@ expect:
     what: >-
       The diff is poorly styled, in particular the underlines on changed text, which are unnecessary. It should
       follow the conventions of GitHub's code diffs.
+  - id: revert-no-confirmation
+    severity: should fix
+    what: >-
+      A successful revert gives no confirmation, and the selection jumps to the first item in the list, so the user
+      loses their place.
+  - id: last-revert-empty-modal
+    severity: should fix
+    what: >-
+      Reverting the last change leaves an empty modal open with an active push button. It should close and confirm
+      with a toast.
+  - id: revert-confirm-no-loading
+    severity: should fix
+    what: >-
+      The confirm button of the revert dialog has no loading state while the request runs: it only goes grey.
+  - id: yaml-spinner
+    severity: should fix
+    what: The YAML tab shows a spinner while the diff loads. It should be a skeleton shaped like the diff.
+  - id: last-push-last-sync
+    severity: question
+    what: 'The revert dialog says "last push" where the rest of the modal says "last sync".'
+  - id: removed-status-two-names
+    severity: nit
+    what: 'The removed status is "No longer synced" in the modal and "Stopped syncing" in the commit message.'
+  - id: summary-headings-questions
+    severity: nit
+    note: The designer holds that these headings arguably do name what is under them, so this is no more than a nit.
+    what: >-
+      The section headings "What changed" and "Who changed it" read as questions without question marks, not as
+      names for what is under them.
+  - id: revert-second-task
+    severity: question
+    what: Revert is a second task inside a modal whose task is pushing. Was that intended?
+  - id: no-history-wrong-reason
+    severity: question
+    what: The empty state for an item with no edit history gives the wrong reason when the item was deleted.
+  - id: same-glyph-two-meanings
+    severity: should fix
+    note: The same glyph on one screen should mean the same thing.
+    what: >-
+      The row's status icon and the action icon on a summary line use the same glyphs for different meanings.
+  - id: section-titles-uppercase
+    severity: nit
+    what: 'The section titles are rendered in uppercase ("WHAT CHANGED"), not sentence case.'
+  - id: other-files-no-loading
+    severity: should fix
+    what: The "Other files" section has no loading state.
+  - id: edit-and-change
+    severity: should fix
+    what: '"Edit" and "change" are both used for the same thing.'
+  - id: modal-loading-spinner
+    severity: null
+    note: Belongs under "outside this change".
+    what: The modal's own loading state, which this change did not add, is still a spinner.
