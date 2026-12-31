@@ -34,16 +34,16 @@
 (deftest sha256sums-test
   (let [hex-a  (apply str (repeat 64 \a))
         hex-b  (apply str (repeat 64 \b))
-        sample (str hex-a "  cljs-ts-v0.1.0-darwin-arm64.tar.gz\n"
+        sample (str hex-a "  cljs-ts-v0.1.2-darwin-arm64.tar.gz\n"
                     "malformed line\n"
-                    hex-b " *cljs-ts-v0.1.0-linux-x86_64.tar.gz\n")]
-    (is (= {"cljs-ts-v0.1.0-darwin-arm64.tar.gz" hex-a
-            "cljs-ts-v0.1.0-linux-x86_64.tar.gz" hex-b}
+                    hex-b " *cljs-ts-v0.1.2-linux-x86_64.tar.gz\n")]
+    (is (= {"cljs-ts-v0.1.2-darwin-arm64.tar.gz" hex-a
+            "cljs-ts-v0.1.2-linux-x86_64.tar.gz" hex-b}
            (cljs/sha256sums sample)))
     (is (= {} (cljs/sha256sums nil)))))
 
 (deftest version-from-output-test
-  (is (= "0.1.0" (cljs/version-from-output "cljs_ts 0.1.0\n")))
+  (is (= "0.1.2" (cljs/version-from-output "cljs_ts 0.1.2\n")))
   (is (= "0.2.3-rc1" (cljs/version-from-output "cljs_ts 0.2.3-rc1")))
   (is (nil? (cljs/version-from-output "not a version"))))
 
@@ -89,6 +89,10 @@
                         (cljs/cli-args "watch" {:project-dir "/repo" :max-cycles -1})))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"cannot be used together"
                         (cljs/cli-args "compile" {:project-dir "/repo" :no-dts true :dts-out "/tmp/dts"})))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"--out must not be blank"
+                        (cljs/cli-args "release" {:project-dir "/repo" :out ""})))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"--out must not be blank"
+                        (cljs/cli-args "release" {:project-dir "/repo" :out "   "})))
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown action"
                         (cljs/cli-args "bogus" {:project-dir "/repo"}))))
 
@@ -107,13 +111,13 @@
   (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-override-"})]
     (try
       (let [override-bin (write-executable! (fs/file tmp "override-cljs-ts") "#!/bin/sh\necho 'cljs_ts 9.9.9'\n")
-            downloaded   (atom nil)]
+            downloaded   (atom false)]
         (is (= (str override-bin)
                (cljs/resolve-binary! {:env         {"CLJS_TS_BIN" (str override-bin)}
                                       :which-fn    (constantly "/usr/local/bin/cljs_ts")
                                       :local-bin   (str (fs/file tmp "local"))
-                                      :download-fn (fn [& _] (reset! downloaded :called))})))
-        (is (nil? @downloaded)))
+                                      :download-fn (fn [& _] (reset! downloaded true))})))
+        (is (false? @downloaded)))
       (finally
         (fs/delete-tree tmp)))))
 
@@ -122,10 +126,12 @@
     (try
       (doseq [bad-val ["" "   " (str (fs/file tmp "nope"))]]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"CLJS_TS_BIN"
-                              (cljs/resolve-binary! {:env         {"CLJS_TS_BIN" bad-val}
-                                                     :which-fn    (constantly "/usr/local/bin/cljs_ts")
-                                                     :local-bin   (str (fs/file tmp "local"))
-                                                     :download-fn (fn [& _] (throw (ex-info "should not download" {})))}))))
+                              (cljs/resolve-binary!
+                               {:env         {"CLJS_TS_BIN" bad-val}
+                                :which-fn    (constantly "/usr/local/bin/cljs_ts")
+                                :local-bin   (str (fs/file tmp "local"))
+                                :download-fn (fn [& _]
+                                               (throw (ex-info "should not download" {})))}))))
       (finally
         (fs/delete-tree tmp)))))
 
@@ -135,13 +141,13 @@
       (let [ext-v2     (write-executable! (fs/file tmp "ext-v2") "#!/bin/sh\necho 'cljs_ts 0.2.0'\n")
             local-bin  (fs/file tmp "local-cljs-ts")
             downloaded (atom nil)]
-        (testing "matching external PATH binary is accepted"
+        (testing "matching unpinned external PATH binary is accepted"
           (is (= (str ext-v2)
                  (cljs/resolve-binary! {:env         {}
                                         :version     "0.2.0"
                                         :which-fn    (constantly (str ext-v2))
                                         :local-bin   (str local-bin)
-                                        :download-fn (fn [& _] (reset! downloaded :called))})))
+                                        :download-fn (fn [& _] (reset! downloaded true))})))
           (is (nil? @downloaded)))
         (testing "mismatched external PATH binary falls back to managed download for target version"
           (is (= (str local-bin)
@@ -156,59 +162,171 @@
       (finally
         (fs/delete-tree tmp)))))
 
+(deftest resolve-binary-pinned-external-path-requires-digest-test
+  (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-ext-pin-"})]
+    (try
+      (let [marker     (fs/file tmp "ext-executed.marker")
+            fake-ext   (write-executable! (fs/file tmp "fake-ext")
+                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.2'\n"))
+            good-ext   (write-executable! (fs/file tmp "good-ext") "#!/bin/sh\necho 'good'\n")
+            good-sha   (sha256-of-file good-ext)
+            pins       {"0.1.2" {"darwin-arm64" {:mage.cljs/binary good-sha}}}
+            local-bin  (fs/file tmp "local-bin")
+            downloaded (atom nil)]
+        (is (= (str local-bin)
+               (cljs/resolve-binary! {:env             {}
+                                      :version         "0.1.2"
+                                      :platform-suffix "darwin-arm64"
+                                      :pinned-digests  pins
+                                      :which-fn        (constantly (str fake-ext))
+                                      :local-bin       (str local-bin)
+                                      :download-fn     (fn [dest ver] (reset! downloaded [dest ver]) dest)})))
+        (is (= [(str local-bin) "0.1.2"] @downloaded))
+        (is (not (fs/exists? marker)) "tampered external PATH binary must not be executed")
+        (reset! downloaded nil)
+        (is (= (str good-ext)
+               (cljs/resolve-binary! {:env             {}
+                                      :version         "0.1.2"
+                                      :platform-suffix "darwin-arm64"
+                                      :pinned-digests  pins
+                                      :which-fn        (constantly (str good-ext))
+                                      :local-bin       (str local-bin)
+                                      :download-fn     (fn [& _] (reset! downloaded true))})))
+        (is (nil? @downloaded)))
+      (finally
+        (fs/delete-tree tmp)))))
+
+(deftest resolve-binary-unsupported-platform-fails-closed-test
+  (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-unsup-"})]
+    (try
+      (let [marker    (fs/file tmp "unsup-executed.marker")
+            local-bin (write-executable! (fs/file tmp "local-cljs-ts")
+                                         (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.2'\n"))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unsupported platform"
+                              (cljs/resolve-binary! {:env             {}
+                                                     :version         "0.1.2"
+                                                     :platform-suffix "darwin-x86_64"
+                                                     :which-fn        (constantly nil)
+                                                     :local-bin       (str local-bin)})))
+        (is (not (fs/exists? marker)) "cached binary must not execute on unsupported platform"))
+      (finally
+        (fs/delete-tree tmp)))))
+
 (deftest resolve-binary-tampered-pinned-cache-test
   (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-tampered-"})]
     (try
       (let [marker     (fs/file tmp "executed.marker")
             local-bin  (write-executable! (fs/file tmp "local-cljs-ts")
-                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.1'\n"))
+                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.2'\n"))
             downloaded (atom nil)]
         (is (= (str local-bin)
                (cljs/resolve-binary! {:env             {}
-                                      :version         "0.1.1"
+                                      :version         "0.1.2"
                                       :platform-suffix "darwin-arm64"
                                       :which-fn        (constantly (str local-bin))
                                       :local-bin       (str local-bin)
                                       :download-fn     (fn [dest ver]
                                                          (reset! downloaded [dest ver])
                                                          dest)})))
-        (is (= [(str local-bin) "0.1.1"] @downloaded))
+        (is (= [(str local-bin) "0.1.2"] @downloaded))
         (is (not (fs/exists? marker)) "tampered cached binary must not be executed"))
       (finally
         (fs/delete-tree tmp)))))
+
+(deftest resolve-binary-versioned-cache-paths-test
+  (let [seen (atom [])]
+    (doseq [ver ["0.2.0" "0.3.0"]]
+      (cljs/resolve-binary! {:env             {}
+                             :version         ver
+                             :platform-suffix "linux-x86_64"
+                             :which-fn        (constantly nil)
+                             :download-fn     (fn [dest _] (swap! seen conj dest) dest)}))
+    (is (= 2 (count (set @seen))))
+    (is (str/includes? (first @seen) "cljs_ts-0.2.0-linux-x86_64"))
+    (is (str/includes? (second @seen) "cljs_ts-0.3.0-linux-x86_64"))))
 
 (deftest resolve-binary-invalid-version-test
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid cljs_ts version"
                         (cljs/resolve-binary! {:env {"CLJS_TS_VERSION" "../evil"}}))))
 
-(deftest download-release-verify-extract-and-reject-corrupted-test
+(deftest download-release-pinned-digests-test
+  (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-dl-pin-"})]
+    (try
+      (let [src-dir    (fs/create-dirs (fs/path tmp "src"))
+            bin-src    (write-executable! (fs/file src-dir "cljs_ts") "#!/bin/sh\necho 'new-binary'\n")
+            archive    (fs/file tmp "cljs-ts-v0.8.0-linux-x86_64.tar.gz")
+            dest       (fs/file tmp "bin" "cljs_ts")
+            prior-text "#!/bin/sh\necho 'old-binary'\n"]
+        (assert (zero? (:exit (p/sh "tar" "-C" (str src-dir) "-czf" (str archive) "cljs_ts"))))
+        (fs/create-dirs (fs/parent dest))
+        (write-executable! dest prior-text)
+        (let [good-tar (sha256-of-file archive)
+              good-bin (sha256-of-file bin-src)
+              bad-sha  (apply str (repeat 64 \0))
+              stub-dl  (fn [url target]
+                         (when (str/ends-with? url "SHA256SUMS.txt")
+                           (throw (ex-info "pinned download must not fetch SHA256SUMS.txt" {})))
+                         (fs/copy archive target {:replace-existing true}))]
+          (testing "rejects archive digest mismatch and preserves prior distinct binary"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SHA-256 mismatch"
+                                  (cljs/download-release!
+                                   (str dest) "0.8.0"
+                                   {:platform-suffix  "linux-x86_64"
+                                    :pinned-digests   {"0.8.0" {"linux-x86_64" {:mage.cljs/tarball bad-sha
+                                                                                :mage.cljs/binary  good-bin}}}
+                                    :download-file-fn stub-dl})))
+            (is (= prior-text (slurp dest))))
+          (testing "rejects extracted binary digest mismatch and preserves prior distinct binary"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SHA-256 mismatch"
+                                  (cljs/download-release!
+                                   (str dest) "0.8.0"
+                                   {:platform-suffix  "linux-x86_64"
+                                    :pinned-digests   {"0.8.0" {"linux-x86_64" {:mage.cljs/tarball good-tar
+                                                                                :mage.cljs/binary  bad-sha}}}
+                                    :download-file-fn stub-dl})))
+            (is (= prior-text (slurp dest))))
+          (testing "accepts matching pinned archive and binary digests without fetching SHA256SUMS.txt"
+            (is (= (str dest)
+                   (cljs/download-release!
+                    (str dest) "0.8.0"
+                    {:platform-suffix  "linux-x86_64"
+                     :pinned-digests   {"0.8.0" {"linux-x86_64" {:mage.cljs/tarball good-tar
+                                                                 :mage.cljs/binary  good-bin}}}
+                     :download-file-fn stub-dl})))
+            (is (fs/executable? dest))
+            (is (= (slurp bin-src) (slurp dest))))))
+      (finally
+        (fs/delete-tree tmp)))))
+
+(deftest download-release-unpinned-sha256sums-test
   (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-dl-"})]
     (try
       (let [src-dir    (fs/create-dirs (fs/path tmp "src"))
             bin-src    (write-executable! (fs/file src-dir "cljs_ts") "#!/bin/sh\necho 'cljs_ts 0.9.9'\n")
             archive    (fs/file tmp "cljs-ts-v0.9.9-linux-x86_64.tar.gz")
-            dest       (fs/file tmp "bin" "cljs_ts")]
+            dest       (fs/file tmp "bin" "cljs_ts")
+            prior-text "#!/bin/sh\necho 'prior-unpinned'\n"]
         (assert (zero? (:exit (p/sh "tar" "-C" (str src-dir) "-czf" (str archive) "cljs_ts"))))
+        (fs/create-dirs (fs/parent dest))
+        (write-executable! dest prior-text)
         (let [good-sha (sha256-of-file archive)
               bad-sha  (apply str (repeat 64 \0))
               stub-dl  (fn [sha]
                          (fn [url target]
-                           (if (.endsWith ^String url "SHA256SUMS.txt")
+                           (if (str/ends-with? url "SHA256SUMS.txt")
                              (spit target (str sha "  cljs-ts-v0.9.9-linux-x86_64.tar.gz\n"))
                              (fs/copy archive target {:replace-existing true}))))]
-          (testing "verifies checksum, extracts, sets +x, and installs atomically"
-            (is (= (str dest)
-                   (cljs/download-release! (str dest) "0.9.9"
-                                           {:platform-suffix  "linux-x86_64"
-                                            :download-file-fn (stub-dl good-sha)})))
-            (is (fs/executable? dest))
-            (is (= (slurp bin-src) (slurp dest))))
-          (testing "rejects corrupted checksum and preserves previously installed binary"
-            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SHA-256 mismatch"
-                                  (cljs/download-release! (str dest) "0.9.9"
-                                                          {:platform-suffix  "linux-x86_64"
-                                                           :download-file-fn (stub-dl bad-sha)})))
-            (is (= (slurp bin-src) (slurp dest))))))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"SHA-256 mismatch"
+                                (cljs/download-release! (str dest) "0.9.9"
+                                                        {:platform-suffix  "linux-x86_64"
+                                                         :download-file-fn (stub-dl bad-sha)})))
+          (is (= prior-text (slurp dest)))
+          (is (= (str dest)
+                 (cljs/download-release! (str dest) "0.9.9"
+                                         {:platform-suffix  "linux-x86_64"
+                                          :download-file-fn (stub-dl good-sha)})))
+          (is (fs/executable? dest))
+          (is (= (slurp bin-src) (slurp dest)))))
       (finally
         (fs/delete-tree tmp)))))
 
@@ -221,7 +339,7 @@
         (spit (fs/file target-cljs "old.js") "old")
         (spit (fs/file custom-owned ".cljs-ts-manifest.txt") "js:old.js\n")
         (spit (fs/file custom-owned "old.js") "old")
-        (cljs/clean-out-dir! (str repo) (str target-cljs))
+        (cljs/clean-out-dir! (str repo) "target/cljs_dev")
         (is (fs/directory? target-cljs))
         (is (not (fs/exists? (fs/file target-cljs "old.js"))))
         (cljs/clean-out-dir! (str repo) (str custom-owned))
@@ -253,6 +371,28 @@
       (finally
         (fs/delete-tree tmp)))))
 
+(deftest clean-out-dir-symlink-target-root-refused-test
+  (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-symtarget-"})]
+    (try
+      (let [repo-a    (fs/create-dirs (fs/path tmp "repo-a"))
+            src-dir   (fs/create-dirs (fs/path repo-a "src"))
+            src-keep  (fs/file src-dir "core.clj")
+            repo-b    (fs/create-dirs (fs/path tmp "repo-b"))
+            shared    (fs/create-dirs (fs/path tmp "shared" "cljs_dev"))
+            ext-keep  (fs/file shared "keep.txt")]
+        (spit src-keep "(ns core)")
+        (spit ext-keep "shared-data")
+        (fs/create-sym-link (fs/path repo-a "target") repo-a)
+        (fs/create-sym-link (fs/path repo-b "target") (fs/path tmp "shared"))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Refusing to clean"
+                              (cljs/clean-out-dir! (str repo-a) (str (fs/path repo-a "target" "src")))))
+        (is (fs/exists? src-keep))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Refusing to clean"
+                              (cljs/clean-out-dir! (str repo-b) (str (fs/path repo-b "target" "cljs_dev")))))
+        (is (fs/exists? ext-keep)))
+      (finally
+        (fs/delete-tree tmp)))))
+
 (deftest clean-out-dir-symlink-parent-traversal-test
   (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-symlink-"})]
     (try
@@ -281,12 +421,14 @@
 (deftest run-propagates-compiler-and-node-exit-codes-test
   (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-run-exit-"})]
     (try
-      (let [out-dir     (fs/create-dirs (fs/path tmp "target" "cljs_test"))
-            marker      (fs/file tmp "node-ran.marker")
-            fail-bin    (write-executable! (fs/file tmp "fail-compiler") "#!/bin/sh\nexit 17\n")
-            ok-bin      (write-executable! (fs/file tmp "ok-compiler") "#!/bin/sh\nexit 0\n")
-            runner-js   (fs/file out-dir "node-test-runner.js")]
-        (spit runner-js (str "const fs = require('fs'); fs.writeFileSync(" (pr-str (str marker)) ", 'ran'); process.exit(23);\n"))
+      (let [out-dir   (fs/create-dirs (fs/path tmp "target" "cljs_test"))
+            marker    (fs/file tmp "node-ran.marker")
+            fail-bin  (write-executable! (fs/file tmp "fail-compiler") "#!/bin/sh\nexit 17\n")
+            ok-bin    (write-executable! (fs/file tmp "ok-compiler") "#!/bin/sh\nexit 0\n")
+            runner-js (fs/file out-dir "node-test-runner.js")]
+        (spit runner-js (str "const fs = require('fs');\n"
+                             "fs.writeFileSync(" (pr-str (str marker)) ", 'ran');\n"
+                             "process.exit(23);\n"))
         (testing "non-zero compiler exit propagates and prevents running stale node-test-runner.js"
           (let [ex (try
                      (cljs/run! {:arguments ["test"] :options {} :project-dir (str tmp) :bin (str fail-bin)})
@@ -304,7 +446,77 @@
       (finally
         (fs/delete-tree tmp)))))
 
-(deftest invalid-cli-action-exits-nonzero-test
-  (let [{:keys [exit]} (p/sh {:dir u/project-root-directory :continue true}
-                             "./bin/mage" "cljs" "releas")]
-    (is (not (zero? exit)))))
+(deftest cli-subprocess-exit-codes-test
+  (testing "invalid action prints Invalid Argument and exits 1"
+    (let [{:keys [exit out]} (p/sh {:dir u/project-root-directory :continue true}
+                                   "./bin/mage" "cljs" "releas")]
+      (is (= 1 exit))
+      (is (str/includes? out "Invalid Argument"))))
+  (testing "malformed numeric option exits 1"
+    (let [{:keys [exit out]} (p/sh {:dir u/project-root-directory :continue true}
+                                   "./bin/mage" "cljs" "watch" "--poll-ms" "invalid")]
+      (is (= 1 exit))
+      (is (str/includes? out "Error while parsing option"))))
+  (testing "unknown option on strict cljs task exits 1"
+    (let [{:keys [exit out]} (p/sh {:dir u/project-root-directory :continue true}
+                                   "./bin/mage" "cljs" "compile" "--out-dir=/tmp/nope")]
+      (is (= 1 exit))
+      (is (str/includes? out "Unknown option"))))
+  (testing "zero-argument mage alias succeeds"
+    (let [{:keys [exit]} (p/sh {:dir u/project-root-directory :continue true}
+                               "./bin/mage" "alias")]
+      (is (zero? exit)))))
+
+(deftest log-capture-shim-rejects-invalid-forms-test
+  (load-file (str (fs/path u/project-root-directory
+                           "cljs" "macro-shims" "metabase" "util" "log" "capture.cljc")))
+  (doseq [form ['(metabase.util.log.capture/with-log-messages-for-level [msgs :debig] (msgs))
+                '(metabase.util.log.capture/with-log-messages-for-level [msgs] (msgs))
+                '(metabase.util.log.capture/with-log-messages-for-level [] :body)
+                '(metabase.util.log.capture/with-log-messages-for-level [msgs :info])
+                '(metabase.util.log.capture/with-log-messages-for-level [msgs 'metabase.foo] (msgs))
+                '(metabase.util.log.capture/with-log-messages-for-level ["not-sym" :info] :body)
+                '(metabase.util.log.capture/capture-logp "metabase.foo" :debig "hi")]]
+    (is (thrown? clojure.lang.ExceptionInfo (macroexpand-1 form))
+        (str "Expected ExceptionInfo for " (pr-str form)))))
+
+(deftest rspack-configs-share-cljs-output-excludes-test
+  (let [script (str "const assert = require('node:assert/strict');\n"
+                    "const { CLJS_OUTPUT_PATHS } = require('./frontend/build/shared/rspack/resolve-aliases');\n"
+                    "assert.equal(CLJS_OUTPUT_PATHS.length, 2);\n"
+                    "for (const f of ['./rspack.main.config.js', './rspack.static-viz.config.js',\n"
+                    "  './rspack.embedding-sdk-bundle.config.js', './rspack.embedding-sdk-package.config.js']) {\n"
+                    "  const mod = require(f);\n"
+                    "  const cfg = typeof mod === 'function' ? mod() : (Array.isArray(mod) ? mod[0] : mod);\n"
+                    "  const rule = cfg.module.rules.find((r) =>\n"
+                    "    r && r.exclude && r.test && String(r.test).includes('tsx'));\n"
+                    "  assert.ok(rule && Array.isArray(rule.exclude), f);\n"
+                    "  for (const p of CLJS_OUTPUT_PATHS) assert.ok(rule.exclude.includes(p), f + ' missing ' + p);\n"
+                    "  assert.ok(!rule.exclude.some((e) =>\n"
+                    "    e instanceof RegExp && e.test('/cljs-ts-mage/src/a.ts')), f);\n"
+                    "}\n")
+        {:keys [exit err]} (p/sh {:dir u/project-root-directory :continue true} "node" "-e" script)]
+    (is (zero? exit) err)))
+
+(deftest generated-node-test-runner-rejects-zero-tests-test
+  (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-zero-tests-"})]
+    (try
+      (let [bin (cljs/resolve-binary!)]
+        (fs/create-dirs (fs/path tmp "src" "demo"))
+        (fs/create-dirs (fs/path tmp "test" "demo"))
+        (spit (fs/file tmp "deps.edn") "{:paths [\"src\" \"test\"]}\n")
+        (spit (fs/file tmp "shadow-cljs.edn")
+              "{:builds {:test {:target :node-test :ns-regexp \"^demo\\\\..*-test$\"}}}\n")
+        (spit (fs/file tmp "test" "demo" "empty_test.cljs")
+              "(ns demo.empty-test (:require [cljs.test]))\n")
+        (let [out-dir (str (fs/path tmp "out"))
+              comp    (p/sh {:dir (str tmp) :continue true}
+                            bin "compile" "--project" (str tmp) "--build" "test"
+                            "--mode" "dev" "--no-source-map" "--no-dts" "--out" out-dir)
+              run     (p/sh {:dir (str tmp) :continue true}
+                            "node" (str (fs/path out-dir "node-test-runner.js")))]
+          (is (zero? (:exit comp)) (:err comp))
+          (is (= 1 (:exit run)))
+          (is (str/includes? (:err run) "cljs.test ran 0 tests"))))
+      (finally
+        (fs/delete-tree tmp)))))

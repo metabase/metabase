@@ -34,6 +34,7 @@
               ["./bin/mage alias print zsh" "Prints shell script to put into .zshrc for zsh users"]]
    :requires [[mage.alias :as alias]]
    :arg-schema [:or
+                [:tuple]
                 [:tuple [:enum {:name "shell-type"} "bash" "zsh" "fish"]]
                 [:tuple [:enum {:name "mode"} "install" "print"]
                  [:enum {:name "shell-type"} "bash" "zsh" "fish"]]]
@@ -161,6 +162,7 @@
               ["./bin/mage cljs test" "Compile and run the CLJS test suite under Node"]]
    :arg-schema [:tuple [:enum {:name "action" :desc "One of: compile, release, watch, test"}
                         "compile" "release" "watch" "test"]]
+   :strict-options? true
    :options [[nil "--no-dts" "Skip emitting .d.ts TypeScript declaration files"]
              [nil "--dts-out DIR" "Emit .d.ts files into DIR instead of the JS output directory"]
              [nil "--no-source-map" "Disable Source Map v3 (.js.map) emission"]

@@ -48,9 +48,9 @@ Then select Java 25 in the menu.
 
 ### Supported platforms for ClojureScript (`cljs_ts`)
 
-Frontend builds compile ClojureScript using `cljs_ts`, which ships prebuilt native binaries for **Apple Silicon macOS (`arm64`)**, **Linux (`x86_64` and `arm64`)**, and **Windows via WSL (Ubuntu)**.
+Frontend builds compile ClojureScript using `cljs_ts`, which ships prebuilt native binaries for Apple Silicon macOS (`arm64`), Linux (`x86_64` and `arm64`), and Windows via WSL (Ubuntu).
 
-There is no prebuilt `cljs_ts` binary for Intel macOS (`x86_64`). On Intel Macs, build inside a Linux container (see [VS Code remote containers](#developing-with-vs-code-in-a-remote-container)) or point `CLJS_TS_BIN=/path/to/cljs_ts` at a locally built executable.
+There is no prebuilt `cljs_ts` binary for Intel macOS (`x86_64`). Most Intel Mac developers should build inside a Linux container (see [VS Code remote containers](#developing-with-vs-code-in-a-remote-container)). If you already have a locally built executable, set `CLJS_TS_BIN=/path/to/cljs_ts` and skip the `mise` download during automated setup with `MISE_DISABLE_TOOLS=github:stasgavrylov/cljs-ts`.
 
 ### Running on M1 Apple computers
 

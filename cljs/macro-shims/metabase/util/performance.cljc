@@ -9,8 +9,12 @@
 
 (def ^{:arglists '([coll])} empty? "True when `coll` has no elements." core/empty?)
 (def ^{:arglists '([coll])} not-empty "Returns `nil` when `coll` is empty, otherwise `coll`." core/not-empty)
-(def ^{:arglists '([coll])} first "Returns the first item in `coll`, or `nil` when `coll` is empty or `nil`." core/first)
-(def ^{:arglists '([x])} second "Returns the second item in `x`, or `nil` when `x` has fewer than two items." core/second)
+(def ^{:arglists '([coll])} first
+  "Returns the first item in `coll`, or `nil` when `coll` is empty or `nil`."
+  core/first)
+(def ^{:arglists '([x])} second
+  "Returns the second item in `x`, or `nil` when `x` has fewer than two items."
+  core/second)
 (def ^{:arglists '([f coll] [f val coll])} reduce "Reduces `coll` using `f`." core/reduce)
 (def ^{:arglists '([f coll] [f c1 c2] [f c1 c2 c3] [f c1 c2 c3 & colls])} mapv
   "Eagerly maps `f` over one or more collections into a vector."

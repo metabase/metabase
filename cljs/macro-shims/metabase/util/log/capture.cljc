@@ -19,8 +19,8 @@
       (throw (ex-info (str "Invalid log capture level: " (pr-str level))
                       {::level level, ::valid-levels (keys level->int)}))))
 
-(defn- parse-ns-level
-  "Parses a binding spec into `[namespace-str level-int]`, rejecting invalid shapes and unknown levels."
+(defn- namespace-level-pair
+  "Returns `[namespace-str level-int]` for `ns-level`, throwing `ExceptionInfo` on invalid shapes or unknown levels."
   [ns-level]
   ;; Validates binding specs directly in pure Clojure to avoid loading `clojure.spec.alpha/conform` at expand time.
   (cond
@@ -51,15 +51,18 @@
   Each `messages-fn-sym` is bound to a zero-arity function returning the captured messages vector.
   Throws `ExceptionInfo` at macro-expansion time if `bindings` or any log level is invalid."
   [bindings & body]
-  (when-not (and (vector? bindings) (even? (count bindings)))
-    (throw (ex-info "with-log-messages-for-level requires an even-length binding vector"
+  (when-not (and (vector? bindings) (seq bindings) (even? (count bindings)))
+    (throw (ex-info "with-log-messages-for-level requires a non-empty even-length binding vector"
+                    {::bindings bindings})))
+  (when-not (seq body)
+    (throw (ex-info "with-log-messages-for-level requires at least one body form"
                     {::bindings bindings})))
   (reduce
    (fn [form [messages-fn-binding ns-level]]
      (when-not (symbol? messages-fn-binding)
        (throw (ex-info (str "Log capture binding name must be a symbol: " (pr-str messages-fn-binding))
                        {::binding messages-fn-binding})))
-     (let [[ns-str level-int] (parse-ns-level ns-level)]
+     (let [[ns-str level-int] (namespace-level-pair ns-level)]
        `(metabase.util.log.capture/do-with-log-messages-for-level
          ~ns-str
          ~level-int

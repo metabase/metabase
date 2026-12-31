@@ -472,6 +472,12 @@ cljs:
   - *shared_specs
   - ".github/workflows/cljs.yml"
   - "shadow-cljs.edn"
+  - "bb.edn"
+  - "bin/mage"
+  - "bin/mage.bb"
+  - "mage/src/mage/cli.clj"
+  - "mage/src/mage/util.clj"
+  - "mage/src/mage/color.clj"
 
 build_scripts:
   - "bin/app-db-snapshots/**"

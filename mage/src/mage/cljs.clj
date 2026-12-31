@@ -9,14 +9,14 @@
    [mage.color :as c]
    [mage.util :as u])
   (:import
-   (java.io FileInputStream)
+   (java.io FileInputStream IOException)
    (java.security MessageDigest)))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private default-release-version
-  "Pinned `cljs_ts` release version used when auto-downloading into `./bin/cljs_ts`."
-  "0.1.1")
+  "Pinned `cljs_ts` release version used when auto-downloading managed binaries."
+  "0.1.2")
 
 (def ^:private release-repo "stasgavrylov/cljs-ts")
 
@@ -25,13 +25,13 @@
 
 (def ^:private pinned-release-digests
   "Committed per-platform SHA-256 digests for pinned `cljs_ts` releases."
-  {"0.1.1"
-   {"darwin-arm64" {:tarball "e0df24aafa09a82ff1e213b111589b4d95c1e1ef7d62a4c67a3f06ffffe72d93"
-                    :binary  "09730930df0ed4b738ad41400e27a88fbc4bc17b2451bbe1b935e71524d13065"}
-    "linux-x86_64" {:tarball "faa62ac04758121f621c36efc7994e6e1db741d73b123d7689a5debeec5f63a8"
-                    :binary  "8fe2f1898b56b28b8636e6dcccd92f6f6131850af101831605dc6911286f5fa3"}
-    "linux-arm64"  {:tarball "edeb6f712a9fbb079b8fdf90e713f8cebf20ea285bb639ae1ea6c0ac6adb0044"
-                    :binary  "923a1c8ccbab9e79e25a4149d024168f21cfadf627e2b3043eb4c9fb97297928"}}})
+  {"0.1.2"
+   {"darwin-arm64" {::tarball "da1267158cf9e535c1aa4e92df6e55eee7affd44bdad9ef396bc89f4cb4e2d16"
+                    ::binary  "7886556882dcb652d1246a60eb7bdd82c14648a4c2c9fd4ea843cb8c578cc614"}
+    "linux-x86_64" {::tarball "c132cf030720151a01665ca9cd0122f869fc75a4612213186ed8d7115aa7a186"
+                    ::binary  "0e53f56b3649b122d2b4dedb21dd1ae76fbddde31aaa4dd16e5102f02f1031bd"}
+    "linux-arm64"  {::tarball "b38c2480917dcd7ca212bed1779ae4d3972d8103fcff749a1047fde408810fa1"
+                    ::binary  "10f71f4ea9b91bea1f63684dccb635e0474c9797c53950ff95b447a0fb2c2bf5"}}})
 
 (defn- unsupported-platform-error [os-name os-arch]
   (ex-info (str "Unsupported platform for prebuilt cljs_ts binary: " os-name " / " os-arch)
@@ -92,7 +92,7 @@
     (throw (ex-info (str "Invalid cljs_ts version: " (pr-str version))
                     {::version      version
                      :mage/error    (str "Invalid CLJS_TS_VERSION " (pr-str version)
-                                         ". Expected semantic version such as 0.1.0.")
+                                         ". Expected semantic version such as 0.1.2.")
                      :babashka/exit 1})))
   version)
 
@@ -159,41 +159,58 @@
       (fs/set-posix-file-permissions staged "rwxr-xr-x")
       (try
         (fs/move staged destination {:replace-existing true :atomic-move true})
-        (catch Exception _
+        (catch IOException _
+          (fs/move staged destination {:replace-existing true}))
+        (catch UnsupportedOperationException _
           (fs/move staged destination {:replace-existing true})))
       (str destination)
       (finally
         (fs/delete-if-exists staged)))))
 
-(defn- verify-downloaded-archive [tarball asset tag base-url tmp-dir pinned download-file-fn]
-  (if-let [expected-tarball (:tarball pinned)]
+(defn- release-asset-spec [version platform-suffix pinned-digests]
+  (let [version         (validate-version version)
+        platform-suffix (or platform-suffix
+                            (platform (System/getProperty "os.name") (System/getProperty "os.arch")))
+        tag             (str "v" version)
+        pinned          (get-in pinned-digests [version platform-suffix])]
+    (when (and (contains? pinned-digests version) (nil? pinned))
+      (throw (unsupported-platform-error (System/getProperty "os.name") platform-suffix)))
+    {::version         version
+     ::platform-suffix platform-suffix
+     ::tag             tag
+     ::asset           (str "cljs-ts-" tag "-" platform-suffix ".tar.gz")
+     ::base-url        (str "https://github.com/" release-repo "/releases/download/" tag)
+     ::pinned          pinned}))
+
+(defn- verify-downloaded-archive! [tarball {::keys [asset tag base-url pinned]} tmp-dir download-file-fn]
+  (if-let [expected-tarball (::tarball pinned)]
     (assert-sha256 tarball expected-tarball asset)
     (let [sums-file (fs/file tmp-dir "SHA256SUMS.txt")]
       (download-file-fn (str base-url "/SHA256SUMS.txt") sums-file)
       (verify-sha256 tarball sums-file asset tag))))
 
 (defn download-release!
-  "Downloads, verifies, extracts, and atomically installs `cljs_ts` `version` into `dest-path`.
-  Uses committed SHA-256 digests when `version` is pinned, otherwise verifies against release `SHA256SUMS.txt`.
-  Returns `dest-path` as a string or throws `ExceptionInfo` (`:babashka/exit 1`) on failure."
+  "Downloads, verifies, extracts, and replaces `dest-path` with `cljs_ts` `version` (atomic rename when supported,
+  falling back to non-atomic move otherwise). Uses committed SHA-256 digests when `version` is pinned, otherwise
+  verifies against release `SHA256SUMS.txt`.
+
+  Optional map keys: `:platform-suffix`, `:download-file-fn`, and `:pinned-digests`.
+  Returns `dest-path` as a string. Throws `ExceptionInfo` (`:babashka/exit 1`) on validation, download, digest,
+  or extraction failure; raw filesystem I/O exceptions from temp-dir or install steps may also propagate."
   ([dest-path version] (download-release! dest-path version {}))
-  ([dest-path version {:keys [platform-suffix download-file-fn]
-                       :or   {download-file-fn curl-download!}}]
-   (let [version         (validate-version version)
-         platform-suffix (or platform-suffix
-                             (platform (System/getProperty "os.name") (System/getProperty "os.arch")))
-         tag             (str "v" version)
-         asset           (str "cljs-ts-" tag "-" platform-suffix ".tar.gz")
-         base-url        (str "https://github.com/" release-repo "/releases/download/" tag)
-         pinned          (get-in pinned-release-digests [version platform-suffix])
-         tmp-dir         (fs/create-temp-dir {:prefix "cljs-ts-download-"})]
+  ([dest-path version {:keys [platform-suffix download-file-fn pinned-digests]
+                       :or   {download-file-fn curl-download!
+                              pinned-digests   pinned-release-digests}}]
+   (let [{::keys [platform-suffix tag asset base-url pinned] :as spec}
+         (release-asset-spec version platform-suffix pinned-digests)
+         tmp-dir (fs/create-temp-dir {:prefix "cljs-ts-download-"})]
      (try
        (let [tarball (fs/file tmp-dir asset)]
          (println (c/blue (str "Downloading cljs_ts " tag " (" platform-suffix ") into " dest-path "...")))
          (download-file-fn (str base-url "/" asset) tarball)
-         (verify-downloaded-archive tarball asset tag base-url tmp-dir pinned download-file-fn)
+         (verify-downloaded-archive! tarball spec tmp-dir download-file-fn)
          (let [extracted (extract-binary! tarball tmp-dir asset)]
-           (when-let [expected-binary (:binary pinned)]
+           (when-let [expected-binary (::binary pinned)]
              (assert-sha256 extracted expected-binary (str asset " (cljs_ts)")))
            (install-executable! extracted dest-path)))
        (finally
@@ -218,50 +235,73 @@
 (defn- same-file? [a b]
   (= (canonical-path-str a) (canonical-path-str b)))
 
-(defn- current-platform-or-nil []
-  (try
-    (platform (System/getProperty "os.name") (System/getProperty "os.arch"))
-    (catch Exception _
-      nil)))
+(defn- pinned-binary-digest [target-version platform-suffix pinned-digests]
+  (when (contains? pinned-digests target-version)
+    (or (get-in pinned-digests [target-version platform-suffix ::binary])
+        (throw (unsupported-platform-error (System/getProperty "os.name")
+                                           (or platform-suffix (System/getProperty "os.arch")))))))
 
-(defn- valid-managed-binary? [local-bin target-version platform-suffix]
-  (and (fs/regular-file? local-bin)
-       (fs/executable? local-bin)
-       (if-let [expected-binary (get-in pinned-release-digests [target-version platform-suffix :binary])]
-         (= expected-binary (sha256-file local-bin))
-         (= target-version (installed-version local-bin)))))
+(defn- executable-matches-target? [bin-path target-version expected-binary]
+  (and (fs/regular-file? bin-path)
+       (fs/executable? bin-path)
+       (if expected-binary
+         (= expected-binary (sha256-file bin-path))
+         (= target-version (installed-version bin-path)))))
 
-(defn- matching-external-binary [which-fn local-bin target-version]
+(defn- matching-external-binary [which-fn local-bin target-version expected-binary]
   (when-let [on-path (some-> (which-fn "cljs_ts") str)]
     (when (and (not (same-file? on-path local-bin))
-               (= target-version (installed-version on-path)))
+               (executable-matches-target? on-path target-version expected-binary))
       on-path)))
+
+(defn- managed-cache-path [local-bin target-version platform-suffix]
+  (or local-bin
+      (str (fs/path u/project-root-directory
+                    "bin"
+                    ".cljs_ts-cache"
+                    (str "cljs_ts-" target-version "-" (or platform-suffix "unknown"))))))
+
+(defn- resolve-platform-for-version [target-version platform-suffix pinned-digests]
+  (or platform-suffix
+      (if (contains? pinned-digests target-version)
+        (platform (System/getProperty "os.name") (System/getProperty "os.arch"))
+        (try
+          (platform (System/getProperty "os.name") (System/getProperty "os.arch"))
+          (catch Exception _
+            nil)))))
 
 (defn resolve-binary!
   "Resolves and returns the `cljs_ts` executable path string in precedence order:
-  1. `CLJS_TS_BIN` environment variable (explicit override; throws `ExceptionInfo` if invalid).
-  2. External `cljs_ts` on `PATH` whose `--version` matches target version (`:version`, `CLJS_TS_VERSION`, or `0.1.1`).
-  3. Managed `./bin/cljs_ts` verified by committed SHA-256 digest (or `--version` for unpinned overrides),
+  1. `CLJS_TS_BIN` environment variable (explicit unpinned override).
+  2. External `cljs_ts` on `PATH` matching target version (`:version`, `CLJS_TS_VERSION`, or
+     [[default-release-version]]) — verified by committed SHA-256 digest before execution for pinned releases.
+  3. Version- and platform-qualified managed binary under `./bin/.cljs_ts-cache/`, verified before execution and
      auto-downloaded when missing or mismatched.
 
-  Accepts optional map keys `:env`, `:which-fn`, `:local-bin`, `:version`, `:platform-suffix`, and `:download-fn`.
-  Throws `ExceptionInfo` (`:babashka/exit 1`) when `CLJS_TS_BIN`, version, platform, or download verification fails."
+  Optional map keys: `:env`, `:which-fn`, `:local-bin`, `:version`, `:platform-suffix`, `:pinned-digests`,
+  and `:download-fn`. Throws `ExceptionInfo` (`:babashka/exit 1`) on invalid `CLJS_TS_BIN`, version, unsupported
+  platform for a pinned release, or download verification failure."
   ([] (resolve-binary! {}))
-  ([{:keys [env which-fn local-bin version platform-suffix download-fn]
-     :or   {env         (u/env)
-            which-fn    fs/which
-            local-bin   (str (fs/path u/project-root-directory "bin" "cljs_ts"))
-            download-fn download-release!}}]
+  ([{:keys [env which-fn local-bin version platform-suffix pinned-digests download-fn]
+     :or   {env            (u/env)
+            which-fn       fs/which
+            pinned-digests pinned-release-digests}}]
    (if (contains? env "CLJS_TS_BIN")
      (check-env-bin (get env "CLJS_TS_BIN"))
      (let [target-version  (validate-version (or version
                                                  (some-> (get env "CLJS_TS_VERSION") str/trim not-empty)
                                                  default-release-version))
-           platform-suffix (or platform-suffix (current-platform-or-nil))]
-       (or (matching-external-binary which-fn local-bin target-version)
-           (if (valid-managed-binary? local-bin target-version platform-suffix)
-             (str local-bin)
-             (download-fn (str local-bin) target-version)))))))
+           platform-suffix (resolve-platform-for-version target-version platform-suffix pinned-digests)
+           expected-binary (pinned-binary-digest target-version platform-suffix pinned-digests)
+           managed-bin     (managed-cache-path local-bin target-version platform-suffix)]
+       (or (matching-external-binary which-fn managed-bin target-version expected-binary)
+           (if (executable-matches-target? managed-bin target-version expected-binary)
+             (str managed-bin)
+             (if download-fn
+               (download-fn (str managed-bin) target-version)
+               (download-release! (str managed-bin) target-version
+                                  {:platform-suffix platform-suffix
+                                   :pinned-digests  pinned-digests}))))))))
 
 (defn- step-path-component [current segment]
   (cond
@@ -285,11 +325,12 @@
     (reduce step-path-component start (map str (seq absolute-path)))))
 
 (defn- out-dir [project-dir action out-opt]
-  (let [raw (or (some-> out-opt str/trim not-empty)
-                (case action
-                  "release" "target/cljs_release"
-                  "test"    "target/cljs_test"
-                  "target/cljs_dev"))]
+  (let [raw (if (some? out-opt)
+              (str out-opt)
+              (case action
+                "release" "target/cljs_release"
+                "test"    "target/cljs_test"
+                "target/cljs_dev"))]
     (str (resolve-destination-path (if (fs/absolute? raw)
                                      raw
                                      (fs/path project-dir raw))))))
@@ -310,11 +351,16 @@
                      :mage/error    (str flag " must be a non-negative integer, got: " value)
                      :babashka/exit 1}))))
 
-(defn- validate-args [action {:keys [no-dts dts-out] :as opts}]
+(defn- validate-args [action {:keys [out no-dts dts-out] :as opts}]
   (when-not (#{"compile" "release" "watch" "test"} action)
     (throw (ex-info (str "Unknown action: " action)
                     {::action       action
                      :mage/error    (str "Unknown action '" action "'. Expected one of: compile, release, watch, test.")
+                     :babashka/exit 1})))
+  (when (and (some? out) (str/blank? (str out)))
+    (throw (ex-info "--out must not be blank"
+                    {::out-dir      out
+                     :mage/error    "--out must be a non-empty path."
                      :babashka/exit 1})))
   (when (and no-dts dts-out)
     (throw (ex-info "--no-dts and --dts-out cannot be used together"
@@ -347,8 +393,11 @@
 
 (defn cli-args
   "Returns the CLI argument vector for `cljs_ts` from `action` (`compile`, `release`, `watch`, or `test`)
-  and parsed `options`. Resolves `--out` consistently with [[clean-out-dir!]].
-  Throws `ExceptionInfo` (`:babashka/exit 1`) on invalid actions, incompatible flags, or non-test builds."
+  and `options` (`:project-dir`, `:build`, `:out`, `:no-dts`, `:dts-out`, `:no-source-map`, `:timings`,
+  `:poll-ms`, `:debounce-ms`, `:max-cycles`). Resolves `--out` consistently with [[clean-out-dir!]].
+  When `action` is `\"test\"` and `<project-dir>/shadow-cljs.edn` is readable with a declared target for `:build`,
+  rejects non-`:node-test` targets; unreadable manifests are ignored here and validated by `cljs_ts`.
+  Throws `ExceptionInfo` (`:babashka/exit 1`) on invalid actions, blank `--out`, incompatible flags, or bad target."
   [action {:keys [project-dir build out no-dts dts-out no-source-map]
            :or   {project-dir u/project-root-directory}
            :as   opts}]
@@ -365,31 +414,35 @@
            "--mode" mode "--out" dest (if skip-maps? "--no-source-map" "--source-map")]
           (optional-cli-flags opts skip-dts?))))
 
-(defn- canonical-target-dir [canon-root]
-  (let [raw-target (fs/path canon-root "target")]
-    (if (fs/exists? raw-target)
-      (fs/canonicalize raw-target)
-      raw-target)))
+(defn- resolve-for-project [project-dir destination]
+  (resolve-destination-path (if (fs/absolute? destination)
+                              destination
+                              (fs/path project-dir destination))))
 
 (defn- validate-clean-target [project-dir destination]
-  (let [canon-root   (fs/canonicalize project-dir)
-        target-dir   (canonical-target-dir canon-root)
-        resolved-out (resolve-destination-path destination)
-        protected?   (or (fs/starts-with? canon-root resolved-out) (= resolved-out target-dir))
-        in-target?   (and (fs/starts-with? resolved-out target-dir) (not= resolved-out target-dir))
-        owned?       (fs/regular-file? (fs/path resolved-out ".cljs-ts-manifest.txt"))]
+  (let [canon-root     (fs/canonicalize project-dir)
+        raw-target     (fs/path canon-root "target")
+        target-symlink (fs/sym-link? raw-target)
+        resolved-out   (resolve-for-project project-dir destination)
+        protected?     (or (fs/starts-with? canon-root resolved-out) (= resolved-out raw-target))
+        in-target?     (and (not target-symlink)
+                            (fs/starts-with? resolved-out raw-target)
+                            (not= resolved-out raw-target))
+        owned?         (and (not (and target-symlink (fs/starts-with? resolved-out canon-root)))
+                            (fs/regular-file? (fs/path resolved-out ".cljs-ts-manifest.txt")))]
     (when-not (and (not protected?) (or in-target? owned?))
       (throw (ex-info (str "Refusing to clean unverified output directory: " destination)
                       {::out-dir      destination
                        ::resolved-out (str resolved-out)
                        :mage/error    (str "Refusing to --clean '" destination
-                                           "': only target/* or manifest-owned custom dirs may be cleaned.")
+                                           "': only non-symlink target/* or manifest-owned custom dirs may be cleaned.")
                        :babashka/exit 1})))
     resolved-out))
 
 (defn clean-out-dir!
-  "Safely deletes and recreates `destination` only when it resolves to a subdirectory inside `<project-dir>/target/`
-  or a directory containing `.cljs-ts-manifest.txt`, and is never the repository root, an ancestor, or `target/`.
+  "Safely deletes and recreates `destination` (relative paths resolve against `project-dir`) only when it resolves
+  to a subdirectory inside a non-symlink `<project-dir>/target/` or a directory containing `.cljs-ts-manifest.txt`,
+  and is never the repository root, an ancestor, or `target/`.
   Creates `destination` if absent and returns the resolved path string. Throws `ExceptionInfo` if unsafe."
   [project-dir destination]
   (let [resolved-out (validate-clean-target project-dir destination)]
@@ -417,20 +470,21 @@
 (defn run!
   "Executes `./bin/mage cljs <compile|release|watch|test> [options]` from a parsed Mage task map
   `{:keys [arguments options]}` (optional `:project-dir` and `:bin` overrides for testing).
-  Optionally cleans the validated output directory, runs `cljs_ts`, and runs `node-test-runner.js` for `test`.
-  Returns `nil` on success, exits via [[mage.util/exit]] on non-zero child status, or throws `ExceptionInfo`."
+  Validates arguments and optional `--clean` target before resolving `cljs_ts`, compiles, and runs
+  `node-test-runner.js` for `test`. Returns `nil` on success, exits via [[mage.util/exit]] on non-zero child
+  status, or throws `ExceptionInfo`."
   [{:keys [arguments options project-dir bin]
     :or   {project-dir u/project-root-directory}}]
   (let [action      (first arguments)
         opts        (assoc options :project-dir project-dir)
         args        (cli-args action opts)
-        destination (out-dir project-dir action (:out options))
-        binary      (or bin (resolve-binary!))]
+        destination (out-dir project-dir action (:out options))]
     (when (:clean options)
       (clean-out-dir! project-dir destination))
-    ;; Use `p/shell` directly instead of `mage.shell/sh*` so long-running `watch` sessions
-    ;; inherit stdio without buffering output or hitting `mage.shell`'s 15-minute timeout.
-    (let [{:keys [exit]} (apply p/shell {:dir project-dir :continue true} binary args)]
+    (let [binary (or bin (resolve-binary!))
+          ;; Use `p/shell` directly instead of `mage.shell/sh*` so long-running `watch` sessions
+          ;; inherit stdio without buffering output or hitting `mage.shell`'s 15-minute timeout.
+          {:keys [exit]} (apply p/shell {:dir project-dir :continue true} binary args)]
       (when-not (zero? exit)
         (u/exit exit)))
     (when (= action "test")
