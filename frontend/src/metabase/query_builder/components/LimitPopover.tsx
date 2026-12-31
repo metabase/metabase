@@ -7,10 +7,10 @@ import CS from "metabase/css/core/index.css";
 import { LimitInput } from "metabase/querying/components/LimitInput";
 import { Box, Radio, Stack } from "metabase/ui";
 import { formatNumber } from "metabase/utils/formatting";
-import { HARD_ROW_LIMIT } from "metabase-lib/v1/queries/utils";
 
 interface LimitPopoverProps {
   limit: number | null;
+  maxRows: number;
   onChangeLimit: (limit: number | null) => void;
   onClose: () => void;
   className?: string;
@@ -18,13 +18,14 @@ interface LimitPopoverProps {
 
 export const LimitPopover = ({
   limit,
+  maxRows,
   onChangeLimit,
   onClose,
   className,
 }: LimitPopoverProps) => {
   const [isCustom, setIsCustom] = useState(limit != null);
   const [value, setValue] = useState(
-    limit != null ? String(limit) : String(HARD_ROW_LIMIT),
+    limit != null ? String(limit) : String(maxRows),
   );
   const inputRef = useRef<HTMLInputElement>(null);
   // Set when the popover is dismissed with Escape so the pending value is
@@ -74,7 +75,7 @@ export const LimitPopover = ({
         <Stack gap="sm">
           <Radio
             value="maximum"
-            label={t`Show maximum (first ${formatNumber(HARD_ROW_LIMIT)})`}
+            label={t`Show maximum (first ${formatNumber(maxRows)})`}
           />
           <Radio value="custom" label={t`Set custom limit`} />
         </Stack>

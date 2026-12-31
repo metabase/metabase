@@ -5,7 +5,10 @@ import {
   setupDatabasesEndpoints,
   setupUnauthorizedDatabasesEndpoints,
 } from "__support__/server-mocks";
-import { createMockQueryBuilderState } from "__support__/state";
+import {
+  createMockQueryBuilderState,
+  createMockSettingsState,
+} from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
   fireEvent,
@@ -17,8 +20,11 @@ import { formatNumber } from "metabase/utils/formatting";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import { HARD_ROW_LIMIT } from "metabase-lib/v1/queries/utils";
-import type { Card, Dataset, UnsavedCard } from "metabase-types/api";
+import {
+  DEFAULT_PIVOT_MAX_RESULT_ROWS,
+  HARD_ROW_LIMIT,
+} from "metabase-lib/v1/queries/utils";
+import type { Card, Dataset, Settings, UnsavedCard } from "metabase-types/api";
 import {
   createMockCard,
   createMockDataset,
@@ -36,6 +42,7 @@ type SetupOpts = {
   result?: Dataset;
   isResultDirty?: boolean;
   isReadOnly?: boolean;
+  settings?: Partial<Settings>;
 };
 
 function patchQuestion(question: Question) {
@@ -57,6 +64,7 @@ async function setup({
   result = createMockDataset(),
   isResultDirty = false,
   isReadOnly = false,
+  settings,
 }: SetupOpts) {
   const databases = [createSampleDatabase()];
   const metadata = createMockMetadata({
@@ -89,6 +97,7 @@ async function setup({
         databases: isReadOnly ? [] : databases,
         questions: "id" in card ? [card] : [],
       }),
+      ...(settings ? { settings: createMockSettingsState(settings) } : {}),
     },
   });
 
@@ -358,6 +367,82 @@ describe("QuestionRowCount", () => {
           expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
         });
       });
+    });
+  });
+
+  describe("pivot query", () => {
+    it("shows the pivot maximum in the limit popover", async () => {
+      await setup({
+        question: createAdHocStructuredCard({ display: "pivot" }),
+      });
+
+      await userEvent.click(await screen.findByLabelText("Row count"));
+
+      expect(
+        await screen.findByRole("radio", {
+          name: `Show maximum (first ${formatNumber(DEFAULT_PIVOT_MAX_RESULT_ROWS)})`,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByPlaceholderText("Pick a limit"),
+      ).toHaveDisplayValue(String(DEFAULT_PIVOT_MAX_RESULT_ROWS));
+    });
+
+    it("uses a custom pivot-max-result-rows setting for the maximum label", async () => {
+      const pivotMaxResultRows = 50000;
+      await setup({
+        question: createAdHocStructuredCard({ display: "pivot" }),
+        settings: { "pivot-max-result-rows": pivotMaxResultRows },
+      });
+
+      await userEvent.click(await screen.findByLabelText("Row count"));
+
+      expect(
+        await screen.findByRole("radio", {
+          name: `Show maximum (first ${formatNumber(pivotMaxResultRows)})`,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByPlaceholderText("Pick a limit"),
+      ).toHaveDisplayValue(String(pivotMaxResultRows));
+    });
+
+    it("keeps the table maximum when pivot-max-result-rows is customized", async () => {
+      await setup({
+        question: createAdHocStructuredCard(),
+        settings: { "pivot-max-result-rows": 50000 },
+      });
+
+      await userEvent.click(await screen.findByLabelText("Row count"));
+
+      expect(
+        await screen.findByRole("radio", {
+          name: `Show maximum (first ${formatNumber(HARD_ROW_LIMIT)})`,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows the pivot maximum after resetting a dirty pivot query", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard({
+          display: "pivot",
+          dataset_query: getDatasetQueryWithLimit(25),
+        }),
+        result: createMockDataset(),
+        isResultDirty: true,
+      });
+
+      await userEvent.click(rowCount);
+      await userEvent.click(
+        await screen.findByRole("radio", { name: /Show maximum/i }),
+      );
+      await userEvent.click(rowCount);
+
+      await waitFor(() =>
+        expect(rowCount).toHaveTextContent(
+          `Showing first ${formatNumber(DEFAULT_PIVOT_MAX_RESULT_ROWS)} rows`,
+        ),
+      );
     });
   });
 

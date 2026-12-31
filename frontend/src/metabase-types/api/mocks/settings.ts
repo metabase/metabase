@@ -446,6 +446,7 @@ export const createMockSettings = (
   "default-embedding-themes-seeded": true,
   "notebook-native-preview-sidebar-width": null,
   "query-analysis-enabled": false,
+  "pivot-max-result-rows": 200000,
   "check-for-updates": true,
   "trial-banner-dismissal-timestamp": null,
   "license-token-missing-banner-dismissal-timestamp": [],
