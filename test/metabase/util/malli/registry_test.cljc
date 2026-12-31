@@ -86,6 +86,7 @@
       [true  false false true] (mc/schema [:maybe ::id])
       [false true  false true] (compiled-id-schema {::id ::exported-id})
       [false false true  true] (compiled-id-schema {::id :keyword})
+      [false true  false true] (mc/schema [:maybe ::id] {:registry (assoc (mc/default-schemas) ::id :string)})
       [true  false false true] [:maybe ::id])))
 
 (deftest ^:parallel validator-compiled-schema-cache-test
@@ -96,6 +97,35 @@
       (let [schema (compile-schema)]
         (is (= 0 (with-returning-cache-miss-count
                    (mr/validator schema))))))))
+
+(deftest validator-redefined-schema-test
+  (testing "a schema that was compiled before a definition changed is validated by the new definition"
+    (doseq [compile-schema [#(mc/schema [:maybe ::redefined])
+                            #(compiled-id-schema {::id [:ref ::redefined]})]]
+      (mr/register! ::redefined :int)
+      (let [schema (compile-schema)]
+        (is (= [true false] (map (mr/validator schema) [1 "a"])))
+        (mr/register! ::redefined :string)
+        (is (= [false true] (map (mr/validator schema) [1 "a"])))
+        (is (= [false true] (map (mr/validator [:maybe ::redefined]) [1 "a"])))))))
+
+(deftest ^:parallel validator-mixed-registries-test
+  (let [part (compiled-id-schema {::id ::exported-id})]
+    (testing "a schema with a reference that was compiled with another registry is refused"
+      (are [form] (thrown-with-msg? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error)
+                                    #"different registries"
+                                    (mr/validator (mc/schema form)))
+        [:vector part]
+        [:map [:id part]]))
+    (testing "and the validator of its form is right"
+      (is (= [true false] (map (mr/validator [:vector [:maybe ::id]]) [[1] ["a"]]))))
+    (testing "a part without references is fine"
+      (is (= [true false]
+             (map (mr/validator (compiled-id-schema {::id [:or (mc/schema :int) :keyword]})) [1 "a"]))))
+    (testing "a part whose form gives its registry is fine"
+      (is (= [false true]
+             (map (mr/validator (mc/schema [:vector [:schema {:registry {::id ::exported-id}} [:maybe ::id]]]))
+                  [[1] ["a"]]))))))
 
 (deftest ^:parallel explainer-test
   (is (= ["should be an integer"]

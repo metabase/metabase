@@ -257,14 +257,14 @@
                                     {"click_behavior" {"type" "link" "parameterMapping" {"k" mapping}}})
                      [:click_behavior :parameterMapping "k"]))))))
 
-(def ^:private external-visualization-settings
+(mr/def ::external-visualization-settings
   [:schema {:registry lib.schema.id/external-registry} [:ref ::lib.schema.visualization/visualization-settings]])
 
 (deftest ^:parallel recompiled-normalizer-reuses-cached-validators-test
   (testing "compiling the normalizer again adds nothing to the validator cache (#91531)"
-    (doseq [schema [::lib.schema.visualization/visualization-settings external-visualization-settings]]
+    (doseq [schema [::lib.schema.visualization/visualization-settings ::external-visualization-settings]]
       (testing (pr-str schema)
-        ;; a `:ref` is only compiled when it first decodes a value
+        ;; the decoder compiles a `:ref` only when it first decodes a value through it
         (let [compile-normalizer #((mc/decoder schema (mtx/transformer {:name :normalize}))
                                    {:column_settings {"[\"name\",\"ID\"]" {:column_title "ID"}}})]
           (compile-normalizer)
@@ -277,4 +277,4 @@
                                       {:column_title "Order"}}
                     :click_behavior  {:type "action", :tableId ["My Database" "PUBLIC" "ORDERS"]}}]
       (is (= settings
-             (lib/normalize external-visualization-settings settings))))))
+             (lib/normalize ::external-visualization-settings settings))))))

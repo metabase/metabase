@@ -36,11 +36,15 @@
            :cljs (.get regex-schema-cache-keys schema)))
       (let [k (schema-cache-key schema)]
         ;; Only a schema with a regex gets an entry. For any other, the key equals the schema, so the value would hold
-        ;; its own weak key and the entry would never go.
-        (when (and (coll? schema) (not= k schema))
-          #?(:clj  (.put ^com.google.common.cache.Cache regex-schema-cache-keys schema k)
-             :cljs (.set regex-schema-cache-keys schema k)))
-        k)))
+        ;; its own weak key and the entry would never go. The schema itself is then the key, not the equal copy that the
+        ;; walk makes, so looking it up again needs no deep comparison.
+        (if (= k schema)
+          schema
+          (do
+            (when (coll? schema)
+              #?(:clj  (.put ^com.google.common.cache.Cache regex-schema-cache-keys schema k)
+                 :cljs (.set regex-schema-cache-keys schema k)))
+            k)))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *cache-miss-hook*
@@ -66,9 +70,9 @@
      :cljs (volatile! (js/WeakRef. value))))
 
 (defn cached
-  "Get a cached value for `k` + `schema`. Cache is cleared whenever a schema is (re)defined
-  with [[metabase.util.malli.registry/def]]. If value doesn't exist, `value-thunk` is used to calculate (and cache)
-  it.
+  "Get a cached value for `k` + `schema`, a schema or a key that stands for one. Cache is cleared whenever a schema is
+  (re)defined with [[metabase.util.malli.registry/def]]. If value doesn't exist, `value-thunk` is used to calculate
+  (and cache) it.
 
   You generally shouldn't use this outside of this namespace unless you have a really good reason to do so! Make sure
   you used namespaced keys if you are using it elsewhere."
@@ -90,50 +94,100 @@
     (cached :ref schema #(mc/-into-schema (mc/-ref-schema) {} [schema] {}))
     (cached :schema schema #(mc/schema schema))))
 
+(defn- identity-cache
+  "A cache for [[identity-cached]]. Keys are weak and compared by identity."
+  []
+  ;; values are soft, since one that holds its own key would keep it alive; a `js/WeakMap` doesn't have that problem
+  #?(:clj  (.build (.softValues (.weakKeys (com.google.common.cache.CacheBuilder/newBuilder))))
+     :cljs (js/WeakMap.)))
+
+(defn- identity-cached [cache k value-thunk]
+  (or #?(:clj  (.getIfPresent ^com.google.common.cache.Cache cache k)
+         :cljs (.get cache k))
+      (let [v (value-thunk)]
+        #?(:clj  (.put ^com.google.common.cache.Cache cache k v)
+           :cljs (.set cache k v))
+        v)))
+
+(def ^:private registry->local-definitions (identity-cache))
+
 (defn- local-definitions
-  "The definitions of `registry` that the default registry doesn't have, or has different ones of."
-  [registry]
-  (let [default-definitions (malli.registry/schemas mc/default-registry)]
-    (into {}
-          (remove (fn [[k definition]]
-                    (identical? definition (get default-definitions k))))
-          (malli.registry/schemas registry))))
+  "The definitions of `local-registry` that aren't `identical?` to the default registry's definition of the same name."
+  [local-registry]
+  (identity-cached
+   registry->local-definitions local-registry
+   (fn []
+     (let [default-definitions (malli.registry/schemas mc/default-registry)]
+       (into {}
+             (remove (fn [[k definition]]
+                       (identical? definition (get default-definitions k))))
+             (malli.registry/schemas (malli.registry/registry local-registry)))))))
+
+(defn- schema-registry
+  "The registry `compiled-schema` was compiled with, as it was given: [[mc/-registry]] makes a new object from a map."
+  [compiled-schema]
+  (:registry (mc/options compiled-schema) mc/default-registry))
+
+(defn- hides-registry?
+  "Whether `x`, a compiled schema or one of its children, has a reference that was compiled with a registry other than
+  `registry` and whose registry isn't in the form of `x`."
+  [registry x]
+  (cond
+    ;; an entry of a `:map`, `:multi` and the like
+    (vector? x)                       (boolean (some #(hides-registry? registry %) x))
+    (not (mc/schema? x))              false
+    (#{:ref ::mc/schema} (mc/type x)) (not (identical? registry (schema-registry x)))
+    :else                             (let [registry (if (:registry (mc/properties x))
+                                                       (schema-registry x)
+                                                       registry)]
+                                        (boolean (some #(hides-registry? registry %) (mc/children x))))))
+
+(def ^:private compiled-schema->cache-key (identity-cache))
 
 (defn- compiled-schema-cache-key
-  "A cache key for the compiled `schema`. Compiling the same form again makes a schema that isn't `=` to the one before,
-  so the schema itself would add an entry on every compilation. The form alone means a different schema in a different
-  registry, so the key of a schema compiled with a local registry has its definitions too."
-  [schema]
-  (let [registry (mc/-registry (mc/options schema))]
-    (if (identical? registry mc/default-registry)
-      (mc/form schema)
-      [::local-registry (local-definitions registry) (mc/form schema)])))
+  "A cache key that is equal for two compiled schemas with the same form and the same definitions. Throws if
+  `compiled-schema` has a reference that was compiled with another registry and its form doesn't show that."
+  [compiled-schema]
+  (identity-cached
+   compiled-schema->cache-key compiled-schema
+   (fn []
+     (let [registry (schema-registry compiled-schema)]
+       (when (hides-registry? registry compiled-schema)
+         (throw (ex-info "Can't cache a validator for a schema with references compiled with different registries"
+                         {:schema (mc/form compiled-schema)})))
+       (schema-cache-key
+        (if (identical? registry mc/default-registry)
+          (mc/form compiled-schema)
+          [::local-registry (local-definitions registry) (mc/form compiled-schema)]))))))
+
+(defn- make-validator [schema]
+  (let [validator (try
+                    ;; this is the sanctioned caching wrapper; it must call raw malli once to build the cached fn
+                    #_{:clj-kondo/ignore [:discouraged-var]}
+                    (mc/validator (if (mc/schema? schema)
+                                    ;; compile it again, since a definition may have changed since it was compiled
+                                    (mc/schema (mc/form schema) (mc/options schema))
+                                    (cached-schema schema)))
+                    (catch #?(:clj Throwable :cljs :default) e
+                      (throw (ex-info (str "Error making validator for " (pr-str schema) ":" (ex-message e))
+                                      {:schema schema}
+                                      e))))]
+    ;; Only memoize in tests/dev for now, in prod validation is mostly disabled and this stuff is fairly
+    ;; experimental, and we don't want to blow up instances because of the increased memory usage. Once it
+    ;; bakes a bit we can see whether it's useful to enable it in prod
+    #?(:clj  (if config/is-prod?
+               validator
+               (mr.validator-cache/memoized-validator validator))
+       :cljs validator)))
 
 (defn validator
-  "Fetch a cached [[mc/validator]] for `schema`, a schema form or a compiled schema, creating one if needed. The cache is
-  flushed whenever the registry changes."
+  "Fetch a cached [[mc/validator]] for `schema`, a schema form or a compiled schema, creating one if needed. The cache
+  is flushed whenever the registry changes. Throws for a compiled schema with references compiled with
+  different registries, which its form doesn't show."
   [schema]
-  (letfn [(make-validator* []
-            (try
-              ;; this is the sanctioned caching wrapper; it must call raw malli once to build the cached fn
-              #_{:clj-kondo/ignore [:discouraged-var]}
-              (mc/validator (if (mc/schema? schema) schema (cached-schema schema)))
-              (catch #?(:clj Throwable :cljs :default) e
-                (throw (ex-info (str "Error making validator for " (pr-str schema) ":" (ex-message e))
-                                {:schema schema}
-                                e)))))
-          (make-validator []
-            (let [validator (make-validator*)]
-              ;; Only memoize in tests/dev for now, in prod validation is mostly disabled and this stuff is fairly
-              ;; experimental, and we don't want to blow up instances because of the increased memory usage. Once it
-              ;; bakes a bit we can see whether it's useful to enable it in prod
-              #?(:clj  (if config/is-prod?
-                         validator
-                         (mr.validator-cache/memoized-validator validator))
-                 :cljs validator)))]
-    (cached :validator
-            (if (mc/schema? schema) (compiled-schema-cache-key schema) schema)
-            make-validator)))
+  (cached :validator
+          (if (mc/schema? schema) (compiled-schema-cache-key schema) schema)
+          #(make-validator schema)))
 
 (defn validate
   "[[mc/validate]], but uses a cached validator from [[validator]]."
