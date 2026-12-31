@@ -50,7 +50,10 @@ export function formatTimelineDateTime(
   time: string,
   formatting?: DateFormattingSettings,
 ): string {
-  const dateFormat = formatting?.date_style ?? DEFAULT_DATE_STYLE;
+  const dateFormat = (formatting?.date_style ?? DEFAULT_DATE_STYLE).replace(
+    /\//g,
+    formatting?.date_separator ?? "/",
+  );
   return dayjs(time).format(`${dateFormat}, ${getClockFormat(formatting)}`);
 }
 

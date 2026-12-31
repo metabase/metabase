@@ -45,11 +45,21 @@ const DATE_STYLE_TO_FORMAT: DATE_STYLE_TO_FORMAT_TYPE = {
   "M/D/YYYY": {
     month: "M/YYYY",
   },
+  "MM/DD/YYYY": {
+    month: "MM/YYYY",
+  },
   "D/M/YYYY": {
     month: "M/YYYY",
   },
+  "DD/MM/YYYY": {
+    month: "MM/YYYY",
+  },
   "YYYY/M/D": {
     month: "YYYY/M",
+    quarter: "YYYY - [Q]Q",
+  },
+  "YYYY/MM/DD": {
+    month: "YYYY/MM",
     quarter: "YYYY - [Q]Q",
   },
   "MMMM D, YYYY": {
@@ -63,6 +73,12 @@ const DATE_STYLE_TO_FORMAT: DATE_STYLE_TO_FORMAT_TYPE = {
     month: "MMMM YYYY",
   },
 };
+
+const ZERO_PADDED_DATE_STYLES = new Set([
+  "MM/DD/YYYY",
+  "DD/MM/YYYY",
+  "YYYY/MM/DD",
+]);
 
 const DATE_RANGE_MONTH_PLACEHOLDER = "<MONTH>";
 
@@ -853,7 +869,7 @@ function getWeekFormatSpecsWithDateStyle(
   const D = "D";
   const Y = "YYYY";
 
-  // Handle numeric date formats (M/D/YYYY, D/M/YYYY, YYYY/M/D)
+  // Handle numeric date formats (M/D/YYYY, D/M/YYYY, YYYY/M/D, and their zero-padded versions)
   if (dateStyle === "M/D/YYYY") {
     return [
       {
@@ -973,6 +989,21 @@ function getWeekFormatSpecsWithDateStyle(
           verbose: {
             output: "2017/1/1 – 2018/2/4",
             input: ["2017-01-01", "2018-02-04"],
+          },
+        },
+      },
+    ];
+  } else if (ZERO_PADDED_DATE_STYLES.has(dateStyle)) {
+    const fullDate = dateStyle.replace(/\//g, dateSeparator);
+    return [
+      {
+        same: null,
+        format: [fullDate, fullDate],
+        dashPad: " ",
+        tests: {
+          verbose: {
+            output: "2017/01/01 – 2017/01/07",
+            input: ["2017-01-01", "2017-01-07"],
           },
         },
       },
@@ -1375,10 +1406,16 @@ export function formatDateTimeWithUnit(
 
 const EXAMPLE_DATE = dayjs("2018-01-31 17:24");
 
+/**
+ * Returns one option per distinct format. When styles share a format for
+ * `unit`, a zero-padded `selectedStyle` wins, so it stays valid. Other styles
+ * keep the first option, so saved questions with them do not change.
+ */
 export function getDateStyleOptionsForUnit(
   unit: DatetimeUnit | undefined,
   abbreviate = false,
   separator?: string,
+  selectedStyle?: string,
 ) {
   // hour-of-day shouldn't have any date style. It's handled as a time instead.
   // Other date parts are handled as dates, but hour-of-day needs to use the
@@ -1392,19 +1429,23 @@ export function getDateStyleOptionsForUnit(
     dateStyleOption("D MMMM, YYYY", unit, abbreviate, separator),
     dateStyleOption("dddd, MMMM D, YYYY", unit, abbreviate, separator),
     dateStyleOption("M/D/YYYY", unit, abbreviate, separator),
+    dateStyleOption("MM/DD/YYYY", unit, abbreviate, separator),
     dateStyleOption("D/M/YYYY", unit, abbreviate, separator),
+    dateStyleOption("DD/MM/YYYY", unit, abbreviate, separator),
     dateStyleOption("YYYY/M/D", unit, abbreviate, separator),
+    dateStyleOption("YYYY/MM/DD", unit, abbreviate, separator),
   ];
-  const seen = new Set();
-  return options.filter((option) => {
+  const optionsByFormat = options.reduce((byFormat, option) => {
     const format = getDateFormatFromStyle(option.value, unit);
-    if (seen.has(format)) {
-      return false;
-    } else {
-      seen.add(format);
-      return true;
+    const isSelectedZeroPaddedStyle =
+      option.value === selectedStyle &&
+      ZERO_PADDED_DATE_STYLES.has(option.value);
+    if (!byFormat.has(format) || isSelectedZeroPaddedStyle) {
+      byFormat.set(format, option);
     }
-  });
+    return byFormat;
+  }, new Map<string | undefined, (typeof options)[number]>());
+  return [...optionsByFormat.values()];
 }
 
 function dateStyleOption(

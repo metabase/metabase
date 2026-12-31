@@ -475,6 +475,19 @@ describe("getDateFilterDisplayName", () => {
       },
       displayName: "Tue Mar 5, 2024 12:00 AM",
     },
+    {
+      value: {
+        type: "specific",
+        operator: "=",
+        values: [new Date(2024, 2, 5)],
+        hasTime: false,
+      },
+      formattingSettings: {
+        date_style: "YYYY/MM/DD",
+        date_separator: "-",
+      },
+      displayName: "2024-03-05",
+    },
   ])(
     "should format a relative date filter",
     ({ value, displayName, withPrefix, formattingSettings }) => {

@@ -135,7 +135,10 @@ const EventForm = ({
                 name="timestamp"
                 title={t`Date`}
                 flex={1}
-                valueFormat={dateSettings?.date_style}
+                valueFormat={dateSettings?.date_style?.replace(
+                  /\//g,
+                  dateSettings.date_separator ?? "/",
+                )}
                 onChange={(date) => {
                   if (date) {
                     setFieldValue(
