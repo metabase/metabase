@@ -435,7 +435,8 @@
                                        (map :content (rest rows)))}))]
           (testing "To apply the custom metadata to a model, you must explicitly pass the result metadata"
             (let [query-results (qp/process-query
-                                 (assoc-in model-query [:info :metadata/model-metadata] model-metadata))
+                                 (assoc model-query :info {:metadata/model-metadata   model-metadata
+                                                           :metadata/own-model-query? true}))
                   {:keys [expected actual]} (create-comparison-results query-results model-card)]
               (is (= expected actual))))
           (testing "A question based on a model will use the underlying model's metadata"

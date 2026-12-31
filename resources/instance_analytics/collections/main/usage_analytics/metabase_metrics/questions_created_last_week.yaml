@@ -75,7 +75,6 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: created_at
   lib/desired-column-alias: created_at
-  lib/from-model?: true
   lib/original-display-name: Created At
   lib/original-name: created_at
   lib/source: source/previous-stage

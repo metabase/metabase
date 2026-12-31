@@ -686,7 +686,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -708,7 +707,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -803,7 +801,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -825,7 +822,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -915,7 +911,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -937,7 +932,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1032,7 +1026,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1054,7 +1047,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1149,7 +1141,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1171,7 +1162,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1266,7 +1256,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1288,7 +1277,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1383,7 +1371,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1405,7 +1392,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1500,7 +1486,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1522,7 +1507,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1617,7 +1601,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1639,7 +1622,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1734,7 +1716,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1756,7 +1737,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1851,7 +1831,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1873,7 +1852,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -1968,7 +1946,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -1990,7 +1967,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2085,7 +2061,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2107,7 +2082,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2202,7 +2176,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2224,7 +2197,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2314,7 +2286,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2336,7 +2307,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2431,7 +2401,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2453,7 +2422,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2544,7 +2512,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2566,7 +2533,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2661,7 +2627,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2683,7 +2648,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2778,7 +2742,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2800,7 +2763,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -2893,7 +2855,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -2915,7 +2876,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3010,7 +2970,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3032,7 +2991,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3127,7 +3085,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3149,7 +3106,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3244,7 +3200,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3266,7 +3221,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3359,7 +3313,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3381,7 +3334,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3476,7 +3428,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3498,7 +3449,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3593,7 +3543,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3615,7 +3564,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3710,7 +3658,6 @@ dataset_query:
           unexpected: true
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3732,7 +3679,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3827,7 +3773,6 @@ dataset_query:
         lib/desired-column-alias:
           unexpected: true
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3849,7 +3794,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -3944,7 +3888,6 @@ dataset_query:
         lib/desired-column-alias: text
         lib/expression-name:
           unexpected: true
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3966,7 +3909,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4060,8 +4002,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?:
-          unexpected: true
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -4083,7 +4023,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4177,7 +4116,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias:
           unexpected: true
         lib/options:
@@ -4200,7 +4138,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4294,7 +4231,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           unexpected: true
@@ -4316,7 +4252,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4410,7 +4345,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           unexpected: true
@@ -4433,7 +4367,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4527,7 +4460,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name:
@@ -4550,7 +4482,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4644,7 +4575,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -4663,7 +4593,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4757,7 +4686,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -4780,7 +4708,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4874,7 +4801,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -4897,7 +4823,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -4991,7 +4916,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5014,7 +4938,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5108,7 +5031,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5131,7 +5053,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5225,7 +5146,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5248,7 +5168,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5342,7 +5261,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5365,7 +5283,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5459,7 +5376,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5482,7 +5398,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5576,7 +5491,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5599,7 +5513,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5693,7 +5606,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5716,7 +5628,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5810,7 +5721,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5833,7 +5743,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -5927,7 +5836,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -5950,7 +5858,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -6044,7 +5951,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -6067,7 +5973,6 @@ dataset_query:
           unexpected: true
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -6161,7 +6066,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -6184,7 +6088,6 @@ dataset_query:
         lib/source:
           unexpected: true
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -6278,7 +6181,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -6301,7 +6203,6 @@ dataset_query:
         lib/source: source/table-defaults
         lib/source-column-alias:
           unexpected: true
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -6395,7 +6296,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -6417,8 +6317,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name:
-          unexpected: true
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -6512,7 +6410,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -6534,7 +6431,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid:
           unexpected: true
         lib/temporal-unit: day-of-year
@@ -6629,7 +6525,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -6651,7 +6546,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit:
           unexpected: true
@@ -6720,7 +6614,6 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -6795,7 +6688,6 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -6869,7 +6761,6 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -6943,7 +6834,6 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -7018,7 +6908,6 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -7091,7 +6980,6 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -7167,7 +7055,6 @@ dataset_query:
             unexpected: true
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -7241,7 +7128,6 @@ dataset_query:
           min-value: 1.5
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -7558,7 +7444,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -7580,7 +7465,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -7675,7 +7559,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -7697,7 +7580,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -7792,7 +7674,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -7814,7 +7695,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -7909,7 +7789,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -7931,7 +7810,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8026,7 +7904,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8048,7 +7925,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8143,7 +8019,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8165,7 +8040,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8260,7 +8134,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8282,7 +8155,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8377,7 +8249,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8399,7 +8270,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8494,7 +8364,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8516,7 +8385,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8605,7 +8473,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8627,7 +8494,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8716,7 +8582,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8738,7 +8603,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8829,7 +8693,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8851,7 +8714,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -8945,7 +8807,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -8967,7 +8828,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9062,7 +8922,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9084,7 +8943,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9179,7 +9037,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9201,7 +9058,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9296,7 +9152,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9318,7 +9173,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9408,7 +9262,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9430,7 +9283,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9525,7 +9377,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9547,7 +9398,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9642,7 +9492,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9664,7 +9513,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9754,7 +9602,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9776,7 +9623,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9871,7 +9717,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -9893,7 +9738,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -9983,7 +9827,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10005,7 +9848,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10100,7 +9942,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10122,7 +9963,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10217,7 +10057,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10239,7 +10078,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10332,7 +10170,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10354,7 +10191,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10443,7 +10279,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10465,7 +10300,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10560,7 +10394,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10582,7 +10415,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10677,7 +10509,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10699,7 +10530,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10792,7 +10622,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10814,7 +10643,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -10909,7 +10737,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -10931,7 +10758,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11026,7 +10852,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11048,7 +10873,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11143,7 +10967,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11165,7 +10988,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11260,7 +11082,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11282,7 +11103,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11377,7 +11197,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11399,7 +11218,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11494,7 +11312,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11516,7 +11333,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11611,7 +11427,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11633,7 +11448,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11728,7 +11542,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11750,7 +11563,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - unexpected: true
@@ -11846,7 +11658,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11868,7 +11679,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -11963,7 +11773,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -11985,7 +11794,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -12080,7 +11888,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -12102,7 +11909,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: false
@@ -12196,7 +12002,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -12218,7 +12023,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       source-query:

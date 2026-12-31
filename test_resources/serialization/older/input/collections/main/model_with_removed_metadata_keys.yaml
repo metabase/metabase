@@ -1,0 +1,29 @@
+# Columns of a model with `lib/from-model?`, `lib/model-display-name` and `lib/source-display-name`, which are gone.
+name: Removed metadata keys
+entity_id: older_model_removed_k
+creator_id: user@example.com
+display: table
+type: model
+query_type: query
+table_id: [Fixture Database, PUBLIC, ORDERS]
+database_id: Fixture Database
+dataset_query:
+  database: Fixture Database
+  lib/type: mbql/query
+  stages:
+  - lib/type: mbql.stage/mbql
+    source-table: [Fixture Database, PUBLIC, ORDERS]
+result_metadata:
+- name: ID
+  display_name: Order number
+  base_type: type/Integer
+  lib/from-model?: true
+  lib/model-display-name: Order number
+  lib/source-display-name: ID
+parameters: []
+parameter_mappings: []
+visualization_settings: {}
+serdes/meta:
+- id: older_model_removed_k
+  label: removed_metadata_keys
+  model: Card

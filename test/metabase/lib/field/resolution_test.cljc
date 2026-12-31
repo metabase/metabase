@@ -1910,12 +1910,11 @@
                :table-id                  (meta/id :products)
                :visibility-type           :normal
                :lib/card-id               1
-               :lib/from-model?           true
                :lib/original-display-name "[RENAMED]"
-               :lib/original-join-alias   "Products"
+               :lib/original-join-alias   (symbol "nil #_\"key is not present.\"")
                :lib/original-name         "ID_2"
                :lib/type                  :metadata/column}
-              (#'lib.field.resolution/additional-metadata-from-source-card
+              (#'lib.field.resolution/add-metadata-from-source-card
                query
                -1
                (lib/normalize

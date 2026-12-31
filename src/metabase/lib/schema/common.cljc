@@ -383,7 +383,8 @@
                            :metabase.lib.field/simple-display-name
                            :metabase.lib.query/transformation-added-base-type
                            :lib/stage-metadata :condition :parameters :dimension :field-id :strategy :lib/uuid :lib/type
-                           :model/inner_ident :stages :lib/model-display-name]
+                           :model/inner_ident :stages :lib/model-display-name :lib/from-model?
+                           :lib/source-display-name]
                   :string]]
   (let [fn-schemas (map (fn [[k message]]
                           [:fn

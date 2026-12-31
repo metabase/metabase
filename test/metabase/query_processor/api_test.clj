@@ -606,6 +606,57 @@
           (is (= (display-names "dataset")
                  (display-names "dataset/stats"))))))))
 
+(defn- orders-model
+  "A model on the orders table whose `CREATED_AT` column has edited metadata."
+  [query]
+  {:type            :model
+   :dataset_query   query
+   :result_metadata (let [mp (mt/metadata-provider)]
+                      (mapv #(cond-> % (= "CREATED_AT" (:name %)) (assoc :display_name    "Ordered on"
+                                                                         :description     "Order date"
+                                                                         :visibility_type :details-only))
+                            (:result_metadata (mt/card-with-source-metadata-for-query
+                                               (lib/query mp (lib.metadata/table mp (mt/id :orders)))))))})
+
+(deftest model-metadata-only-applies-to-model-columns-test
+  (testing "POST /api/dataset on a model does not apply its metadata to a joined column with the same name"
+    (let [mp (mt/metadata-provider)]
+      (doseq [[model-type model-query] {"MBQL"   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                        "native" (lib/native-query mp (str "SELECT ID, USER_ID, PRODUCT_ID, SUBTOTAL, TAX,"
+                                                                           " TOTAL, DISCOUNT, CREATED_AT, QUANTITY FROM ORDERS"))}]
+        (testing (str model-type " model")
+          (mt/with-temp [:model/Card {model-id :id} (orders-model model-query)]
+            (let [mp      (mt/metadata-provider)
+                  query   (lib/query mp (lib.metadata/card mp model-id))
+                  query   (lib/join query (lib/join-clause (lib.metadata/table mp (mt/id :products))
+                                                           [(lib/= (m/find-first #(= "PRODUCT_ID" (:name %)) (lib/visible-columns query))
+                                                                   (lib.metadata/field mp (mt/id :products :id)))]))
+                  created (fn [field-id]
+                            (for [add-stage [identity lib/append-stage]
+                                  :let      [column   (m/find-first #(= field-id (:id %)) (lib/breakoutable-columns query))
+                                             response (mt/user-http-request :crowberto :post 202 "dataset"
+                                                                            (-> query
+                                                                                (lib/breakout (lib/with-temporal-bucket column :month))
+                                                                                add-stage
+                                                                                (dissoc :lib/metadata)))]
+                                  columns   [(get-in response [:data :cols])
+                                             (get-in response [:data :results_metadata :columns])]]
+                              (select-keys (first columns) [:id :display_name :description :visibility_type])))]
+              (testing "column of the model"
+                (doseq [column (created (mt/id :orders :created_at))]
+                  (is (= {:id              (mt/id :orders :created_at)
+                          :display_name    "Ordered on: Month"
+                          :description     "Order date"
+                          :visibility_type "details-only"}
+                         column))))
+              (testing "joined column"
+                (doseq [column (created (mt/id :products :created_at))]
+                  (is (=? {:id              (mt/id :products :created_at)
+                           :display_name    "Products → Created At: Month"
+                           :description     (symbol "nil #_\"key is not present.\"")
+                           :visibility_type "normal"}
+                          column)))))))))))
+
 (deftest api-card-join-permissions-test
   (testing "POST /api/dataset should error for card join permission violations"
     (mt/with-non-admin-groups-no-root-collection-perms

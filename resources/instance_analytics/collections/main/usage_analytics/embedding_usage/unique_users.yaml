@@ -104,7 +104,6 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: timestamp
   lib/desired-column-alias: timestamp
-  lib/from-model?: true
   lib/original-display-name: Timestamp
   lib/original-name: timestamp
   lib/source: source/previous-stage

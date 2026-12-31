@@ -4557,7 +4557,6 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
-        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -4579,7 +4578,6 @@ dataset_query:
         lib/simple-display-name: text
         lib/source: source/table-defaults
         lib/source-column-alias: text
-        lib/source-display-name: text
         lib/source-uuid: 00000000-0000-4000-8000-000000000001
         lib/temporal-unit: day-of-year
       - active: true
@@ -4648,7 +4646,6 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
-        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5
@@ -5113,7 +5110,6 @@ dataset_query:
       lib/deduplicated-name: text
       lib/desired-column-alias: text
       lib/expression-name: text
-      lib/from-model?: false
       lib/join-alias: text
       lib/options:
         lib/expression-name: text
@@ -5135,7 +5131,6 @@ dataset_query:
       lib/simple-display-name: text
       lib/source: source/table-defaults
       lib/source-column-alias: text
-      lib/source-display-name: text
       lib/source-uuid: 00000000-0000-4000-8000-000000000001
       lib/temporal-unit: day-of-year
     - active: true
@@ -5204,7 +5199,6 @@ dataset_query:
         num-bins: 1
         strategy: num-bins
       lib/breakout?: true
-      lib/from-model?: true
       lib/options: {}
       lib/original-binning:
         max-value: 1.5

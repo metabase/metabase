@@ -80,7 +80,6 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: name
   lib/desired-column-alias: Content - Dashboard Qualified__name
-  lib/from-model?: true
   lib/join-alias: Content - Dashboard Qualified
   lib/original-display-name: Name
   lib/original-join-alias: Content - Dashboard Qualified
@@ -108,7 +107,6 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: entity_id
   lib/desired-column-alias: Content - Dashboard Qualified__entity_id
-  lib/from-model?: true
   lib/join-alias: Content - Dashboard Qualified
   lib/original-display-name: Entity ID
   lib/original-join-alias: Content - Dashboard Qualified
@@ -136,7 +134,6 @@ result_metadata:
   lib/card-id: 144
   lib/deduplicated-name: dashboardtab_id
   lib/desired-column-alias: dashboardtab_id
-  lib/from-model?: true
   lib/original-display-name: Dashboardtab ID
   lib/original-name: dashboardtab_id
   lib/source: source/previous-stage

@@ -219,73 +219,86 @@
                   [k v])))
         opts-metadata-fns))
 
-(def ^:private regular-card-propagated-keys
-  #{:lib/card-id
-    :lib/from-model?
-    :active
-    :fingerprint
-    :visibility-type})
+(def ^:private model-keys
+  "Keys that a column of a source model has the final values for."
+  [:active
+   :base-type
+   :converted-timezone
+   :description
+   :display-name
+   :fingerprint
+   :id
+   :lib/original-display-name
+   :lib/original-name
+   :lib/type
+   :semantic-type
+   :settings
+   :table-id
+   :visibility-type])
 
-(def ^:private model-propagated-keys
-  (set/union
-   regular-card-propagated-keys
-   #{:lib/original-display-name
-     :lib/original-expression-name
-     :lib/original-fk-field-id
-     :lib/original-fk-field-name
-     :lib/original-fk-join-alias
-     :lib/original-join-alias
-     :lib/original-name
-     :lib/type
-     :base-type
-     :converted-timezone
-     :description
-     :display-name
-     :id
-     :semantic-type
-     :settings
-     :table-id}))
+(def ^:private model-join-keys
+  "Keys that say which join inside a source model a column is from. The model leaves them out when the display name of
+  the column doesn't have the name of the join, so these are never merged with what the column had."
+  [:lib/original-expression-name
+   :lib/original-fk-field-id
+   :lib/original-fk-field-name
+   :lib/original-fk-join-alias
+   :lib/original-join-alias])
 
 (declare resolve-in-previous-stage-returned-columns-and-update-keys)
 
-(mu/defn- additional-metadata-from-source-card :- [:maybe :map]
-  "Calculate additional metadata to include from a source model or Card for an already-resolved column."
+(mu/defn- resolve-in-source-card :- [:maybe ::lib.metadata.calculation/visible-column]
+  "Find the column of `card`, the source of the current stage, that an already-resolved column is."
+  [query :- ::lib.schema/query
+   card  :- ::lib.schema.metadata/card
+   col   :- ::lib.metadata.calculation/visible-column]
+  (when-some [potential-card-cols (not-empty (cond->> (lib.metadata.calculation/returned-columns query card)
+                                               ;; if we have `id` then filter out anything that is definitely
+                                               ;; not a match
+                                               (:id col) (filter #(= (:id %) (:id col)))))]
+    ;; prefer resolution with `:lib/source-column-alias` over `:id` if multiple versions of the column (e.g.
+    ;; with different bucketing units) are returned. If there's only one match then use ID for resolution. On
+    ;; very old saved Card source metadata `:lib/source-column-alias` might be set to something like `ID_2`
+    ;; rather than `Products__ID` so, matching on it is not as reliable as `:id`, which has been around since
+    ;; the dawn of human history.
+    (let [resolution-key (if (and (:id col)
+                                  (= (count potential-card-cols) 1))
+                           :id
+                           :lib/source-column-alias)]
+      (resolve-in-previous-stage-returned-columns-and-update-keys query potential-card-cols (resolution-key col)))))
+
+(mu/defn- add-metadata-from-source-card :- ::lib.metadata.calculation/visible-column
+  "Add metadata from a source Card to an already-resolved column."
   [query        :- ::lib.schema/query
    stage-number :- :int
    col          :- ::lib.metadata.calculation/visible-column]
-  (let [stage (lib.util/query-stage query stage-number)]
+  (let [stage                (lib.util/query-stage query stage-number)
+        had-source-card-id   (:qp/stage-had-source-card stage)
+        is-from-card-id      (:qp/stage-is-from-source-card stage)
+        source-card          (when had-source-card-id
+                               (lib.metadata/card query had-source-card-id))
+        source-card-col      (when source-card
+                               (resolve-in-source-card query source-card col))]
     (cond
-      (:qp/stage-had-source-card stage)
-      (let [card-id (:qp/stage-had-source-card stage)]
-        (when-some [card (lib.metadata/card query card-id)]
-          (when-some [potential-card-cols (not-empty (cond->> (lib.metadata.calculation/returned-columns query card)
-                                                       ;; if we have `id` then filter out anything that is definitely
-                                                       ;; not a match
-                                                       (:id col) (filter #(= (:id %) (:id col)))))]
-            ;; prefer resolution with `:lib/source-column-alias` over `:id` if multiple versions of the column (e.g.
-            ;; with different bucketing units) are returned. If there's only one match then use ID for resolution. On
-            ;; very old saved Card source metadata `:lib/source-column-alias` might be set to something like `ID_2`
-            ;; rather than `Products__ID` so, matching on it is not as reliable as `:id`, which has been around since
-            ;; the dawn of human history.
-            (when-some [col (let [resolution-key (if (and (:id col)
-                                                          (= (count potential-card-cols) 1))
-                                                   :id
-                                                   :lib/source-column-alias)]
-                              (resolve-in-previous-stage-returned-columns-and-update-keys query
-                                                                                          potential-card-cols
-                                                                                          (resolution-key col)))]
-              (let [col             (assoc col :lib/source :source/card, :lib/card-id card-id)
-                    model?          (= (:type card) :model)
-                    col             (cond-> col
-                                      model? (assoc :lib/from-model? true))
-                    propagated-keys (if model?
-                                      model-propagated-keys
-                                      regular-card-propagated-keys)]
-                (select-keys col propagated-keys))))))
+      ;; the metadata of a model can be edited, so it replaces what the query of the model gives the column. This is the
+      ;; only place where that happens: nothing after this has to know that the column is from a model.
+      (and source-card-col (= (:type source-card) :model))
+      (merge-metadata [(apply dissoc col model-join-keys)
+                       (select-keys source-card-col (concat model-keys model-join-keys))
+                       {:lib/card-id had-source-card-id}])
 
-      (:qp/stage-is-from-source-card stage)
-      (let [card-id (:qp/stage-is-from-source-card stage)]
-        {:lib/card-id card-id}))))
+      ;; other Cards have no edits, so the query that was spliced in already gives the right metadata. Only the
+      ;; fingerprint comes from running the Card.
+      source-card-col
+      (merge-metadata [col
+                       (select-keys source-card-col [:active :fingerprint])
+                       {:lib/card-id had-source-card-id}])
+
+      (and is-from-card-id (not had-source-card-id))
+      (assoc col :lib/card-id is-from-card-id)
+
+      :else
+      col)))
 
 (mu/defn- resolve-in-previous-stage-returned-columns-and-update-keys :- [:maybe ::lib.metadata.calculation/visible-column]
   "Resolves by `:id` = `id-or-name`, or `:lib/desired-column-alias` in the previous stage returned columns (=
@@ -683,7 +696,7 @@
              ;; if we STILL can't find a match, return made-up fallback metadata.
              (fallback-metadata id-or-name))]
     (when col
-      (merge-metadata [col (additional-metadata-from-source-card query stage-number col)]))))
+      (add-metadata-from-source-card query stage-number col))))
 
 (mu/defn resolve-field-ref :- ::lib.metadata.calculation/visible-column
   "Resolve metadata for a `:field` ref. This is part of the implementation

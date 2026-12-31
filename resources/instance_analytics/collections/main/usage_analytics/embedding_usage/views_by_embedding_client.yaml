@@ -98,7 +98,6 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: timestamp
   lib/desired-column-alias: timestamp
-  lib/from-model?: true
   lib/original-display-name: Timestamp
   lib/original-name: timestamp
   lib/source: source/previous-stage
@@ -124,7 +123,6 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: embedding_client
   lib/desired-column-alias: embedding_client
-  lib/from-model?: true
   lib/internal-remap:
     human-readable-values: [Modular embedding SDK, Modular embedding SDK (Preview), Modular embedding, Modular embedding (Preview), Public sharing, Static embedding, Static embedding (Preview), Full app embedding, Full app embedding (Preview), Embedding (Unknown), Data app, Data app (Preview)]
     id: 291

@@ -267,7 +267,8 @@
                 native-query (str "SELECT " fields " FROM VENUES")
                 existing-metadata (add-preserved (default-card-results-native))
                 results (-> (mt/native-query   {:query native-query})
-                            (qp/userland-query {:metadata/model-metadata existing-metadata})
+                            (qp/userland-query {:metadata/model-metadata   existing-metadata
+                                                :metadata/own-model-query? true})
                             qp/process-query)]
             (is (= (map choose existing-metadata)
                    (map choose (-> results :data :results_metadata :columns))))))
@@ -284,7 +285,8 @@
                           (update query
                                   :info
                                   merge
-                                  {:metadata/model-metadata existing-metadata})))]
+                                  {:metadata/model-metadata   existing-metadata
+                                   :metadata/own-model-query? true})))]
             (is (= (map choose existing-metadata)
                    (map choose (-> results :data :results_metadata :columns))))))))))
 
@@ -456,7 +458,8 @@
                                             :semantic_type)))))
         (testing "When result_metadata is passed into the query processor context, it is preserved in the result."
           (let [results (qp/process-query
-                         (assoc-in dataset-query [:info :metadata/model-metadata] result-metadata))]
+                         (update dataset-query :info merge {:metadata/model-metadata   result-metadata
+                                                            :metadata/own-model-query? true}))]
             (is (= :type/Percentage (->> (get-in results [:data :results_metadata :columns])
                                          (some (fn [{field-name :name :as field-metadata}]
                                                  (when (= field-name "Tax Rate")

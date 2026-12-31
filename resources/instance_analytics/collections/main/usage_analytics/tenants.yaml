@@ -37,7 +37,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: tenant_id
   lib/desired-column-alias: tenant_id
-  lib/from-model?: true
   lib/original-display-name: Tenant ID
   lib/original-name: tenant_id
   lib/source: source/previous-stage
@@ -63,7 +62,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: entity_qualified_id
   lib/desired-column-alias: entity_qualified_id
-  lib/from-model?: true
   lib/original-display-name: Entity Qualified ID
   lib/original-name: entity_qualified_id
   lib/source: source/previous-stage
@@ -89,7 +87,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: name
   lib/desired-column-alias: name
-  lib/from-model?: true
   lib/original-display-name: Name
   lib/original-name: name
   lib/source: source/previous-stage
@@ -115,7 +112,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: slug
   lib/desired-column-alias: slug
-  lib/from-model?: true
   lib/original-display-name: Slug
   lib/original-name: slug
   lib/source: source/previous-stage
@@ -141,7 +137,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: is_active
   lib/desired-column-alias: is_active
-  lib/from-model?: true
   lib/original-display-name: Is Active
   lib/original-name: is_active
   lib/source: source/previous-stage
@@ -167,7 +162,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: attributes
   lib/desired-column-alias: attributes
-  lib/from-model?: true
   lib/original-display-name: Attributes
   lib/original-name: attributes
   lib/source: source/previous-stage
@@ -193,7 +187,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: created_at
   lib/desired-column-alias: created_at
-  lib/from-model?: true
   lib/original-display-name: Created At
   lib/original-name: created_at
   lib/source: source/previous-stage
@@ -219,7 +212,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: updated_at
   lib/desired-column-alias: updated_at
-  lib/from-model?: true
   lib/original-display-name: Updated At
   lib/original-name: updated_at
   lib/source: source/previous-stage
@@ -245,7 +237,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: tenant_collection_id
   lib/desired-column-alias: tenant_collection_id
-  lib/from-model?: true
   lib/original-display-name: Tenant Collection ID
   lib/original-name: tenant_collection_id
   lib/source: source/previous-stage
@@ -271,7 +262,6 @@ result_metadata:
   lib/card-id: 1081
   lib/deduplicated-name: tenant_collection_qualified_id
   lib/desired-column-alias: tenant_collection_qualified_id
-  lib/from-model?: true
   lib/original-display-name: Tenant Collection Qualified ID
   lib/original-name: tenant_collection_qualified_id
   lib/source: source/previous-stage

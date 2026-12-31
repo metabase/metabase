@@ -9,6 +9,7 @@
    [metabase.lib.card :as lib.card]
    [metabase.lib.common :as lib.common]
    [metabase.lib.dispatch :as lib.dispatch]
+   [metabase.lib.display-name :as lib.display-name]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.filter :as lib.filter]
@@ -251,11 +252,13 @@
        :lib/source                :source/joins
        :lib/join-alias               join-alias
        :lib/original-name         ((some-fn :lib/original-name :name) col)
-       :lib/original-display-name (or (:lib/original-display-name col)
-                                      (lib.metadata.calculation/display-name
-                                       query stage-number
-                                       (cond-> (dissoc col :lib/join-alias :lib/original-join-alias)
-                                         (= (:lib/source col) :source/joins) (dissoc :lib/source)))))
+       ;; the name of a column of a model can include a join inside the model, which is not visible outside of this join
+       :lib/original-display-name (lib.display-name/strip-join-display-name
+                                   (or (:lib/original-display-name col)
+                                       (lib.metadata.calculation/display-name
+                                        query stage-number
+                                        (cond-> (dissoc col :lib/join-alias :lib/original-join-alias)
+                                          (= (:lib/source col) :source/joins) (dissoc :lib/source))))))
       (set/rename-keys {:lib/expression-name :lib/original-expression-name})
       (as-> $col (assoc $col :display-name (lib.metadata.calculation/display-name query stage-number $col)))))
 

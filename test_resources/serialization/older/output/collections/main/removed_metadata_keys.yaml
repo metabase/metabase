@@ -1,0 +1,23 @@
+name: Removed metadata keys
+entity_id: older_model_removed_k
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+result_metadata:
+- display_name: Order number
+  name: ID
+  visibility_type: normal
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: model

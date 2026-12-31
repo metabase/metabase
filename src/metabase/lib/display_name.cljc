@@ -52,6 +52,13 @@
        :join-alias (subs display-name 0 arrow-idx)
        :column     (subs display-name (+ arrow-idx (count join-display-name-separator)))})))
 
+(defn strip-join-display-name
+  "Remove the names of joins from the start of a column display name, e.g. `Products → Created At` => `Created At`."
+  [display-name]
+  (if-let [arrow-idx (some-> display-name (str/last-index-of join-display-name-separator))]
+    (subs display-name (+ arrow-idx (count join-display-name-separator)))
+    display-name))
+
 (defn- try-parse-implicit-join-to-parts
   "Try to parse an implicit join alias (e.g., 'People - Product').
    Returns {:matched true, :table str, :fk-field str} or nil."

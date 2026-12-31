@@ -188,7 +188,6 @@ result_metadata:
   lib/desired-column-alias: text
   lib/expression-name: text
   lib/external-remap: {}
-  lib/from-model?: false
   lib/internal-remap: {}
   lib/join-alias: text
   lib/options: {}
@@ -211,7 +210,6 @@ result_metadata:
   lib/ref-name: text
   lib/simple-display-name: text
   lib/source-column-alias: text
-  lib/source-display-name: text
   lib/source-uuid: 00000000-0000-4000-8000-000000000001
   lib/type: metadata/column
 - base_type: type/DateTime

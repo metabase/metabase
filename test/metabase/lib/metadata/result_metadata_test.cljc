@@ -962,7 +962,7 @@
                                             :semantic-type (base-type->semantic-type (:base-type col))))]
       (testing "respect :metadata/model-metadata"
         (let [query (-> query
-                        (assoc-in [:info :metadata/model-metadata] user-edited))]
+                        (assoc :info {:metadata/model-metadata user-edited, :metadata/own-model-query? true}))]
           (is (=? [{:name "ID",          :description "user description", :display-name "user display name", :semantic-type :type/Quantity}
                    {:name "NAME",        :description "user description", :display-name "user display name", :semantic-type :type/Name}
                    {:name "CATEGORY_ID", :description "user description", :display-name "user display name", :semantic-type :type/Quantity}
@@ -992,7 +992,8 @@
                                          :id            (meta/id :orders :id)
                                          :table_id      (meta/id :orders)})
             ;; Add stale metadata to query
-            query-with-stale-metadata (assoc-in query [:info :metadata/model-metadata] stale-model-metadata)
+            query-with-stale-metadata (assoc query :info {:metadata/model-metadata   stale-model-metadata
+                                                          :metadata/own-model-query? true})
             result-cols               (result-metadata/returned-columns query-with-stale-metadata)]
         (is (= real-id (:id (first result-cols)))
             "MBQL models should use :id from query analysis, not stale model metadata")))
@@ -1006,7 +1007,8 @@
                                    :base_type    :type/BigInteger
                                    :id           (meta/id :venues :id)
                                    :table_id     (meta/id :venues)}]
-            query-with-metadata  (assoc-in native-query [:info :metadata/model-metadata] user-mapped-metadata)
+            query-with-metadata  (assoc native-query :info {:metadata/model-metadata   user-mapped-metadata
+                                                            :metadata/own-model-query? true})
             result-cols          (result-metadata/returned-columns query-with-metadata)]
         (is (= (meta/id :venues :id) (:id (first result-cols)))
             "Native models should preserve :id from model metadata (user mappings)")))))

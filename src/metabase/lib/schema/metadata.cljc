@@ -488,13 +488,6 @@
    ;; used for creating column groups. AFAIK this should get propagated indefinitely -- Cam
    [:lib/card-id {:optional true} [:maybe ::lib.schema.id/card]]
    ;;
-   ;; Whether this column originally was introduced by a Model. Model metadata has special rules, for example because
-   ;; `:display-name` can be user-edited we should be careful not to recalculate it unnecessarily. See for
-   ;; example [[metabase.query-processor.model-test/preserve-model-display-names-test]].
-   ;;
-   ;; This key should get propagated indefinitely.
-   [:lib/from-model? {:optional true} [:maybe :boolean]]
-   ;;
    ;; this stuff is adapted from [[metabase.query-processor.util.add-alias-info]]. It is included in
    ;; the [[metabase.lib.metadata.calculation/metadata]]
    ;;
@@ -515,8 +508,8 @@
    ;; `:display-name` we see when the column comes out of a metadata provider. Usually this is auto-generated with
    ;; humanized names from `:name`, but may differ.
    ;;
-   ;; For model columns, this is set to the clean column name from the model's result_metadata with any
-   ;; join arrow prefix stripped (e.g. "Products → Category" becomes "Category").
+   ;; For a column of a Card, this is based on the display name that the Card gives the column. See
+   ;; [[metabase.lib.card/card-returned-columns]].
    [:lib/original-display-name {:optional true} [:maybe :string]]
    ;;
    ;; If this metadata was resolved from a ref (e.g. a `:field` ref) that contained a `:display-name` in the options,
@@ -604,7 +597,6 @@
    [:lib/original-fk-field-name  {:optional true} [:maybe :string]]
    [:lib/original-fk-join-alias  {:optional true} [:maybe ::lib.schema.join/alias]]
    [:lib/original-join-name      {:optional true} [:maybe :string]]
-   [:lib/source-display-name     {:optional true} [:maybe :string]]
    [:metabase.lib.join/HACK-from-incomplete-join? {:optional true} [:maybe :boolean]]
    ;; where the Mongo driver keeps the aliases of a `:field` ref while it compiles the ref as a column
    [:metabase.driver.mongo.query-processor/source-alias {:optional true} [:maybe :string]]
@@ -703,6 +695,8 @@
     (into {:binning           ":binning is deprecated; use :lib/binning instead"
            :field-ref         ":field-ref is deprecated. For QP result metadata, use :metabase.lib.metadata.result-metadata/field-ref"
            :ident             ":ident is deprecated and should not be included in column metadata"
+           :lib/from-model?   ":lib/from-model? is deprecated and should not be included in column metadata"
+           :lib/source-display-name ":lib/source-display-name is deprecated and should not be included in column metadata"
            :lib/model-display-name ":lib/model-display-name is deprecated and should not be included in column metadata"
            :model/inner-ident ":model/inner_ident (normalized to :model/inner-ident) is deprecated and should not be included in column metadata"
            :source            ":source is deprecated; use :lib/source instead. For QP result metadata, use :metabase.lib.metadata.result-metadata/source"
