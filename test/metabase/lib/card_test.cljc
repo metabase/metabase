@@ -545,26 +545,17 @@
       (is (nil? (:lib/stage-metadata (first stages))))
       (is (some? (:lib/stage-metadata (last stages)))))))
 
-(deftest ^:parallel do-not-include-join-aliases-in-original-display-names-test
-  (let [query (lib.tu.mocks-31368/query-with-legacy-source-card true)]
-    (binding [lib.metadata.calculation/*display-name-style* :long]
-      (is (=? {:name                      "CATEGORY"
-               :display-name              "Products → Category"
-               :lib/original-display-name #(#{(symbol "nil #_\"key is not present.\"")
-                                              "Category"} ;I'll accept either as correct.
-                                            %)
-               :effective-type            :type/Text}
-              (m/find-first #(= (:name %) "CATEGORY")
-                            (lib/returned-columns query))))))
-  (testing "If the source card was a model, strip join prefix and set :lib/original-display-name"
-    (let [query (lib.tu.mocks-31368/query-with-legacy-source-card true :model)]
-      (binding [lib.metadata.calculation/*display-name-style* :long]
-        (is (=? {:name                      "CATEGORY"
-                 :display-name              "Products → Category"
-                 :lib/original-display-name "Category"
-                 :effective-type            :type/Text}
-                (m/find-first #(= (:name %) "CATEGORY")
-                              (lib/returned-columns query))))))))
+(deftest ^:parallel display-names-of-card-columns-are-final-test
+  (testing "the names of columns of a Card have the names of joins inside the Card, and are final"
+    (doseq [card-type [:question :model]]
+      (testing card-type
+        (let [query (lib.tu.mocks-31368/query-with-legacy-source-card true card-type)]
+          (is (=? {:name                      "CATEGORY"
+                   :display-name              "Products → Category"
+                   :lib/original-display-name "Products → Category"
+                   :effective-type            :type/Text}
+                  (m/find-first #(= (:name %) "CATEGORY")
+                                (lib/returned-columns query)))))))))
 
 (deftest ^:parallel do-not-propagate-lib-expression-names-from-cards-test
   (testing "Columns coming from a source card should not propagate :lib/expression-name"
@@ -606,7 +597,7 @@
     (testing (str "returned-columns for a card should NEVER return `:lib/join-alias`, because the join"
                   " happened within the Card itself.")
       (is (=? [{:name                             "CREATED_AT"
-                :display-name                     "Created At: Month"
+                :display-name                     "Products → Created At: Month"
                 :lib/card-id                      1
                 :lib/source                       :source/card
                 :lib/original-join-alias          "Products"
@@ -614,7 +605,7 @@
                 :lib/temporal-unit (symbol "nil #_\"key is not present.\"")
                 :inherited-temporal-unit          :month}
                {:name                         "count"
-                :display-name                 "Distinct values of ID"
+                :display-name                 "Distinct values of Products → ID"
                 :lib/card-id                  1
                 :lib/source                   :source/card
                 :lib/original-join-alias      (symbol "nil #_\"key is not present.\"")
@@ -839,6 +830,7 @@
       (doseq [[model-name joined-name] {"Products → Category" "Card 1 - Product → Category"
                                         "Products → Kind"     "Card 1 - Product → Kind"
                                         "Kind"                "Card 1 - Product → Kind"
+                                        "Foo → Kind"          "Card 1 - Product → Foo → Kind"
                                         "Category"            "Card 1 - Product → Category"}]
         (testing model-name
           (let [mp       (mock-card-provider meta/metadata-provider 1 :model orders
@@ -859,8 +851,71 @@
               (is (= joined-name
                      (:display-name (m/find-first #(= (:id %) category) (long-returned-columns joined))))))))))))
 
+(deftest ^:parallel renamed-implicitly-joined-column-of-model-test
+  (testing "the name that a model gives an implicitly joined column is final"
+    (let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          category (m/find-first #(= (:id %) (meta/id :products :category)) (lib/visible-columns orders))
+          orders   (lib/with-fields orders [(meta/field-metadata :orders :id) category])]
+      (doseq [model-name ["Product → Category" "Foo → Category" "Category" "Kind"]]
+        (testing model-name
+          (let [mp    (mock-card-provider meta/metadata-provider 1 :model orders
+                                          (edit-column (long-returned-columns orders) (:id category) {:display-name model-name}))
+                query (lib/query mp (lib.metadata/card mp 1))]
+            (doseq [query [query (lib/append-stage query)]]
+              (is (=? [{:display-name "ID"}
+                       {:display-name             model-name
+                        :lib/original-fk-field-id (meta/id :orders :product-id)}]
+                      (lib/returned-columns query))))))))))
+
+(deftest ^:parallel ref-to-renamed-column-of-second-join-in-model-test
+  (testing "a ref with an ID and the alias of a join in a model finds the column of that join after it is renamed"
+    (let [title  (meta/id :products :title)
+          join   (fn [query join-alias fk]
+                   (lib/join query (-> (lib/join-clause (meta/table-metadata :products)
+                                                        [(lib/= (meta/field-metadata :orders fk)
+                                                                (meta/field-metadata :products :id))])
+                                       (lib/with-join-alias join-alias))))
+          orders (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                     (join "P1" :product-id)
+                     (join "P2" :quantity))
+          cols   (mapv #(cond-> %
+                          (= (:id %) title) (assoc :display-name (str (:lib/original-join-alias %) " title")))
+                       (long-returned-columns orders))
+          mp     (mock-card-provider meta/metadata-provider 1 :model orders cols)
+          query  (lib/query mp (lib.metadata/card mp 1))]
+      (doseq [join-alias   ["P1" "P2"]
+              [query stage] [[query 0] [(lib/append-stage query) 1]]]
+        (is (=? {:display-name            (str join-alias " title")
+                 :lib/source-column-alias (str join-alias "__TITLE")}
+                (lib.metadata.calculation/metadata query stage [:field {:lib/uuid (str (random-uuid)), :join-alias join-alias} title])))))))
+
+(deftest ^:parallel question-on-model-with-renamed-joined-column-test
+  (testing "a question that was saved before a joined column of its model was renamed has the new name"
+    (let [orders   (orders-with-products (lib/query meta/metadata-provider (meta/table-metadata :orders)))
+          category (meta/id :products :category)
+          model    #(mock-card-provider meta/metadata-provider 1 :model orders
+                                        (edit-column (long-returned-columns orders) category {:display-name %}))
+          old-mp   (model "Products → Category")
+          question (lib/query old-mp (lib.metadata/card old-mp 1))
+          mp       (mock-card-provider (model "Kind") 2 :question question (long-returned-columns question))
+          query    (lib/query mp (lib.metadata/card mp 2))]
+      (is (=? {:display-name "Kind"}
+              (m/find-first #(= (:id %) category) (lib/returned-columns query)))))))
+
+(deftest ^:parallel joined-column-with-join-separator-in-its-name-test
+  (testing "an arrow in the name of a column is not the name of a join"
+    (let [mp    (lib.tu/merged-mock-metadata-provider
+                 meta/metadata-provider
+                 {:fields [{:id (meta/id :products :price), :display-name "Price (USD → EUR)"}]})
+          query (orders-with-products (lib/query mp (meta/table-metadata :orders)))
+          price (fn [cols]
+                  (:display-name (m/find-first #(= (:id %) (meta/id :products :price)) cols)))]
+      (is (= "Products → Price (USD → EUR)"
+             (price (long-returned-columns query))
+             (price (lib/returned-columns (lib/append-stage query))))))))
+
 (deftest ^:parallel renamed-bucketed-column-of-model-test
-  (testing "the name that a model gives a bucketed or binned column is the name before the bucket"
+  (testing "the name that a model gives a bucketed or binned column is final"
     (let [orders (lib/query meta/metadata-provider (meta/table-metadata :orders))
           total  (meta/field-metadata :orders :total)]
       (doseq [[column bucket-name] [[(lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :month) "Month"]
@@ -877,10 +932,15 @@
           (let [mp    (mock-card-provider meta/metadata-provider 1 :model query
                                           (edit-column (long-returned-columns query) (:id column) {:display-name model-name}))
                 query (lib/query mp (lib.metadata/card mp 1))]
-            (is (= [(if (str/ends-with? model-name bucket-name)
-                      model-name
-                      (str model-name ": " bucket-name))]
-                   (map #(:display-name (lib/display-info query %)) (lib/breakoutable-columns query))))))))))
+            (is (= [model-name]
+                   (map #(:display-name (lib/display-info query %)) (lib/breakoutable-columns query))))
+            (when (= bucket-name "Month")
+              (testing "another unit replaces the name of the unit, if there is one"
+                (let [by-year (lib/breakout query (lib/with-temporal-bucket (first (lib/breakoutable-columns query)) :year))
+                      name'   (str (str/replace model-name #": Month$" "") ": Year")]
+                  (is (= [name']
+                         (map :display-name (lib/returned-columns by-year))
+                         (map :display-name (lib/returned-columns (lib/append-stage by-year))))))))))))))
 
 (deftest ^:parallel model-column-visibility-test
   (testing "the visibility that a model gives a column is final, unless queries must not offer the column"

@@ -1974,13 +1974,13 @@
       (testing "RHS columns"
         (let [cols (lib.join/join-condition-rhs-columns q2 card-2 (lib/ref lhs) nil)]
           (is (=? [{:name                         "CREATED_AT"
-                    :display-name                 "Created At: Month"
+                    :display-name                 "Products → Created At: Month"
                     :lib/card-id                  2
                     :lib/source                   :source/joins ; not really sure if this makes sense or not
                     :lib/original-join-alias      "Products"
                     :lib/join-alias (symbol "nil #_\"key is not present.\"")}
                    {:name                         "count"
-                    :display-name                 "Distinct values of ID"
+                    :display-name                 "Distinct values of Products → ID"
                     :lib/card-id                  2
                     :lib/source                   :source/joins
                     :lib/original-join-alias      (symbol "nil #_\"key is not present.\"")

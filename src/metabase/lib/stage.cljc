@@ -129,10 +129,7 @@
     (not-empty
      (into []
            (map lib.field.util/update-keys-for-col-from-previous-stage)
-           (lib.metadata.calculation/returned-columns query
-                                                      previous-stage-number
-                                                      (lib.util/query-stage query previous-stage-number)
-                                                      options)))))
+           (lib.metadata.calculation/previous-stage-returned-columns query previous-stage-number options)))))
 
 (mu/defn- saved-question-returned-columns :- [:maybe ::lib.metadata.calculation/returned-columns]
   "Metadata associated with a Saved Question, e.g. if we have a `:source-card`"

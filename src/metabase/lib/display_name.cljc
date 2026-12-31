@@ -54,11 +54,14 @@
        :column     (subs display-name (+ arrow-idx (count join-display-name-separator)))})))
 
 (mu/defn strip-join-display-name :- [:maybe :string]
-  "Remove the names of joins from the start of a column display name, e.g. `Products → Created At` => `Created At`."
-  [display-name :- [:maybe :string]]
-  (if-let [arrow-idx (some-> display-name (str/last-index-of join-display-name-separator))]
-    (subs display-name (+ arrow-idx (count join-display-name-separator)))
-    display-name))
+  "Remove the name of the join that `col` is from, inside a Card or an earlier stage, from the start of `display-name`,
+  e.g. `Products → Created At` => `Created At`."
+  [display-name                                                       :- [:maybe :string]
+   {:lib/keys [original-join-alias], :as _col} :- [:map]]
+  (let [arrow-idx (some-> display-name (str/index-of join-display-name-separator))]
+    (cond-> display-name
+      (and arrow-idx (= (subs display-name 0 arrow-idx) original-join-alias))
+      (subs (+ arrow-idx (count join-display-name-separator))))))
 
 (defn- try-parse-implicit-join-to-parts
   "Try to parse an implicit join alias (e.g., 'People - Product').

@@ -133,7 +133,7 @@
           expected-display-names ["Example Timestamp"
                                   "Example Date"
                                   "Example Week Number"
-                                  "Example Week: Week"]
+                                  "Example Week"]
           mp (as-> meta/metadata-provider mp
                (lib.tu/mock-metadata-provider
                 mp

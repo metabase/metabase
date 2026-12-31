@@ -508,8 +508,8 @@
    ;; `:display-name` we see when the column comes out of a metadata provider. Usually this is auto-generated with
    ;; humanized names from `:name`, but may differ.
    ;;
-   ;; For a column of a model, this is the display name that the model gives the column, without the names of a join, a
-   ;; temporal unit and a binning that Lib added.
+   ;; This is about the current stage. For a column that comes from a Card or an earlier stage, this is the final display
+   ;; name that the column has there, with everything that was added to it there.
    [:lib/original-display-name {:optional true} [:maybe :string]]
    ;;
    ;; If this metadata was resolved from a ref (e.g. a `:field` ref) that contained a `:display-name` in the options,

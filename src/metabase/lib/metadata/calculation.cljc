@@ -662,6 +662,19 @@
      (let [options (select-keys options returned-columns-options-keys)]
        (returned-columns-method query stage-number x options)))))
 
+(mu/defn previous-stage-returned-columns :- [:maybe ::returned-columns]
+  "The columns that the stage before the current one returns, for use in the current stage. When a column crosses into
+  another stage its display name is final, so it has to include the name of its join."
+  ([query                 :- ::lib.schema/query
+    previous-stage-number :- :int]
+   (previous-stage-returned-columns query previous-stage-number nil))
+
+  ([query                 :- ::lib.schema/query
+    previous-stage-number :- :int
+    options               :- [:maybe [:ref ::visible-columns.options]]]
+   (binding [*display-name-style* :long]
+     (returned-columns query previous-stage-number (lib.util/query-stage query previous-stage-number) options))))
+
 (mr/def ::visible-column
   "Schema for a column that should be returned by [[visible-columns]]. A visible column is a column metadata that is
   required to also have `:lib/source` and `:lib/source-column-alias`.

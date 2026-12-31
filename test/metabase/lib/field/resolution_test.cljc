@@ -299,7 +299,7 @@
                       (lib.field.resolution/resolve-field-ref query -1 ref')))))))
       (testing `lib/returned-columns
         (is (= ["Example Timestamp"
-                "Example Week: Week"]
+                "Example Week"]
                (map :display-name (lib/returned-columns (lib/query mp query)))))))))
 
 (deftest ^:parallel col-info-combine-parent-field-names-test-2
@@ -421,7 +421,7 @@
                        :effective-type :type/Text
                        :fingerprint               map?
                        :id                        (meta/id :products :category)
-                       :lib/original-display-name "Category"
+                       :lib/original-display-name "Products → Category"
                        :lib/original-name         "CATEGORY"
                        :lib/original-join-alias   "Products"
                        :lib/source                :source/card ; or is it supposed to be `:source/table-defaults`
@@ -465,7 +465,7 @@
                      :visibility-type                  :normal
                      :lib/original-binning             {:strategy :default}
                      :lib/card-id                      1
-                     :lib/original-display-name        "Name"
+                     :lib/original-display-name        "C → Name: Auto binned: Month"
                      :lib/original-join-alias          "C"
                      :lib/original-name                "NAME"
                      :lib/source                       :source/card
@@ -508,7 +508,7 @@
                  :fingerprint-version          5
                  :has-field-values             :auto-list
                  :id                           (meta/id :products :category)
-                 :lib/original-display-name    "Category"
+                 :lib/original-display-name    "Products → Category"
                  :lib/original-join-alias      "Products"
                  :lib/original-name            "CATEGORY"
                  :lib/source                   :source/card
@@ -711,14 +711,14 @@
           (testing "second stage (from Card 2)"
             (is (=? {:name                      "RATING"
                      :display-name              "Product → Rating"
-                     :lib/original-display-name "Rating"
+                     :lib/original-display-name "Product → Rating"
                      :lib/original-join-alias   "Product"}
                     (m/find-first #(= (:name %) "RATING")
                                   (stage-cols 1)))))))
       (testing "returned columns (final stage)"
         (binding [lib.metadata.calculation/*display-name-style* :long]
           (is (=? [{:display-name              "Product → Rating"
-                    :lib/original-display-name "Rating"
+                    :lib/original-display-name "Product → Rating"
                     :lib/original-join-alias   "Product"}
                    {:display-name "Sum of Total"}]
                   (lib/returned-columns query))))))))
@@ -1397,7 +1397,7 @@
              :semantic-type                            :type/State
              :table-id                                 (meta/id :people)
              :lib/breakout?                            false
-             :lib/original-display-name                "State"
+             :lib/original-display-name                "User → State"
              :lib/original-fk-field-id                 (meta/id :orders :user-id)
              :lib/original-join-name                   "PEOPLE__via__USER_ID"
              :lib/original-name                        "STATE"

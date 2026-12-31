@@ -273,3 +273,12 @@
           (ends-with-binning? s binning-options semantic-type))
     s
     (lib.util/format "%s: %s" s (binning-display-name binning-options semantic-type))))
+
+(defn strip-binning
+  "Remove the name of a binning, which can be nil, from the end of `s`, if it is there."
+  [s binning-options semantic-type]
+  (cond-> s
+    (and (string? s)
+         (:strategy binning-options)
+         (ends-with-binning? s binning-options semantic-type))
+    (subs 0 (- (count s) (count ": ") (count (binning-display-name binning-options semantic-type))))))

@@ -533,7 +533,7 @@
               :lib/type                :metadata/column
               :base-type               :type/BigInteger
               :effective-type          :type/BigInteger
-              :display-name            "ID"
+              :display-name            "Cat → ID"
               :table-id                (meta/id :categories)
               :lib/source-column-alias "Cat__ID"}
              {:id                      (meta/id :categories :name)
@@ -542,7 +542,7 @@
               :lib/type                :metadata/column
               :base-type               :type/Text
               :effective-type          :type/Text
-              :display-name            "Name"
+              :display-name            "Cat → Name"
               :table-id                (meta/id :categories)
               :lib/source-column-alias "Cat__NAME"}]
             (-> (lib.tu/venues-query)

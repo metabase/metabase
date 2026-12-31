@@ -1,11 +1,9 @@
 (ns metabase.lib.card
   (:refer-clojure :exclude [mapv select-keys empty? not-empty])
   (:require
-   [clojure.string :as str]
    [medley.core :as m]
    [metabase.lib.binning :as lib.binning]
    [metabase.lib.computed :as lib.computed]
-   [metabase.lib.display-name :as lib.display-name]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
@@ -59,7 +57,9 @@
   [metadata-providerable                 :- ::lib.schema.metadata/metadata-providerable
    {card-query :dataset-query :as _card} :- ::lib.schema.metadata/card]
   (when (seq card-query)
-    (lib.metadata.calculation/returned-columns (lib.query/query metadata-providerable card-query))))
+    ;; the names in saved metadata are long too
+    (binding [lib.metadata.calculation/*display-name-style* :long]
+      (lib.metadata.calculation/returned-columns (lib.query/query metadata-providerable card-query)))))
 
 (mu/defn- ->card-metadata-column :- ::lib.schema.metadata/column
   "Massage possibly-legacy Card results metadata into Lib ColumnMetadata.
@@ -209,49 +209,12 @@
                              (u/select-non-nil-keys (model-preserved-keys native-model?)))))
             result-cols))))
 
-(def ^:private join-keys
-  "Keys that say which join inside a Card a column is from, and that add the name of that join to its display name."
-  [:lib/original-fk-field-id
-   :lib/original-fk-field-name
-   :lib/original-fk-join-alias
-   :lib/original-join-alias])
-
-(mu/defn- add-bucket-names :- [:maybe :string]
-  "Add the names of the temporal unit and the binning that `col` has from inside a Card to `display-name`."
-  [display-name                                                                       :- [:maybe :string]
-   {:keys [semantic-type inherited-temporal-unit], :lib/keys [original-binning], :as _col} :- ::lib.schema.metadata/column]
-  (cond-> display-name
-    inherited-temporal-unit (lib.temporal-bucket/ensure-ends-with-temporal-unit inherited-temporal-unit)
-    original-binning        (lib.binning/ensure-ends-with-binning original-binning semantic-type)))
-
-(mu/defn- keep-display-name :- ::lib.schema.metadata/column
-  "Update what the display name of `model-col` is calculated from, so that everything calculated later starts from the
-  display name that the model gives the column, which people can edit. The names of a join, a temporal unit and a
-  binning that Lib added to the display name are not part of it: Lib adds them again."
-  [{:keys     [display-name]
-    :lib/keys [original-display-name original-join-alias original-fk-field-id]
-    :as       model-col} :- ::lib.schema.metadata/column]
-  (let [separator    lib.display-name/join-display-name-separator
-        joined-name? (cond
-                       (nil? display-name)  false
-                       original-fk-field-id (str/includes? display-name separator)
-                       original-join-alias  (str/starts-with? display-name (str original-join-alias separator)))
-        own-name     (cond-> display-name
-                       joined-name? lib.display-name/strip-join-display-name)
-        calculated?  (and original-display-name
-                          (= own-name (add-bucket-names original-display-name model-col)))]
-    (cond-> model-col
-      ;; without these the name of the join is not added
-      (not joined-name?)               (as-> $col (apply dissoc $col join-keys))
-      (and own-name (not calculated?)) (assoc :lib/original-display-name own-name))))
-
 (mu/defn- card-cols* :- [:maybe [:sequential ::lib.schema.metadata/column]]
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card                  :- ::lib.schema.metadata/card]
   (if-let [saved-cols (or (not-empty (:fields card))
                           (not-empty (updated-result-metadata metadata-providerable card)))]
-    (cond->> (->card-metadata-columns metadata-providerable card saved-cols)
-      (= (:type card) :model) (mapv keep-display-name))
+    (->card-metadata-columns metadata-providerable card saved-cols)
     (some->> (not-empty (infer-returned-columns metadata-providerable card))
              (->card-metadata-columns metadata-providerable card))))
 
@@ -281,6 +244,27 @@
                      (= (k col) (k model-col))))
                [:lib/original-join-alias :lib/original-fk-field-id :lib/original-expression-name]))
 
+(mu/defn- merge-model-column :- ::lib.schema.metadata/column
+  "Update `col`, a column of a question on a model, with what people can edit in `model-col`, the same column of the
+  model. If the question groups the column by another temporal unit or binning, then its name is part of the display
+  name."
+  [col           :- ::lib.schema.metadata/column
+   model-col     :- ::lib.schema.metadata/column
+   native-model? :- :boolean]
+  (let [{:keys [display-name semantic-type]
+         :as   merged} (merge col (u/select-non-nil-keys model-col (model-preserved-keys native-model?)))
+        [model-unit unit]       (map :inherited-temporal-unit [model-col col])
+        [model-binning binning] (map :lib/original-binning [model-col col])
+        display-name            (cond-> display-name
+                                  (and unit (not= unit model-unit))
+                                  (-> (lib.temporal-bucket/strip-temporal-unit model-unit)
+                                      (lib.temporal-bucket/ensure-ends-with-temporal-unit unit))
+
+                                  (and binning (not= binning model-binning))
+                                  (-> (lib.binning/strip-binning model-binning semantic-type)
+                                      (lib.binning/ensure-ends-with-binning binning semantic-type)))]
+    (m/assoc-some merged :display-name display-name, :lib/original-display-name display-name)))
+
 (mu/defn- merge-source-model-columns :- [:maybe [:sequential ::lib.schema.metadata/column]]
   "Update `cols`, the columns of a question on `model-card`, with the current metadata of the model."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
@@ -295,11 +279,8 @@
                                  (lib.util/native-stage? -1)))]
     (mapv (fn [col]
             (let [model-col (get name->model-col (:name col))]
-              (if (and model-col (same-column? col model-col))
-                (let [edited-keys (conj (model-preserved-keys native-model?) :lib/original-display-name)
-                      col         (merge col (u/select-non-nil-keys model-col edited-keys))]
-                  (m/update-existing col :display-name add-bucket-names col))
-                col)))
+              (cond-> col
+                (and model-col (same-column? col model-col)) (merge-model-column model-col native-model?))))
           cols)))
 
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]

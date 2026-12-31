@@ -252,14 +252,15 @@
        :lib/source                :source/joins
        :lib/join-alias               join-alias
        :lib/original-name         ((some-fn :lib/original-name :name) col)
-       ;; the display name of a column of a joined model can start with the name of a join inside the model; only the
-       ;; name of the join that is made here is shown
+       ;; the display name can start with the name of a join inside of what is joined here; only the name of the join
+       ;; that is made here is shown
        :lib/original-display-name (lib.display-name/strip-join-display-name
                                    (or (:lib/original-display-name col)
                                        (lib.metadata.calculation/display-name
                                         query stage-number
                                         (cond-> (dissoc col :lib/join-alias :lib/original-join-alias)
-                                          (= (:lib/source col) :source/joins) (dissoc :lib/source))))))
+                                          (= (:lib/source col) :source/joins) (dissoc :lib/source))))
+                                   col))
       (set/rename-keys {:lib/expression-name :lib/original-expression-name})
       (as-> $col (assoc $col :display-name (lib.metadata.calculation/display-name query stage-number $col)))))
 

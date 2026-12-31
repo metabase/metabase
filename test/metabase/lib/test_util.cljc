@@ -8,6 +8,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.cached-provider]
+   [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.query :as lib.query]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -340,8 +341,9 @@
             :database-id     (:id (lib.metadata/database metadata-provider))
             :dataset-query   query
             :name            (str (gensym))
-            :result-metadata (->> (lib/returned-columns query)
-                                  (sort-by :id))}
+            ;; saved metadata has the names of joins
+            :result-metadata (binding [lib.metadata.calculation/*display-name-style* :long]
+                               (sort-by :id (lib/returned-columns query)))}
            card-details))))
 
 (defn metadata-provider-with-mock-cards

@@ -8,6 +8,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.lib.binning :as lib.binning]
    [metabase.lib.card :as lib.card]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.field.util :as lib.field.util]
@@ -21,6 +22,7 @@
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
+   [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -232,15 +234,6 @@
          :table-id]
         (lib.card/model-preserved-keys true)))
 
-(def ^:private model-origin-keys
-  "Keys that say which join or expression inside a source model a column is from. A model has no join keys for a column
-  whose display name lacks the name of the join, so a column must not keep the ones that it had."
-  [:lib/original-expression-name
-   :lib/original-fk-field-id
-   :lib/original-fk-field-name
-   :lib/original-fk-join-alias
-   :lib/original-join-alias])
-
 (declare resolve-in-previous-stage-returned-columns-and-update-keys)
 
 (mu/defn- resolve-in-source-card :- [:maybe ::lib.metadata.calculation/visible-column]
@@ -278,8 +271,8 @@
     (cond
       ;; the metadata of a model can be edited, so it replaces what the query of the model gives the column
       (and source-card-col (= (:type source-card) :model))
-      (merge-metadata [(apply dissoc col model-origin-keys)
-                       (select-keys source-card-col (concat model-keys model-origin-keys))
+      (merge-metadata [col
+                       (select-keys source-card-col model-keys)
                        {:lib/card-id had-source-card-id}])
 
       ;; other Cards have no edits, so the query that was spliced in already gives the right metadata. Only the
@@ -341,7 +334,7 @@
                     (pr-str join-alias)
                     (pr-str stage-number))
         (if-some [source-cols (or (when-some [previous-stage-number (lib.util/previous-stage-number query stage-number)]
-                                    (lib.metadata.calculation/returned-columns query previous-stage-number))
+                                    (lib.metadata.calculation/previous-stage-returned-columns query previous-stage-number))
                                   (when-some [source-card-id (:source-card (lib.util/query-stage query stage-number))]
                                     (when-some [card (lib.metadata/card query source-card-id)]
                                       (lib.metadata.calculation/returned-columns query card))))]
@@ -384,7 +377,7 @@
                                              (or (nil? source-field-join-alias)
                                                  (= ((some-fn :fk-join-alias :lib/original-fk-join-alias) col)
                                                     source-field-join-alias))))
-                                      (lib.metadata.calculation/returned-columns query previous-stage-number))]
+                                      (lib.metadata.calculation/previous-stage-returned-columns query previous-stage-number))]
       (resolve-in-previous-stage-returned-columns-and-update-keys query previous-stage-cols id-or-name))))
 
 (mu/defn- find-reified-implicit-join-with-fk-field-id :- [:maybe [:tuple ::lib.schema.join/join :int]]
@@ -464,6 +457,7 @@
                   (pr-str join-stage-number))
       (when-some [col (resolve-in-implicit-join-current-stage query source-field-id id-or-name)]
         (-> col
+            (assoc :display-name (lib.metadata.calculation/display-name query join-stage-number col :long))
             lib.field.util/update-keys-for-col-from-previous-stage
             (assoc :lib/original-join-name  (:alias join)
                    :lib/source-column-alias (lib.join.util/joined-field-desired-alias
@@ -490,7 +484,7 @@
    previous-stage-number :- :int
    id-or-name            :- ::id-or-name]
   (log/debugf "Resolving %s in previous stage returned columns" (pr-str id-or-name))
-  (when-some [previous-stage-columns (lib.metadata.calculation/returned-columns query previous-stage-number)]
+  (when-some [previous-stage-columns (lib.metadata.calculation/previous-stage-returned-columns query previous-stage-number)]
     (resolve-in-previous-stage-returned-columns-and-update-keys query previous-stage-columns id-or-name)))
 
 (mu/defn- resolve-in-card-returned-columns :- [:maybe ::lib.metadata.calculation/visible-column]
@@ -693,6 +687,18 @@
     (when col
       (add-metadata-from-source-card query stage-number col))))
 
+(mu/defn- remove-replaced-bucket-names :- ::lib.metadata.calculation/visible-column
+  "If a field ref with `opts` groups `col` by another temporal unit or binning than an earlier stage did, then remove the
+  name of the earlier one from the name that the display name is calculated from."
+  [{:keys [inherited-temporal-unit semantic-type], :lib/keys [original-binning], :as col} :- ::lib.metadata.calculation/visible-column
+   opts                                                                                   :- ::lib.schema.ref/field.options]
+  (cond-> col
+    (:temporal-unit opts)
+    (m/update-existing :lib/original-display-name lib.temporal-bucket/strip-temporal-unit inherited-temporal-unit)
+
+    (:binning opts)
+    (m/update-existing :lib/original-display-name lib.binning/strip-binning original-binning semantic-type)))
+
 (mu/defn resolve-field-ref :- ::lib.metadata.calculation/visible-column
   "Resolve metadata for a `:field` ref. This is part of the implementation
   for [[metabase.lib.metadata.calculation/metadata-method]] a `:field` clause. Guaranteed to have
@@ -705,21 +711,23 @@
     (log/debugf "Resolving %s in stage %s" (pr-str id-or-name) (pr-str stage-number))
     (-> (merge-metadata
          [{:lib/type :metadata/column}
-          (or (when join-alias
-                (resolve-in-join query stage-number join-alias source-field id-or-name))
-              (when source-field
-                (resolve-in-implicit-join query stage-number opts id-or-name))
-              (merge
-               (or (resolve-from-previous-stage-or-source query stage-number id-or-name)
-                   (fallback-metadata-for-field query stage-number id-or-name)
-                   (fallback-metadata id-or-name))
-               (when (and join-alias
-                          (contains? (into #{}
-                                           (map :alias)
-                                           (:joins (lib.util/query-stage query stage-number)))
-                                     join-alias))
-                 {:lib/source                   :source/joins
-                  :lib/join-alias join-alias})))
+          (remove-replaced-bucket-names
+           (or (when join-alias
+                 (resolve-in-join query stage-number join-alias source-field id-or-name))
+               (when source-field
+                 (resolve-in-implicit-join query stage-number opts id-or-name))
+               (merge
+                (or (resolve-from-previous-stage-or-source query stage-number id-or-name)
+                    (fallback-metadata-for-field query stage-number id-or-name)
+                    (fallback-metadata id-or-name))
+                (when (and join-alias
+                           (contains? (into #{}
+                                            (map :alias)
+                                            (:joins (lib.util/query-stage query stage-number)))
+                                      join-alias))
+                  {:lib/source                   :source/joins
+                   :lib/join-alias join-alias})))
+           opts)
           (options-metadata opts)
           {:lib/original-ref-style-for-result-metadata-purposes (if (pos-int? id-or-name)
                                                                   :original-ref-style/id

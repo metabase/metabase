@@ -506,6 +506,15 @@
     s
     (str s lib.display-name/column-display-name-separator (describe-temporal-unit temporal-unit))))
 
+(defn strip-temporal-unit
+  "Remove the name of `temporal-unit`, which can be nil, from the end of `s`, if it is there."
+  [s temporal-unit]
+  (cond-> s
+    (and (string? s) temporal-unit (ends-with-temporal-unit? s temporal-unit))
+    (subs 0 (- (count s)
+               (count lib.display-name/column-display-name-separator)
+               (count (describe-temporal-unit temporal-unit))))))
+
 (def ^:private valid-units-for-date     (conj lib.schema.temporal-bucketing/date-bucketing-units :default))
 (def ^:private valid-units-for-time     (conj lib.schema.temporal-bucketing/time-bucketing-units :default))
 (def ^:private valid-units-for-datetime lib.schema.temporal-bucketing/temporal-bucketing-units)
