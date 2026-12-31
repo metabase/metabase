@@ -1,11 +1,9 @@
 (ns metabase-enterprise.remote-sync.settings
-  "The repository remote sync syncs with, saving its settings, and which collections it syncs."
+  "The settings of remote sync, the repository it syncs with, and which collections it syncs."
   (:require
-   [clojure.string :as str]
    [medley.core :as m]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
-   [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.folder :as folder]
    [metabase-enterprise.remote-sync.protocol.git :as git]
@@ -223,77 +221,7 @@
   []
   (if-let [worktree-id (when (mdb/non-default-worktree?) (mdb/worktree-id))]
     (remote-sync.db/worktree-branch worktree-id)
-    (setting/get :git-sync-branch)))
-
-(defn- token
-  "The token `settings` give, the saved one when they give none or give it obfuscated."
-  [settings]
-  (let [saved (setting/get :git-sync-token)]
-    (if (or (not (contains? settings :git-sync-token))
-            (= (:git-sync-token settings) (setting/obfuscate-value saved)))
-      saved
-      (:git-sync-token settings))))
-
-(defn check-repository
-  "Throws unless the repository can be reached with `settings`, settings not saved yet, and, in the `git` mode, has
-  their `:git-sync-branch` when they give one; the URL and the token are the saved ones where `settings` leave them
-  out."
-  [settings]
-  (let [url (or (:git-sync-url settings) (setting/get :git-sync-url))]
-    (when (str/blank? url)
-      (throw (ex-info (tru "Git integration isn''t set up.") {})))
-    (with-open [repo (repository)]
-      (protocol/check-connection repo {:git-sync-url    url
-                                       :git-sync-token  (token settings)
-                                       :git-sync-branch (:git-sync-branch settings)}))))
-
-(defn default-branch
-  "The default branch of the repository that `settings` leave remote sync set up with when they leave it no branch."
-  [settings]
-  (let [url    (if (contains? settings :git-sync-url) (:git-sync-url settings) (setting/get :git-sync-url))
-        branch (if (contains? settings :git-sync-branch)
-                 (:git-sync-branch settings)
-                 (setting/get :git-sync-branch))]
-    (when (and (not (str/blank? url)) (str/blank? branch))
-      (with-open [repo (repository)]
-        (protocol/default-branch repo {:git-sync-url url :git-sync-token (token settings)})))))
-
-(def ^:private setting-keys
-  [:git-sync-url :git-sync-token :git-sync-type :git-sync-branch :git-sync-auto-import
-   :git-sync-branch-read-only :git-sync-mark-official])
-
-(defn deprecated-setting-keys
-  "The `:deprecated-name` of each setting that [[save!]] takes, mapped to the setting's key."
-  []
-  (into {}
-        (keep (fn [k]
-                (when-let [deprecated-name (:deprecated-name (setting/resolve-setting k))]
-                  [deprecated-name k])))
-        (conj setting-keys :git-sync-transforms)))
-
-(defn save!
-  "Saves the remote sync `settings`, except those set by environment variables, in the default worktree only, checking
-  the repository first when they change it, and syncing `default-branch` when they name none. A blank URL turns remote sync off: it deletes the worktrees, clears the URL,
-  token, branch and `git-sync-branch-read-only`, resets `git-sync-mark-official` to on, and stops syncing every
-  collection but the Library and what is in it."
-  [settings default-branch]
-  (mdb/check-default-worktree (tru "Git integration settings can only be changed in the default worktree."))
-  (let [settings (into {} (remove #(= :env (setting/get-raw-value-source (key %)))) (select-keys settings setting-keys))]
-    (if (and (contains? settings :git-sync-url) (str/blank? (:git-sync-url settings)))
-      (do (remote-sync-worktree/delete-remote-sync-worktrees! (mapv :id (remote-sync.db/non-default-worktrees)))
-          (run! #(setting/set! % nil) [:git-sync-url :git-sync-token :git-sync-branch
-                                       :git-sync-branch-read-only :git-sync-mark-official])
-          (collections/clear-remote-synced-collection!))
-      (do
-        (when (some settings [:git-sync-url :git-sync-token :git-sync-branch])
-          (check-repository settings))
-        (t2/with-transaction [_conn]
-          (doseq [[k v] (cond-> settings
-                          (not= :env (setting/get-raw-value-source :git-sync-token))
-                          (assoc :git-sync-token (token settings)))]
-            (setting/set! k v)))
-        (when (and (setting/get :git-sync-url) (str/blank? (setting/get :git-sync-branch)))
-          (setting/set! :git-sync-branch default-branch))))))
+    (git-sync-branch)))
 
 (defn set-synced-content!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those

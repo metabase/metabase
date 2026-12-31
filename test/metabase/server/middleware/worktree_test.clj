@@ -36,8 +36,8 @@
 (deftest request-scope-with-worktree-test
   (when config/ee-available?
     (mt/with-premium-features #{:remote-sync}
-      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}       {:branch "test-branch"}
-                     :model/RemoteSyncWorktree {other-worktree-id :id} {:branch "other-branch"}]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}       {}
+                     :model/RemoteSyncWorktree {other-worktree-id :id} {}]
         (let [admin-id (mt/user->id :crowberto)
               user-id  (mt/user->id :rasta)]
           (testing "request without user runs in default worktree"

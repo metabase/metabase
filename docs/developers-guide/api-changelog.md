@@ -113,6 +113,14 @@ nav: false
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
 
+- A branch has at most one remote sync worktree.
+  `POST /api/ee/remote-sync/worktree` returns `400 Bad Request` for a branch that already has a worktree, for the branch
+  that `git-sync-branch` names, and for a name that is not in the repository's list of branches, such as `main^0`, which
+  it accepted before. `PUT /api/ee/remote-sync/settings` returns `400 Bad Request` when it would make the main app sync
+  another branch, and that branch has a worktree; delete the worktree first. Where several worktrees check out one
+  branch, a migration keeps the branch of the one with the lowest id and renames the branch of each other one to
+  `<branch>-<uuid>`, so `GET /api/ee/remote-sync/worktree` returns the new names. There is no deprecation period.
+
 - The in-place search engine is deprecated and will be removed in a future release. `GET /api/search` still accepts
   `search_engine=in-place` and logs a warning; once the engine is removed, it will serve such a request with the default
   engine. `MB_SEARCH_ENGINE=in-place` logs a warning at startup. In a remote sync worktree, `GET /api/search` no longer

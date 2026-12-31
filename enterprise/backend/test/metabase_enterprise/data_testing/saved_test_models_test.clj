@@ -563,7 +563,7 @@
                      (is (nil? (refusal #(update! [{:id imported :name "B" :description "the whole body again"}])))))))))))))))
 
 (deftest a-test-name-is-unique-within-its-worktree-test
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {}
                  :model/Transform          {transform-id :id} {}]
     (mt/with-model-cleanup [:model/TransformTest]
       (let [row {:transform_id transform-id :creator_id (mt/user->id :crowberto) :name "A" :inputs [] :expectations []}]
@@ -667,7 +667,7 @@
 
 (deftest main-and-a-worktree-do-not-see-each-others-test-names-test
   ;; Only transform tests have a worktree id.
-  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
+  (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {}
                  :model/Transform          {transform-id :id} {}]
     (mt/with-model-cleanup [:model/TransformTest]
       (let [row          (fn [test-name] {:transform_id transform-id :creator_id (mt/user->id :crowberto)

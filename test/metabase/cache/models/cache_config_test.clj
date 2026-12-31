@@ -265,7 +265,7 @@
 
 (deftest instance-caching-is-not-changed-in-worktree-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (doseq [[model model-id] [["root" 0] ["database" (mt/id)]]]
           (testing model

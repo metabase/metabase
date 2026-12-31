@@ -2652,14 +2652,14 @@
 
 (deftest worktree-trash-collection-is-not-synced-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (collection/ensure-trash-collection!)
         (is (false? (:is_remote_synced (collection/trash-collection))))))))
 
 (deftest worktree-collections-get-no-permissions-test
   (when config/ee-available?
-    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}]
       (mdb/with-worktree-scope worktree-id
         (remote-sync/ensure-built-ins!)
         (let [[{collection-id :id}] (collection/create-collections! [{:name "Test Collection"}])]

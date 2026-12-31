@@ -350,6 +350,9 @@
              :schedule_type :daily
              :schedule_hour 15}))
 
+   :model/RemoteSyncWorktree
+   (fn [_] {:branch (u.random/random-name)})
+
    :model/Revision
    (fn [_] {:user_id (rasta-id)
             :is_creation false

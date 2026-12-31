@@ -217,6 +217,11 @@
   [worktree-id :- ms/PositiveInt]
   (t2/select-one-fn :branch :model/RemoteSyncWorktree :id worktree-id))
 
+(mu/defn worktree-of-branch-exists? :- :boolean
+  "Whether a worktree other than the default one checks out the non-blank `branch`."
+  [branch :- :string]
+  (t2/exists? :model/RemoteSyncWorktree :branch branch))
+
 (mu/defn insert-worktree! :- ::remote-sync.schema/worktree
   "Insert the worktree `worktree` and return it."
   [worktree :- ::remote-sync.schema/worktree.update]

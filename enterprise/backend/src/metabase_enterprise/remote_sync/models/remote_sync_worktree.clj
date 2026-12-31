@@ -4,6 +4,7 @@
   (:require
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
@@ -109,16 +110,29 @@
   [user-ids]
   (remote-sync.db/delete-checkouts! user-ids))
 
+(mu/defn- check-branch-has-no-worktree :- :nil
+  "Throws a 400 unless `branch` satisfies these rules:
+
+  - the main app does not sync it
+  - no worktree checks it out"
+  [branch :- :string]
+  (when (= branch (remote-sync.settings/git-sync-branch))
+    (throw (ex-info (tru "The main app syncs the branch {0}." branch) {:status-code 400})))
+  (when (remote-sync.db/worktree-of-branch-exists? branch)
+    (throw (ex-info (tru "The branch {0} already has a worktree." branch) {:status-code 400}))))
+
 (mu/defn create-remote-sync-worktree! :- ::remote-sync.schema/worktree
   "Inserts `new-worktree` and returns it, after creating in it the built-in rows that the main app's migrations create
-  and the remote sync specs ensure.
+  and the remote sync specs ensure. Throws a 400 when a worktree or the main app already checks out its branch.
   Publishes `:event/remote-sync-worktree-create`."
   [new-worktree :- ::remote-sync.schema/worktree.update]
-  (let [created (remote-sync.db/insert-worktree! new-worktree)]
-    (mdb/with-worktree-scope (:id created)
-      (remote-sync/ensure-built-ins!))
-    (events/publish-event! :event/remote-sync-worktree-create {:worktree-id (:id created)})
-    created))
+  (t2/with-transaction [_conn]
+    (check-branch-has-no-worktree (:branch new-worktree))
+    (let [created (remote-sync.db/insert-worktree! new-worktree)]
+      (mdb/with-worktree-scope (:id created)
+        (remote-sync/ensure-built-ins!))
+      (events/publish-event! :event/remote-sync-worktree-create {:worktree-id (:id created)})
+      created)))
 
 (mu/defn delete-remote-sync-worktrees! :- :nil
   "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."

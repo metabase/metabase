@@ -12,6 +12,7 @@
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
+   [metabase-enterprise.remote-sync.util :as remote-sync.util]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -286,7 +287,7 @@
   "`body` with each key that is a setting's `:deprecated-name` renamed to the setting's key; a setting key that `body`
   also has keeps its own value."
   [body]
-  (let [deprecated-keys (remote-sync.settings/deprecated-setting-keys)]
+  (let [deprecated-keys (remote-sync.util/deprecated-setting-keys)]
     (merge (set/rename-keys (select-keys body (keys deprecated-keys)) deprecated-keys)
            (apply dissoc body (keys deprecated-keys)))))
 
@@ -303,7 +304,7 @@
             [:remote-sync-token {:optional true} [:maybe :string]]]]
   (api/check-superuser)
   (try
-    (remote-sync.settings/check-repository (body-with-current-keys body))
+    (remote-sync.util/check-repository (body-with-current-keys body))
     {:status :success}
     (catch Exception e
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
@@ -344,9 +345,9 @@
   (let [{:keys [collections] :as settings} (body-with-current-keys body)
         source                             (pull-source)]
     (try
-      (let [default-branch (remote-sync.settings/default-branch settings)]
+      (let [default-branch (remote-sync.util/default-branch settings)]
         (t2/with-transaction [_conn]
-          (remote-sync.settings/save! (dissoc settings :collections) default-branch)
+          (remote-sync.util/save! (dissoc settings :collections) default-branch)
           (remote-sync.settings/set-synced-content! collections (:git-sync-transforms settings))))
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e)
@@ -442,7 +443,8 @@
     (check-worktrees-enabled)
     (with-open [repo (remote-sync.settings/repository)]
       (protocol/fetch! repo)
-      (api/check-400 (protocol/version repo branch) (tru "The branch {0} doesn''t exist in the repository." branch)))
+      (api/check-400 (some #{branch} (protocol/branches repo))
+                     (tru "The branch {0} doesn''t exist in the repository." branch)))
     (let [created (remote-sync-worktree/create-remote-sync-worktree! worktree)]
       (analytics/track-event! :snowplow/simple_event
                               {:event        "remote_sync_worktree_created"
