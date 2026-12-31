@@ -404,6 +404,16 @@
                          :first_name "Rasta"}}
               (mt/user-http-request :crowberto :get 200 (str "dashboard/" dashboard-id)))))))
 
+(deftest get-dashboard-with-invalid-stored-card-reports-the-card-error-test
+  (testing "GET /api/dashboard/:id with a Card that fails its schema check on read (in dev and tests) reports that
+            failure, not an error from the trace span recording it"
+    (mt/with-temp [:model/Card          {card-id :id}      {}
+                   :model/Dashboard     {dashboard-id :id} {}
+                   :model/DashboardCard _                  {:dashboard_id dashboard-id, :card_id card-id}]
+      (t2/query-one {:update (t2/table-name :model/Card) :set {:type "bogus-type"} :where [:= :id card-id]})
+      (is (=? {:message #"(?s)Invalid (input|output).*bogus-type.*"}
+              (mt/user-http-request :crowberto :get 500 (str "dashboard/" dashboard-id)))))))
+
 (deftest get-dashboard-param-fields-has-target-test
   (testing "param-fields for fk has target (#44231)"
     (mt/with-temp
