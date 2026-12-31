@@ -1163,7 +1163,7 @@
           (is (=? {:status :completed}
                   (qp/process-query query))))))))
 
-(deftest ^:parallel ^:mb/driver-tests metrics-with-conflicting-filters-produce-meaningful-result-test
+(deftest ^:parallel metrics-with-conflicting-filters-produce-meaningful-result-test
   (let [mp       (mt/metadata-provider)
         filter   #(lib/filter %1 (%2 (m/find-first (comp #{"Created At"} :display-name)
                                                    (lib/filterable-columns %1))
