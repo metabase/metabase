@@ -360,14 +360,14 @@
         (is (str/includes? prompt "If it finds nothing curated, fall back to the best uncurated candidate.\n"))
         (is (str/includes? prompt "a more curated source you didn't use"))))))
 
-(deftest internal-prompt-adds-the-unique-id-only-for-people-test
+(deftest internal-prompt-adds-the-unique-id-only-for-people-and-companies-test
   (doseq [[description class] (assoc restricted-classes "full" {})
           :let [prompt (render! class)]]
     (testing description
-      (testing "a user with notebook queries gets the ID rule for people"
+      (testing "a user with notebook queries gets the ID rule for people and companies"
         (is (= (not (contains? classes-without-notebook-query description))
-               (str/includes? prompt (str "When it ranks people, such as customers, employees or users, break out on "
-                                          "their unique ID as well")))))
+               (str/includes? prompt (str "When it ranks people or companies, such as customers, employees, users or "
+                                          "accounts, break out on their unique ID as well if they have one")))))
       (testing "the rule is not for each entity whose name can repeat, such as a campaign"
         (is (not (str/includes? prompt "different entities can share a name")))))))
 
