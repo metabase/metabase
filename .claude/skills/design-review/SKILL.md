@@ -139,7 +139,7 @@ diff below shows the change.
 
 - **From the diff:** For each status or kind the change renders, list every element that shows it for one item:
   icon, badge, color and text, in the row and in the details beside it. More than one visual indicator, or more
-  than one piece of text, is a finding. So is a count in a group's header that repeats the number of rows under it.
+  than one piece of text, is a finding.
 - **Rendered:** Cover each indicator in turn. If the view says the same without it, it should go.
 - **Not a finding:** A details page reached by navigation that restates the status its list showed.
 - **Not a finding:** A logo or an icon with the name of what it stands for beside it: a database engine's logo and
@@ -672,13 +672,20 @@ An indicator that answers yes or no (something failed, something needs attention
 when the user needs to know how many. One badge does not mean "items in this tab" on one tab and "failures" on
 another.
 
-A line that counts what the user can already see, such as "3 items • 2 people" above a list of three items, is a
-finding: remove it. Summing up the view in a line of counts is a habit of AI-built UI.
+A count of the items in a tab, a group or a list earns its place when the list can grow past what the eye takes in
+at a glance, about five items, or when its rows are not on screen. The count then tells the user the scale: none, a
+few, more than a hundred. The tabs of Alerts management ("All alerts 126", "Failing 16", "Ownerless 45") are right.
 
-- **From the diff:** For each count passed to a tab, badge or nav item, name the question it answers. A button label
-  that can read as a count of zero ("Apply 0 suggestions"). A string built from the lengths of the lists rendered
-  beside it.
+A count of a few rows that the user can already see is a finding: remove it. Examples are "3 items • 2 people"
+above a list of three items, and "2 changed" in the header of a group with two rows under it. Summing up the view
+in a line of counts is a habit of AI-built UI.
+
+- **From the diff:** For each count passed to a tab, badge, nav item or group header, name the question it answers,
+  find how many items the list is expected to hold, and check whether those items are on screen beside the count. A
+  button label that can read as a count of zero ("Apply 0 suggestions"). A string built from the lengths of the
+  lists rendered beside it.
 - **Rendered:** Compare the indicator with the same indicator on sibling tabs.
+- **Not a finding:** A count on each of a set of tabs or filters whose lists can run to dozens of items.
 
 ### Copy
 
