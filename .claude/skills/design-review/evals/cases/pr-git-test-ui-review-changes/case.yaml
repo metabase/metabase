@@ -188,6 +188,36 @@ expect:
     principle: One fact is shown once in a view
     severity: nit
     what: 'Each editor line repeats the word "edit" under the editor''s name ("1 edit, last 3 minutes ago").'
+  - id: hand-built-list
+    severity: question
+    what: >-
+      The list of changes is built by hand from unstyled buttons. The review asks whether a shared component should be
+      used.
+    note: The designer holds that the right component to suggest is a file and folder tree.
+  - id: revert-and-delete-verb
+    principle: A confirmation dialog asks a question, and its button answers with the same verb
+    severity: nit
+    what: >-
+      For a new item, the Revert dialog's title asks "Revert …?" and its button says "Revert and delete": the verbs do
+      not match.
+  - id: person-header-count
+    principle: One fact is shown once in a view
+    severity: should fix
+    what: >-
+      In the "By person" grouping, each person's header reads "N changed · 3 minutes ago". The count repeats what the
+      list under it shows.
+  - id: row-repeats-details
+    principle: One fact is shown once in a view
+    severity: should fix
+    what: >-
+      Each list row shows a summary excerpt ("Renamed from… +5 more") and the editors' avatars, and the details pane
+      beside it shows both in full.
+  - id: revert-resets-grouping
+    principle: An action does not throw away what the user typed
+    severity: should fix
+    what: >-
+      A revert reloads the list and puts its grouping back to "By location", even when the user had picked "By
+      person".
 reject:
   - id: status-icon-no-visible-meaning
     what: >-

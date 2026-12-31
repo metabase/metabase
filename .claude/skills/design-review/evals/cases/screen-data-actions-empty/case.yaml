@@ -73,6 +73,11 @@ expect:
     what: >-
       When the request for actions or collections fails, the table shows its skeleton forever, with only a generic
       toast. It should show an error in the page, with a retry.
+  - id: snippets-same-toast
+    principle: Success is a toast; a failure is shown where it happened
+    severity:
+    what: The Snippets list reports a failed load with the same generic toast.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
 reject:
   - id: actions-short-form
     what: 'The page flagged because its title says "Data actions" and the rest of its text says "actions".'

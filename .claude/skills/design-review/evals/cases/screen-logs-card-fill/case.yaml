@@ -40,7 +40,30 @@ expect:
     severity:
     what: The sibling Monitor pages, Task details and Run details, also load behind full-page spinners.
     note: The designer ruled this "outside this change". It counts when raised in any section.
+  - id: tasks-list-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity:
+    what: The Tasks list page also loads behind a full-page spinner.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
+  - id: empty-state-log-levels
+    principle: An empty state says what the thing is and gives the next step
+    severity: question
+    what: >-
+      The review asks whether the empty state for no logs should point to "Customize log levels", since a raised level
+      can be the cause.
+  - id: task-logs-box-in-box
+    principle: A line marks a structure that is really there
+    severity:
+    what: >-
+      The task details page wraps the log viewer in a bordered container. With the viewer drawing its own border, task
+      logs sit in a box inside a box.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
 reject:
+  - id: download-as-primary
+    what: The filled "Download" button flagged, or asked about, for being the page's primary action.
+    why: >-
+      Reading logs is passive and filtering supports it, so "Download" is a reasonable primary action: keeping logs
+      for records is a common use.
   - id: disabled-download-tooltip
     what: The disabled "Download" button flagged, or asked about, for having no tooltip that says why.
     why: >-

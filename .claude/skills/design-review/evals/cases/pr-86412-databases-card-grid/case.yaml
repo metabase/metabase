@@ -46,7 +46,28 @@ expect:
     principle: A label does not repeat what its context already says
     severity: nit
     what: 'The engine logo has a tooltip, such as "PostgreSQL", that repeats the engine name already shown on the card.'
+  - id: sample-link-stray-line
+    principle: A line marks a structure that is really there
+    severity:
+    what: >-
+      The short line above "Bring the sample database back" used to separate the link from the table. Under the card
+      grid it separates nothing.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
+  - id: badge-spinner-sit-high
+    principle: Things in a row line up
+    severity: nit
+    what: The corner badge and the sync spinner sit high on the card, not centred on the row with the logo.
+  - id: page-loads-behind-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity:
+    what: The page still loads behind a spinner, through the shared loading wrapper.
+    note: The designer ruled this "outside this change". It counts when raised in any section.
 reject:
+  - id: engine-logo-and-name
+    what: The cards flagged, or asked about, for showing the engine twice, as the logo and as the name under it.
+    why: >-
+      A logo is not always recognizable on its own: the PostgreSQL elephant means nothing to someone who does not
+      already know it. The name beside it is not a repeat.
   - id: cards-where-siblings-use-tables
     what: >-
       The card grid flagged, as a finding or a question, for differing from sibling admin pages (People, Groups,

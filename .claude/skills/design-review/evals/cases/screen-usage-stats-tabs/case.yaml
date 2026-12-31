@@ -77,6 +77,12 @@ expect:
     what: >-
       Clicking a bar in the Users, Groups or Tenants chart does nothing, with no feedback, when its label matches no
       filter option by name.
+  - id: chart-titles-repeat-tab
+    principle: A label does not repeat what its context already says
+    severity: should fix
+    what: >-
+      On each tab, every chart title repeats the tab's metric: "Conversations by source", "Users with most
+      conversations". They should read "By source", "Top users".
 reject:
   - id: recompute-failure-toast
     what: A failed recompute flagged for showing only as a toast, not next to the "Recompute" button.

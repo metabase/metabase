@@ -124,7 +124,17 @@ expect:
     what: >-
       On the legacy page, people who cannot edit the table get no "Required filter" button, so they cannot see the
       current rule. The review asks whether it should be shown read-only, as Data Studio does.
+  - id: inactive-field-blank-while-fetching
+    severity: question
+    what: >-
+      While the inactive required field is being fetched, or when that fetch fails, the Required field select is
+      blank: no placeholder and no fallback text.
 reject:
+  - id: off-state-shown-three-ways
+    what: >-
+      The off state of the Required field select flagged for being shown several ways: the "(sensitive)" suffix, the
+      red border, and the message under it.
+    why: A form field in error may show it several ways, such as a red border, a red label and an explanation.
   - id: archived-default-hidden
     what: >-
       Reported as a should fix or a nit: a stored default segment that has been archived shows as "No default

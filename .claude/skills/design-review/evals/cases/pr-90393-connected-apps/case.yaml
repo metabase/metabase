@@ -99,6 +99,23 @@ expect:
     severity: should fix
     what: >-
       While one revoke runs, every other card's "Revoke access" button is disabled, and nothing says why.
+  - id: two-tabs-two-card-layouts
+    principle: Same role, same control, within a section
+    severity: question
+    what: >-
+      The Connected apps tab and the Login History tab lay out their cards differently. The review asks whether they
+      should share one layout.
+  - id: not-available-no-link
+    severity: question
+    what: >-
+      The state "Connected apps aren't available here" tells the user to open the app on its own and gives no link to
+      do it.
+  - id: name-off-button-line
+    principle: Things in a row line up
+    severity: nit
+    what: >-
+      In the card header, the app name lines up with the top edge of the taller "Revoke access" button, not with its
+      label.
 reject:
   - id: white-card-on-white-page
     what: The cards flagged, or asked about, for being white with a border on a white page.

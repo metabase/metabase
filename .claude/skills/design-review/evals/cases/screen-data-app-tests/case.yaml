@@ -133,7 +133,30 @@ expect:
     severity: should fix
     what: The suite picker shows a spinner, not a skeleton, while the list of suites loads.
     note: This is part of the screen under review. Reported under "outside this change", it has the wrong section.
+  - id: failed-row-marked-four-ways
+    principle: One fact is shown once in a view
+    severity: should fix
+    what: >-
+      One failed test is marked four or five ways: the red ✕, the red word "Failed", a bold name, a pink row
+      background, and the "1" on the Tests tab. The row background should go.
+  - id: hand-built-test-list
+    principle: Same role, same control, within a section
+    severity: should fix
+    what: >-
+      The test list is a card with dividers placed by hand between rows, where the sibling tabs use the shared tree
+      table.
+  - id: coverage-shown-twice
+    principle: One fact is shown once in a view
+    severity: question
+    what: >-
+      Question coverage appears twice: "3 of 4 questions covered" in the results panel and "4 questions · 8 tests" in
+      the coverage block under it.
 reject:
+  - id: grey-panels-on-grey-page
+    what: >-
+      The summary and coverage panels in the side column flagged, or asked about, for being grey and borderless on the
+      grey page.
+    why: A fill is a problem only when it is exactly the same as the fill of the page under it.
   - id: list-card-fill
     what: The list card flagged, or asked about, for having the same fill as the page behind it.
     why: >-

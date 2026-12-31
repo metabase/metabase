@@ -109,13 +109,40 @@ expect:
     principle: Sentence case everywhere
     severity: nit
     what: '"App''s" in "Add this icon to your App''s Basic Information settings" should be lowercase.'
+  - id: status-row-divider
+    principle: A line marks a structure that is really there
+    severity: should fix
+    what: >-
+      The full-width divider under the status row breaks out of the card's padding and stands in for a missing section
+      title. It should go once the sections have titles.
+  - id: download-button-filled
+    principle: A page has at most one primary action in any one state
+    severity: should fix
+    what: >-
+      "Download App Icon" is a filled button, and with its 80px preview the heaviest thing on the page, for a one-time
+      cosmetic step. It should be a default button.
+    note: Counts when raised as a question about the weight of the app-icon block.
+  - id: two-filled-before-save
+    principle: A page has at most one primary action in any one state
+    severity: should fix
+    what: >-
+      Before Metabot's credentials are saved, "Download App Icon" and "Save changes" are both filled and on screen
+      together.
+  - id: create-slack-app-title-case
+    principle: Sentence case everywhere
+    severity: nit
+    what: '"Create Slack App", the button shown before Slack is connected, should be "Create Slack app".'
 reject:
+  - id: status-dot-and-sentence
+    what: >-
+      The connection state flagged for being shown twice, by the indicator badge and by the sentence "Slack app is
+      working".
+    why: >-
+      One visual and one textual form of a status is fine. The visual one is not always enough on its own, and the
+      text alone does not always catch the eye.
   - id: playful-copy
     what: The line "Give your app all the bells and whistles." flagged as vague, nonsensical or unhelpful copy.
     why: Tone and personality are out of scope for this skill.
-  - id: lone-filled-button
-    what: The filled "Download App Icon" button flagged for being a primary button on a minor task.
-    why: No other primary action competes with it on screen in this state.
   - id: token-behind-info-icon
     what: The bot token flagged for being shown only in a hover card on an info icon.
     why: The token is reference information, and the info icon is an acceptable place for it.

@@ -170,6 +170,47 @@ expect:
     what: >-
       Suggestions that fail to apply are listed in the banner at the top, away from their rows, which stay pending
       and show nothing. Each reason should appear on its row.
+  - id: human-set-marked-four-ways
+    principle: One fact is shown once in a view
+    severity: should fix
+    what: >-
+      In the Review modal, a suggestion that would replace a value a person set is marked several ways at once: a
+      yellow row tint, a "Set by a person" badge, a warning icon on the table in the list, and a sentence with the
+      count. The row tint should go.
+  - id: preview-note-own-block
+    principle: Weight follows importance
+    severity: question
+    what: >-
+      With Preview on, the note "Showing the AI suggestions as if accepted. Turn off the preview to edit." is a block
+      of its own, away from the Preview switch it explains. The review asks whether it could be a tooltip or helper
+      line on the switch.
+  - id: metadata-generation-title-case
+    principle: Sentence case everywhere
+    severity: nit
+    what: 'The new source on the Usage stats page, "Metadata Generation", is in title case.'
+  - id: suggested-prompts-title-case
+    principle: Sentence case everywhere
+    severity:
+    what: 'The existing source next to it, "Suggested Prompts", is also in title case.'
+    note: The designer ruled this "outside this change". It counts when raised in any section.
+  - id: review-pane-repeats-badge
+    principle: One fact is shown once in a view
+    severity: should fix
+    what: >-
+      The field details pane inside the Review modal repeats the "2 AI suggestions" badge, with a tooltip listing the
+      same values that the selected rows show beside it.
+  - id: two-panes-two-preview-switches
+    principle: One fact is shown once in a view
+    severity: should fix
+    what: >-
+      In Data Model, with the table pane and the field pane both open, each header shows its own AI-suggestions badge
+      and Preview switch. Both switches drive one shared state.
+  - id: preview-disables-data-buttons
+    principle: A slow action shows that it is under way, on its button
+    severity: should fix
+    what: >-
+      With Preview on, the data "Preview" and "Field values" buttons are disabled along with the fields, though they
+      edit nothing. No reason is given.
 reject:
   - id: reset-no-undo
     what: >-
