@@ -29,6 +29,12 @@
 
 (set! *warn-on-reflection* true)
 
+(defn- all-users-membership
+  "The `with-temp` attributes that put `user` in All Users, so that they may query the test data. A `with-temp` User is
+  in no group."
+  [user]
+  {:user_id (:id user), :group_id (:id (perms/all-users-group))})
+
 (defn- temp-thread!
   ([user-id] (temp-thread! user-id nil))
   ([user-id prompt]
@@ -136,6 +142,7 @@
 
 (deftest run-one-iteration-stores-resolved-source-ids-on-the-stored-result-test
   (mt/with-temp [:model/User u {:email "sr-resolved-source-ids@example.com"}
+                 :model/PermissionsGroupMembership _ (all-users-membership u)
                  :model/Card card {:type :metric :creator_id (:id u) :dataset_query (venues-count-query)}]
     (let [thread (temp-thread! (:id u))
           row    (pending-query! (:id thread) (:id card) (venues-count-query))
@@ -152,6 +159,7 @@
 (deftest run-one-iteration-records-stored-result-use-test
   (testing "Running a query records a stored_result_use row tying the snapshot to the exploration"
     (mt/with-temp [:model/User u {:email "sruse@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -188,6 +196,7 @@
 (deftest run-one-iteration-survives-scoring-failure-test
   (testing "A scoring exception leaves the row done with a nil score; the result blob is still written"
     (mt/with-temp [:model/User u {:email "scorefail@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -247,6 +256,7 @@
 (deftest run-one-iteration-skips-contextual-when-prompt-blank-test
   (testing "Threads with no prompt → contextual_interestingness_score is nil and the lego is not called"
     (mt/with-temp [:model/User u {:email "ctx-noprompt@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -292,6 +302,7 @@
             score-and-describe-chart catches and returns nil, and the EQR row's
             contextual fields land nil (UXW-4126)"
     (mt/with-temp [:model/User u {:email "ctx-noperm@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -318,6 +329,7 @@
 (deftest run-one-iteration-skips-contextual-without-base-metabot-permission-test
   (testing "When the creator has metabot-other-tools but lacks the base :permission/metabot, scoring is still skipped"
     (mt/with-temp [:model/User u {:email "ctx-nobase@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -341,6 +353,7 @@
             AI feature gate refuses the call and the contextual fields
             land nil (UXW-4126)"
     (mt/with-temp [:model/User u {:email "ctx-limit@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -376,12 +389,36 @@
         (is (zero? (t2/count :model/ExplorationQueryResult
                              :exploration_query_id (:id row))))))))
 
+(deftest failed-qp-result-fails-the-query-test
+  (testing "A row whose query the QP reports as failed, without a throw, is marked error, no result row is written"
+    (mt/with-temp [:model/User u {:email "qp-failed@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
+                   :model/Card card {:type :metric
+                                     :creator_id (:id u)
+                                     :dataset_query (venues-count-query)}]
+      (let [thread         (temp-thread! (:id u))
+            assert-errored (fn [query message-re]
+                             (let [row   (pending-query! (:id thread) (:id card) query)
+                                   final (drain-until-terminal! (:id row))]
+                               (is (= "error" (:status final)))
+                               (is (re-find message-re (str (:error_message final))))
+                               (is (some? (:finished_at final)))
+                               (is (zero? (t2/count :model/ExplorationQueryResult
+                                                    :exploration_query_id (:id row))))))]
+        (testing "the warehouse rejects the query"
+          (assert-errored (lib/native-query (mt/metadata-provider) "SELECT * FROM no_such_table")
+                          #"(?i)no_such_table"))
+        (testing "the creator may not query the table"
+          (mt/with-no-data-perms-for-all-users!
+            (assert-errored (venues-count-query) #"(?i)permission")))))))
+
 (deftest token-computation-failure-fails-the-query-test
   (testing "a snapshot is NEVER persisted without a data_access_token: when capturing the creator's
             lens throws (unexpected — the QP itself just ran under the same lens), the failure
             propagates and the queue marks the query `error`, rather than degrading to a snapshot
             the read gate can't adjudicate"
     (mt/with-temp [:model/User u {:email "token-fail@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -418,6 +455,7 @@
             checks entirely and the sandboxing/impersonation/routing middleware have no user to apply,
             and discovery silently returns values from outside the creator's lens"
     (mt/with-temp [:model/User u {:email "deferred@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -436,6 +474,7 @@
 (deftest finalize-row-stores-the-resolved-source-ids-test
   (testing "finalizing a deferred row stores the resolved source ids its lens stamp was computed over beside the stamp"
     (mt/with-temp [:model/User u {:email "resolved-source-ids@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]
@@ -453,6 +492,7 @@
 
 (deftest stored-resolved-source-ids-stand-in-only-for-their-own-query-test
   (mt/with-temp [:model/User u {:email "resolved-source-ids-digest@example.com"}
+                 :model/PermissionsGroupMembership _ (all-users-membership u)
                  :model/Card card {:type :metric
                                    :creator_id (:id u)
                                    :dataset_query (venues-count-query)}]
@@ -549,6 +589,7 @@
             thread id, though — a prior delivery may have persisted the query but then failed to
             publish its timeline pairs, and the redelivery is what re-runs that follow-up"
     (mt/with-temp [:model/User u {:email "redeliver@example.com"}
+                   :model/PermissionsGroupMembership _ (all-users-membership u)
                    :model/Card card {:type :metric
                                      :creator_id (:id u)
                                      :dataset_query (venues-count-query)}]

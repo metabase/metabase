@@ -27,6 +27,7 @@
    [metabase.mq.test-util :as mq.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.users.models.user :as user]
    [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)))
@@ -46,9 +47,7 @@
   and hand them to `f`. Cleans up afterwards; deleting the Exploration cascades to its threads,
   pages and queries."
   [f]
-  (let [user   (first (t2/insert-returning-instances!
-                       :model/User (assoc (mt/with-temp-defaults :model/User)
-                                          :email (str (random-uuid) "@example.com"))))
+  (let [user   (first (user/create-users! [{:email (str (random-uuid) "@example.com")}]))
         card   (first (t2/insert-returning-instances!
                        :model/Card (assoc (mt/with-temp-defaults :model/Card)
                                           :type          :metric
@@ -134,6 +133,23 @@
              (is (some? (:finished_at row)))
              (is (zero? (t2/count :model/ExplorationQueryResult :exploration_query_id qid))
                  "no partial result was written"))))))))
+
+(deftest lone-failed-query-runs-once-test
+  (testing "a query that the warehouse rejects, alone in its batch, runs once before it is recorded as an error"
+    (do-with-fixtures!
+     (fn [{:keys [card thread]}]
+       (let [qid       (insert-query! (:id thread) (:id card)
+                                      (lib/native-query (mt/metadata-provider) "SELECT * FROM no_such_table"))
+             runs      (atom 0)
+             run-query runner/run-query!]
+         (mq.tu/with-worker-redefs [runner/run-query! (fn [id]
+                                                        (swap! runs inc)
+                                                        (run-query id))]
+           (mq.tu/with-test-mq [ctx]
+             (#'explorations.queues/publish-pending-queries! (:id thread))
+             (mq.tu/eventually! ctx #(= "error" (status qid)) 60000)))
+         (is (= "error" (status qid)))
+         (is (= 1 @runs)))))))
 
 (deftest completion-check-failure-in-error-path-is-retried-not-swallowed-test
   (testing "a query that fails, then whose thread-completion check transiently fails, must NOT strand
