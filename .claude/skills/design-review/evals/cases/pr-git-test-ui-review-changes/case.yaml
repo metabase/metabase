@@ -1,0 +1,97 @@
+id: pr-git-test-ui-review-changes
+title: "git-test-UI: review remote sync changes in the push modal"
+set: held-out
+source: >-
+  One commit by an engineer on the branch git-test-UI, which has no pull request of its own. The expected items are
+  the designer's critique of the branch, written before any output of the skill on it existed and without use of the
+  skill. The designer later redesigned the screen in #91141.
+notes: >-
+  The description is the commit message. The two screenshots are of this commit's build, taken for the "before"
+  column of #91141. Each expected item's note gives the designer's kind: "review" for a problem a design review
+  should catch, "design" for one that takes design work beyond a review.
+input:
+  kind: pr
+  base: 1835240bd0f33a219803382806a62d2b2961c92a
+  head: 3b7b19aad86fd068bd4721c3703da3c4dca842f9
+  screenshots:
+    - file: before-summary.png
+      caption: the "Review and push changes" modal with a changed item selected and its Summary tab open.
+    - file: before-yaml.png
+      caption: the YAML tab of a changed item in the same modal.
+expect:
+  - id: modal-wrong-form
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      A modal is the wrong form for reviewing and pushing changes: the task and the information shown are too big
+      and complex for it. It should be a full page.
+  - id: redundant-status-indicators
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      The list of changed items has too many status indicators that say the same thing. They should be consolidated
+      or cut.
+  - id: nesting-lines
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      The vertical lines that show items nested under a folder in the list of changes are needless, because there
+      is only ever one level of nesting.
+  - id: folder-separators
+    severity: should fix
+    note: "Kind: review"
+    what: The horizontal separators between folders in the list of changes are unnecessary and add visual noise.
+  - id: items-people-count
+    severity: should fix
+    note: "Kind: review"
+    what: 'The count line, such as "3 items • 2 people", states the obvious and should be removed.'
+  - id: commit-message-area-size
+    severity: nit
+    note: "Kind: design"
+    what: >-
+      The commit message area, with its info icon and text, takes up too much space and could be visually
+      consolidated.
+  - id: info-icon-misaligned
+    severity: nit
+    note: "Kind: review"
+    what: The info icon and its text in the commit message area are not vertically aligned.
+  - id: open-revert-mismatch
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      "Open" and "Revert" sit side by side but do not match: their icons are on opposite sides of their labels, and
+      "Open" looks and acts like a link while "Revert" looks and acts like a subtle button.
+  - id: summary-yaml-tabs
+    severity: should fix
+    note: "Kind: design"
+    what: >-
+      Splitting an item's details into Summary and YAML tabs is unnecessary, and the "What changed" and "Who changed
+      it" sections can be broken apart and consolidated.
+  - id: title-badges
+    severity: should fix
+    note: "Kind: design"
+    what: >-
+      The badges next to the selected item's title serve no purpose: the list of changes and the YAML already show
+      the same information.
+  - id: list-needs-search
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      The list of changed items has no search box. The list can easily be long, and the user may want to find a
+      particular item.
+  - id: diff-default-inline
+    severity: should fix
+    note: "Kind: review"
+    what: The YAML diff defaults to side by side. It should default to inline.
+  - id: diff-mode-control-labels
+    severity: should fix
+    note: "Kind: design"
+    what: >-
+      The "Side by side" / "Inline" segmented control uses text labels, which make it too prominent for its
+      importance. It should use icons.
+  - id: diff-styling
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      The diff is poorly styled, in particular the underlines on changed text, which are unnecessary. It should
+      follow the conventions of GitHub's code diffs.

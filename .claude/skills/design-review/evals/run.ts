@@ -65,7 +65,8 @@ interface Reject {
 type Input =
   | {
       kind: "pr";
-      pr: number;
+      /** Absent for a branch that has no pull request. */
+      pr?: number;
       base: string;
       head: string;
       screenshots?: Screenshot[];
