@@ -868,6 +868,8 @@
    [:curated-dimensions     {:optional true} [:maybe [:sequential [:ref ::curated-dimension]]]]
    [:display-name           {:optional true} [:maybe :string]]
    [:fields                 {:optional true} [:maybe [:ref ::card.result-metadata]]]
+   ;; whether queries on this Card get the columns that were saved with it, and not the ones that its query returns now
+   [:lib/saved-columns-only? {:optional true} [:maybe :boolean]]
    ;;
    ;; PERSISTED INFO: This comes from the [[metabase.model-persistence.models.persisted-info]] model.
    ;;

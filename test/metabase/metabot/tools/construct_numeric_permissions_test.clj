@@ -466,3 +466,41 @@
                      (pr-str @checked)))
             (is (not= seen #{(mt/id :venues)})
                 "seeing only the source table means the segment ref was never collected")))))))
+
+(deftest unknown-join-column-error-test
+  (testing "the error for an unknown column of a join doesn't list the new columns of a Card that the user can't read"
+    (unreadable-card-thunk
+     (fn [private-id]
+       (let [table [(db-name) "PUBLIC" "VENUES"]
+             on    (fn [card-id]
+                     (let [mp (mt/metadata-provider)]
+                       (lib/query mp (lib.metadata/card mp card-id))))]
+         (mt/with-temp [:model/Card {entity-id :entity_id} (mt/card-with-source-metadata-for-query (on private-id))]
+           (t2/update! :model/Card :id private-id
+                       (select-keys (mt/card-with-source-metadata-for-query
+                                     (lib/aggregate (victim-query) (lib/max (lib.metadata/field (mt/metadata-provider) (mt/id :venues :price)))))
+                                    [:dataset_query :result_metadata]))
+           (let [error (fn [user]
+                         (mt/with-current-user (mt/user->id user)
+                           (try
+                             (construct/execute-representations-query
+                              {:lib/type "mbql/query"
+                               :stages   [{:lib/type     "mbql.stage/mbql"
+                                           :source-table table
+                                           :joins        [{:lib/type   "mbql/join"
+                                                           :alias      "J"
+                                                           :strategy   "left-join"
+                                                           :stages     [{:lib/type    "mbql.stage/mbql"
+                                                                         :source-card entity-id}]
+                                                           :conditions [[:= {}
+                                                                         [:field {} (conj table "CATEGORY_ID")]
+                                                                         [:field {:join-alias "J"} "CATEGORY_ID"]]]}]
+                                           :filters      [[:not-null {} [:field {:join-alias "J"} "NOPE"]]]}]})
+                             nil
+                             (catch clojure.lang.ExceptionInfo e
+                               (ex-message e)))))]
+             (testing "a user who can read all of the Cards gets the new column"
+               (is (re-find #"\"max\"" (str (error :crowberto)))))
+             (testing "a user who can't gets the saved columns"
+               (is (re-find #"\"count\"" (str (error :rasta))))
+               (is (not (re-find #"\"max\"" (str (error :rasta)))))))))))))

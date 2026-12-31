@@ -436,7 +436,7 @@
                         "Example Minute"
                         "Example Second"]
                        (map :display_name model-card-metadata))))
-              (testing "metamodel card — QP adds temporal suffix since it computes display names fresh"
+              (testing "metamodel card has the display names of the model"
                 (is (= ["Full Datetime Utc"
                         "Full Datetime Pacific"
                         "Example Timestamp"
@@ -447,7 +447,7 @@
                         "Example Month"
                         "Example Day"
                         "Example Week Number"
-                        "Example Week: Week"
+                        "Example Week"
                         "Example Hour"
                         "Example Minute"
                         "Example Second"]
@@ -511,7 +511,7 @@
                      (metamodel-results "Example Time"))))
             (testing "Week Units Are Displayed as a Date Range"
               (is (= "December 10, 2023 - December 16, 2023"
-                     (metamodel-results "Example Week: Week"))))))))))
+                     (metamodel-results "Example Week"))))))))))
 
 (deftest renamed-column-names-are-applied-test
   (testing "CSV attachments should have the same columns as displayed in Metabase (#18572)"

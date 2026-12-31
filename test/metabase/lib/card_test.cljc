@@ -1076,7 +1076,11 @@
              (types mp date {:base-type :type/Text, :effective-type :type/Text}))))
     (testing "an unknown saved type is not used"
       (is (= [:type/Date :type/Date]
-             (types mp date {:base-type :type/*, :effective-type :type/*}))))))
+             (types mp date {:base-type :type/*, :effective-type :type/*}))))
+    (testing "a saved date is old if the column has a time now, so a filter by day must not compare it with a date"
+      (is (= [:type/DateTimeWithLocalTZ :type/DateTimeWithLocalTZ]
+             (types mp (m/find-first #(= (:name %) "CREATED_AT") (lib/visible-columns model))
+                    {:base-type :type/Date, :effective-type :type/Date, :id nil}))))))
 
 (deftest ^:parallel measured-type-of-field-with-unknown-type-test
   (testing "a run can measure the type of a field whose type is unknown"

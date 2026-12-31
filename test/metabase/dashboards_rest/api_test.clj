@@ -5759,6 +5759,28 @@
                                           :id [:in (or (seq (t2/select-fn-vec :card_id :model/DashboardCardSeries :dashboardcard_id id)) [-1])]))
                       dashcards))))))))
 
+(deftest save-transient-dashboard-ignores-info-of-query-test
+  (testing "a query that a client sends can't give a column the properties of another Field"
+    (search.tu/with-index-disabled
+      (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:description "Private"}
+        (mt/with-model-cleanup [:model/Card :model/Dashboard]
+          (let [mp    (mt/metadata-provider)
+                query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                          (dissoc :lib/metadata)
+                          (assoc :info {"metadata/model-metadata" [{:name      "QUANTITY"
+                                                                    :base_type "type/Integer"
+                                                                    :id        (mt/id :venues :price)}]}))
+                body  (assoc-in (transient-dashboard-body 1) [:dashcards 0 :card :dataset_query] query)]
+            (mt/with-temp [:model/Collection {coll-id :id} {}]
+              (doseq [path ["dashboard/save" (str "dashboard/save/collection/" coll-id)]]
+                (testing path
+                  (let [{:keys [id]}    (mt/user-http-request :crowberto :post 200 path body)
+                        result-metadata (t2/select-one-fn :result_metadata :model/Card
+                                                          :id (t2/select-one-fn :card_id :model/DashboardCard :dashboard_id id))
+                        column          (m/find-first #(= (:name %) "QUANTITY") result-metadata)]
+                    (is (some? column))
+                    (is (not= "Private" (:description column)))))))))))))
+
 (deftest save-transient-dashboard-refuses-batch-with-one-forbidden-card-test
   (search.tu/with-index-disabled
     (mt/with-temp [:model/Collection {coll-id :id}          {}

@@ -114,6 +114,7 @@
 (defn- with-mp-and-stubs! [f]
   (mt/with-dynamic-fn-redefs [lib-be/application-database-metadata-provider (fn [_db-id] mp)
                               construct/resolve-database-id-from-first-stage (fn [_] 1)
+                              lib-be/user-metadata-provider                   identity
                               api/read-check                                  allow-read-check
                               api/query-check                                 allow-read-check]
     (f)))
@@ -121,6 +122,7 @@
 (defn- with-ambiguous-mp-and-stubs! [f]
   (mt/with-dynamic-fn-redefs [lib-be/application-database-metadata-provider (fn [_db-id] mp-ambiguous)
                               construct/resolve-database-id-from-first-stage (fn [_] 1)
+                              lib-be/user-metadata-provider                   identity
                               api/read-check                                  allow-read-check
                               api/query-check                                 allow-read-check]
     (f)))
@@ -145,6 +147,7 @@
 (defn- with-coerced-mp-and-stubs! [f]
   (mt/with-dynamic-fn-redefs [lib-be/application-database-metadata-provider (fn [_db-id] mp-coerced)
                               construct/resolve-database-id-from-first-stage (fn [_] 1)
+                              lib-be/user-metadata-provider                   identity
                               api/read-check                                  allow-read-check
                               api/query-check                                 allow-read-check]
     (f)))
@@ -162,6 +165,7 @@
 (defn- with-temporal-mp-and-stubs! [f]
   (mt/with-dynamic-fn-redefs [lib-be/application-database-metadata-provider (fn [_db-id] mp-temporal)
                               construct/resolve-database-id-from-first-stage (fn [_] 1)
+                              lib-be/user-metadata-provider                   identity
                               api/read-check                                  allow-read-check
                               api/query-check                                 allow-read-check]
     (f)))
@@ -1801,6 +1805,7 @@
 
 (defn- with-metric-mp-and-stubs! [f]
   (with-redefs [lib-be/application-database-metadata-provider (fn [_] mp-with-metric)
+                lib-be/user-metadata-provider identity
                 construct/resolve-database-id-from-first-stage (fn [_] 1)
                 construct/permission-aware-content-store        (stub-content-store
                                                                  {:id 900 :database_id 1 :entity_id metric-entity-id})
@@ -1908,6 +1913,7 @@
 
 (defn- with-joined-metric-mp-and-stubs! [f]
   (with-redefs [lib-be/application-database-metadata-provider (fn [_] mp-metric)
+                lib-be/user-metadata-provider identity
                 construct/resolve-database-id-from-first-stage (fn [_] mock-db-id)
                 construct/permission-aware-content-store (stub-content-store
                                                           {:id 700 :database_id mock-db-id :entity_id metric-eid})
@@ -4333,6 +4339,7 @@
   (testing "a text column coerced to a number is not text, so automatic bins on it build"
     (mt/with-dynamic-fn-redefs [lib-be/application-database-metadata-provider (fn [_db-id] mp-coerced-text-number)
                                 construct/resolve-database-id-from-first-stage (fn [_] 1)
+                                lib-be/user-metadata-provider                   identity
                                 api/read-check                                  allow-read-check
                                 api/query-check                                 allow-read-check]
       (is (binned-count-builds?
@@ -4434,6 +4441,7 @@
 
 (deftest binning-on-fingerprinted-columns-builds-test
   (with-redefs [lib-be/application-database-metadata-provider (fn [_] mp-fingerprinted)
+                lib-be/user-metadata-provider identity
                 construct/resolve-database-id-from-first-stage (fn [_] 1)
                 construct/permission-aware-content-store        (stub-content-store
                                                                  {:id 700 :database_id 1 :entity_id model-entity-id})

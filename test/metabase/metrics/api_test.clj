@@ -7,6 +7,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -549,3 +550,58 @@
           (let [after (t2/select-one :model/Card :id metric-id)]
             (is (= (dec (count (:dimensions before))) (count (:curated_dimensions after))))
             (is (not= (:updated_at before) (:updated_at after)))))))))
+
+(deftest dimensions-of-metric-on-unreadable-card-test
+  (testing "the dimensions of a metric don't have what changed in a Card that the user can't read"
+    (mt/with-temp [:model/Collection {private-id :id} {}
+                   :model/Collection {public-id :id} {}]
+      (perms/revoke-collection-permissions! (perms-group/all-users) private-id)
+      (perms/grant-collection-read-permissions! (perms-group/all-users) public-id)
+      (let [mp     (mt/metadata-provider)
+            orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+            on     (fn [card-id]
+                     (let [mp (mt/metadata-provider)]
+                       (lib/query mp (lib.metadata/card mp card-id))))
+            card   (fn [query collection-id]
+                     (assoc (mt/card-with-source-metadata-for-query query) :collection_id collection-id))]
+        (mt/with-temp [:model/Card {inner-id :id} (card orders private-id)
+                       :model/Card {outer-id :id} (card (on inner-id) public-id)
+                       :model/Card {metric-id :id} (assoc (card (lib/aggregate (on outer-id) (lib/count)) public-id)
+                                                          :type :metric)]
+          (t2/update! :model/Card :id inner-id
+                      (select-keys (card (lib/expression orders "Bonus" (lib/+ 1 1)) private-id)
+                                   [:dataset_query :result_metadata]))
+          (doseq [[path dimensions-key] [[(str "metric/" metric-id) :dimensions]
+                                         [(str "metric/" metric-id "/dimension") :added]]
+                  :let                  [names (fn [user]
+                                                 (into #{}
+                                                       (map :display_name)
+                                                       (get (mt/user-http-request user :get 200 path) dimensions-key)))]]
+            (testing path
+              (testing "a user who can read all of the Cards gets the new column"
+                (is (contains? (names :crowberto) "Bonus")))
+              (testing "a user who can only read the metric and its question gets the saved columns"
+                (is (contains? (names :rasta) "Total"))
+                (is (not (contains? (names :rasta) "Bonus")))))))))))
+
+(deftest dimensions-of-metric-directly-on-unreadable-model-test
+  (testing "a user who can read a metric gets its dimensions, also if they can't read the model that it uses"
+    (mt/with-temp [:model/Collection {private-id :id} {}
+                   :model/Collection {public-id :id} {}]
+      (perms/revoke-collection-permissions! (perms-group/all-users) private-id)
+      (perms/grant-collection-read-permissions! (perms-group/all-users) public-id)
+      (let [mp     (mt/metadata-provider)
+            orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+        (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query orders)
+                                                         :type :model
+                                                         :collection_id private-id)]
+          (let [mp (mt/metadata-provider)]
+            (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
+                                                        :collection_id public-id
+                                                        :dataset_query (lib/aggregate
+                                                                        (lib/query mp (lib.metadata/card mp model-id))
+                                                                        (lib/count))}]
+              (is (contains? (into #{}
+                                   (map :display_name)
+                                   (:dimensions (mt/user-http-request :rasta :get 200 (str "metric/" metric-id))))
+                             "Total")))))))))

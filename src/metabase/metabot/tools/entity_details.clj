@@ -71,7 +71,7 @@
         (assoc :definition
                (when definition
                  (try
-                   (let [mp       (lib-be/application-database-metadata-provider (:database definition))
+                   (let [mp       (metabot.tools.u/metadata-provider (:database definition))
                          exported (repr.resolve/export-query mp definition shared.content-store/default-store)]
                      (get-in exported ["stages" 0 (name definition-key)]))
                    (catch Exception e
@@ -476,7 +476,7 @@
   ([id] (metric-details id nil))
   ([id options]
    (when-let [card (metabot.tools.u/get-card id :metric)]
-     (metric-details card (lib-be/application-database-metadata-provider (:database_id card)) options)))
+     (metric-details card (metabot.tools.u/metadata-provider (:database_id card)) options)))
   ([card metadata-provider options]
    (metric-details card metadata-provider options nil nil))
   ([card metadata-provider options card-read-verdicts table-query-verdicts]
@@ -660,7 +660,7 @@
            db-name (:name db)
            mp (when query-needed?
                 (or metadata-provider
-                    (lib-be/application-database-metadata-provider db-id)))
+                    (metabot.tools.u/metadata-provider db-id)))
            table-query (when query-needed?
                          (lib/query mp (lib.metadata/table mp id)))
            cols (when with-fields?
@@ -782,7 +782,7 @@
      (throw (ex-info "Invalid card id format"
                      {:agent-error? true :status-code 400})))
    (when-let [card (metabot.tools.u/get-card id (:expected-type options))]
-     (card-details card (lib-be/application-database-metadata-provider (:database_id card)) options)))
+     (card-details card (metabot.tools.u/metadata-provider (:database_id card)) options)))
   ([base metadata-provider {:keys [field-values-fn with-fields? with-related-tables? with-metrics?
                                    with-measures? with-segments?]
                             :or   {field-values-fn      add-field-values
@@ -802,8 +802,7 @@
          query-needed? (or with-fields? with-related-tables? with-metrics? with-measures? with-segments?)
          card-type (:type base)
          card-query (when query-needed?
-                      (lib/query (metabot.tools.u/readable-cards-metadata-provider metadata-provider dataset-query)
-                                 (metabot.tools.u/card-query-metadata base card-metadata)))
+                      (lib/query metadata-provider (metabot.tools.u/card-query-metadata base card-metadata)))
          returned-fields (when with-fields?
                            (->> (lib/returned-columns card-query)
                                 permission-filter-columns
@@ -877,7 +876,7 @@
   from the database with ID `database-id` respecting `options`."
   [card-type database-id cards options]
   (metabot.perms/with-cache
-    (let [mp (lib-be/application-database-metadata-provider database-id)
+    (let [mp (metabot.tools.u/metadata-provider database-id)
           ;; Only metrics need these source-card permissions. A question or model's own source is not used downstream.
           card-read-verdicts (when (= card-type :metric)
                                (card-read-verdicts-for-metrics mp cards))
@@ -1075,7 +1074,7 @@
     ;; Measure/segment perms delegate to the parent Table, so read-checking it gates access.
     (let [table     (api/read-check :model/Table table-id)
           db-id     (:db_id table)
-          mp        (lib-be/application-database-metadata-provider db-id)
+          mp        (metabot.tools.u/metadata-provider db-id)
           database  (lib.metadata/database mp)
           metadata  (lookup-fn mp id)
           db-name   (:name database)
@@ -1138,7 +1137,7 @@
         (let [options (arguments->options arguments)
               details (if (int? report-id)
                         (let [card    (t2/hydrate (metabot.tools.u/get-card report-id) :average_query_time)
-                              mp      (lib-be/application-database-metadata-provider (:database_id card))
+                              mp      (metabot.tools.u/metadata-provider (:database_id card))
                               ;; The select-keys below drops :related_tables and :metrics, so don't compute them. On
                               ;; wide-FK source tables the related-tables cost can be substantial (metabase#76493).
                               details (card-details card mp (assoc options
@@ -1181,8 +1180,8 @@
   (let [normalized-query (lib-be/normalize-query query-input)
         database-id (:database normalized-query)
         _ (api/read-check :model/Database database-id)
-        mp (lib-be/application-database-metadata-provider database-id)
-        query (lib/query (metabot.tools.u/readable-cards-metadata-provider mp normalized-query) normalized-query)
+        mp (metabot.tools.u/metadata-provider database-id)
+        query (lib/query mp normalized-query)
         returned-cols (lib/returned-columns query)]
     {:type :query
      :query-id query-id

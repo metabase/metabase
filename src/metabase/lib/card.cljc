@@ -258,6 +258,10 @@
     (when (and card-col
                ;; the type that a coercion gives is known, and the coercion can be newer than the run
                (not (:coercion-strategy col))
+               ;; a saved Date can be older than a change of the source Card that made the column a datetime, and a
+               ;; filter on a datetime also works if the column has only dates, but not the other way around
+               (or (not (isa? (effective-type col) :type/HasTime))
+                   (isa? (effective-type card-col) :type/HasTime))
                (or (= (:base-type col) :type/*)
                    ;; e.g. Integer and Decimal are both numbers
                    (not= (types/most-specific-common-ancestor (effective-type card-col) (effective-type col))
@@ -292,7 +296,8 @@
   (try
     (->card-metadata-columns metadata-providerable card (infer-returned-columns metadata-providerable card))
     (catch #?(:clj Throwable :cljs :default) e
-      (log/warnf e "Can't calculate the columns of Card %s" (:id card)))))
+      ;; every read of a broken question logs this, so it has no stack trace
+      (log/warnf "Can't calculate the columns of Card %s: %s" (:id card) (ex-message e)))))
 
 (mu/defn- card-cols* :- [:maybe [:sequential ::lib.schema.metadata/column]]
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
@@ -307,6 +312,7 @@
       ;; if someone edits a model, then the saved metadata of the questions that use it is old, but the columns that
       ;; their queries return have the edits
       (and (not= (:type card) :model)
+           (not (:lib/saved-columns-only? card))
            (some->> (not-empty (:dataset-query card))
                     (lib.query/query metadata-providerable)
                     known-query-on-cards?))
@@ -320,7 +326,7 @@
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
   "The columns that a query on `card`, a model or a question, gets from it, with the edits of a model applied. If the
   query of a question uses other Cards, and it is broken or the metadata provider doesn't have everything that it uses,
-  then the columns can lack edits made after the question was saved.
+  or the question has `:lib/saved-columns-only?`, then the columns can lack edits made after the question was saved.
 
   The columns that remappings add to the Card's own results are left out."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable

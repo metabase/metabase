@@ -5,8 +5,6 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
-   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
    [metabase.metabot.curation :as metabot.curation]
@@ -15,8 +13,7 @@
    [metabase.metabot.tools.error :as tools.error]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
-   [metabase.util.log :as log]
-   [metabase.util.malli :as mu]))
+   [metabase.util.log :as log]))
 
 (defn handle-agent-error
   "Return an output for legacy agent errors, rethrowing declared tool errors and other exceptions.
@@ -438,6 +435,11 @@
   (some-> (metabot.db/card-by-entity-id entity-id)
           api/read-check))
 
+(defn metadata-provider
+  "The metadata provider for the Database with `database-id` for what a tool tells the current user. See [[metabase.lib-be.core/user-metadata-provider]]."
+  [database-id]
+  (lib-be/user-metadata-provider (lib-be/application-database-metadata-provider database-id)))
+
 (defn card-query-metadata
   "Return an MBQL pivot question's underlying query, or the card metadata for other cards."
   [card card-metadata]
@@ -447,49 +449,12 @@
     (:dataset-query card-metadata)
     card-metadata))
 
-(defn readable-source-cards
-  "Return readable cards from `card-ids` as `{card-id -> row}`, or nil for empty input.
-
-  Read the cards in one query, including `:name`, `:entity_id`, and the columns needed by `can-read?`.
-  Missing and unreadable cards are omitted."
-  [card-ids]
-  (when (seq card-ids)
-    (into {}
-          (u/index-by :id)
-          (mi/readable (metabot.db/card-source-rows card-ids)))))
-
-(mu/defn readable-cards-metadata-provider :- ::lib.schema.metadata/metadata-provider
-  "`metadata-provider` without the models and questions that `query` uses, at any depth, and that the current user can't
-  read. For a question on one of them, Lib gives the columns that were saved with the question, and not what changed in
-  the other Card."
-  [metadata-provider :- ::lib.schema.metadata/metadata-provider
-   query             :- [:maybe :map]]
-  (let [card-ids   (when (seq (:stages query))
-                     (lib/all-source-card-ids-recursive (lib/query metadata-provider query)))
-        ;; the name of a Metric is the name of the column of a query that uses it, so Metrics stay
-        source-ids (when (seq card-ids)
-                     (into #{}
-                           (comp (remove #(= (:type %) :metric)) (map :id))
-                           (lib.metadata/bulk-metadata metadata-provider :metadata/card card-ids)))
-        unreadable (into #{} (remove (readable-source-cards source-ids)) source-ids)]
-    (if (empty? unreadable)
-      metadata-provider
-      ;; a cache of its own, since Lib caches the Cards and the columns that it calculates in the provider
-      (lib.metadata.cached-provider/cached-metadata-provider
-       (lib.metadata/transforming-metadata-provider
-        (fn [{metadata-type :lib/type} objects]
-          (cond->> objects
-            (= metadata-type :metadata/card) (remove (comp unreadable :id))))
-        metadata-provider)))))
-
 (defn card-query
   "Return a query for the model or question with ID `card-id` and card type `expected-type`."
   [card-id expected-type]
   (when-let [card (get-card card-id expected-type)]
-    (let [mp       (lib-be/application-database-metadata-provider (:database_id card))
-          metadata (lib.metadata/card mp card-id)]
-      (lib/query (readable-cards-metadata-provider mp (:dataset-query metadata))
-                 (card-query-metadata card metadata)))))
+    (let [mp (metadata-provider (:database_id card))]
+      (lib/query mp (card-query-metadata card (lib.metadata/card mp card-id))))))
 
 (defn card-results-query
   "Return a query over the result columns of the card with ID `card-id`, whatever its type: what the card exposes,
@@ -499,9 +464,8 @@
    (card-results-query card-id nil))
   ([card-id expected-type]
    (when-let [card (if expected-type (get-card card-id expected-type) (get-card card-id))]
-     (let [mp       (lib-be/application-database-metadata-provider (:database_id card))
-           metadata (lib.metadata/card mp card-id)]
-       (lib/query (readable-cards-metadata-provider mp (:dataset-query metadata)) metadata)))))
+     (let [mp (metadata-provider (:database_id card))]
+       (lib/query mp (lib.metadata/card mp card-id))))))
 
 (defn card-definition-table-ids
   "The ids of the Tables the definition of the card with ID `card-id` reads, plus the Tables one FK hop away from
@@ -568,6 +532,17 @@
   (if (:lib/type card)
     (get card kebab-k)
     (get card snake-k)))
+
+(defn readable-source-cards
+  "Return readable cards from `card-ids` as `{card-id -> row}`, or nil for empty input.
+
+  Read the cards in one query, including `:name`, `:entity_id`, and the columns needed by `can-read?`.
+  Missing and unreadable cards are omitted."
+  [card-ids]
+  (when (seq card-ids)
+    (into {}
+          (u/index-by :id)
+          (mi/readable (metabot.db/card-source-rows card-ids)))))
 
 (defn card-source-table-id
   "Return the ID of the table that the card with `card-id` reads from, following its source cards.
@@ -673,7 +648,7 @@
   model."
   [metric-id]
   (when-let [card (get-card metric-id :metric)]
-    (let [mp     (lib-be/application-database-metadata-provider (:database_id card))
+    (let [mp     (metadata-provider (:database_id card))
           metric (lib.metadata/metric mp metric-id)]
       (metric-dimension-query mp metric (metric-required-source mp metric)))))
 

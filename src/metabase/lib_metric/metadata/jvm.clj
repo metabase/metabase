@@ -142,6 +142,9 @@
    With `:dimension-lists?` false in `options`, metrics and measures come with no dimension list, and none is
    computed; the provider then finds no dimension either.
 
+   `:database-provider-fn` in `options` makes the metadata provider of a Database from its id. By default, that is
+   [[metabase.lib-be.core/application-database-metadata-provider]].
+
    Example usage:
    ```clojure
    (def mp (metadata-provider))
@@ -160,11 +163,15 @@
    ```"
   ([]
    (metadata-provider nil))
-  ([{:keys [dimension-lists?], :or {dimension-lists? true}} :- [:maybe [:map
-                                                                        [:dimension-lists? {:optional true} :boolean]]]]
+  ([{:keys [dimension-lists? database-provider-fn]
+     :or   {dimension-lists?     true
+            database-provider-fn lib-be/application-database-metadata-provider}} :- [:maybe
+                                                                                     [:map
+                                                                                      [:dimension-lists?     {:optional true} :boolean]
+                                                                                      [:database-provider-fn {:optional true} fn?]]]]
    (let [table->db (table->database-id)
          db-provider-fn (memoize/lru
-                         lib-be/application-database-metadata-provider
+                         database-provider-fn
                          :lru/threshold 50)
          ;; The provider computes the dimension list of a metric or a measure with its own table and column metadata,
          ;; so its fetchers refer back to it.

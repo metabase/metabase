@@ -227,9 +227,11 @@
 (defn- legacy-result-metadata-for-query
   "Fetch the results metadata for a `query` by running the query and seeing what the `qp` gives us in return."
   [query]
+  ;; a client can send a query with `:info`, and its `:metadata/model-metadata` can have the ID of any Field
+  ;;
   ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
   #_{:clj-kondo/ignore [:deprecated-var]}
-  (qp.metadata/legacy-result-metadata query api/*current-user-id*))
+  (qp.metadata/legacy-result-metadata (dissoc query :info) api/*current-user-id*))
 
 (defn- new-card?
   "Whether `card` is a Card to create: it has a query and is not one of `id->existing-card`."
