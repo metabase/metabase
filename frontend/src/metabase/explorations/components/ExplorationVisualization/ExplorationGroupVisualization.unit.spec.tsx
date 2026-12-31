@@ -434,6 +434,53 @@ describe("ExplorationGroupVisualization", () => {
     expect(screen.queryByText("Category")).not.toBeInTheDocument();
   });
 
+  describe("default filter note", () => {
+    const defaultFilterNote =
+      "Showing rows where Created At is in the previous 30 days, the default filter for this table.";
+
+    it.each([
+      { result: "rows", dataset: makeTimeseriesDataset() },
+      {
+        result: "no rows",
+        dataset: createMockDataset({ data: createMockDatasetData({}) }),
+      },
+    ])(
+      "shows the default filter that was added to a chart with $result",
+      ({ dataset }) => {
+        setup({
+          queries: [
+            createQuery({
+              id: 101,
+              name: "Orders by Quantity",
+              status: "done",
+              default_filter_name: "Created At is in the previous 30 days",
+            }),
+          ],
+          datasets: new Map([[101, dataset]]),
+        });
+
+        expect(screen.getByText(defaultFilterNote)).toBeInTheDocument();
+      },
+    );
+
+    it("shows no note when no default filter was added", () => {
+      setup({
+        queries: [
+          createQuery({
+            id: 101,
+            name: "Orders by Quantity",
+            status: "done",
+            default_filter_name: null,
+          }),
+        ],
+        datasets: new Map([[101, makeTimeseriesDataset()]]),
+      });
+
+      expect(screen.getByTestId("visualization-stub")).toBeInTheDocument();
+      expect(screen.queryByText(/the default filter/)).not.toBeInTheDocument();
+    });
+  });
+
   it("renders read-only explore filter pills beneath the header", () => {
     setup({
       queries: [createQuery({ id: 101, name: "Revenue (US)", status: "done" })],

@@ -481,7 +481,7 @@
   [query-ids :- [:sequential ms/PositiveInt]
    changes   :- [:and
                  (mut/select-keys ::explorations.schema/exploration-query
-                                  [:dataset_query :name :data_access_token :resolved_source_ids
+                                  [:dataset_query :name :params :data_access_token :resolved_source_ids
                                    :status :started_at :finished_at])
                  ::explorations.schema/exploration-query.update.stamped-together]]
   (mdb/sum-batched mdb/update-partition-size #(t2/update! :model/ExplorationQuery :id [:in %] changes) query-ids))

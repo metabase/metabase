@@ -2,6 +2,7 @@ import { t } from "ttag";
 
 import { useUnresolvedCommentsCount } from "metabase/comments/hooks/use-unresolved-comments-count";
 import { ToolbarButton } from "metabase/common/components/ToolbarButton";
+import { DefaultFilterNote } from "metabase/querying/required-filter";
 import { type Path, useLocation, useNavigate } from "metabase/router";
 import { Ellipsified, Group, Indicator, Stack } from "metabase/ui";
 import type {
@@ -15,6 +16,7 @@ import { ExploreFilterPills } from "../ExploreFilterPills";
 interface ExplorationVisualizationHeaderProps {
   name: string;
   exploreFilters?: HydratedExplorationExploreFilter[] | null;
+  defaultFilterName?: string | null;
   explorationId?: ExplorationId;
   pageId?: ExplorationPageNodeId;
   isCommentsSidebarOpen?: boolean;
@@ -24,6 +26,7 @@ interface ExplorationVisualizationHeaderProps {
 export function ExplorationVisualizationHeader({
   name,
   exploreFilters,
+  defaultFilterName,
   explorationId,
   pageId,
   isCommentsSidebarOpen,
@@ -93,6 +96,9 @@ export function ExplorationVisualizationHeader({
         </Group>
       </Group>
       <ExploreFilterPills filters={exploreFilters ?? []} />
+      {defaultFilterName && (
+        <DefaultFilterNote filterName={defaultFilterName} />
+      )}
     </Stack>
   );
 }

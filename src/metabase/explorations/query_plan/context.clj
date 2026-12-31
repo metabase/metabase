@@ -13,12 +13,14 @@
   applicability are their own concern."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.explorations.blocks :as explorations.blocks]
    [metabase.explorations.db :as explorations.db]
    [metabase.explorations.models.exploration-block :as block]
    [metabase.explorations.query-plan.mbql :as qp.mbql]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.metrics.core :as metrics]
    [metabase.permissions.core :as perms]
@@ -340,10 +342,12 @@
           card
           explore-filters))
 
-(mu/defn- apply-required-filter-default :- [:map [:dataset_query :map]]
-  "The metric `card` with the default of the starting Table's required filter added to its `dataset_query`, unchanged
-  when the query needs none. Throws a 400 when the rule has no default value that fits the field, or when the current
-  user's column sandbox hides the field, which the default would show."
+(mu/defn- apply-required-filter-default :- [:map
+                                            [:card           [:map [:dataset_query :map]]]
+                                            [:default-filter [:maybe ::lib.schema.expression/boolean]]]
+  "The metric `:card` with the default of the starting Table's required filter added to its `dataset_query`, and that
+  `:default-filter`, which is nil when the query needs none. Throws a 400 when the rule has no default value that fits
+  the field, or when the current user's column sandbox hides the field, which the default would show."
   [mp   :- ::lib.schema.metadata/metadata-provider
    card :- [:map [:dataset_query :map]]]
   (let [query (lib/query mp (:dataset_query card))]
@@ -352,8 +356,17 @@
             {:keys [query needs-value]} (lib/apply-required-filter-default query)]
         (when (or needs-value (not visible?))
           (throw (lib/required-filter-violation-error violation visible?)))
-        (assoc card :dataset_query query))
-      card)))
+        {:card           (assoc card :dataset_query query)
+         :default-filter (m/find-first #(lib/required-filter-clause? query 0 %) (lib/filters query 0))})
+      {:card card, :default-filter nil})))
+
+(mu/defn default-filter-name :- [:maybe :string]
+  "The display name, in the current user's locale, of the default filter that was added to an ExplorationQuery, or nil
+  when none was added."
+  [{:keys [database_id dataset_query params]} :- [:map [:params {:optional true} [:maybe :map]]]]
+  (when-let [default-filter (:default_filter params)]
+    (lib/display-name (lib/query (lib-be/application-database-metadata-provider database_id) dataset_query)
+                      (lib/normalize ::lib.schema.expression/boolean default-filter))))
 
 (defn build-row-context
   "Resolve everything the variant multimethods need to finalize a single
@@ -382,8 +395,8 @@
             ;; the block's metric selection; bake them into the Card query so all variants inherit.
             ;; An unresolvable filter throws out of here — the runner records a row-level error
             ;; rather than render an unfiltered chart the title still labels with the segment.
-            card            (->> (apply-explore-filters mp card explore-filters)
-                                 (apply-required-filter-default mp))
+            {:keys [card default-filter]} (->> (apply-explore-filters mp card explore-filters)
+                                               (apply-required-filter-default mp))
             target          (qp.mbql/find-dimension-target dimension_id mappings)
             segment         (when segment_id
                               (try
@@ -397,5 +410,5 @@
          :dim             thread-dim
          :dim-label       (or (block/dimension-label thread-dim) dimension_id)
          :segment         segment
-         :params          params
+         :params          (cond-> params default-filter (assoc :default_filter default-filter))
          :explore-filters explore-filters}))))

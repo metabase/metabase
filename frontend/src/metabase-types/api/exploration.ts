@@ -236,6 +236,8 @@ export interface ExplorationQuery {
   card_id: CardId;
   dimension_id: string | null;
   dimension_name?: string;
+  /** The display name of the Table's default filter, or null when it was not added to this query. */
+  default_filter_name?: string | null;
   query_type: ExplorationQueryType;
   display?: string | null;
   name?: string | null;
