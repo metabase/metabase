@@ -183,7 +183,7 @@
 
 (defn- group-perm-defaults
   "Build the list of {:group-id G :perm-type PT :default-value V} triples for a new table."
-  [table all-users-group non-magic-groups non-admin-groups]
+  [table all-users-group restricted-groups non-admin-groups]
   (let [au-id    (u/the-id all-users-group)
         is-audit (= (:db_id table) audit/audit-db-id)
         defaults (fn [groups perm-type value]
@@ -195,22 +195,27 @@
      (if is-audit
        (defaults non-admin-groups :perms/create-queries :no)
        (concat [{:group-id au-id :perm-type :perms/create-queries :default-value :query-builder}]
-               (defaults non-magic-groups :perms/create-queries :no)))
+               (defaults restricted-groups :perms/create-queries :no)))
      ;; download-results
      [{:group-id au-id :perm-type :perms/download-results :default-value :one-million-rows}]
-     (defaults non-magic-groups :perms/download-results :no)
+     (defaults restricted-groups :perms/download-results :no)
      ;; manage-table-metadata
      (defaults non-admin-groups :perms/manage-table-metadata :no))))
+
+(defn- restricted-default-groups
+  "The groups that get the restricted defaults on a new table: the non-magic groups and the All tenant users group."
+  []
+  (conj (perms/non-magic-groups) (perms/all-external-users-group)))
 
 (defn- set-new-table-permissions!
   [table]
   (perms/with-db-scoped-permissions-lock (:db_id table)
-    (let [all-users-group  (perms/all-users-group)
-          non-magic-groups (perms/non-magic-groups)
-          non-admin-groups (conj non-magic-groups all-users-group)]
+    (let [all-users-group   (perms/all-users-group)
+          restricted-groups (restricted-default-groups)
+          non-admin-groups  (conj restricted-groups all-users-group)]
       (perms/set-default-table-permissions!
        table
-       (group-perm-defaults table all-users-group non-magic-groups non-admin-groups)))))
+       (group-perm-defaults table all-users-group restricted-groups non-admin-groups)))))
 
 (defn set-new-tables-permissions!
   "Batch variant of [[set-new-table-permissions!]] for many newly-inserted
@@ -220,14 +225,14 @@
   [db-id tables]
   (when (seq tables)
     (perms/with-db-scoped-permissions-lock db-id
-      (let [all-users-group  (perms/all-users-group)
-            non-magic-groups (perms/non-magic-groups)
-            non-admin-groups (conj non-magic-groups all-users-group)
-            tables+defaults  (mapv (fn [t]
-                                     [t (group-perm-defaults t all-users-group
-                                                             non-magic-groups
-                                                             non-admin-groups)])
-                                   tables)]
+      (let [all-users-group   (perms/all-users-group)
+            restricted-groups (restricted-default-groups)
+            non-admin-groups  (conj restricted-groups all-users-group)
+            tables+defaults   (mapv (fn [t]
+                                      [t (group-perm-defaults t all-users-group
+                                                              restricted-groups
+                                                              non-admin-groups)])
+                                    tables)]
         (perms/set-default-table-permissions-bulk! db-id tables+defaults)))))
 
 (t2/define-after-select :model/Table
