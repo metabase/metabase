@@ -98,3 +98,25 @@
       (let [dir (clone-dir url)]
         (run! io/delete-file (reverse (rest (file-seq dir)))))
       (is (= ["main"] (branches! url))))))
+
+(deftest open-at-the-same-time-test
+  (testing "repositories that are first reached at the same time share one whole clone"
+    (dotimes [_ 5]
+      (remote-sync.tu/with-repository [url]
+        (run! io/delete-file (reverse (file-seq (clone-dir url))))
+        (remote-sync.tu/with-repository-settings [url]
+          (let [start (promise)
+                reads (mapv (fn [_]
+                              (let [repo (git/repository)]
+                                (future
+                                  (with-open [repo repo]
+                                    @start
+                                    (try
+                                      (protocol/fetch! repo)
+                                      (protocol/branches repo)
+                                      (catch Exception e
+                                        (ex-message e)))))))
+                            (range 8))]
+            (deliver start true)
+            (is (= (repeat 8 ["main"])
+                   (mapv #(deref % 30000 :timeout) reads)))))))))
