@@ -69,7 +69,7 @@ export function getDataFromClicked({
                 settings: { ...(column.settings ?? {}), ...vizColumnSettings },
               }
             : column;
-          return { ...acc, [name]: { value, column: columnWithSettings } };
+          acc[name] = { value, column: columnWithSettings };
         }
 
         return acc;
