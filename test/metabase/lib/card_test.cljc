@@ -850,20 +850,30 @@
               (lib.card/merge-model-metadata [result-col] [model-col]))))))
 
 (deftest ^:parallel merge-model-metadata-units-of-earlier-stages-test
-  (let [col     {:lib/type :metadata/column, :name "FOO", :base-type :type/DateTime, :display-name "Foo"
-                 :lib/source :source/previous-stage}
-        binning {:strategy :num-bins, :num-bins 10}]
-    (doseq [[unit suffix] {{:inherited-temporal-unit :month} ": Month"
-                           {:lib/original-binning binning}   ": 10 bins"}
-            :let [bucketed (merge col unit)
-                  merged   (fn [model-col]
-                             (:display-name (first (lib.card/merge-model-metadata
-                                                    [bucketed]
-                                                    [(assoc model-col :display-name "Renamed")]))))]]
-      (testing "a unit or binning that the outer query added is added to the name that the model gives the column"
-        (is (= (str "Renamed" suffix) (merged col))))
-      (testing "one that the model itself has is not: the name in the model is final"
-        (is (= "Renamed" (merged bucketed)))))))
+  (let [col       {:lib/type :metadata/column, :name "FOO", :base-type :type/DateTime, :display-name "Foo"
+                   :lib/source :source/previous-stage, :lib/card-id 1, :lib/deduplicated-name "FOO"}
+        ten-bins  {:strategy :num-bins, :num-bins 10}
+        five-bins {:strategy :num-bins, :num-bins 5}]
+    (doseq [[unit suffix other-unit other-suffix]
+            [[{:inherited-temporal-unit :month} ": Month" {:inherited-temporal-unit :year} ": Year"]
+             [{:lib/original-binning ten-bins} ": 10 bins" {:lib/original-binning five-bins} ": 5 bins"]]
+            :let [merged (fn [result-unit model-unit model-name]
+                           (:display-name (first (lib.card/merge-model-metadata
+                                                  [(merge col result-unit)]
+                                                  [(merge col model-unit {:display-name model-name})]))))]]
+      (testing "a unit or binning that the query added is added to the name that the model gives the column"
+        (is (= (str "Renamed" suffix)
+               (merged unit nil "Renamed"))))
+      (testing "one that the model has is not: the name in the model is final"
+        (is (= "Renamed"
+               (merged unit unit "Renamed"))))
+      (testing "one that the model might have is not: old metadata doesn't have the key that tells"
+        (is (= "Renamed"
+               (merged unit {:lib/deduplicated-name nil} "Renamed"))))
+      (testing "one that the query replaced is replaced in the name"
+        (is (= (str "Renamed" other-suffix)
+               (merged other-unit unit "Renamed")
+               (merged other-unit unit (str "Renamed" suffix))))))))
 
 (deftest ^:parallel card-returned-columns-without-remapped-columns-test
   (testing "the columns that remappings add to a Card's own results are not returned when the Card is a source"
@@ -872,14 +882,16 @@
       (testing (str remapping " remapping")
         (let [query (lib/query meta/metadata-provider (meta/table-metadata :venues))
               cols  (lib/returned-columns query)
+              saved (for [col cols]
+                      (cond-> col
+                        (= (:name col) "CATEGORY_ID") (assoc :remapped-to "LABEL")))
               mp    (lib.tu/mock-metadata-provider
                      meta/metadata-provider
                      {:cards [{:id              1
                                :name            "Venues"
                                :database-id     (meta/id)
                                :dataset-query   query
-                               :result-metadata (conj (mapv #(cond-> % (= (:name %) "CATEGORY_ID") (assoc :remapped-to "LABEL"))
-                                                            cols)
+                               :result-metadata (conj (vec saved)
                                                       (merge {:lib/type      :metadata/column
                                                               :name          "LABEL"
                                                               :base-type     :type/Text
@@ -904,9 +916,12 @@
   (binding [lib.metadata.calculation/*display-name-style* :long]
     (lib/returned-columns query)))
 
+(defn- column-named [column-name cols]
+  (m/find-first (comp #{column-name} :name) cols))
+
 (defn- orders-with-products [query]
   (lib/join query (lib/join-clause (meta/table-metadata :products)
-                                   [(lib/= (m/find-first #(= (:name %) "PRODUCT_ID") (lib/visible-columns query))
+                                   [(lib/= (column-named "PRODUCT_ID" (lib/visible-columns query))
                                            (meta/field-metadata :products :id))])))
 
 (defn- edit-column [cols field-id edits]
@@ -941,7 +956,7 @@
                 (column (model edits) total)))))))
 
 (deftest ^:parallel renamed-joined-column-of-model-test
-  (testing "the name that a model gives a column of its own join is kept, except for the name of the join if the model is joined"
+  (testing "a column of a model's own join keeps its name in the model; joining the model only replaces the join name"
     (let [orders   (orders-with-products (lib/query meta/metadata-provider (meta/table-metadata :orders)))
           category (meta/id :products :category)]
       (doseq [[model-name joined-name] {"Products → Category" "Card 1 - Product → Category"
@@ -956,7 +971,7 @@
                 joined   (lib/join (lib/query mp (meta/table-metadata :reviews))
                                    (lib/join-clause (lib.metadata/card mp 1)
                                                     [(lib/= (meta/field-metadata :reviews :product-id)
-                                                            (m/find-first #(= (:name %) "PRODUCT_ID") (lib/returned-columns query)))]))]
+                                                            (column-named "PRODUCT_ID" (lib/returned-columns query)))]))]
             (is (= model-name
                    (:display-name (lib/display-info query column))))
             (is (= [model-name]
@@ -968,18 +983,19 @@
 
 (deftest ^:parallel own-column-of-question-on-model-test
   (testing "a column that a question on a model adds doesn't get the metadata of the model's column with the same name"
-    (let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
-          counts   (-> orders
-                       (lib/breakout (meta/field-metadata :orders :product-id))
-                       (lib/aggregate (lib/count)))
-          model    (fn [query column-name]
-                     (mock-card-provider meta/metadata-provider 1 :model query
-                                         (mapv #(cond-> % (= (:name %) column-name) (assoc :display-name "Edited"))
-                                               (long-returned-columns query))))
-          names    (fn [mp add-column]
-                     (let [question (add-column (lib/query mp (lib.metadata/card mp 1)))
-                           mp       (mock-card-provider mp 2 :question question (long-returned-columns question))]
-                       (map :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))]
+    (doseq [add-stage [identity lib/append-stage]
+            :let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                  counts   (-> orders
+                               (lib/breakout (meta/field-metadata :orders :product-id))
+                               (lib/aggregate (lib/count)))
+                  model    (fn [query column-name]
+                             (mock-card-provider meta/metadata-provider 1 :model query
+                                                 (mapv #(cond-> % (= (:name %) column-name) (assoc :display-name "Edited"))
+                                                       (long-returned-columns query))))
+                  names    (fn [mp add-column]
+                             (let [question (add-stage (add-column (lib/query mp (lib.metadata/card mp 1))))
+                                   mp       (mock-card-provider mp 2 :question question (long-returned-columns question))]
+                               (map :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))]]
       (testing "aggregation"
         (is (= ["Count"]
                (names (model counts "count") #(lib/aggregate % (lib/count)))))
@@ -987,19 +1003,32 @@
           (is (= ["Edited" "Count"]
                  (names (model counts "count")
                         #(-> %
-                             (lib/breakout (m/find-first (comp #{"count"} :name) (lib/breakoutable-columns %)))
+                             (lib/breakout (column-named "count" (lib/breakoutable-columns %)))
                              (lib/aggregate (lib/count))))))))
       (testing "expression"
         (is (= ["ID" "TOTAL"]
                (names (model orders "TOTAL")
                       #(let [query (lib/expression % "TOTAL" (lib/+ 1 1))]
-                         (lib/with-fields query [(m/find-first (comp #{"ID"} :name) (lib/fieldable-columns query))
+                         (lib/with-fields query [(column-named "ID" (lib/fieldable-columns query))
                                                  (lib/expression-ref query "TOTAL")]))))))
+      (testing "column of an implicit join"
+        (is (= ["Product → Created At"]
+               (names (model orders "CREATED_AT")
+                      #(lib/breakout % (m/find-first (fn [col] (= (:id col) (meta/id :products :created-at)))
+                                                     (lib/breakoutable-columns %)))))))
+      (testing "column of the model itself, joined to it"
+        (is (contains? (set (names (model orders "TOTAL")
+                                   #(let [ids  (fn [query] (column-named "ID" (lib/visible-columns query)))
+                                          card (lib.metadata/card % 1)]
+                                      (lib/join (lib/with-fields % [(ids %)])
+                                                (-> (lib/join-clause card [(lib/= (ids %) (ids (lib/query % card)))])
+                                                    (lib/with-join-alias "M"))))))
+                       "M → Edited")))
       (testing "column of a join with the same alias as a join in the model"
         (is (= "Products → Category"
                (last (names (model (orders-with-products orders) "CATEGORY")
-                            #(let [query (orders-with-products (lib/with-fields % [(m/find-first (comp #{"PRODUCT_ID"} :name)
-                                                                                                 (lib/fieldable-columns %))]))]
+                            #(let [product-id (column-named "PRODUCT_ID" (lib/fieldable-columns %))
+                                   query      (orders-with-products (lib/with-fields % [product-id]))]
                                (lib/breakout query (m/find-first (fn [col]
                                                                    (and (= (:id col) (meta/id :products :category))
                                                                         (= (:lib/source col) :source/joins)))

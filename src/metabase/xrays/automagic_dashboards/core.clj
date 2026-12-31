@@ -149,7 +149,6 @@
    [metabase.analyze.core :as analyze]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -424,22 +423,23 @@
                  (group-by :table_id))
             u/the-id)
       (if (table-like? source)
-        (let [card?             (mi/instance-of? :model/Card source)
-              name->card-column (when card?
-                                  (let [mp   (lib-be/application-database-metadata-provider (u/the-id db))
-                                        card (lib.metadata/card mp (u/the-id source))]
-                                    (m/index-by :name (lib/card-returned-columns mp card))))
-              source-fields     (for [field (:result_metadata source)
-                                      :let  [card-column (get name->card-column (:name field))]
-                                      :when (or card-column (not card?))]
-                                  (as-> field field
-                                    (update field :base_type keyword)
-                                    (update field :semantic_type keyword)
-                                    (mi/instance :model/Field field)
-                                    (analyze/run-classifiers field {})
-                                    (assoc field :db db :xrays/database-id (u/the-id db))
-                                    (cond-> field
-                                      card-column (assoc :xrays/card-column card-column))))]
+        (let [;; a query on `source` doesn't have the columns that remappings add to the results of `source`
+              result-cols   (remove :remapped_from (:result_metadata source))
+              card-columns  (when (mi/instance-of? :model/Card source)
+                              (lib/->card-metadata-columns (lib-be/application-database-metadata-provider (u/the-id db))
+                                                           (u/the-id source)
+                                                           result-cols))
+              source-fields (map (fn [field card-column]
+                                   (as-> field field
+                                     (update field :base_type keyword)
+                                     (update field :semantic_type keyword)
+                                     (mi/instance :model/Field field)
+                                     (analyze/run-classifiers field {})
+                                     (assoc field :db db :xrays/database-id (u/the-id db))
+                                     (cond-> field
+                                       card-column (assoc :xrays/card-column card-column))))
+                                 result-cols
+                                 (or card-columns (repeat nil)))]
           (constantly source-fields))
         (constantly [])))))
 

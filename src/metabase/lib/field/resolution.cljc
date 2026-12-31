@@ -8,8 +8,8 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [medley.core :as m]
-   [metabase.lib.binning :as lib.binning]
    [metabase.lib.expression :as lib.expression]
+   [metabase.lib.field.display-name :as lib.field.display-name]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.join :as lib.join]
    [metabase.lib.join.util :as lib.join.util]
@@ -21,7 +21,6 @@
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
-   [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -258,18 +257,21 @@
   (let [stage (lib.util/query-stage query stage-number)]
     (cond
       (:qp/stage-had-source-card stage)
-      (let [card-id (:qp/stage-had-source-card stage)]
+      (let [card-id (:qp/stage-had-source-card stage)
+            ;; an expression that only copies a Field has the `:id` of that Field, which is another column
+            id      (when-not (:lib/original-expression-name col)
+                      (:id col))]
         (when-some [card (lib.metadata/card query card-id)]
-          (when-some [potential-card-cols (not-empty (cond->> (lib.metadata.calculation/returned-columns-for-next-stage query card)
-                                                       ;; if we have `id` then filter out anything that is definitely
-                                                       ;; not a match
-                                                       (:id col) (filter #(= (:id %) (:id col)))))]
+          (when-some [potential-card-cols (not-empty
+                                           (cond->> (lib.metadata.calculation/returned-columns-for-next-stage query card)
+                                             ;; if we have `id` then filter out anything that is definitely not a match
+                                             id (filter #(= (:id %) id))))]
             ;; prefer resolution with `:lib/source-column-alias` over `:id` if multiple versions of the column (e.g.
             ;; with different bucketing units) are returned. If there's only one match then use ID for resolution. On
             ;; very old saved Card source metadata `:lib/source-column-alias` might be set to something like `ID_2`
             ;; rather than `Products__ID` so, matching on it is not as reliable as `:id`, which has been around since
             ;; the dawn of human history.
-            (when-some [col (let [resolution-key (if (and (:id col)
+            (when-some [col (let [resolution-key (if (and id
                                                           (= (count potential-card-cols) 1))
                                                    :id
                                                    :lib/source-column-alias)]
@@ -485,8 +487,8 @@
    previous-stage-number :- :int
    id-or-name            :- ::id-or-name]
   (log/debugf "Resolving %s in previous stage returned columns" (pr-str id-or-name))
-  (when-some [previous-stage-columns (lib.metadata.calculation/returned-columns-for-next-stage query previous-stage-number)]
-    (resolve-in-previous-stage-returned-columns-and-update-keys query previous-stage-columns id-or-name)))
+  (when-some [cols (lib.metadata.calculation/returned-columns-for-next-stage query previous-stage-number)]
+    (resolve-in-previous-stage-returned-columns-and-update-keys query cols id-or-name)))
 
 (mu/defn- resolve-in-card-returned-columns :- [:maybe ::lib.metadata.calculation/visible-column]
   [query          :- ::lib.schema/query
@@ -688,20 +690,6 @@
     (when col
       (merge-metadata [col (additional-metadata-from-source-card query stage-number col)]))))
 
-(defn remove-replaced-bucket-name
-  "If `temporal-unit` or `binning` replaces the unit or binning that `col` has from an earlier stage, then remove the
-  name of the earlier one from the end of the `:display-name`."
-  [{:keys [display-name inherited-temporal-unit semantic-type], :lib/keys [original-binning], :as col} temporal-unit binning]
-  (let [suffix (cond
-                 (and temporal-unit inherited-temporal-unit)
-                 (lib.temporal-bucket/ensure-ends-with-temporal-unit "" inherited-temporal-unit)
-
-                 (and binning original-binning)
-                 (lib.binning/ensure-ends-with-binning "" original-binning semantic-type))]
-    (cond-> col
-      (and suffix display-name (str/ends-with? display-name suffix))
-      (assoc :display-name (subs display-name 0 (- (count display-name) (count suffix)))))))
-
 (mu/defn resolve-field-ref :- ::lib.metadata.calculation/visible-column
   "Resolve metadata for a `:field` ref. This is part of the implementation
   for [[metabase.lib.metadata.calculation/metadata-method]] a `:field` clause. Guaranteed to have
@@ -729,11 +717,16 @@
                                          join-alias))
                      {:lib/source                   :source/joins
                       :lib/join-alias join-alias})))
-              (remove-replaced-bucket-name (:temporal-unit opts) (:binning opts)))
+              (lib.field.display-name/remove-replaced-bucket-name (:temporal-unit opts) (:binning opts)))
           (options-metadata opts)
           {:lib/original-ref-style-for-result-metadata-purposes (if (pos-int? id-or-name)
                                                                   :original-ref-style/id
                                                                   :original-ref-style/name)}])
+        (as-> $col (let [card-id (:qp/stage-had-source-card (lib.util/query-stage query stage-number))]
+                     (cond-> $col
+                       ;; the previous stage is the last one of a Card, so the column is from the Card, even if its
+                       ;; saved metadata has no match for it
+                       (and card-id (= (:lib/source $col) :source/previous-stage)) (assoc :lib/card-id card-id))))
         (as-> $col (cond-> $col
                      (:lib/ref-name $col) (-> (assoc :name              (:lib/ref-name $col)
                                                      :lib/original-name (:lib/ref-name $col))

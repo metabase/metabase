@@ -15,7 +15,7 @@
   (or (:lib/desired-column-alias column) (:name column)))
 
 (mu/defn source-columns :- [:sequential ::lib.schema.metadata/column]
-  "Get columns for a source."
+  "Get columns for a source. For cards, without the columns that remappings add."
   [metadata-providerable   :- ::lib.metadata.protocols/metadata-providerable
    [source-type source-id] :- ::source-swap.schema/source]
   (case source-type

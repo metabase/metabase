@@ -606,6 +606,17 @@
           (is (= (display-names "dataset")
                  (display-names "dataset/stats"))))))))
 
+(defn- column-named [column-name cols]
+  (m/find-first (comp #{column-name} :name) cols))
+
+(defn- model-with-names
+  "A model with `query` that gives its columns the display names in `column-name->display-name`."
+  [query column-name->display-name]
+  {:type            :model
+   :dataset_query   query
+   :result_metadata (for [col (:result_metadata (mt/card-with-source-metadata-for-query query))]
+                      (m/assoc-some col :display_name (column-name->display-name (:name col))))})
+
 (defn- orders-model
   "A model on the orders table whose `CREATED_AT` column has edited metadata."
   [query]
@@ -619,25 +630,26 @@
 
 (deftest model-metadata-only-applies-to-model-columns-test
   (testing "POST /api/dataset on a model does not apply its metadata to a joined column with the same name"
-    (let [mp (mt/metadata-provider)]
+    (let [mp  (mt/metadata-provider)
+          sql (str "SELECT ID, USER_ID, PRODUCT_ID, SUBTOTAL, TAX, TOTAL, DISCOUNT, CREATED_AT, QUANTITY "
+                   "FROM ORDERS")]
       (doseq [[model-type model-query] {"MBQL"   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                                        "native" (lib/native-query mp (str "SELECT ID, USER_ID, PRODUCT_ID, SUBTOTAL, TAX,"
-                                                                           " TOTAL, DISCOUNT, CREATED_AT, QUANTITY FROM ORDERS"))}]
+                                        "native" (lib/native-query mp sql)}]
         (testing (str model-type " model")
           (mt/with-temp [:model/Card {model-id :id} (orders-model model-query)]
             (let [mp      (mt/metadata-provider)
                   query   (lib/query mp (lib.metadata/card mp model-id))
                   query   (lib/join query (lib/join-clause (lib.metadata/table mp (mt/id :products))
-                                                           [(lib/= (m/find-first #(= "PRODUCT_ID" (:name %)) (lib/visible-columns query))
+                                                           [(lib/= (column-named "PRODUCT_ID" (lib/visible-columns query))
                                                                    (lib.metadata/field mp (mt/id :products :id)))]))
                   created (fn [field-id]
                             (for [add-stage [identity lib/append-stage]
                                   :let      [column   (m/find-first #(= field-id (:id %)) (lib/breakoutable-columns query))
-                                             response (mt/user-http-request :crowberto :post 202 "dataset"
-                                                                            (-> query
-                                                                                (lib/breakout (lib/with-temporal-bucket column :month))
-                                                                                add-stage
-                                                                                (dissoc :lib/metadata)))]
+                                             query    (-> query
+                                                          (lib/breakout (lib/with-temporal-bucket column :month))
+                                                          add-stage
+                                                          (dissoc :lib/metadata))
+                                             response (mt/user-http-request :crowberto :post 202 "dataset" query)]
                                   columns   [(get-in response [:data :cols])
                                              (get-in response [:data :results_metadata :columns])]]
                               (select-keys (first columns) [:id :display_name :description])))]
@@ -653,6 +665,32 @@
                            :display_name "Products → Created At: Month"
                            :description  (symbol "nil #_\"key is not present.\"")}
                           column)))))))))))
+
+(deftest own-column-of-later-stage-of-query-on-model-test
+  (testing "POST /api/dataset on a model does not apply its metadata to a count of an earlier stage"
+    (let [mp     (mt/metadata-provider)
+          counts #(-> %
+                      (lib/breakout (column-named "PRODUCT_ID" (lib/breakoutable-columns %)))
+                      (lib/aggregate (lib/count)))
+          model  (counts (lib/query mp (lib.metadata/table mp (mt/id :orders))))]
+      (mt/with-temp [:model/Card {model-id :id} (model-with-names model {"count" "Orders placed"})]
+        (let [mp       (mt/metadata-provider)
+              query    (lib/append-stage (counts (lib/query mp (lib.metadata/card mp model-id))))
+              response (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))]
+          (is (= ["Product ID" "Count"]
+                 (map :display_name (get-in response [:data :cols])))))))))
+
+(deftest expression-of-model-that-copies-field-test
+  (testing "an expression of a model that only copies a field keeps its own name in the results of a saved question"
+    (let [mp    (mt/metadata-provider)
+          query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          model (lib/expression query "Copy" (column-named "TOTAL" (lib/visible-columns query)))]
+      (mt/with-temp [:model/Card {model-id :id} (model-with-names model {"Copy" "Edited copy", "TOTAL" "Edited total"})
+                     :model/Card {card-id :id} (let [mp (mt/metadata-provider)]
+                                                 {:dataset_query (lib/query mp (lib.metadata/card mp model-id))})]
+        (is (=? {"Copy" "Edited copy", "TOTAL" "Edited total"}
+                (let [response (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))]
+                  (into {} (map (juxt :name :display_name)) (get-in response [:data :cols])))))))))
 
 (deftest api-card-join-permissions-test
   (testing "POST /api/dataset should error for card join permission violations"

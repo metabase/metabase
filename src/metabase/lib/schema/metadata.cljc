@@ -488,9 +488,8 @@
    ;; used for creating column groups. AFAIK this should get propagated indefinitely -- Cam
    [:lib/card-id {:optional true} [:maybe ::lib.schema.id/card]]
    ;;
-   ;; Whether this column originally was introduced by a Model. Model metadata has special rules, for example because
-   ;; `:display-name` can be user-edited we should be careful not to recalculate it unnecessarily. See for
-   ;; example [[metabase.query-processor.model-test/preserve-model-display-names-test]].
+   ;; Whether this column originally was introduced by a Model. No code depends on this key; it is still written
+   ;; because it is part of saved and exported metadata.
    ;;
    ;; This key should get propagated indefinitely.
    [:lib/from-model? {:optional true} [:maybe :boolean]]

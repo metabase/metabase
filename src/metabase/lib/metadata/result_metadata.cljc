@@ -413,9 +413,7 @@
                             (:source-query/native-model? last-stage)
                             (lib.util/native-stage? last-stage))
             ;; Set explicitly by [[metabase.query-processor.card]] when the card is run
-            ;; directly. When true, aggregation columns are merged and temporal/binning
-            ;; suffixes are NOT re-appended (preserving user-customized names).
-            ;; When absent/false, this is an outer query using the model as source.
+            ;; directly. When absent/false, this is a query on the model.
             own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))]
         (lib.card/merge-model-metadata cols model-metadata {:native-model?    native-model?
                                                             :own-model-query? own-model-query?})))))

@@ -10,6 +10,7 @@
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
+   [metabase.lib.field.display-name :as lib.field.display-name]
    [metabase.lib.field.resolution :as lib.field.resolution]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.join :as lib.join]
@@ -123,8 +124,9 @@
    style]
   (let [humanized-name     (u.humanization/name->human-readable-name :simple field-name)
         field-display-name (or ref-display-name
-                               ;; the `:display-name` of a column from an earlier stage or a Card is final: it already
-                               ;; has everything that the earlier stages did, or a user edited it in a model.
+                               ;; the `:display-name` of a column from an earlier stage or a Card already has the
+                               ;; join, unit and binning of the earlier stages, or a user edited it in a model. So
+                               ;; `:lib/original-display-name` must not replace it.
                                (when (or (not (lib.field.util/inherited-column? col))
                                          (nil? field-display-name))
                                  original-display-name)
@@ -256,7 +258,7 @@
                 style)]
     (->> (field-display-name-initial-display-name
           query stage-number
-          (lib.field.resolution/remove-replaced-bucket-name col (:lib/temporal-unit col) (:lib/binning col))
+          (lib.field.display-name/remove-replaced-bucket-name col (:lib/temporal-unit col) (:lib/binning col))
           style)
          (field-display-name-add-join-alias query stage-number col style)
          (field-display-name-add-binning col)

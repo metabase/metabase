@@ -6,6 +6,7 @@
    [metabase.lib.binning :as lib.binning]
    [metabase.lib.computed :as lib.computed]
    [metabase.lib.display-name :as lib.display-name]
+   [metabase.lib.field.display-name :as lib.field.display-name]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
@@ -198,24 +199,24 @@
                       (not-empty (infer-returned-columns metadata-providerable card)))]
     (->card-metadata-columns metadata-providerable card cols)))
 
-(def ^:private own-column-sources
-  "The `:lib/source`s of the columns that a stage adds to the columns of its source."
-  #{:source/aggregations :source/expressions :source/implicitly-joinable :source/joins})
+(mu/defn- added-by-query? :- :boolean
+  "Whether a stage of a query on a card added `col`, e.g. an aggregation or a joined column, to the columns of the card.
+  In the stages after that one, only the columns of a card have its `:lib/card-id`."
+  [col :- :map]
+  (case (keyword (:lib/source col))
+    (:source/aggregations :source/expressions :source/implicitly-joinable :source/joins) true
+    :source/previous-stage (boolean (and (:lib/deduplicated-name col) (not (:lib/card-id col))))
+    false))
 
-(defn- column-of-model?
-  "Whether `result-col`, a column of a query on a model, can be `model-col`, the column of the model with the same name."
-  [result-col model-col native-model?]
-  (and (not (own-column-sources (:lib/source result-col)))
-       ;; metadata that old versions saved has only the name to go by: it has no Lib keys, and its `:id` can be wrong
-       ;; (#65532)
+(mu/defn- column-of-model? :- :boolean
+  "Whether `result-col`, a column of a query on a model, is `model-col`, the column of the model with the same name."
+  [result-col :- ::lib.schema.metadata/column
+   model-col  :- ::lib.schema.metadata/column]
+  (and (not (added-by-query? result-col))
+       ;; a query can also join the model to itself. Metadata that old versions saved has no Lib keys to tell (#65532)
        (or (not (:lib/deduplicated-name result-col))
            (not (:lib/deduplicated-name model-col))
-           (and (= (:lib/original-join-alias result-col) (:lib/original-join-alias model-col))
-                ;; people can change the `:id` of a column in a native model
-                (or native-model?
-                    (nil? (:id result-col))
-                    (nil? (:id model-col))
-                    (= (:id result-col) (:id model-col)))))))
+           (= (:lib/original-join-alias result-col) (:lib/original-join-alias model-col)))))
 
 (mu/defn- source-model-card :- [:maybe ::lib.schema.metadata/card]
   "If `card` itself has a source card that is a Model, return that source card."
@@ -249,8 +250,8 @@
   Options:
   - `:native-model?`    — when true, also overrides `:id` from model metadata.
   - `:own-model-query?` — when true, all columns are merged (the model's own results should preserve user-customized
-    names). When false (default), columns that the outer query adds to the columns of the model, e.g. aggregations and
-    joined columns, are skipped."
+    names). When false (default), columns that the query on the model adds, e.g. aggregations and joined columns, are
+    skipped."
   ([result-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]
     model-cols  :- [:maybe [:sequential ::lib.schema.metadata/column]]]
    (merge-model-metadata result-cols model-cols {}))
@@ -276,7 +277,7 @@
                 ;; column of the model
                 (when-let [model-col (get name->model-col (:name result-col))]
                   (when (or own-model-query?
-                            (column-of-model? result-col model-col native-model?))
+                            (column-of-model? result-col model-col))
                     (let [edits (-> (u/select-non-nil-keys model-col (model-preserved-keys native-model?))
                                     (assoc :lib/from-model? true))]
                       ;; For the model's own query, preserve the user-customized display name as-is.
@@ -284,32 +285,32 @@
                       ;; because the outer query may apply its own bucketing on top of the model columns.
                       (if own-model-query?
                         edits
-                        ;; an earlier stage of the outer query can have added the unit or binning too, unless the
-                        ;; model has it: then its name is final
-                        (let [temporal-unit (or (lib.temporal-bucket/raw-temporal-bucket result-col)
-                                                (when-not (:inherited-temporal-unit model-col)
-                                                  (:inherited-temporal-unit result-col)))
-                              binning       (or (lib.binning/binning result-col)
-                                                (when-not (:lib/original-binning model-col)
-                                                  (:lib/original-binning result-col)))
-                              semantic-type ((some-fn edits result-col) :semantic-type)]
-                          (cond-> edits
+                        ;; An earlier stage of the query can have added the unit or binning too. Metadata that old
+                        ;; versions saved has no Lib keys, so it doesn't tell whether the model already has it.
+                        (let [semantic-type ((some-fn edits result-col) :semantic-type)
+                              added         (fn [current inherited bucket-name]
+                                              (or (current result-col)
+                                                  (when-let [bucket (inherited result-col)]
+                                                    (when (and (:lib/deduplicated-name model-col)
+                                                               (not= (bucket-name bucket)
+                                                                     (some-> (inherited model-col) bucket-name)))
+                                                      bucket))))
+                              temporal-unit (added lib.temporal-bucket/raw-temporal-bucket
+                                                   :inherited-temporal-unit
+                                                   identity)
+                              binning       (added lib.binning/binning
+                                                   :lib/original-binning
+                                                   #(lib.binning/ensure-ends-with-binning "" % semantic-type))
+                              display-name  (:display-name (lib.field.display-name/remove-replaced-bucket-name
+                                                            model-col temporal-unit binning))]
+                          (cond-> (m/assoc-some edits :display-name display-name)
                             temporal-unit (update :display-name lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit)
                             binning       (update :display-name lib.binning/ensure-ends-with-binning binning semantic-type)))))))))
              result-cols)))))
 
-(defn- own-column-names
-  "The names of the columns in the saved metadata of `card` that the last stage of its query adds to its source."
-  [card]
-  (into #{}
-        (comp (filter #(own-column-sources (keyword (:lib/source %))))
-              (map :name))
-        (:result-metadata card)))
-
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
-  "Get a normalized version of the saved metadata associated with Card metadata: the columns that a query that uses the
-  Card as its source returns. The saved metadata can also have the columns that remappings add to the Card's own
-  results; those are left out."
+  "Get a normalized version of the saved metadata associated with Card metadata, for queries on the Card. Leaves out the
+  columns that remappings add to the Card's own results."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card                  :- ::lib.schema.metadata/card]
   (when-not (contains? *card-metadata-columns-card-ids* (:id card))
@@ -319,7 +320,9 @@
             model-card    (when-not (= (:type card) :model)
                             (source-model-card metadata-providerable card))
             model-cols    (when model-card
-                            (remove (comp (own-column-names card) :name)
+                            ;; `result-cols` don't have the `:lib/source` that a column has in the query of the card
+                            (remove (comp (into #{} (comp (filter added-by-query?) (map :name)) (:result-metadata card))
+                                          :name)
                                     (card-cols* metadata-providerable model-card)))
             ;; the BE passes metadata to the FE as virtual tables that contain `:type` and `:fields` but not `:dataset-query`
             ;; in this case we should not override the `:id` and assume that the `card` metadata is up-to-date
