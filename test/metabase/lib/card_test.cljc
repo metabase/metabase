@@ -902,6 +902,104 @@
       (is (=? {:display-name "Kind"}
               (m/find-first #(= (:id %) category) (lib/returned-columns query)))))))
 
+(deftest ^:parallel own-column-of-question-on-model-test
+  (testing "a column that a question on a model adds doesn't get the metadata of the model's column with the same name"
+    (let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          counts   (-> orders
+                       (lib/breakout (meta/field-metadata :orders :product-id))
+                       (lib/aggregate (lib/count)))
+          model    (fn [query column-name]
+                     (mock-card-provider meta/metadata-provider 1 :model query
+                                         (mapv #(cond-> % (= (:name %) column-name) (assoc :display-name "Edited"))
+                                               (long-returned-columns query))))
+          names    (fn [mp add-column]
+                     (let [question (add-column (lib/query mp (lib.metadata/card mp 1)))
+                           mp       (mock-card-provider mp 2 :question question (long-returned-columns question))]
+                       (map :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))]
+      (testing "aggregation"
+        (is (= ["Count"]
+               (names (model counts "count") #(lib/aggregate % (lib/count)))))
+        (testing "after a column of the model with the same name"
+          (is (= ["Edited" "Count"]
+                 (names (model counts "count")
+                        #(-> %
+                             (lib/breakout (m/find-first (comp #{"count"} :name) (lib/breakoutable-columns %)))
+                             (lib/aggregate (lib/count))))))))
+      (testing "expression"
+        (is (= ["ID" "TOTAL"]
+               (names (model orders "TOTAL")
+                      #(let [query (lib/expression % "TOTAL" (lib/+ 1 1))]
+                         (lib/with-fields query [(m/find-first (comp #{"ID"} :name) (lib/fieldable-columns query))
+                                                 (lib/expression-ref query "TOTAL")]))))))
+      (testing "column of a join with the same alias as a join in the model"
+        (is (= "Products → Category"
+               (last (names (model (orders-with-products orders) "CATEGORY")
+                            #(let [query (orders-with-products (lib/with-fields % [(m/find-first (comp #{"PRODUCT_ID"} :name)
+                                                                                                 (lib/fieldable-columns %))]))]
+                               (lib/breakout query (m/find-first (fn [col]
+                                                                   (and (= (:id col) (meta/id :products :category))
+                                                                        (= (:lib/source col) :source/joins)))
+                                                                 (lib/breakoutable-columns query))))))))))))
+
+(deftest ^:parallel question-that-uses-model-indirectly-test
+  (testing "the columns of a question have the edits of a model that it uses through another question or in a join"
+    (let [orders     (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          old-cols   (long-returned-columns orders)
+          mp         (mock-card-provider meta/metadata-provider 1 :model orders
+                                         (mapv #(cond-> % (= (:name %) "SUBTOTAL") (assoc :display-name "Net")) old-cols))
+          on-card    (fn [mp card-id] (lib/query mp (lib.metadata/card mp card-id)))
+          mp         (mock-card-provider mp 2 :question (on-card mp 1) old-cols)
+          mp         (mock-card-provider mp 3 :question (on-card mp 2) old-cols)
+          joined     (lib/join (lib/query mp (meta/table-metadata :orders))
+                               (-> (lib/join-clause (lib.metadata/card mp 1)
+                                                    [(lib/= (meta/field-metadata :orders :id)
+                                                            (m/find-first (comp #{"ID"} :name) old-cols))])
+                                   (lib/with-join-alias "M")
+                                   (lib/with-join-fields :all)))
+          mp         (mock-card-provider mp 4 :question joined
+                                         (mapv #(cond-> % (= (:display-name %) "M → Net") (assoc :display-name "M → Subtotal"))
+                                               (long-returned-columns joined)))
+          names      (fn [card-id]
+                       (into #{} (map :display-name) (lib.card/card-returned-columns mp (lib.metadata/card mp card-id))))]
+      (is (contains? (names 3) "Net"))
+      (is (contains? (names 4) "M → Net")))))
+
+(deftest ^:parallel question-on-model-with-copied-field-test
+  (testing "a question on a model keeps the Field ID that running it found for an expression that is only a field"
+    (let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          query    (lib/expression orders "Net" (meta/field-metadata :orders :subtotal))
+          net      (comp #{"Net"} :name)
+          with-id  (fn [cols id] (mapv #(cond-> % (net %) (assoc :id id)) cols))
+          mp       (mock-card-provider meta/metadata-provider 1 :model query (with-id (long-returned-columns query) nil))
+          question (lib/query mp (lib.metadata/card mp 1))
+          mp       (mock-card-provider mp 2 :question question
+                                       (with-id (long-returned-columns question) (meta/id :orders :subtotal)))]
+      (is (= (meta/id :orders :subtotal)
+             (:id (m/find-first net (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))))))
+
+(deftest ^:parallel question-on-model-with-unknown-table-test
+  (testing "a question on a model has its saved columns if the metadata provider doesn't have all that its query uses"
+    (let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          mp       (mock-card-provider meta/metadata-provider 1 :model orders (long-returned-columns orders))
+          model    (lib/query mp (lib.metadata/card mp 1))
+          columns  (fn [question]
+                     (let [mp (mock-card-provider
+                               (lib.tu/mock-metadata-provider
+                                {:database meta/database
+                                 :tables   [(meta/table-metadata :orders)]
+                                 :fields   (map #(meta/field-metadata :orders %) (meta/fields :orders))
+                                 :cards    [(lib.metadata/card mp 1)]})
+                               2 :question question (long-returned-columns question))]
+                       (map :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))]
+      (testing "explicit join"
+        (is (some #{"Products → Category"} (columns (orders-with-products model)))))
+      (testing "implicit join"
+        (is (= ["Product → Category" "Count"]
+               (columns (-> model
+                            (lib/aggregate (lib/count))
+                            (lib/breakout (m/find-first #(= (:id %) (meta/id :products :category))
+                                                        (lib/breakoutable-columns model)))))))))))
+
 (deftest ^:parallel joined-column-with-join-separator-in-its-name-test
   (testing "an arrow in the name of a column is not the name of a join"
     (let [mp    (lib.tu/merged-mock-metadata-provider
@@ -934,13 +1032,18 @@
                 query (lib/query mp (lib.metadata/card mp 1))]
             (is (= [model-name]
                    (map #(:display-name (lib/display-info query %)) (lib/breakoutable-columns query))))
-            (when (= bucket-name "Month")
-              (testing "another unit replaces the name of the unit, if there is one"
-                (let [by-year (lib/breakout query (lib/with-temporal-bucket (first (lib/breakoutable-columns query)) :year))
-                      name'   (str (str/replace model-name #": Month$" "") ": Year")]
-                  (is (= [name']
-                         (map :display-name (lib/returned-columns by-year))
-                         (map :display-name (lib/returned-columns (lib/append-stage by-year))))))))))))))
+            (testing "another unit or binning replaces the name of this one, if there is one"
+              (let [col            (first (lib/breakoutable-columns query))
+                    [col' new-end] (if (= bucket-name "Month")
+                                     [(lib/with-temporal-bucket col :year) "Year"]
+                                     [(lib/with-binning col {:strategy :num-bins, :num-bins 50}) "50 bins"])
+                    rebucketed     (lib/breakout query col')
+                    base-name      (cond-> model-name
+                                     (str/ends-with? model-name (str ": " bucket-name))
+                                     (subs 0 (- (count model-name) (count ": ") (count bucket-name))))]
+                (is (= [(str base-name ": " new-end)]
+                       (map :display-name (lib/returned-columns rebucketed))
+                       (map :display-name (lib/returned-columns (lib/append-stage rebucketed)))))))))))))
 
 (deftest ^:parallel model-column-visibility-test
   (testing "the visibility that a model gives a column is final, unless queries must not offer the column"

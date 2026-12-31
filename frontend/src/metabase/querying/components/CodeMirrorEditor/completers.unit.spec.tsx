@@ -5,10 +5,6 @@ import {
 import { EditorState } from "@codemirror/state";
 import fetchMock from "fetch-mock";
 
-import {
-  setupCardQueryMetadataEndpoint,
-  setupCardQueryMetadataEndpointError,
-} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderWithProviders, waitFor } from "__support__/ui";
@@ -21,12 +17,7 @@ import type {
   CardAutocompleteSuggestion,
   NativeQuerySnippet,
 } from "metabase-types/api";
-import {
-  createMockCard,
-  createMockCardQueryMetadata,
-  createMockColumn,
-} from "metabase-types/api/mocks";
-import { createSampleDatabase } from "metabase-types/api/mocks/presets";
+import { createMockCard, createMockColumn } from "metabase-types/api/mocks";
 
 import {
   useCardTagCompletion,
@@ -587,17 +578,13 @@ describe("useReferencedCardCompletion", () => {
 
   const url = /\/api\/card\/\d+$/;
 
-  type SetupOpts = {
-    results?: Card[];
-    cardIds?: number[];
-    hasMetadataError?: boolean;
-  };
-
   function setup({
     results = MOCK_RESULTS,
     cardIds = results.map((card) => card.id).filter(isNotNull),
-    hasMetadataError = false,
-  }: SetupOpts = {}) {
+  }: {
+    results?: Partial<Card>[];
+    cardIds?: number[];
+  } = {}) {
     for (const id of cardIds) {
       const url = `path:/api/card/${id}`;
       const card = results.find((card) => card.id === id);
@@ -605,14 +592,6 @@ describe("useReferencedCardCompletion", () => {
         status: 200,
         body: card,
       });
-      if (card && hasMetadataError) {
-        setupCardQueryMetadataEndpointError(card);
-      } else if (card) {
-        setupCardQueryMetadataEndpoint(
-          card,
-          createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
-        );
-      }
     }
 
     const complete = completer(() =>
@@ -670,19 +649,6 @@ describe("useReferencedCardCompletion", () => {
       ],
     });
     expect(fetchMock.callHistory.calls(url)).toHaveLength(1);
-  });
-
-  it("should return columns when the query metadata of the card fails to load", async () => {
-    const { complete } = setup({ hasMetadataError: true });
-    const results = await complete("SELECT Foo|");
-    expect(results).toEqual({
-      from: 7,
-      validFor: expect.any(Function),
-      options: [
-        { label: "Foobar", detail: "Referenced Question varchar" },
-        { label: "Bar", detail: "Referenced Question varchar" },
-      ],
-    });
   });
 
   it("should not return remapped columns, which a query cannot select from the card", async () => {

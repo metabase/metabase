@@ -4,11 +4,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
-import {
-  setupCardEndpoints,
-  setupCardQueryMetadataEndpoint,
-  setupDatabaseAutocompleteSuggestionsEndpoint,
-} from "__support__/server-mocks";
+import { setupDatabaseAutocompleteSuggestionsEndpoint } from "__support__/server-mocks";
 import {
   fireEvent,
   renderWithProviders,
@@ -26,9 +22,8 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCard,
-  createMockCardQueryMetadata,
-  createMockColumn,
   createMockDatabase,
+  createMockColumn,
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
@@ -321,15 +316,13 @@ describe("CodemirrorEditor", () => {
 
   it("completes columns of the cards referenced in the query", async () => {
     fetchMock.get("path:/api/database/1/autocomplete_suggestions", []);
-    const card = createMockCard({
-      id: 42,
-      name: "Referenced Question",
-      result_metadata: [createMockColumn({ name: "A_UNIQUE_COLUMN_NAME" })],
-    });
-    setupCardEndpoints(card);
-    setupCardQueryMetadataEndpoint(
-      card,
-      createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
+    fetchMock.get(
+      "path:/api/card/42",
+      createMockCard({
+        id: 42,
+        name: "Referenced Question",
+        result_metadata: [createMockColumn({ name: "A_UNIQUE_COLUMN_NAME" })],
+      }),
     );
     setup({ text: "SELECT * FROM {{#42-referenced-question}}" });
 

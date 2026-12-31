@@ -518,15 +518,18 @@
   the `cards` that its new `result_metadata` in its changes, `[card changes]` pairs, no longer has;
   [[update-cards!]] resets those of archived cards."
   [cards+changes]
-  (let [targets (into {}
-                      (keep (fn [[{:keys [id database_id] :as card} changes]]
-                              (when (and (contains? changes :result_metadata) (not (:archived changes)))
-                                [id (when-let [result-metadata (:result_metadata changes)]
-                                      (lib/card-returned-columns
-                                       (lib-be/application-database-metadata-provider database_id)
-                                       (lib-be/instance->metadata (assoc card :result_metadata result-metadata)
-                                                                  :metadata/card)))])))
-                      cards+changes)]
+  (let [provider (memoize lib-be/application-database-metadata-provider)
+        targets  (into {}
+                       (keep (fn [[{:keys [id database_id] :as card} changes]]
+                               (when (and (contains? changes :result_metadata) (not (:archived changes)))
+                                 ;; most cards give no parameter its values, so the columns are read only if needed
+                                 [id (delay
+                                       (when-let [result-metadata (:result_metadata changes)]
+                                         (lib/card-returned-columns
+                                          (provider database_id)
+                                          (lib-be/instance->metadata (assoc card :result_metadata result-metadata)
+                                                                     :metadata/card))))])))
+                       cards+changes)]
     (when (seq targets)
       (reset-values-sources!
        (queries.db/parameter-cards-for-cards (vec (keys targets)))
@@ -535,7 +538,7 @@
            (->> param-cards
                 (filter (fn [param-card]
                           (value-field-gone?
-                           (get targets (:card_id param-card))
+                           (deref (get targets (:card_id param-card)))
                            (get-in (param-id->parameter (:parameter_id param-card))
                                    [:values_source_config :value_field]))))
                 (map :parameter_id)

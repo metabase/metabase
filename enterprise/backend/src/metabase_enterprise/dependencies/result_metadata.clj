@@ -75,16 +75,23 @@
 
 (mu/defn- measured-by-a-run? :- [:maybe :boolean]
   "Whether the stored column `stored-col` holds what a run measured for the inferred column `col`: a run stored its
-  source type, they have types of the same root and the same coercion, which decides the effective type, and the source
-  type of `col` is that of `stored-col` or unknown."
+  source type, they have types of the same root and the same coercion, the source type of `col` is that of `stored-col`
+  or unknown, and the effective type fits: a coercion decides it, and without one it has the root of the other type."
   [stored-col :- Column
    col        :- Column]
   (and (some? (:database_type stored-col))
        (same-root-type? (:base_type stored-col) (:base_type col))
        (or (nil? (:database_type col))
            (= (:database_type col) (:database_type stored-col)))
-       (= (some-> (:coercion_strategy col) keyword)
-          (some-> (:coercion_strategy stored-col) keyword))))
+       (let [coercion       (some-> (:coercion_strategy col) keyword)
+             effective-type (some-> (:effective_type col) keyword)
+             stored-type    (some-> (:effective_type stored-col) keyword)]
+         (and (= coercion (some-> (:coercion_strategy stored-col) keyword))
+              (or (nil? effective-type)
+                  (nil? stored-type)
+                  (if coercion
+                    (= effective-type stored-type)
+                    (same-root-type? effective-type stored-type)))))))
 
 (mu/defn- patch-result-metadata :- [:vector Column]
   "The inferred result metadata `inferred`, each column keeping the [[measured-column-keys]] of the stored column of

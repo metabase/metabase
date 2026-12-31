@@ -402,17 +402,9 @@
   (let [model-metadata (when (get-in query [:info :metadata/own-model-query?])
                          (some->> (get-in query [:info :metadata/model-metadata])
                                   (lib.card/->card-metadata-columns query)))]
-    (if-not (seq model-metadata)
-      cols
-      (let [last-stage (lib.util/query-stage query -1)
-            ;; Assumption: we're in a call path in which fetch-source-query has added this field.
-            ;; Fallback: for direct model queries (e.g. viewing a native model), fetch-source-query
-            ;; doesn't run because there's no :source-card to resolve. In that case, check if the
-            ;; query stage itself is native.
-            native-model? (if (contains? last-stage :source-query/native-model?)
-                            (:source-query/native-model? last-stage)
-                            (lib.util/native-stage? last-stage))]
-        (lib.card/merge-model-metadata cols model-metadata native-model?)))))
+    (cond-> cols
+      (seq model-metadata)
+      (lib.card/merge-model-metadata model-metadata (lib.util/native-stage? query -1)))))
 
 (defn- add-source-and-desired-aliases [query cols]
   (into []

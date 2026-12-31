@@ -11,7 +11,6 @@
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.display-name :as lib.display-name]
    [metabase.lib.equality :as lib.equality]
-   [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.join.util :as lib.join.util]
@@ -27,6 +26,7 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
+   [metabase.lib.stage.source :as lib.stage.source]
    [metabase.lib.stage.util :as lib.stage.util]
    [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.types.isa :as lib.types.isa]
@@ -334,13 +334,12 @@
     options                       :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
    (into []
          (comp
-          (map lib.field.util/update-keys-for-col-from-previous-stage)
           (map #(column-from-join query stage-number % join-alias))
           (if-let [fk-field-id (:fk-field-id join)]
             (map (fn [col]
                    (assoc col :fk-field-id fk-field-id)))
             identity))
-         (lib.metadata.calculation/returned-columns query stage-number join options))))
+         (lib.stage.source/join-columns query stage-number join options))))
 
 (mu/defn join-fields-to-add-to-parent-stage :- [:maybe [:sequential ::lib.metadata.calculation/column-metadata-with-source]]
   "The resolved `:fields` from a join, which we automatically append to the parent stage's `:fields`."
@@ -406,9 +405,8 @@
    {join-alias :alias, :as join} :- ::lib.schema.join/join
    options                       :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
   (into []
-        (comp (map lib.field.util/update-keys-for-col-from-previous-stage)
-              (map #(column-from-join query stage-number % join-alias)))
-        (lib.metadata.calculation/returned-columns query stage-number join options)))
+        (map #(column-from-join query stage-number % join-alias))
+        (lib.stage.source/join-columns query stage-number join options)))
 
 (mu/defn all-joins-visible-columns-relative-to-parent-stage :- ::lib.metadata.calculation/visible-columns
   "Convenience for calling [[join-visible-columns-relative-to-parent-stage]] on all of the joins in a query stage."

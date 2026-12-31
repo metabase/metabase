@@ -677,6 +677,63 @@
                                   (get-in (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))
                                           [:data :cols]))))))))))
 
+(deftest custom-column-of-model-that-copies-field-test
+  (testing "POST /api/dataset on a model doesn't take a custom column that is only a field for that field"
+    (let [mp       (mt/metadata-provider)
+          orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          subtotal (lib.metadata/field mp (mt/id :orders :subtotal))
+          fields   (fn [query field-ids]
+                     (lib/with-fields query (concat (for [id field-ids] (lib.metadata/field mp id))
+                                                    [(lib/expression-ref query "Net")])))
+          query    (lib/expression orders "Net" subtotal)]
+      (doseq [query [(fields query [(mt/id :orders :id) (mt/id :orders :subtotal)])
+                     (fields query [(mt/id :orders :id)])]
+              edits [{} {:display_name "Net amount", :description "Without tax"}]]
+        (mt/with-temp [:model/Card {model-id :id} (-> (mt/card-with-source-metadata-for-query query)
+                                                      (assoc :type :model)
+                                                      (update :result_metadata
+                                                              (partial mapv #(cond-> % (= "Net" (:name %)) (merge edits)))))]
+          (let [mp    (mt/metadata-provider)
+                query (lib/query mp (lib.metadata/card mp model-id))]
+            (doseq [query [query (lib/append-stage query)]]
+              (is (= [(:display_name edits "Net") (:description edits)]
+                     (->> (get-in (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))
+                                  [:data :cols])
+                          (m/find-first #(= "Net" (:name %)))
+                          ((juxt :display_name :description))))))))))))
+
+(deftest old-refs-to-renamed-joined-column-of-model-test
+  (testing "POST /api/dataset on a model gives a joined column the name of the model, however the query refers to it"
+    (let [mp         (mt/metadata-provider)
+          orders     (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          product-id (lib.metadata/field mp (mt/id :orders :product_id))
+          category   (lib.metadata/field mp (mt/id :products :category))
+          joined     (lib/join orders (-> (lib/join-clause (lib.metadata/table mp (mt/id :products))
+                                                           [(lib/= product-id (lib.metadata/field mp (mt/id :products :id)))])
+                                          (lib/with-join-alias "Products")
+                                          (lib/with-join-fields :all)))
+          implicit   (lib/with-fields orders [product-id
+                                              (m/find-first #(= (:id %) (:id category)) (lib/visible-columns orders))])]
+      (doseq [[query options column-name] [[joined {:join-alias "Products"} "Products__CATEGORY"]
+                                           [implicit {:source-field (:id product-id)} "PRODUCTS__via__PRODUCT_ID__CATEGORY"]]]
+        (mt/with-temp [:model/Card {model-id :id} (-> (mt/card-with-source-metadata-for-query query)
+                                                      (assoc :type :model)
+                                                      (update :result_metadata
+                                                              (partial mapv #(cond-> %
+                                                                               (= (:id %) (:id category))
+                                                                               (assoc :display_name "Kind", :description "Of product")))))]
+          (doseq [field-ref [[:field (:id category) options]
+                             [:field column-name {:base-type :type/Text}]]]
+            (testing field-ref
+              (is (=? [{:display_name "Kind", :description "Of product"} {:display_name "Count"}]
+                      (get-in (mt/user-http-request :crowberto :post 202 "dataset"
+                                                    {:database (mt/id)
+                                                     :type     :query
+                                                     :query    {:source-table (str "card__" model-id)
+                                                                :aggregation  [[:count]]
+                                                                :breakout     [field-ref]}})
+                              [:data :cols]))))))))))
+
 (deftest api-card-join-permissions-test
   (testing "POST /api/dataset should error for card join permission violations"
     (mt/with-non-admin-groups-no-root-collection-perms

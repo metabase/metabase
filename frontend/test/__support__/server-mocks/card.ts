@@ -184,12 +184,6 @@ export function setupCardQueryMetadataEndpoint(
   });
 }
 
-export function setupCardQueryMetadataEndpointError(card: Card) {
-  fetchMock.get(`path:/api/card/${card.id}/query_metadata`, 500, {
-    name: `card-${card.id}-query-metadata`,
-  });
-}
-
 export function setupCardsEndpoints(cards: Card[]) {
   fetchMock.get({
     url: "path:/api/card",

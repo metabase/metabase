@@ -2553,7 +2553,23 @@
                               (statement-count #(card/update-cards! (mapv (fn [id] {:id id :archived true}) ids)))))]
               (archive 2)
               (archive 2)
-              (is (= (archive 2) (archive 6))))))))))
+              (is (= (archive 2) (archive 6)))))
+          (testing "changing the result metadata of questions on a model"
+            (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query (table-query :users))
+                                                             :type :model)]
+              (let [mp       (mt/metadata-provider)
+                    question (-> (mt/card-with-source-metadata-for-query (lib/query mp (lib.metadata/card mp model-id)))
+                                 (select-keys [:dataset_query :result_metadata]))
+                    change   (fn [n]
+                               (let [ids (mapv :id (card/create-cards! (mapv #(merge % question)
+                                                                             (cards-with-metadata n from-id))))]
+                                 (statement-count
+                                  #(card/update-cards! (mapv (fn [id]
+                                                               {:id              id
+                                                                :result_metadata (vec (rest (:result_metadata question)))})
+                                                             ids)))))]
+                (change 2)
+                (is (= (change 2) (change 6)))))))))))
 
 (deftest update-cards-same-query-for-several-cards-test
   (testing "rows that give the same query to several Cards each apply to their own Card"

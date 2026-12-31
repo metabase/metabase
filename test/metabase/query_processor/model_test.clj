@@ -134,10 +134,7 @@
           returned-col         (fn [query]
                                  (m/find-first (fn [col]
                                                  (and (= (:table-id col) (mt/id :products))
-                                                      ;; the column `:id` in `bad-card-metadata-55` is WRONG, we
-                                                      ;; should be stripping it out; look for a match based on the
-                                                      ;; source column alias instead. Note the 55 metadata will have
-                                                      ;; `ID_2` instead of `Products__ID`
+                                                      ;; the 55 metadata has `ID_2` instead of `Products__ID`
                                                       (#{"Products__ID" "ID_2"} (:lib/source-column-alias col))))
                                                (lib.metadata.result-metadata/returned-columns query)))
           mp                   (mt/metadata-provider)
@@ -173,9 +170,7 @@
                                        {:result-metadata bad-card-metadata-55})))]}))
                 query (lib/query mp (lib.metadata/card mp 2))]
             (is (=? {:display-name "[RENAMED]"
-                     :id           (if with-bad-55-card-metadata?
-                                     (mt/id :orders :id) ; note that this is the wrong ID
-                                     (mt/id :products :id))}
+                     :id           (mt/id :products :id)}
                     (returned-col query)))
             ;; the bug only seems to trigger if we preprocess the query first
             (testing "preprocessed query should have the same returned display name"

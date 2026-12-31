@@ -643,6 +643,21 @@
       (testing "a new source type within the root type takes the inferred type and keeps the stored fingerprint"
         (is (= {:name "X" :base_type :type/Decimal :database_type "DECIMAL" :fingerprint {:type {:type/Number {}}}}
                (patch {:name "X" :base_type :type/Decimal :database_type "DECIMAL"}))))
+      (testing "a stored effective type is kept only if it fits the current coercion"
+        (let [coercion  :Coercion/UNIXSeconds->DateTime
+              effective (fn [stored-type stored-coercion new-type new-coercion]
+                          (:effective_type
+                           (first (#'deps.result-metadata/patch-result-metadata
+                                   [(assoc stored :effective_type stored-type :coercion_strategy stored-coercion)]
+                                   [{:name "X" :base_type :type/Integer :database_type "BIGINT"
+                                     :effective_type new-type :coercion_strategy new-coercion}]))))]
+          (are [expected stored-type stored-coercion new-type new-coercion]
+               (= expected (effective stored-type stored-coercion new-type new-coercion))
+            "type/BigInteger" "type/BigInteger" nil                      :type/Integer nil
+            "type/Instant"    "type/Instant"    (u/qualified-name coercion) :type/Instant coercion
+            ;; stored next to the current coercion by a version of the job that didn't look at it
+            :type/Instant     "type/Integer"    (u/qualified-name coercion) :type/Instant coercion
+            :type/Integer     "type/Instant"    nil                      :type/Integer nil)))
       (testing "a column without a stored one gets no fingerprint"
         (is (= {:name "Y" :base_type :type/Text}
                (first (#'deps.result-metadata/patch-result-metadata
