@@ -228,13 +228,6 @@
   [worktree :- ::remote-sync.schema/worktree.update]
   (t2/insert-returning-instance! :model/RemoteSyncWorktree worktree))
 
-(mu/defn delete-worktrees! :- :nil
-  "Delete the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
-  [worktree-ids :- [:sequential ms/PositiveInt]]
-  (when (seq worktree-ids)
-    (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids]))
-  nil)
-
 (mu/defn delete-checkout!
   "Delete the checkout of the user with `user-id`, who then works in the main app."
   [user-id :- ms/PositiveInt]
@@ -286,6 +279,12 @@
                :worktree_id worktree-id
                :database_id database-id
                {:order-by [[:id :asc]]})))
+
+(mu/defn table-remappings-of-worktrees :- [:sequential ::remote-sync.schema/table-remapping]
+  "The RemoteSyncTableRemappings of the worktrees with `worktree-ids`."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (mdb/with-all-worktrees-scope
+    (mdb/select-batched #(t2/select :model/RemoteSyncTableRemapping :worktree_id [:in %]) worktree-ids)))
 
 (mu/defn database :- (ms/InstanceOf :model/Database)
   "The Database with `database-id`."

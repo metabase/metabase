@@ -469,7 +469,11 @@ function ActionsSection({ mode, hasNonDefaultWorktrees }: ActionsSectionProps) {
       {mode === "git" && (
         <ActionRow
           title={t`Turn off git integration`}
-          description={t`Content stays on this instance, but it won't sync with the repository any more.`}
+          description={
+            hasNonDefaultWorktrees
+              ? t`Content stays on this instance, but it won't sync with the repository any more. To turn it off, delete the worktrees first.`
+              : t`Content stays on this instance, but it won't sync with the repository any more.`
+          }
           action={
             <TurnOffButton hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
           }

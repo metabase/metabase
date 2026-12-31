@@ -3,6 +3,7 @@ import { t } from "ttag";
 import { getIsReadWrite } from "metabase/common/remote-sync/selectors";
 import {
   Form,
+  FormCheckbox,
   FormErrorMessage,
   FormProvider,
   FormSubmitButton,
@@ -39,6 +40,14 @@ export function DeleteWorktreeModal({
   );
 }
 
+type DeleteWorktreeValues = {
+  deleteTables: boolean;
+};
+
+const INITIAL_VALUES: DeleteWorktreeValues = {
+  deleteTables: true,
+};
+
 type DeleteWorktreeFormProps = {
   worktree: RemoteSyncWorktree;
   onDelete: () => void;
@@ -53,13 +62,16 @@ function DeleteWorktreeForm({
   const [deleteWorktree] = useDeleteWorktreeMutation();
   const isReadWrite = useSelector(getIsReadWrite);
 
-  const handleSubmit = async () => {
-    await deleteWorktree(worktree.id).unwrap();
+  const handleSubmit = async ({ deleteTables }: DeleteWorktreeValues) => {
+    await deleteWorktree({
+      id: worktree.id,
+      "delete-tables": deleteTables,
+    }).unwrap();
     onDelete();
   };
 
   return (
-    <FormProvider initialValues={{}} onSubmit={handleSubmit}>
+    <FormProvider initialValues={INITIAL_VALUES} onSubmit={handleSubmit}>
       <Form>
         <Stack gap="lg">
           <Text>
@@ -67,6 +79,10 @@ function DeleteWorktreeForm({
               ? t`Its changes that aren’t pushed are lost. The branch stays in the repository.`
               : t`Its content is deleted, including anything created or changed in it. The branch stays in the repository.`}
           </Text>
+          <FormCheckbox
+            name="deleteTables"
+            label={t`Delete its replacement tables from their databases, with their data`}
+          />
         </Stack>
         <Modal.Footer>
           <FormErrorMessage flex={1} />

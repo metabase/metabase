@@ -4,16 +4,20 @@
    '{:lint-as {metabase-enterprise.remote-sync.table-remapping-runs-test/with-worktree! clojure.core/let}}}
   (:require
    [clojure.java.io :as io]
+   [clojure.java.jdbc :as jdbc]
    [clojure.test :refer :all]
+   [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.transforms-python.python-runner :as python-runner]
    [metabase-enterprise.transforms-python.s3 :as s3]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql.util :as sql.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.test :as qp]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -133,6 +137,59 @@
                 (is (in-warehouse? (first (replacements))))
                 (sync/sync-database! (mt/id) {:scan :schema})
                 (is (not (t2/exists? :model/Table :db_id (mt/id) :schema replacement-schema)))))))))))
+
+(deftest worktree-delete-drops-replacement-tables-test
+  (testing "deleting a worktree drops its replacement tables, and neither those of another worktree nor an original"
+    (mt/test-drivers (mt/normal-driver-select {:+parent :sql, :+features [:transforms/table :schemas]})
+      (transforms.tu/with-transform-cleanup! [target (target-of "remap_worktree_drop")]
+        ;; the other worktree is around `with-worktree!`, which drops the replacement tables of the remappings left
+        (mt/with-temp [:model/RemoteSyncWorktree {other-worktree-id :id} {:branch "other-branch"}]
+          (with-worktree! [worktree-id (remapping-settings)]
+            (mdb/with-worktree-scope other-worktree-id
+              (remote-sync/ensure-built-ins!))
+            (mt/with-temp [:model/Transform main (transform target "SELECT 1 AS n")]
+              (run-transform! main)
+              (doseq [id [worktree-id other-worktree-id]]
+                (mdb/with-worktree-scope id
+                  (mt/with-temp [:model/Transform changed (transform target "SELECT 2 AS n")]
+                    (run-transform! changed))))
+              (let [[replacement other-replacement :as tables] (replacements)]
+                (is (= 2 (count tables)))
+                (is (every? in-warehouse? tables))
+                (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id] {:delete-tables? true})
+                (is (not (in-warehouse? replacement)))
+                (is (in-warehouse? other-replacement))
+                (is (= [[1]] (rows target)))))))))))
+
+(deftest worktree-delete-with-real-drop-test
+  (mt/test-driver :postgres
+    (transforms.tu/with-transform-cleanup! [target (target-of "remap_worktree_delete")]
+      (with-worktree! [worktree-id (remapping-settings)]
+        (let [spec    (sql-jdbc.conn/db->pooled-connection-spec
+                       (lib.metadata/database (mt/metadata-provider)))
+              run!    (fn [sql]
+                        (mdb/with-worktree-scope worktree-id
+                          (mt/with-temp [:model/Transform created (transform target sql)]
+                            (run-transform! created))))
+              delete! #(mt/user-http-request :crowberto :delete (str "ee/remote-sync/worktree/" worktree-id))]
+          (is (thrown? Exception (run! "SELECT * FROM missing_table")))
+          (let [[replacement :as tables] (replacements)]
+            (testing "a run that fails records a replacement and creates no table"
+              (is (= 1 (count tables)))
+              (is (not (in-warehouse? replacement))))
+            (testing "a table that a view depends on can't be dropped, which keeps the worktree and its remapping"
+              (run! "SELECT 1 AS n")
+              (jdbc/execute! spec [(str "CREATE VIEW " replacement-schema ".dependent AS SELECT * FROM "
+                                        (table-sql replacement))])
+              (is (=? {:message #"(?s).*other objects depend on it.*"} (delete!)))
+              (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+              (is (= tables (replacements)))
+              (is (in-warehouse? replacement)))
+            (testing "a replacement that is already gone doesn't keep the worktree from being deleted"
+              (jdbc/execute! spec [(str "DROP TABLE " (table-sql replacement) " CASCADE")])
+              (is (nil? (delete!)))
+              (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
+              (is (= [] (replacements))))))))))
 
 (deftest new-target-gets-replacement-test
   (testing "a target that no transform has written before gets a replacement too, in a schema that the run creates"
