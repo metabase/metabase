@@ -30,10 +30,28 @@
            [:force? {:optional true} [:maybe :boolean]]
            [:reset? {:optional true} [:maybe :boolean]]]])
 
-(mr/def ::sync-database-options
-  "The options of a Database sync: a `:full` sync by default, or a `:schema` sync that skips analysis."
+(mr/def ::reason
+  "Why a sync or a value-list scan runs. Its entry point sets it, and the value-list scan steps receive it; the
+  metadata and analyze steps do not:
+
+  - `:routine`: the scheduled value-list scan, the `UpdateFieldValues` job, which runs although nobody said the data
+    changed. The scheduled sync, the `SyncAndAnalyzeDatabase` job, runs no value-list scan and carries no reason.
+  - `:changed`: the data may have changed since the last scan. This is the reason of every other sync or scan:
+    the rescan that a user asks for, the on-demand scan of a Field that a new filter or parameter uses, and a sync
+    or scan whose caller gives none."
+  [:enum :routine :changed])
+
+(mr/def ::sync-options
+  "The options of a sync of a Table: why it runs."
   [:maybe [:map {:closed true}
-           [:scan {:optional true} [:maybe [:enum :schema :full]]]]])
+           [:reason {:optional true} ::reason]]])
+
+(mr/def ::sync-database-options
+  "The options of a Database sync: a `:full` sync by default, or a `:schema` sync that skips analysis; and why it
+  runs."
+  [:maybe [:map {:closed true}
+           [:scan   {:optional true} [:maybe [:enum :schema :full]]]
+           [:reason {:optional true} ::reason]]])
 
 (mr/def ::database-metadata-table
   "Schema for the expected output of `describe-database` for a Table."

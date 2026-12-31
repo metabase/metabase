@@ -8,15 +8,20 @@
    [metabase.driver.util :as driver.u]
    [metabase.logger.core :as logger]
    [metabase.query-processor :as qp]
+   [metabase.sync.analyze :as sync.analyze]
    [metabase.sync.analyze.test-util :as analyze.tu]
    [metabase.sync.core :as sync]
    [metabase.sync.db :as sync.db]
    [metabase.sync.field-values :as sync.field-values]
+   [metabase.sync.schema :as sync.schema]
+   [metabase.sync.sync-metadata :as sync-metadata]
+   [metabase.sync.util :as sync-util]
    [metabase.sync.util-test :as sync.util-test]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.one-off-dbs :as one-off-dbs]
    [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
@@ -400,7 +405,7 @@
                                        :queries (count fields)
                                        :failed-fields #{}})]
           (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table
-                                                          [nested-a nested-b plain-c] {} {:rescan? false})
+                                                          [nested-a nested-b plain-c] {} {:reason :changed})
           (testing "Plain field goes to batch path"
             (is (= [#{(:id plain-c)}] @calls-to-fetch-distinct-for-table)))
           (testing "Both nested-JSON children with the same name go to per-field, preserving each field's identity"
@@ -437,7 +442,7 @@
                                        :queries (count fields)
                                        :failed-fields #{}})]
           (#'sync.field-values/table-field-values-changes (driver.u/lib-database db-id) table [json-field plain] {}
-                                                          {:rescan? false})
+                                                          {:reason :changed})
           (is (= [#{(:id plain)}] @calls-to-fetch-distinct-for-table))
           (is (= [#{(:id json-field)}] @calls-to-fetch-distinct-per-field)))))))
 
@@ -532,7 +537,7 @@
   "Run both steps of field values sync over `database`, returning the result of each."
   [database]
   {:expired (#'sync.field-values/delete-expired-advanced-field-values-for-database! database)
-   :updated (#'sync.field-values/update-field-values-for-database! database {:rescan? false})})
+   :updated (#'sync.field-values/update-field-values-for-database! database {:reason :changed})})
 
 (deftest update-field-values-statement-count-test
   (mt/with-dynamic-fn-redefs [qp/process-query distinct-values-a-and-b]
@@ -687,22 +692,29 @@
                          (update-field-values! (driver.u/lib-database (u/the-id db))))))
           (is (= 1 @writes)))))))
 
-(deftest rescan-functions-pass-the-rescan-option-test
-  (testing "the scheduled scan and the scan of one Table are not rescans; the rescan functions are"
-    (let [opts (atom [])]
-      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables!
-                                  (fn [_database _tables scan-opts]
-                                    (swap! opts conj scan-opts)
-                                    {})]
-        (let [table (t2/select-one :model/Table :id (mt/id :venues))
-              opts! (fn [f]
-                      (reset! opts [])
-                      (f)
-                      (distinct @opts))]
-          (is (= [{:rescan? false}] (opts! #(sync.field-values/update-field-values! (mt/id)))))
-          (is (= [{:rescan? true}] (opts! #(sync.field-values/rescan-field-values! (mt/id)))))
-          (is (= [{:rescan? false}] (opts! #(sync.field-values/update-field-values-for-table! table))))
-          (is (= [{:rescan? true}] (opts! #(sync.field-values/rescan-field-values-for-table! table)))))))))
+(defn- scan-options-recorder
+  "A pair: a stub that records its last argument, the scan options, and returns `result`; and a function that calls a
+  thunk and returns the distinct scan options that the stub received during the call."
+  [result]
+  (let [opts (atom [])]
+    [(fn [& args]
+       (swap! opts conj (last args))
+       result)
+     (fn [f]
+       (reset! opts [])
+       (f)
+       (distinct @opts))]))
+
+(deftest field-values-functions-pass-their-reason-test
+  (testing "a scan of a Database or a Table, and a rescan, run with the given reason or `:changed`"
+    (let [[record! opts!] (scan-options-recorder {})]
+      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables! record!]
+        (let [table (t2/select-one :model/Table :id (mt/id :venues))]
+          (is (= [{:reason :changed}] (opts! #(sync.field-values/update-field-values! (mt/id)))))
+          (is (= [{:reason :routine}] (opts! #(sync.field-values/update-field-values! (mt/id) {:reason :routine}))))
+          (is (= [{:reason :changed}] (opts! #(sync.field-values/rescan-field-values! (mt/id)))))
+          (is (= [{:reason :changed}] (opts! #(sync.field-values/update-field-values-for-table! table))))
+          (is (= [{:reason :changed}] (opts! #(sync.field-values/rescan-field-values-for-table! table)))))))))
 
 (defn- venues-price-list-id!
   "The id of the value list of `venues.price`, created when it does not exist."
@@ -799,22 +811,86 @@
         (mt/with-dynamic-fn-redefs [field-values/record-scans! (fn [& _] (throw (Error. "fatal")))]
           (is (thrown? Error (sync.field-values/update-field-values-for-table! table))))))))
 
-(deftest core-wrappers-pass-the-rescan-option-test
-  (testing "the functions of `sync` that the endpoints call run a rescan or the scheduled scan, as named"
-    (let [opts (atom [])]
-      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables!
-                                  (fn [_database _tables scan-opts]
-                                    (swap! opts conj scan-opts)
-                                    {})]
-        (let [table (t2/select-one :model/Table :id (mt/id :venues))
-              opts! (fn [f]
-                      (reset! opts [])
-                      (f)
-                      (distinct @opts))]
-          (is (= [{:rescan? false}] (opts! #(sync/update-field-values! (mt/id)))))
-          (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values! (mt/id)))))
-          (is (= [{:rescan? false}] (opts! #(sync/update-field-values-for-table! table))))
-          (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values-for-table! table)))))))))
+(deftest core-wrappers-pass-their-reason-test
+  (testing "the functions of `sync` that the endpoints call, the rescans included, run with `:changed`"
+    (let [[record! opts!] (scan-options-recorder {})]
+      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables! record!]
+        (let [table (t2/select-one :model/Table :id (mt/id :venues))]
+          (is (= [{:reason :changed}] (opts! #(sync/update-field-values! (mt/id)))))
+          (is (= [{:reason :changed}] (opts! #(sync/rescan-field-values! (mt/id)))))
+          (is (= [{:reason :changed}] (opts! #(sync/update-field-values-for-table! table))))
+          (is (= [{:reason :changed}] (opts! #(sync/rescan-field-values-for-table! table)))))))))
+
+(deftest entry-points-pass-their-reason-test
+  (testing "the syncs and the on-demand scan give the value-list scan the reason they run for"
+    (let [[record! opts!] (scan-options-recorder {})
+          table           (t2/select-one :model/Table :id (mt/id :venues))
+          result          (fn [_] {:start-time (t/instant) :end-time (t/instant) :steps []})]
+      (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values-for-tables! record!
+                                  sync.field-values/sync-fields-of-tables!          record!
+                                  sync-metadata/sync-db-metadata!                   result
+                                  sync-metadata/sync-table-metadata!                (constantly nil)
+                                  sync.analyze/analyze-db!                          result
+                                  sync.analyze/analyze-table!                       (constantly nil)
+                                  sync.db/database-initial-sync-status              (constantly "complete")
+                                  sync.db/database-on-demand-flags                  (fn [db-ids]
+                                                                                      (zipmap db-ids (repeat true)))]
+        (testing "a sync of a Database or a Table without a reason runs because the data changed"
+          (is (= [{:reason :changed}] (opts! #(sync/sync-database! (mt/id)))))
+          (is (= [{:reason :changed}] (opts! #(sync/sync-table! table))))
+          (is (= [{:reason :changed}] (opts! #(sync/sync-fields-grouped-by-table!
+                                               [(t2/select-one :model/Field :id (mt/id :venues :price))])))))
+        (testing "a sync with a reason passes it on"
+          (is (= [{:reason :routine}] (opts! #(sync/sync-database! (mt/id) {:reason :routine}))))
+          (is (= [{:reason :routine}] (opts! #(sync/sync-table! table {:reason :routine})))))
+        (testing "a Field that a new filter or parameter uses, on a Database with on-demand lists"
+          (is (= [{:reason :changed}] (opts! #(sync/update-field-values-for-on-demand-dbs!
+                                               #{(mt/id :venues :price)})))))))))
+
+(deftest sync-fields-grouped-by-table!-checks-its-scan-options-test
+  (testing "scan options without a reason are refused"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input"
+                          (sync.field-values/sync-fields-grouped-by-table! [] {})))))
+
+(deftest reason-reaches-the-per-table-step-test
+  (testing "each entry point gives the per-table step of the value-list scan the reason it runs for"
+    (let [[record! opts!] (scan-options-recorder {:queries 0 :changes []})
+          table           (t2/select-one :model/Table :id (mt/id :venues))
+          result          (fn [_] {:start-time (t/instant) :end-time (t/instant) :steps []})]
+      (mt/with-temp-vals-in-db :model/FieldValues (venues-price-list-id!) {:last_used_at (t/offset-date-time)}
+        (mt/with-dynamic-fn-redefs [sync.field-values/table-field-values-changes record!
+                                    sync-metadata/sync-db-metadata!              result
+                                    sync-metadata/sync-table-metadata!           (constantly nil)
+                                    sync.analyze/analyze-db!                     result
+                                    sync.analyze/analyze-table!                  (constantly nil)
+                                    sync.db/database-initial-sync-status         (constantly "complete")
+                                    sync.db/database-on-demand-flags             (fn [db-ids]
+                                                                                   (zipmap db-ids (repeat true)))]
+          (testing "the scheduled scan of a Database"
+            (is (= [{:reason :routine}] (opts! #(sync.field-values/update-field-values! (mt/id) {:reason :routine})))))
+          (testing "a sync of a Database with a reason, and without one"
+            (is (= [{:reason :routine}] (opts! #(sync/sync-database! (mt/id) {:reason :routine}))))
+            (is (= [{:reason :changed}] (opts! #(sync/sync-database! (mt/id))))))
+          (testing "a sync of a Table with a reason"
+            (is (= [{:reason :routine}] (opts! #(sync/sync-table! table {:reason :routine})))))
+          (testing "the rescans"
+            (is (= [{:reason :changed}] (opts! #(sync/rescan-field-values! (mt/id)))))
+            (is (= [{:reason :changed}] (opts! #(sync/rescan-field-values-for-table! table)))))
+          (testing "the on-demand scan"
+            (is (= [{:reason :changed}] (opts! #(sync/update-field-values-for-on-demand-dbs!
+                                                 #{(mt/id :venues :price)}))))))))))
+
+(deftest ^:parallel routine?-test
+  (is (true? (sync-util/routine? {:reason :routine})))
+  (is (false? (sync-util/routine? {:reason :changed})))
+  (testing "no reason is not routine"
+    (is (false? (sync-util/routine? nil)))))
+
+(deftest ^:parallel reason-schema-test
+  (testing "the reasons are `:routine` and `:changed`"
+    (is (every? #(mr/validate ::sync.schema/reason %) [:routine :changed])))
+  (testing "a rescan or an on-demand scan is not a reason of its own"
+    (is (not-any? #(mr/validate ::sync.schema/reason %) [:rescan :on-demand]))))
 
 (deftest update-field-values-for-table-log-context-test
   (let [table (t2/select-one :model/Table :id (mt/id :venues))]
@@ -825,7 +901,7 @@
              #(sync.field-values/rescan-field-values-for-table! table)
              "the scan of a group of tables, which the scans of one table and of a database go through"
              #(#'sync.field-values/update-field-values-for-tables! (driver.u/lib-database (mt/id)) [table]
-                                                                   {:rescan? false})}]
+                                                                   {:reason :changed})}]
       (testing (str description " runs with the database in the log context")
         (let [seen (atom nil)]
           (with-redefs-fn {#'sync.field-values/fields-to-scan
