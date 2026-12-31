@@ -2000,6 +2000,29 @@
   [_driver _database _table _fields _opts]
   {})
 
+(mu/defn table-statistics-wants? :- :boolean
+  "Whether `want`, the `:want` of the options of [[table-statistics]], asks for `part`. No part named asks for all."
+  [want :- [:maybe [:set :keyword]]
+   part :- :keyword]
+  (or (empty? want) (contains? want part)))
+
+(mu/defn table-statistics-field-answers :- [:map-of :metabase.lib.schema.id/field [:ref ::table-statistics.field]]
+  "The `:fields` of an answer of [[table-statistics]] for `fields`. A field whose column has statistics in
+  `column-stats`, by column name, gets the fingerprint that `stats->fingerprint` makes of them, with `origin`. A field
+  gets nothing when that fingerprint is nil or its `:global` is empty. A nested JSON field has no column of its own,
+  so it gets nothing."
+  [fields             :- [:sequential :map]
+   column-stats       :- [:map-of :string :map]
+   stats->fingerprint :- ifn?
+   origin             :- [:ref ::table-statistics.origin]]
+  (into {}
+        (keep (fn [{:keys [id nfc_path] field-name :name}]
+                (when-let [stats (and (empty? nfc_path) (get column-stats field-name))]
+                  (let [fingerprint (stats->fingerprint stats)]
+                    (when (seq (:global fingerprint))
+                      [id {:fingerprint fingerprint :origin origin}])))))
+        fields))
+
 ;;; TODO (Cam 2026-05-04) -- this is JDBC-specific, should be moved to [[metabase.driver.sql-jdbc]] or one of its
 ;;; sub-namespaces
 (defmulti set-role!

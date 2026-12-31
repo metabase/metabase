@@ -39,7 +39,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
-   [metabase.util.performance :as perf :refer [mapv not-empty select-keys some]]
+   [metabase.util.performance :refer [mapv not-empty select-keys some]]
    [next.jdbc :as next.jdbc]
    [taoensso.nippy :as nippy])
   (:import
@@ -275,26 +275,17 @@
               {:timeout     table-statistics-timeout-seconds
                :identifiers u/->kebab-case-en}))
 
-(mu/defn- field-statistics :- [:map-of :metabase.lib.schema.id/field ::driver/table-statistics.field]
-  "The answers of [[driver/table-statistics]] by Field id for `fields`, from `rows` of [[statistics-rows]], with
-  `origin` and `row-count`. A nested JSON field has no column of its own, so it gets nothing."
-  [fields    :- [:sequential :map]
-   rows      :- [:sequential :map]
-   origin    :- ::driver/table-statistics.origin
+(mu/defn- column-fingerprint :- ::driver/table-statistics.fingerprint
+  "The partial fingerprint of a column from its row of [[statistics-rows]], with the table's `row-count`."
+  [stats     :- :map
    row-count :- [:maybe :int]]
-  (let [by-name (u/index-by :attname rows)]
-    (into {}
-          (keep (fn [{:keys [id] field-name :name nfc-path :nfc_path}]
-                  (when-let [stats (and (perf/empty? nfc-path) (by-name field-name))]
-                    (let [distinct-count (column-distinct-count stats row-count)]
-                      [id {:fingerprint {:global (cond-> {:nil% (double (:null-frac stats))}
-                                                   distinct-count (assoc :distinct-count distinct-count))}
-                           :origin      origin}]))))
-          fields)))
+  (let [distinct-count (column-distinct-count stats row-count)]
+    {:global (cond-> {:nil% (double (:null-frac stats))}
+               distinct-count (assoc :distinct-count distinct-count))}))
 
 (defmethod driver/table-statistics :postgres
   [_driver database table fields {:keys [want]}]
-  (let [want?     #(or (perf/empty? want) (contains? want %))
+  (let [want?     (partial driver/table-statistics-wants? want)
         rows      (when (or (want? :fingerprint) (want? :row-count))
                     (statistics-rows database table))
         first-row (first rows)]
@@ -304,7 +295,8 @@
             row-count (when (some-> row-count (>= 0)) row-count)
             origin    {:source :catalog :kind :sampled :collected-at (some-> (:analyzed-at first-row) t/instant str)}
             by-field  (when (want? :fingerprint)
-                        (field-statistics fields rows origin row-count))]
+                        (driver/table-statistics-field-answers fields (u/index-by :attname rows)
+                                                               #(column-fingerprint % row-count) origin))]
         (cond-> {}
           (and row-count (want? :row-count)) (assoc :row-count {:value  row-count
                                                                 :origin (assoc origin :kind :estimate)})
