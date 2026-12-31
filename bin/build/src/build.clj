@@ -131,8 +131,11 @@
      :logs   logs
      :result (future
                (binding [*out* buffer]
-                 (let [basis (uberjar/compile! edition logs)]
-                   {:basis basis, :finished-at (System/nanoTime)})))}))
+                 (let [timer (u/start-timer)
+                       basis (uberjar/compile! edition logs)]
+                   {:basis       basis
+                    :finished-at (u/start-timer)
+                    :duration-ms (u/since-ms timer)})))}))
 
 (defn- print-background-compile-output! [{:keys [buffer logs]}]
   (locking println
@@ -147,21 +150,21 @@
   "Wait for the compile started by [[start-background-compile!]], print its output as one block, and return the basis
   to package. If the compile failed, print its output outside of a log group, so the error is visible, and rethrow."
   [{:keys [result] :as compile}]
-  (let [waiting-since (System/nanoTime)
+  (let [waiting-since (u/start-timer)
         outcome       (try
                         {:value @result}
                         (catch java.util.concurrent.ExecutionException e
-                          {:error (or (.getCause e) e)}))
-        ms            (fn [nanos] (long (/ nanos 1e6)))]
+                          {:error (or (.getCause e) e)}))]
     (if-let [error (:error outcome)]
       (do (print-background-compile-output! compile)
           (throw error))
-      (let [{:keys [basis finished-at]} (:value outcome)
-            waited-ms                   (ms (- (System/nanoTime) waiting-since))]
+      (let [{:keys [basis finished-at duration-ms]} (:value outcome)
+            waited-ms                               (u/since-ms waiting-since)]
         (do-with-log-group (if (pos? waited-ms)
-                             (format "compile (ran in the background; uberjar waited %d ms for it)" waited-ms)
-                             (format "compile (ran in the background; finished %d ms before uberjar needed it)"
-                                     (ms (- waiting-since finished-at))))
+                             (format "compile (ran in the background in %d ms; uberjar waited %d ms for it)"
+                                     duration-ms waited-ms)
+                             (format "compile (ran in the background in %d ms; finished %d ms before uberjar needed it)"
+                                     duration-ms (u/since-ms finished-at)))
                            #(print-background-compile-output! compile))
         basis))))
 
@@ -173,9 +176,9 @@
   ([{:keys [version edition steps]
      :or   {edition (edition-from-env-var)
             steps   (keys all-steps)}}]
-   (let [version  (or version
-                      (version-properties/current-snapshot-version edition))
-         timer    (u/start-timer)
+   (let [version            (or version
+                                (version-properties/current-snapshot-version edition))
+         total-timer        (u/start-timer)
          ;; AOT compilation doesn't need the frontend, so it starts with the frontend step and `:uberjar` waits for it.
          ;; Not any earlier: `:translations` rewrites `resources/locales.clj`, which the compile reads while it looks for
          ;; namespaces, and a half-written file fails the build.
@@ -196,15 +199,16 @@
                                       (throw (ex-info (format "Invalid step: %s" step-name)
                                                       {:step        step-name
                                                        :valid-steps (keys all-steps)})))]]
-         (let [step  (u/parse-as-keyword step-name)
-               basis (case step
-                       :frontend (do (some-> background-compile force) nil)
-                       :uberjar  (some-> background-compile force await-background-compile!)
-                       nil)]
+         (let [step       (u/parse-as-keyword step-name)
+               basis      (case step
+                            :frontend (do (some-> background-compile force) nil)
+                            :uberjar  (some-> background-compile force await-background-compile!)
+                            nil)
+               step-timer (u/start-timer)]
            (do-with-log-group (name step-name)
-                              #(step-fn {:version version, :edition edition, :basis basis})))
-         (u/announce "Did %s in %d ms." step-name (u/since-ms timer)))
-       (u/announce "All build steps finished.")))))
+                              #(step-fn {:version version, :edition edition, :basis basis}))
+           (u/announce "Did %s in %d ms." step-name (u/since-ms step-timer))))
+       (u/announce "All build steps finished in %d ms." (u/since-ms total-timer))))))
 
 (defn build-cli
   "CLI entrypoint. This is just a slim wrapper around [[build!]] that exists with a nonzero status if an exception is
