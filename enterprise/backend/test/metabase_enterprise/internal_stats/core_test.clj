@@ -48,7 +48,7 @@
     (testing "with saml-disabled and jwt-enabled"
       (mt/with-temporary-setting-values [saml-enabled      false
                                          jwt-enabled       true
-                                         jwt-shared-secret "asdfasdf"]
+                                         jwt-shared-secret "0123456789abcdef0123456789abcdef"]
         (testing "with enabled interactive embedding and a configured app origin"
           (mt/with-temporary-setting-values [enable-embedding-interactive      true
                                              embedding-app-origins-interactive "example.com"]
@@ -65,7 +65,7 @@
 (deftest enabled-embedding-sdk
   (testing "with sdk enabled and jwt enabled"
     (mt/with-temporary-setting-values [enable-embedding-sdk true
-                                       jwt-shared-secret    "asdfasdf"
+                                       jwt-shared-secret    "0123456789abcdef0123456789abcdef"
                                        jwt-enabled          true]
       (is (:enabled-embedding-sdk (sut/embedding-settings 0 0)))))
   (testing "with sdk disabled and jwt enabled"

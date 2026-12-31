@@ -12,9 +12,22 @@
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.request.core :as request]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [ring.util.response :as response]))
 
 (set! *warn-on-reflection* true)
+
+(mu/defn with-jwt-throttling :- :map
+  "Return a 429 response when the JWT verifier has throttled the request."
+  [thunk :- fn?]
+  (try
+    (thunk)
+    (catch clojure.lang.ExceptionInfo e
+      (if-let [seconds (:jwt/retry-after (ex-data e))]
+        {:status  429
+         :headers {"Retry-After" (str seconds)}
+         :body    {:message (ex-message e)}}
+        (throw e)))))
 
 (defn- session-data
   [jwt {{redirect :return_to} :params, :as request}]
@@ -118,8 +131,8 @@
 
 (defmethod sso.i/sso-get :jwt
   [request]
-  (handle-jwt-sso-request request))
+  (with-jwt-throttling #(handle-jwt-sso-request request)))
 
 (defmethod sso.i/sso-post :jwt
   [request]
-  (handle-jwt-sso-request request))
+  (with-jwt-throttling #(handle-jwt-sso-request request)))

@@ -1,18 +1,29 @@
 (ns metabase-enterprise.sso.providers.jwt
   "JWT authentication provider implementation."
   (:require
+   [buddy.core.codecs :as codecs]
    [buddy.sign.jwt :as jwt]
    [buddy.sign.util :as buddy-util]
+   [clojure.string :as str]
    [metabase-enterprise.sso.db :as sso.db]
    [metabase-enterprise.sso.integrations.sso-utils :as sso-utils]
    [metabase-enterprise.sso.settings :as sso-settings]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.global-system.system :as system]
    [metabase.settings.core :as setting]
    [metabase.sso.core :as sso]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [methodical.core :as methodical]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [metabase.util.throttle :as u.throttle]
+   [methodical.core :as methodical])
+  (:import
+   (clojure.lang ExceptionInfo)
+   (com.google.common.cache Cache CacheBuilder)
+   (java.util.concurrent TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -69,6 +80,29 @@
     (when (map? attrs)
       (sso-utils/stringify-valid-attributes attrs))))
 
+(mu/defn- signature-buckets :- (ms/InstanceOfClass Cache)
+  []
+  ;; Bound memory across IPs. After a full refill an idle bucket can be discarded.
+  (-> (CacheBuilder/newBuilder)
+      (.maximumSize 10000)
+      (.expireAfterAccess (sso-settings/jwt-sso-throttle-burst) TimeUnit/MINUTES)
+      .build))
+
+(def ^:private buckets (system/mutable-component-handle ::signature-buckets signature-buckets))
+
+(mu/defn- signature-mismatch? :- :boolean
+  [token :- :string e :- (ms/InstanceOfClass Throwable)]
+  ;; Buddy also reports missing segments and malformed signatures as :signature.
+  (and (= :signature (:cause (ex-data e)))
+       (nil? (ex-cause e))
+       (try
+         (let [[_ payload signature] (str/split token #"\." 3)]
+           (and (= 32 (count (codecs/b64->bytes signature true)))
+                (map? (json/decode (codecs/b64->bytes payload true)))))
+         (catch Exception _ false))))
+
+(def ^:private refill-ms (u/minutes->ms 1))
+
 (defn- decode-and-verify-jwt
   "Decode and verify a JWT token. Returns the JWT data if valid, throws on error."
   [token]
@@ -76,9 +110,28 @@
     (jwt/unsign token (sso-settings/jwt-shared-secret)
                 {:max-age three-minutes-in-seconds})
     (catch Throwable e
-      (throw (ex-info (ex-message e)
-                      {:status-code 401
-                       :error :invalid-jwt})))))
+      (throw (ex-info (ex-message e) {:status-code 401 :error :invalid-jwt} e)))))
+
+(mu/defn- verify-sso-jwt! :- :map
+  [token :- :string ip :- :string]
+  ;; throttle.core charges blocked retries. Here only mismatches push the full-refill time out by one minute.
+  (let [bucket (.get ^Cache @buckets ip #(volatile! nil))
+        burst  (sso-settings/jwt-sso-throttle-burst)]
+    ;; Serialize verification per IP so concurrent guesses cannot all spend the last attempt.
+    (locking bucket
+      (let [now      (u.throttle/now-ms)
+            full-at  (max now (or @bucket now))
+            limit-at (+ now (*' (dec burst) refill-ms))]
+        (when (> full-at limit-at)
+          (throw (ex-info (tru "Too many requests.")
+                          {:status-code 429 :jwt/retry-after (quot (+ (- full-at limit-at) 999) 1000)})))
+        (try
+          (decode-and-verify-jwt token)
+          (catch ExceptionInfo e
+            (when (signature-mismatch? token (ex-cause e))
+              (when (> (vreset! bucket (+ full-at refill-ms)) limit-at)
+                (log/warn "Throttling JWT sign-in after repeated signature failures from the same IP.")))
+            (throw e)))))))
 
 (defn- check-exp-and-iat
   "Return the verified `jwt-data` after checking its `exp` and `iat` claims.
@@ -101,7 +154,7 @@
     jwt-data))
 
 (methodical/defmethod auth-identity/authenticate :provider/jwt
-  [_provider {:keys [token jwt/require-exp-and-iat?] :as _request}]
+  [_provider {:keys [token jwt/require-exp-and-iat? device-info]}]
   (cond
     (not (sso-settings/jwt-enabled-and-configured))
     {:success? false
@@ -115,7 +168,10 @@
 
     :else
     (try
-      (let [jwt-data (cond-> (decode-and-verify-jwt token)
+      ;; SSO supplies the client IP from request/device-info. The OAuth JWT grant has its own throttles.
+      (let [jwt-data (cond-> (if-let [ip (:ip_address device-info)]
+                               (verify-sso-jwt! token ip)
+                               (decode-and-verify-jwt token))
                        require-exp-and-iat? check-exp-and-iat)
             email (get jwt-data (jwt-attribute-email))
             first-name (get jwt-data (jwt-attribute-firstname))
@@ -145,11 +201,13 @@
                          (into {}))
          :jwt-data jwt-data
          :provider-id email})
-      (catch clojure.lang.ExceptionInfo e
-        (log/errorf "JWT authentication failed: %s" (.getMessage e))
+      (catch ExceptionInfo e
+        (when (:jwt/retry-after (ex-data e))
+          (throw e))
+        (log/errorf "JWT authentication failed: %s" (ex-message e))
         {:success? false
          :error (or (:error (ex-data e)) :authentication-failed)
-         :message (.getMessage e)})
+         :message (ex-message e)})
       (catch Exception e
         (log/errorf "Unexpected error during JWT authentication: %s" (.getMessage e))
         {:success? false
