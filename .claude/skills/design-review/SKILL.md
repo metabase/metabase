@@ -116,6 +116,8 @@ transparent. On the secondary background, a card or filter is the primary backgr
 - **Question, not a finding:** a container with a border and no fill of its own, on the secondary background. Some
   containers sit on the page on purpose.
 - **Not a finding:** A white card with a border on a white page. The rule is about the secondary background only.
+- **Not a finding:** A panel whose fill is a different shade from the page under it, with or without a border. The
+  rule is about two fills that are the same token.
 - **Bespoke screens:** report as a question. In the notebook editor, a bordered button takes the tint of the block
   it sits in, on purpose.
 
@@ -125,17 +127,25 @@ Everything a screen draws costs the user attention. These principles apply to ev
 
 #### One fact is shown once in a view
 
-A status or a kind that the view already shows is not shown again by a second icon, a badge, a color and a word.
-Keep the indicator nearest the thing it describes and cut the rest. An icon in its own color is one indicator.
+A status or a kind is shown by at most one visual indicator and one piece of text: a colored dot beside "Slack app
+is working", a red ✕ beside the word "Failed". A picture alone is not always understood, and text alone does not
+always catch the eye. Anything beyond that pair repeats it: a row tint, a bold name, a second badge, a count
+elsewhere in the view. Keep the pair nearest the thing it describes and cut the rest. An icon in its own color is
+one indicator.
 
 When a list and the details of its selected item are on screen together, the details do not repeat what the
 selected row shows. A "Changed" badge beside the item's title is a finding when the row has a status icon and the
 diff below shows the change.
 
 - **From the diff:** For each status or kind the change renders, list every element that shows it for one item:
-  icon, badge, color and text, in the row and in the details beside it. More than one is a finding.
+  icon, badge, color and text, in the row and in the details beside it. More than one visual indicator, or more
+  than one piece of text, is a finding. So is a count in a group's header that repeats the number of rows under it.
 - **Rendered:** Cover each indicator in turn. If the view says the same without it, it should go.
 - **Not a finding:** A details page reached by navigation that restates the status its list showed.
+- **Not a finding:** A logo or an icon with the name of what it stands for beside it: a database engine's logo and
+  "PostgreSQL". Not every user knows the logo.
+- **Not a finding:** A form field in error that shows it several ways: a red border, a red label and a message that
+  explains the error.
 
 #### A line marks a structure that is really there
 
@@ -411,7 +421,7 @@ revoke) says why.
 
 Text the user has typed and not yet submitted survives every other action on the screen. Reverting one item in a
 modal does not clear the commit message typed in that modal; a refetch, a tab switch or a failed submit does not
-empty a form.
+empty a form. A choice of view the user made, such as how a list is grouped, survives in the same way.
 
 - **From the diff:** For each text input or form, find what resets its state: a remount on refetch or on a changed
   `key`, a loading branch that replaces the form, a reset in another action's success handler. Follow each action on
@@ -502,10 +512,15 @@ segment is still added to new questions.
 One filled button on screen at a time; the rest are default or subtle. A page may show a different primary action
 in each state. A second filled button is a finding, and the author may give a reason.
 
-- **From the diff:** Two `variant="filled"` buttons whose conditions allow both to render together.
+The filled button is for an action users come to the page to do. A one-time or cosmetic step, such as downloading
+an app icon during setup, takes a default button, even when no other filled button is on screen.
+
+- **From the diff:** Two `variant="filled"` buttons whose conditions allow both to render together. A filled button
+  on a step the user does once, or that changes only how something looks.
 - **Rendered:** Count the filled buttons in each state.
 - **Exception:** A filled button in a modal or drawer open over the page counts for the modal.
-- **Not a finding:** A filled button for a minor task when no other primary action is on screen.
+- **Not a finding:** A filled button for the one thing users commonly do on a page they otherwise only read:
+  "Download" on a logs page, where reading is passive and filtering supports it.
 
 #### The primary action is first or last in a group of buttons
 
