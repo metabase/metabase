@@ -58,7 +58,6 @@ export const DataModel = {
     getSortButton: getTableSortButton,
     getSortDoneButton: getTableSortDoneButton,
     getSortOrderInput: getTableSortOrderInput,
-    getRequiredFilterButton: getTableRequiredFilterButton,
     getSyncOptionsButton: getTableSyncOptionsButton,
     getActionsMenuButton: getTableActionsMenuButton,
     getField: getTableSectionField,
@@ -416,10 +415,6 @@ function getTableSortDoneButton() {
 
 function getTableSortOrderInput() {
   return getTableSection().findByRole("radiogroup", { name: "Column order" });
-}
-
-function getTableRequiredFilterButton() {
-  return getTableSection().findByRole("button", { name: "Required filter" });
 }
 
 function getTableSyncOptionsButton() {

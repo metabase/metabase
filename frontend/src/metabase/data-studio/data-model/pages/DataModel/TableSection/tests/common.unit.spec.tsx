@@ -1,8 +1,11 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupCollectionByIdEndpoint } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
+import * as DataStudioAnalytics from "metabase/common/data-studio/analytics";
 import {
+  createMockCollection,
   createMockDatabase,
   createMockSegment,
   createMockTable,
@@ -14,7 +17,7 @@ import {
   createOrdersQuantityField,
 } from "metabase-types/api/mocks/presets";
 
-import { setup } from "./setup";
+import { type SetupOpts, setup } from "./setup";
 
 describe("TableSection", () => {
   it("should link to table page", () => {
@@ -205,14 +208,19 @@ describe("TableSection", () => {
           fields: [createOrdersCreatedAtField()],
           required_filter_field_id: ORDERS.CREATED_AT,
         },
+        segments: [createMockSegment({ id: 1, name: "Active orders" })],
       });
 
-      expect(screen.getByText("Required filter")).toBeInTheDocument();
+      expect(
+        screen.getByText("Required filter and default segment"),
+      ).toBeInTheDocument();
       expect(
         screen.getByRole("combobox", { name: "Required field" }),
       ).toBeDisabled();
       expect(
-        screen.getByRole("button", { name: "Default value" }),
+        screen.getByRole("button", {
+          name: "Default value (optional) No default value",
+        }),
       ).toBeDisabled();
       expect(
         screen.getByRole("combobox", { name: "Default segment" }),
@@ -274,5 +282,135 @@ describe("TableSection", () => {
         screen.queryByText("Transform not available"),
       ).not.toBeInTheDocument();
     });
+  });
+
+  describe("required filter and default segment", () => {
+    it.each([
+      ["unpublished", null],
+      ["published", createMockCollection()],
+    ])(
+      "renders the section controls in Details for %s tables",
+      (_, collection) => {
+        if (collection !== null) {
+          setupCollectionByIdEndpoint({ collections: [collection] });
+        }
+        setup({
+          table: createMockTable({
+            collection,
+            fields: [createOrdersCreatedAtField()],
+          }),
+        });
+
+        expect(
+          screen.getByText("Required filter and default segment"),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("combobox", { name: "Required field" }),
+        ).toBeInTheDocument();
+        expect(screen.getByText("Default segment")).toBeInTheDocument();
+      },
+    );
+
+    it("shows a Create a segment link when the table has no segments and the user is an admin, and tracks clicks", async () => {
+      const trackSpy = jest.spyOn(
+        DataStudioAnalytics,
+        "trackSegmentCreateStarted",
+      );
+      try {
+        const database = createMockDatabase({ id: 7 });
+        setup({
+          database,
+          table: createMockTable({
+            id: 42,
+            db_id: 7,
+            schema: "analytics",
+            db: database,
+            collection: null,
+          }),
+          segments: [],
+          isAdmin: true,
+        });
+
+        expect(
+          screen.getByText("This table has no segments yet."),
+        ).toBeInTheDocument();
+        const createLink = screen.getByRole("link", {
+          name: "Create a segment",
+        });
+        expect(createLink).toHaveAttribute(
+          "href",
+          "/data-studio/data/database/7/schema/7:analytics/table/42/segments/new",
+        );
+
+        await userEvent.click(createLink);
+
+        expect(trackSpy).toHaveBeenCalledTimes(1);
+        expect(trackSpy).toHaveBeenCalledWith("data_studio_segments", 42);
+      } finally {
+        trackSpy.mockRestore();
+      }
+    });
+
+    it.each<{
+      description: string;
+      published: boolean;
+      opts: Omit<SetupOpts, "table" | "segments">;
+      expectedVisible: boolean;
+    }>([
+      {
+        description: "entitled data analyst on unpublished table",
+        published: false,
+        opts: {
+          isAdmin: false,
+          isDataAnalyst: true,
+          tokenFeatures: { advanced_permissions: true },
+        },
+        expectedVisible: true,
+      },
+      {
+        description: "admin on published table under writable remote sync",
+        published: true,
+        opts: { isAdmin: true, remoteSyncType: "read-write" },
+        expectedVisible: true,
+      },
+      {
+        description: "admin on unpublished table under read-only remote sync",
+        published: false,
+        opts: { isAdmin: true, remoteSyncType: "read-only" },
+        expectedVisible: true,
+      },
+      {
+        description: "user without Data Studio segment write access",
+        published: false,
+        opts: { isAdmin: false, isDataAnalyst: false },
+        expectedVisible: false,
+      },
+      {
+        description: "admin on published table under read-only remote sync",
+        published: true,
+        opts: { isAdmin: true, remoteSyncType: "read-only" },
+        expectedVisible: false,
+      },
+    ])(
+      "gates the Create a segment link for $description",
+      ({ published, opts, expectedVisible }) => {
+        const collection = published ? createMockCollection() : null;
+        if (collection !== null) {
+          setupCollectionByIdEndpoint({ collections: [collection] });
+        }
+        setup({
+          table: createMockTable({ collection }),
+          segments: [],
+          ...opts,
+        });
+
+        expect(
+          screen.getByText("This table has no segments yet."),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByRole("link", { name: "Create a segment" }) !== null,
+        ).toBe(expectedVisible);
+      },
+    );
   });
 });
