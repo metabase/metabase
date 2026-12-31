@@ -1,6 +1,6 @@
 ---
 name: design-review
-description: Review a user-facing change from a product design standpoint, the way a product designer would review a PR. Checks consistency with neighboring pages, empty and loading states, what the user sees after each action, modals and dialogs, forms and settings, placement of actions, choice of control, data display, and the structure of UI copy. Use when reviewing a pull request, branch, or diff that changes what users see, or when asked for a design review of a screen.
+description: Review a user-facing change from a product design standpoint, the way a product designer would review a PR. Checks consistency with neighboring pages, visual economy (repeated indicators, needless lines, alignment, weight), empty and loading states, what the user sees after each action, modals and dialogs, forms and settings, placement of actions, choice of control, data display, and the structure of UI copy. Use when reviewing a pull request, branch, or diff that changes what users see, or when asked for a design review of a screen.
 allowed-tools: Read, Grep, Bash, Glob, Skill
 metadata:
   metareview:
@@ -47,13 +47,18 @@ case, and a design is not a finding for serving the usual case better than the e
    any one state.
 5. **Name the level of each control.** For each control the change adds: does it belong to the page, a list, a
    card, a sidebar or a row, and what does it act on?
-6. **Apply the principles from the diff.** Each one has a "From the diff" check.
-7. **Look at the rendered screen when an instance is already running.** Do not start one. Drive it with the
+6. **List what each screen draws.** For each region, from a screenshot or from the layout code, list every line,
+   divider, icon, badge, count and label. For each one, name what it tells the user that nothing else in the view
+   does. Then compare the controls that sit side by side, and look along each row for things out of line. The
+   [Visual economy](#visual-economy) principles depend on this list; a review that skips it finds faults of flow
+   and wording only.
+7. **Apply the principles from the diff.** Each one has a "From the diff" check.
+8. **Look at the rendered screen when an instance is already running.** Do not start one. Drive it with the
    [`playwright-mcp-metabase`](../playwright-mcp-metabase/SKILL.md) skill, or read screenshots attached to the PR.
    Visit every state from step 3, in light and dark mode, and perform every action from step 4. Screenshots show
    states and not what follows an action. Each principle with a "Rendered" check needs this step; without it,
    report those principles as not checked.
-8. **Report** ([Report](#report)).
+9. **Report** ([Report](#report)).
 
 A list built by hand from stacked rows, in place of the section's table component, usually produces several findings
 at once: no columns, values out of line, an empty state made of a fake row. Check for it early.
@@ -113,6 +118,79 @@ transparent. On the secondary background, a card or filter is the primary backgr
 - **Not a finding:** A white card with a border on a white page. The rule is about the secondary background only.
 - **Bespoke screens:** report as a question. In the notebook editor, a bordered button takes the tint of the block
   it sits in, on purpose.
+
+### Visual economy
+
+Everything a screen draws costs the user attention. These principles apply to every kind of screen.
+
+#### One fact is shown once in a view
+
+A status or a kind that the view already shows is not shown again by a second icon, a badge, a color and a word.
+Keep the indicator nearest the thing it describes and cut the rest. An icon in its own color is one indicator.
+
+When a list and the details of its selected item are on screen together, the details do not repeat what the
+selected row shows. A "Changed" badge beside the item's title is a finding when the row has a status icon and the
+diff below shows the change.
+
+- **From the diff:** For each status or kind the change renders, list every element that shows it for one item:
+  icon, badge, color and text, in the row and in the details beside it. More than one is a finding.
+- **Rendered:** Cover each indicator in turn. If the view says the same without it, it should go.
+- **Not a finding:** A details page reached by navigation that restates the status its list showed.
+
+#### A line marks a structure that is really there
+
+A guide line down the side of nested rows is for a tree with more than one level. With one level, the indent
+already shows the nesting. A divider separates groups that nothing else separates: groups with their own headings
+or spacing need none.
+
+- **From the diff:** Each `Divider`, and each border drawn between groups or down the side of nested rows. For a
+  guide line, find how deep the data can nest. For a divider, check whether a heading or a gap already separates
+  the groups.
+- **Rendered:** Cover the line. If the grouping reads the same without it, it is a finding.
+- **Not a finding:** The lines a shared table or list component draws between its rows.
+
+#### Things in a row line up
+
+Severity: nit. An icon is centred on the first line of the text beside it. Text and controls in one row share a
+baseline or a centre line.
+
+- **From the diff:** An icon and text in a row that is aligned to the top or nudged with a margin, where the icon
+  and the line of text differ in height.
+- **Rendered:** Look along each row that holds an icon and text.
+
+#### Weight follows importance
+
+Report as a question. A control or a note that the user rarely needs takes little space and draws little
+attention. A control that changes only how content is laid out (side by side or inline, grid or list) is a pair of
+icon buttons with tooltips, not a labeled control. A hint about a field sits on the field's line or under it, not in
+a block of its own.
+
+- **From the diff:** A `SegmentedControl` with text labels whose value changes layout only. A hint rendered as its
+  own row or box beside the control it explains.
+- **Rendered:** Name the three things that draw the eye first, and check that they are the three that matter most
+  for the task.
+
+#### Content the user reads together is shown together
+
+Report as a question. Tabs are for views the user takes one at a time. Two short blocks about the same item that
+the user reads together, such as a summary of a change and the change itself, are stacked on one surface. Two forms
+of the same content are a different case: see
+[Two views of one thing are tabs, not a switch](#two-views-of-one-thing-are-tabs-not-a-switch).
+
+- **From the diff:** Tabs inside a details pane where each tab holds a short block about the same item and neither
+  is another form of the other.
+
+#### A familiar kind of view follows its best-known form
+
+A code diff, a file tree, a calendar, a chat thread: users learned these in other products. Follow the conventions
+of the product they know the view from, and do not invent a new look for it.
+
+For a code diff that product is GitHub. Each removed or added line is a full-width red or green row that starts
+with a minus or plus sign, the changed words within a line have a stronger tint, and nothing is underlined.
+
+- **From the diff:** For a diff view, the styles of changed lines and words: `text-decoration`, colored text with no
+  row background, no plus or minus signs.
+- **Rendered:** Compare the view with the same kind of content in the reference product.
 
 ### States
 
@@ -204,11 +282,16 @@ button is "Cancel".
 - **From the diff:** A modal `title` that is a noun phrase, including on a modal that holds settings and creates
   nothing.
 
-#### A modal or dialog that scrolls should probably be a page
+#### A task too big for a modal is a page
 
-Report as a question.
+A modal holds one small task. A modal built as a workspace is a finding: a list with the details of its selected
+item beside it, tabs, its own search or filters, or a dialog that opens from inside it. Make it a page, with the
+modal's primary action as the page's.
 
-- **From the diff:** A modal holding a long form, several sections, or a list of unbounded length.
+A modal or dialog that only runs long, and scrolls, should probably be a page: report it as a question.
+
+- **From the diff:** A modal at its largest size or full screen. A modal holding two panes, tabs, a long form,
+  several sections, or a list of unbounded length. A second modal or dialog opened from a control inside it.
 - **Rendered:** Open each modal at a normal window height with realistic content.
 
 #### Details go in a drawer
@@ -426,6 +509,22 @@ and after) uses tabs or a SegmentedControl that names each view, and opens on th
 
 - **From the diff:** A `Switch` whose handler changes which data the surface shows and saves nothing.
 
+#### A view opens in its simplest useful form
+
+Where a view has modes, it opens in the one that is simplest and serves most people. A diff opens inline, not side
+by side. Report as a question unless a convention settles the answer, as it does for a diff.
+
+- **From the diff:** The initial value of each piece of state behind a mode control.
+
+#### Controls side by side share one form
+
+Actions of the same rank in one group use the same component and variant, and their icons are on the same side of
+their labels. "Open" as a link with its icon after the text, beside "Revert" as a subtle button with its icon
+before the text, is a finding. A primary action differs from its neighbors by its variant and by nothing else.
+
+- **From the diff:** For sibling `Button`, `Anchor` and `ActionIcon` elements in one group, compare the component,
+  `variant`, `size`, and `leftSection` against `rightSection`.
+
 #### A button has no external-link icon
 
 Severity: nit. A control that does something is a button, and stays one when the doing happens in another
@@ -456,11 +555,15 @@ those rows' values out of line.
 - **From the diff:** A button rendered conditionally inside a cell or beside a value.
 - **Rendered:** Run an eye down each column of a list that has a row with an action and a row without.
 
-#### A list has a search bar (Generic)
+#### A list has a search bar
 
-Report a list without one as a question. A list expected to hold fewer than about a dozen items does not need one.
+A list whose length is set by data has a search bar at its top, whether it is on a page, in a side panel or in a
+modal. A list with no small bound, such as the changed items of a sync or the rows of a log, is a finding without
+one. Where the expected size is unclear, report a question. A list expected to hold fewer than about a dozen items
+does not need one.
 
-- **Not a finding:** In a master-detail layout, a search that covers only the selected item's list.
+- **Not a finding:** In a master-detail layout, a search that covers only the selected item's list. A master-detail
+  layout with no search at all, over a list with no small bound, is a finding.
 
 ### Cards
 
@@ -530,14 +633,25 @@ The user can read what it means without opening a tooltip.
 - **Not a finding:** A reference value the user rarely needs, such as a token, shown in a hover card on an info
   icon.
 
+#### An icon means one thing on a screen
+
+One glyph has one meaning within a view. The same glyph as a row's status and as the kind of action on a summary
+line, with different meanings, is a finding.
+
+- **From the diff:** Collect each icon `name` the view renders, and what it stands for at each use.
+
 #### A number is shown only where the amount matters
 
 An indicator that answers yes or no (something failed, something needs attention) is a status icon. A count is for
 when the user needs to know how many. One badge does not mean "items in this tab" on one tab and "failures" on
 another.
 
+A line that counts what the user can already see, such as "3 items • 2 people" above a list of three items, is a
+finding: remove it. Summing up the view in a line of counts is a habit of AI-built UI.
+
 - **From the diff:** For each count passed to a tab, badge or nav item, name the question it answers. A button label
-  that can read as a count of zero ("Apply 0 suggestions").
+  that can read as a count of zero ("Apply 0 suggestions"). A string built from the lengths of the lists rendered
+  beside it.
 - **Rendered:** Compare the indicator with the same indicator on sibling tabs.
 
 ### Copy
@@ -559,6 +673,8 @@ sign that nobody edited the text.
   under it: "Required filter" over a required field and a default segment that people can remove.
 - **Rendered:** Cover the content. If the heading alone does not say what is under it, it is a finding.
 - **Nit:** A section title written as an instruction with a full stop: "Create a Slack app and connect to it."
+- **Nit:** A heading shaped like a question, with no question mark, that still names its content: "What changed"
+  over a list of changes.
 - **Exception:** Button and menu labels, helper text, modal titles and confirmation dialog titles.
 - **Exception:** A label written to be read together with the options under it: "Generate" over the checkboxes
   "Semantic types", "Data sensitivities" and "Descriptions".
@@ -604,6 +720,9 @@ finding.
   opens, in every state of that page: "Usage stats" opening a page titled "Usage metrics" is a finding.
 - **Nit:** Near-synonyms spread across separate screens, which the user would not take for different acts: "sign
   in", "connect" and "approve" for linking an app.
+- **Nit:** A second name that appears only outside the screen the user works in, such as in a generated commit
+  message.
+- **Question:** Two terms that may name different things: "last push" and "last sync". Ask which is meant.
 - **Not a finding:** One name for end users and another for admins: "apps" in account settings, "clients" in the
   admin log.
 - **Not a finding:** The short form of a name after its full form has been given. A page titled "Data actions" may
@@ -646,7 +765,8 @@ for the value Slack's own settings call "Client Secret". This covers only the ot
 The words around it stay in sentence case, and so does a label that merely describes something in that product.
 
 - **From the diff:** A translated string in which a word after the first is capitalized and is neither a proper
-  noun nor another product's name for the thing the label points to.
+  noun nor another product's name for the thing the label points to. A label put in capitals by a style, such as
+  `tt="uppercase"` on a section title, is a nit.
   Read the siblings the new label sits beside (the other tabs, the other menu items): one in title case, such as
   "Login History" beside the new "Connected apps", goes under "outside this change".
 
