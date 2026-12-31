@@ -260,6 +260,18 @@ describe("draft", () => {
       expect(read()).toMatchObject({ values: [], texts: [expected] });
     });
 
+    it.each([
+      ['"Hope, Bob"\n"Widget"', ["Hope, Bob", "Widget"]],
+      ["Widget,\nGizmo,", ["Widget", "Gizmo"]],
+      ['"Hope, Bob",\nWidget', ["Hope, Bob", "Widget"]],
+      ['5" pipe\nWidget', ['5" pipe', "Widget"]],
+      ["1,234\n5,678", ["1,234", "5,678"]],
+    ])("reads pasted lines %j as list values", (text, values) => {
+      const { editor, read } = setupPillDraft(LIST, []);
+      pastePlainText(editor, text);
+      expect(read().values).toEqual(values);
+    });
+
     it("adds pasted lines after the list values, without repeats", () => {
       const { editor, read } = setupPillDraft(LIST, ["Widget"]);
       pastePlainText(editor, "Gizmo\nWidget\nGizmo");

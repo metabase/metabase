@@ -1,6 +1,8 @@
 import { type Editor, Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 
+import { parseCsv } from "metabase/utils/csv";
+
 import { setDraftValues } from "../layout";
 import { parseValues } from "../parse-values";
 import { addListValues, findDraftAt, isInDraftInput, readDraft } from "../read";
@@ -9,10 +11,18 @@ import type { DraftPos } from "../types";
 // Lines and the tab-separated cells of a spreadsheet copy
 const CELL_SEPARATOR = /\r\n?|\n|\t/;
 
+const TRAILING_COMMA = /\s*,$/;
+
+const parseCell = (text: string) => {
+  const cell = text.trim().replace(TRAILING_COMMA, "");
+  const values = parseCsv(cell);
+  return values.length === 1 ? values[0] : cell;
+};
+
 const splitCells = (text: string) =>
   text
     .split(CELL_SEPARATOR)
-    .map((cell) => cell.trim())
+    .map(parseCell)
     .filter((cell) => cell !== "");
 
 const isListValueStep = (draft: DraftPos) => {
