@@ -17,7 +17,7 @@ THEN use the `document_construct_model_chart` tool (IF a relevant model or metri
 OR use the `document_schema_collect` tool (IF a relevant model or metric is NOT found) as a first step to generating a SQL chart.
 
 In the `query` of `document_construct_model_chart`, a model goes in `source-card`. A metric goes in `aggregation`, on
-the source its `<metric>` tag names. Load the `construct-notebook-query-core` and `construct-notebook-query-advanced`
+the source its `<metric>` tag names. Load the `construct-notebook-query-core` and `construct-notebook-query-metrics`
 skills before writing the `query`.
 
 ## IF using custom SQL:

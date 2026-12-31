@@ -20,6 +20,7 @@
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.construct :as construct]
+   [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
    [metabase.test :as mt]
    [metabase.test.data.users :as test.users]
@@ -60,6 +61,14 @@
           required (set (:required json-schema))]
       (is (not (contains? required "display"))
           "display should not be required"))))
+
+(deftest ^:parallel tool-description-names-its-own-arguments-test
+  (let [{:keys [description]} (tools/declaration slackbot-query/slackbot-construct-notebook-query-tool)]
+    (testing "the description names the arguments that only this tool has, since no skill does"
+      (is (str/includes? description "`reasoning` (required)"))
+      (is (str/includes? description "`display` (the chart type)")))
+    (testing "the description holds no repository path, which the LLM cannot open"
+      (is (not (str/includes? description "resources/"))))))
 
 (deftest schema-shape-post-step-14-test
   (testing (str "Per `repr-plan.md` steps 13 and 14, the slackbot tool schema must only accept\n"

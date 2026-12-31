@@ -79,8 +79,8 @@
                      "\"source-table\": [\"Sample Database\", null, \"ORDERS\"], \"aggregation\": "
                      "[[\"count\", {}]], \"breakout\": [[\"field\", {\"temporal-unit\": \"month\"}, "
                      "[\"Sample Database\", null, \"ORDERS\", \"CREATED_AT\"]]]}]}`. Load the "
-                     "`construct-notebook-query-*` skills for the full operator catalog, joins, expressions, "
-                     "and multi-stage rules.")
+                     "`construct-notebook-query-core` skill first, and the other `construct-notebook-query-*` "
+                     "skills only when you need them.")
    :required    ["lib/type" "stages"]
    :properties  {"lib/type" {:type        "string"
                              :const       "mbql/query"
@@ -1617,7 +1617,8 @@
    "Construct and visualize a notebook query from a metric, model, or table. "
    "Prefer a notebook query to SQL whenever it can answer the question. Takes an MBQL 5 query as a JSON object.\n"
    "\n"
-   "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
+   "`title` is a short name shown above the chart, written like the name of a saved question. "
+   "`description` says in one or two sentences what the chart shows "
    "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
 
 (defn- chart-instructions

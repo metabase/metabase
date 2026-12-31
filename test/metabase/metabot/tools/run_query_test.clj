@@ -1248,7 +1248,7 @@
         new      (declared #'tools/run-query-tool :query)]
     (testing "run_query describes `query` in short, and points at construct_notebook_query for its rules"
       (is (= (str "An MBQL 5 query as a JSON object, never a quoted string, in the same shape as the `query` of"
-                  " `construct_notebook_query`. Load the `construct-notebook-query-*` skills for its rules.")
+                  " `construct_notebook_query`. Load the `construct-notebook-query-core` skill for its rules.")
              (:description new))))
     (testing "it is declared as an object and not as null, since some models send a nullable object as JSON text"
       (is (= "object" (:type new))))

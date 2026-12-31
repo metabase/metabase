@@ -259,11 +259,19 @@
    [:viz_settings [:map {:closed true}
                    [:chart_type chart-type-enum]]]])
 
+(def ^:private model-chart-description
+  "What the model is told `document_construct_model_chart` is."
+  (str
+   "Construct notebook/model-backed chart draft payload for document insertion. "
+   "`query` is the same as in the `construct-notebook-query-*` skills. "
+   "`name` is a short name for the chart, written like the name of a saved question. "
+   "`viz_settings` (required) has the chart type. There is no `title` and no `visualization`."))
+
 (defrecord DocumentConstructModelChartTool []
   tools/Tool
   (declaration [_]
     {:name        "document_construct_model_chart"
-     :description "Construct notebook/model-backed chart draft payload for document insertion."
+     :description model-chart-description
      :scope       scope/agent-document-create
      :args        model-chart-schema})
   (handle [_ {:keys [name description query viz_settings]} ctx]

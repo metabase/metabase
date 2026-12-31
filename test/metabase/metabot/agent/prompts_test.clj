@@ -8,8 +8,13 @@
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.skills :as skills]
-   [metabase.metabot.tools.construct :as construct]))
+   [metabase.metabot.tools :as agent-tools]
+   [metabase.metabot.tools.construct :as construct]
+   [metabase.util.json :as json]))
+
+(set! *warn-on-reflection* true)
 
 (deftest ^:parallel load-system-prompt-template-test
   (testing "loads internal.selmer template"
@@ -39,18 +44,19 @@
 (deftest ^:parallel sample-database-examples-use-a-null-schema-test
   (doseq [[source text] {"construct_notebook_query.md"          (slurp (io/resource "metabot/prompts/tools/construct_notebook_query.md"))
                          "construct-notebook-query-core.md"     (slurp (io/resource "metabot/skills/construct-notebook-query-core.md"))
-                         "construct-notebook-query-advanced.md" (slurp (io/resource "metabot/skills/construct-notebook-query-advanced.md"))
+                         "construct-notebook-query-joins.md"    (slurp (io/resource "metabot/skills/construct-notebook-query-joins.md"))
+                         "construct-notebook-query-metrics.md"  (slurp (io/resource "metabot/skills/construct-notebook-query-metrics.md"))
                          "mbql-shape.selmer"                    (slurp (io/resource "metabot/prompts/shared/prompt_snippets/mbql-shape.selmer"))
                          "construct_notebook_query tool"        (:description @#'construct/construct-notebook-query-json-schema)}]
     (testing source
       (is (= #{"null"}
              (set (map second (re-seq #"\"Sample Database\",\s*([^,\s]+)" text))))))))
 (deftest ^:parallel metric-source-guidance-is-carried-by-every-surface-test
-  ;; The MCP prompt, advanced skill, and aggregation catalog must agree on how to choose a metric's source.
+  ;; The MCP prompt, metrics skill, and aggregation catalog must agree on how to choose a metric's source.
   (let [surfaces {"prompts/tools/construct_notebook_query.md"
                   (slurp (io/resource "metabot/prompts/tools/construct_notebook_query.md"))
-                  "skills/construct-notebook-query-advanced.md"
-                  (slurp (io/resource "metabot/skills/construct-notebook-query-advanced.md"))}]
+                  "skills/construct-notebook-query-metrics.md"
+                  (slurp (io/resource "metabot/skills/construct-notebook-query-metrics.md"))}]
     (doseq [[path doc] surfaces]
       (testing path
         (testing "names both source attributes the `<metric>` tag can carry"
@@ -67,7 +73,9 @@
       (let [doc (slurp (io/resource "metabot/prompts/shared/prompt_snippets/semantic-layer-discovery.selmer"))]
         (is (str/includes? doc "base_table_fully_qualified_name"))
         (is (str/includes? doc "source_card_portable_entity_id"))
-        (is (str/includes? doc "Use the source specified by its `<metric>` tag"))))
+        (is (str/includes? doc "Use the source specified by its `<metric>` tag"))
+        (testing "and points to the metrics skill without its id, because not every profile has it"
+          (is (str/includes? doc "When a skill for metrics is listed, it has the rules for the source.")))))
     (testing "the aggregation catalogs describe the metric clause the same way"
       (doseq [path ["metabot/prompts/tools/construct_notebook_query.md"
                     "metabot/skills/construct-notebook-query-operators.md"]]
@@ -78,6 +86,33 @@
             (is (some? line) "the catalog lists a `metric` aggregation clause")
             (is (str/includes? line "base_table_fully_qualified_name"))
             (is (str/includes? line "source_card_portable_entity_id"))))))))
+
+(defn- unknown-query-skill-ids
+  "Ids of the form `construct-notebook-query-<word>` in `text` that no skill has."
+  [text]
+  (into #{}
+        (remove skills/get-skill-by-id-string)
+        (re-seq #"construct-notebook-query-[a-z][a-z-]*" text)))
+
+(deftest ^:parallel query-skill-ids-in-model-facing-texts-exist-test
+  (testing "the check finds an unknown id, and accepts a valid id and the wildcard"
+    (is (= #{"construct-notebook-query-nope"}
+           (unknown-query-skill-ids (str "Load `construct-notebook-query-nope`, `construct-notebook-query-core` "
+                                         "or `construct-notebook-query-*`.")))))
+  (testing "each notebook query skill that a prompt or a skill names exists"
+    ;; Read the folder by its path: `test_resources` also has a `metabot` folder.
+    (let [files (filter #(.isFile ^java.io.File %) (file-seq (io/file "resources/metabot")))]
+      (is (seq files))
+      (doseq [^java.io.File file files]
+        (testing (.getPath file)
+          (is (= #{} (unknown-query-skill-ids (slurp file))))))))
+  (testing "each notebook query skill that a tool declaration names exists"
+    (binding [scope/*current-user-scope* api-scope/unrestricted]
+      (doseq [[profile-id profile] @@#'profiles/*profiles
+              :let                 [tool-list (conj (:tools profile) #'agent-tools/load-skill-tool)]
+              [tool-name entry]    (agent-tools/->entries tool-list (atom {}) nil profile-id)]
+        (testing [profile-id tool-name]
+          (is (= #{} (unknown-query-skill-ids (json/encode (self.schema/tool-function entry))))))))))
 
 (deftest ^:parallel metadata-reference-guidance-test
   (doseq [profile [{:prompt-template "internal.selmer"}
@@ -230,9 +265,16 @@
       (let [profile (profiles/get-profile :document-generate-content)
             content (prompts/build-system-message-content profile {} (profiles/profile->tools profile []) [])]
         (doseq [skill-id [:construct-notebook-query-core
-                          :construct-notebook-query-advanced
-                          :construct-notebook-query-operators]]
-          (is (str/includes? content (:description (skills/get-skill skill-id)))))))))
+                          :construct-notebook-query-joins
+                          :construct-notebook-query-metrics
+                          :construct-notebook-query-operators]
+                :let [description (:description (skills/get-skill skill-id))]]
+          (testing skill-id
+            (is (some? description))
+            (is (str/includes? content (str description)))))
+        (testing "and tells the LLM to load the two that a chart on a model or metric needs"
+          (is (str/includes? content (str "Load the `construct-notebook-query-core` and `construct-notebook-query-metrics`\n"
+                                          "skills before writing the `query`."))))))))
 
 (deftest read-resource-skill-only-in-sql-profile-test
   (testing "only the SQL editor gets the read-resource skill; elsewhere the read_resource description is enough"

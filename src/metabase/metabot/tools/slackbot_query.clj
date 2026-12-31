@@ -4,8 +4,8 @@
   instead of creating charts. Does not save or navigate.
 
   This tool consumes the same MBQL 5 portable representations format (JSON, validated against
-  `::lib.schema/external-query`) as the main `construct_notebook_query` tool and shares its
-  prompt."
+  `::lib.schema/external-query`) as the main `construct_notebook_query` tool. The same skills
+  describe it."
   (:require
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.scope :as scope]
@@ -30,15 +30,15 @@
     [:maybe [:enum "table" "bar" "line" "pie" "area" "row" "scatter" "funnel"]]]])
 
 (def ^:private tool-description
-  "What the model is told this tool is. The `:query` contract is the main tool's; only what happens
-  to the result differs."
+  "What the model is told this tool is. The `:query` contract is the main tool's; the other arguments
+  and what happens to the result differ."
   (str
    "Construct a notebook query from a metric, model, or table. The query results will be\n"
    "rendered as a visualization in Slack.\n"
    "\n"
-   "See `resources/metabot/prompts/tools/construct_notebook_query.md` for the JSON format the\n"
-   "`:query` argument must follow — the prompt is shared with the main `construct_notebook_query`\n"
-   "tool."))
+   "The `construct-notebook-query-core` skill describes `query`. The other arguments here are: "
+   "`reasoning` (required), `title` (optional) and `display` (the chart type). There is no "
+   "`description` and no `visualization`."))
 
 (def ^:private instruction-text
   "Slack posts the visualization as its own follow-up message, so the model has to write as though

@@ -175,7 +175,7 @@
                 responses [[{:type      :tool-input
                              :id        "t1"
                              :function  "load_skill"
-                             :arguments {:ids ["construct-notebook-query-core" "construct-notebook-query-advanced"]}}]
+                             :arguments {:ids ["construct-notebook-query-core" "construct-notebook-query-metrics"]}}]
                            [{:type      :tool-input
                              :id        "t2"
                              :function  "document_construct_model_chart"
@@ -195,7 +195,7 @@
                                                    {:instructions "Chart orders by month"})
                     [first-request second-request] @requests]
                 (is (some #{"load_skill"} (map :tool-name (:tools first-request))))
-                (is (input-includes? second-request "<skill id=\"construct-notebook-query-advanced\">")
+                (is (input-includes? second-request "<skill id=\"construct-notebook-query-metrics\">")
                     "the skill body reaches the model before it writes the query")
                 (is (=? {:error      nil
                          :draft_card {:name          "Orders by month"

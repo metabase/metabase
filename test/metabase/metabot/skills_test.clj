@@ -39,11 +39,14 @@
       (is (contains? ids :construct-notebook-query-core))
       (is (contains? ids :read-resource))
       (is (contains? ids :sql-dialect-postgresql)))
-    (testing "construct monolith is split into three skills"
-      (is (every? (set (map :id (skills/all-skills)))
-                  [:construct-notebook-query-core
-                   :construct-notebook-query-advanced
-                   :construct-notebook-query-operators])))))
+    (testing "the notebook query text is split into four skills"
+      (is (= #{:construct-notebook-query-core
+               :construct-notebook-query-joins
+               :construct-notebook-query-metrics
+               :construct-notebook-query-operators}
+             (into #{}
+                   (filter #(str/starts-with? (name %) "construct-notebook-query"))
+                   (map :id (skills/all-skills))))))))
 
 (deftest ^:parallel get-skill-by-id-string-test
   (testing "resolves a known skill by its string id"
@@ -67,9 +70,10 @@
       (is (not (str/starts-with? (:body s) "---"))))))
 
 (deftest ^:parallel skills-for-tool-test
-  (testing "all three construct skills associate with the construct tool"
+  (testing "all four construct skills associate with the construct tool"
     (is (= #{:construct-notebook-query-core
-             :construct-notebook-query-advanced
+             :construct-notebook-query-joins
+             :construct-notebook-query-metrics
              :construct-notebook-query-operators}
            (set (map :id (skills/skills-for-tool "construct_notebook_query"))))))
   (testing "dialect skills are never returned by tool association"
@@ -146,9 +150,12 @@
     (testing "catalog lists available on-demand skills with string ids"
       (let [ids (map :id (:catalog manifest))]
         (is (every? string? ids))
-        (is (some #{"construct-notebook-query-core"} ids))
-        (is (some #{"construct-notebook-query-advanced"} ids)
-            "without :always-on-skills, a matching skill is on-demand for this profile")))
+        (is (= #{"construct-notebook-query-core"
+                 "construct-notebook-query-joins"
+                 "construct-notebook-query-metrics"
+                 "construct-notebook-query-operators"}
+               (set ids))
+            "without :always-on-skills, each matching skill is on-demand for this profile")))
     (testing "catalog entries are display-only (id/title/description), no body"
       (is (every? #(= #{:id :title :description} (set (keys %))) (:catalog manifest))))
     (testing "catalog is sorted by descending priority then id"
@@ -303,3 +310,27 @@
         (let [line (first (filter #(str/starts-with? % "- `[\"and\"") (str/split-lines tool-prompt)))]
           (is (some? line))
           (is (str/includes? operators line)))))))
+
+(deftest ^:parallel construct-skill-split-keeps-the-rules-test
+  (let [body (fn [skill-id] (str (:body (skills/get-skill skill-id))))
+        core (body :construct-notebook-query-core)]
+    (testing "core says to look for a defined metric or measure directly after the ratio example"
+      (let [after-ratio (section-between core "- `[\"/\", " "A field of a related table")]
+        (is (some? after-ratio))
+        (is (str/includes? (str after-ratio) "look for a metric or measure that defines it"))))
+    (testing "core says how the column of `distinct` is named"
+      (is (str/includes? core "the number of different values. Its column is named `count`.")))
+    (testing "core does not explain the arguments of the Slack and document tools"
+      (is (not (re-find #"(?i)slack" core)))
+      (is (not (str/includes? core "document_construct_model_chart"))))
+    (doseq [[skill-id headings] {:construct-notebook-query-joins   ["## Expressions"
+                                                                    "## Joins (explicit)"
+                                                                    "## Implicit joins"
+                                                                    "## Multi-stage queries"
+                                                                    "## Rates and ratios (numerator ÷ denominator)"]
+                                 :construct-notebook-query-metrics ["## Saved questions and models (`source-card`)"
+                                                                    "## Metrics"
+                                                                    "## Using measures and segments"]}]
+      (testing skill-id
+        (is (= headings
+               (filter #(str/starts-with? % "## ") (str/split-lines (body skill-id)))))))))
