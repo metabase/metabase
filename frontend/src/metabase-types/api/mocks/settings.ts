@@ -447,6 +447,8 @@ export const createMockSettings = (
   "notebook-native-preview-sidebar-width": null,
   "query-analysis-enabled": false,
   "pivot-max-result-rows": 200000,
+  "aggregated-query-row-limit": null,
+  "unaggregated-query-row-limit": null,
   "check-for-updates": true,
   "trial-banner-dismissal-timestamp": null,
   "license-token-missing-banner-dismissal-timestamp": [],

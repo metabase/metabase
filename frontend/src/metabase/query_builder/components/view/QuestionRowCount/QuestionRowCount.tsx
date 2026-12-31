@@ -18,6 +18,7 @@ import type { Limit } from "metabase-lib";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import {
+  DEFAULT_AGGREGATED_ROW_LIMIT,
   DEFAULT_PIVOT_MAX_RESULT_ROWS,
   HARD_ROW_LIMIT,
 } from "metabase-lib/v1/queries/utils";
@@ -82,7 +83,13 @@ function QuestionRowCountInner({
   const { isEditable, isNative } = Lib.queryDisplayInfo(question.query());
   const formatNumber = useNumberFormatter();
   const pivotMaxResultRows = useSetting("pivot-max-result-rows");
-  const maxRows = getMaxRows(question, pivotMaxResultRows);
+  const aggregatedQueryRowLimit = useSetting("aggregated-query-row-limit");
+  const unaggregatedQueryRowLimit = useSetting("unaggregated-query-row-limit");
+  const maxRows = getMaxRows(question, {
+    pivotMaxResultRows,
+    aggregatedQueryRowLimit,
+    unaggregatedQueryRowLimit,
+  });
   const message = useMemo(() => {
     if (result == null) {
       return "";
@@ -178,14 +185,36 @@ function RowCountLabel({
   );
 }
 
-function getMaxRows(
-  question: Question,
-  pivotMaxResultRows: number | undefined,
-): number {
-  if (question.display() === "pivot") {
-    return pivotMaxResultRows ?? DEFAULT_PIVOT_MAX_RESULT_ROWS;
+function hasAggregatedOutput(query: Lib.Query): boolean {
+  for (
+    let stageIndex = Lib.stageCount(query) - 1;
+    stageIndex >= 0;
+    stageIndex--
+  ) {
+    if (Lib.aggregations(query, stageIndex).length > 0) {
+      return true;
+    }
+    if (Lib.joins(query, stageIndex).length > 0) {
+      return false;
+    }
   }
-  return HARD_ROW_LIMIT;
+  return false;
+}
+
+type MaxRowsSettings = {
+  pivotMaxResultRows: number | undefined;
+  aggregatedQueryRowLimit: number | null | undefined;
+  unaggregatedQueryRowLimit: number | null | undefined;
+};
+
+function getMaxRows(question: Question, settings: MaxRowsSettings): number {
+  if (question.display() === "pivot") {
+    return settings.pivotMaxResultRows ?? DEFAULT_PIVOT_MAX_RESULT_ROWS;
+  }
+  if (hasAggregatedOutput(question.query())) {
+    return settings.aggregatedQueryRowLimit ?? DEFAULT_AGGREGATED_ROW_LIMIT;
+  }
+  return settings.unaggregatedQueryRowLimit ?? HARD_ROW_LIMIT;
 }
 
 function getLimitMessage(

@@ -505,6 +505,8 @@ interface InstanceSettings {
   "user-visibility": string | null;
   "query-analysis-enabled": boolean;
   "pivot-max-result-rows": number;
+  "aggregated-query-row-limit": number | null;
+  "unaggregated-query-row-limit": number | null;
 }
 
 export type EmbeddingHomepageDismissReason =

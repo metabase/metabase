@@ -21,6 +21,7 @@ import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import {
+  DEFAULT_AGGREGATED_ROW_LIMIT,
   DEFAULT_PIVOT_MAX_RESULT_ROWS,
   HARD_ROW_LIMIT,
 } from "metabase-lib/v1/queries/utils";
@@ -110,6 +111,19 @@ function getDatasetQueryWithLimit(limit?: number) {
   return Lib.toJsQuery(
     Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [{ source: { type: "table", id: ORDERS_ID }, limit }],
+    }),
+  );
+}
+
+function getAggregatedDatasetQuery() {
+  return Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count" }],
+        },
+      ],
     }),
   );
 }
@@ -367,6 +381,45 @@ describe("QuestionRowCount", () => {
           expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
         });
       });
+    });
+  });
+
+  describe("aggregated query", () => {
+    it("shows the aggregated maximum in the limit popover", async () => {
+      await setup({
+        question: createAdHocStructuredCard({
+          dataset_query: getAggregatedDatasetQuery(),
+        }),
+      });
+
+      await userEvent.click(await screen.findByLabelText("Row count"));
+
+      expect(
+        await screen.findByRole("radio", {
+          name: `Show maximum (first ${formatNumber(DEFAULT_AGGREGATED_ROW_LIMIT)})`,
+        }),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByPlaceholderText("Pick a limit"),
+      ).toHaveDisplayValue(String(DEFAULT_AGGREGATED_ROW_LIMIT));
+    });
+
+    it("uses a custom aggregated-query-row-limit setting for the maximum label", async () => {
+      const aggregatedQueryRowLimit = 7500;
+      await setup({
+        question: createAdHocStructuredCard({
+          dataset_query: getAggregatedDatasetQuery(),
+        }),
+        settings: { "aggregated-query-row-limit": aggregatedQueryRowLimit },
+      });
+
+      await userEvent.click(await screen.findByLabelText("Row count"));
+
+      expect(
+        await screen.findByRole("radio", {
+          name: `Show maximum (first ${formatNumber(aggregatedQueryRowLimit)})`,
+        }),
+      ).toBeInTheDocument();
     });
   });
 
