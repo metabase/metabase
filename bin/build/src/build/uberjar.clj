@@ -177,7 +177,19 @@
    #".*LICENSE.jol.txt"
    #"META-INF/license/LICENSE.jol.txt"
    #"META-INF/license.*"
-   #"META-INF/LICENSE.*"])
+   #"META-INF/LICENSE.*"
+   ;; Native binaries for unsupported OS/architectures. Keep Linux (glibc and musl), macOS, and Windows on 64-bit
+   ;; x86_64/amd64 and aarch64/arm64.
+   #"^org/sqlite/native/FreeBSD/.*"
+   #"^org/sqlite/native/(?:Linux|Linux-Musl|Windows)/(?:arm|armv6|armv7|ppc64|riscv64|x86)/.*"
+   #"^(?:aix|freebsd)/.*libzstd-jni-.*"
+   #"^linux/(?:arm|i386|loongarch64|mips64|ppc64|ppc64le|riscv64|s390x)/libzstd-jni-.*"
+   #"^win/x86/libzstd-jni-.*"
+   #"^minicore/libsf_mini_core_aix_ppc64\.so$"
+   #"^com/sun/jna/(?:aix|dragonflybsd|freebsd|openbsd|sunos)-.*"
+   #"^com/sun/jna/(?:linux-(?:arm|armel|loongarch64|mips64el|ppc|ppc64le|riscv64|s390x|x86)|win32-x86)/.*"
+   #"^net/jpountz/util/linux/(?:i386|ppc64le|riscv64|s390x)/.*"
+   #"^xerial/larray/native/(?:Linux/(?:arm|armhf|i386)|Windows/x86)/.*"])
 
 (defn- prefer-lib
   "Returns a conflict handler fn that ensures `preferred` lib's classes always win.

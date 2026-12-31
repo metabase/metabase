@@ -7,9 +7,19 @@
   (:import
    (java.io File)
    (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)
+   (java.nio.file.attribute FileAttribute FileTime)
    (java.util.jar JarFile JarInputStream Manifest)
-   (java.util.zip ZipEntry ZipOutputStream)))
+   (java.util.zip ZipEntry ZipOutputStream)
+   (org.apache.commons.compress.archivers.zip
+    UnrecognizedExtraField
+    X000A_NTFS
+    X5455_ExtendedTimestamp
+    X7875_NewUnix
+    ZipArchiveEntry
+    ZipArchiveOutputStream
+    ZipExtraField
+    ZipFile
+    ZipShort)))
 
 (set! *warn-on-reflection* true)
 
@@ -164,3 +174,59 @@
                                         :class-dir (str (doto (io/file dir "classes") .mkdirs))
                                         :uber-file (str (io/file dir "out.jar"))
                                         :manifest  (Manifest.)}))))))
+
+(defn- write-jar-with-extras! [^File file ^ZipShort custom-id]
+  (with-open [zos (ZipArchiveOutputStream. file)]
+    (let [custom (doto (UnrecognizedExtraField.)
+                   (.setHeaderId custom-id)
+                   (.setLocalFileDataData (byte-array [1 2 3 4]))
+                   (.setCentralDirectoryData (byte-array [1 2 3 4])))
+          entry  (doto (ZipArchiveEntry. "raw/entry.txt")
+                   (.setMethod ZipEntry/DEFLATED)
+                   (.setLastModifiedTime (FileTime/fromMillis 1700000000000))
+                   (.addExtraField (doto (X000A_NTFS.) (.setModifyJavaTime (java.util.Date. 1700000000000))))
+                   (.addExtraField (doto (X5455_ExtendedTimestamp.)
+                                     (.setModifyJavaTime (java.util.Date. 1700000000000))))
+                   (.addExtraField (X7875_NewUnix.))
+                   (.addExtraField custom))]
+      (.putArchiveEntry zos entry)
+      (.write zos (.getBytes "raw payload" "UTF-8"))
+      (.closeArchiveEntry zos)))
+  file)
+
+(deftest strips-timestamp-extra-fields-test
+  (testing "timestamp extra fields (NTFS, UT, NewUnix) are omitted while other extra fields stay intact"
+    (let [dir          (temp-dir)
+          class-dir    (doto (io/file dir "classes") .mkdirs)
+          normal-file  (doto (io/file class-dir "normal.txt") (spit "normal"))
+          epoch-file   (doto (io/file class-dir "epoch.txt") (spit "epoch"))
+          _            (Files/setLastModifiedTime (.toPath epoch-file) (FileTime/fromMillis 0))
+          _            (Files/setLastModifiedTime (.toPath normal-file) (FileTime/fromMillis 1700000000000))
+          custom-id    (ZipShort. 0x9999)
+          dep-jar      (write-jar-with-extras! (io/file dir "dep.jar") custom-id)
+          out-jar      (io/file dir "out.jar")
+          forbidden-id #{(ZipShort. 0x000a) (ZipShort. 0x5455) (ZipShort. 0x7875)}]
+      (uber/uber {:basis     {:libs {'dep/dep {:paths [(str dep-jar)]}}}
+                  :class-dir (str class-dir)
+                  :uber-file (str out-jar)
+                  :manifest  (Manifest.)})
+      (with-open [^ZipFile zf (.get (.setFile (ZipFile/builder) out-jar))]
+        (let [entries (enumeration-seq (.getEntries zf))]
+          (doseq [^ZipArchiveEntry entry entries]
+            (let [ids (into #{} (map #(.getHeaderId ^ZipExtraField %))
+                            (.getExtraFields entry))]
+              (is (empty? (filter forbidden-id ids))
+                  (str "Unexpected timestamp extra field on " (.getName entry) ": " ids))))
+          (let [^ZipArchiveEntry raw-entry    (.getEntry zf "raw/entry.txt")
+                ^ZipArchiveEntry normal-entry (.getEntry zf "normal.txt")
+                ^ZipArchiveEntry epoch-entry  (.getEntry zf "epoch.txt")]
+            (is (some? raw-entry))
+            (is (some? (.getExtraField raw-entry custom-id)))
+            (is (pos? (alength (.getLocalFileDataExtra raw-entry))))
+            (is (pos? (alength (.getCentralDirectoryExtra raw-entry))))
+            (is (<= (Math/abs (- 1700000000000 (.getTime raw-entry))) 2000))
+            (is (= "raw payload" (slurp (.getInputStream zf raw-entry))))
+            (is (<= (Math/abs (- 1700000000000 (.getTime normal-entry))) 2000))
+            (is (= "normal" (slurp (.getInputStream zf normal-entry))))
+            (is (<= (Math/abs (- 315619200000 (.getTime epoch-entry))) 2000))
+            (is (= "epoch" (slurp (.getInputStream zf epoch-entry))))))))))
