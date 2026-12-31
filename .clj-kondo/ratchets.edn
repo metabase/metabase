@@ -81,7 +81,7 @@
                                 :malli.core/explain                                1
                                 :malli.core/explainer                              1
                                 :malli.core/validate                               1
-                                :malli.core/validator                              1
+                                :malli.core/validator                              2
                                 :me.flowthing.pp/pprint                            2
                                 :next.jdbc/active-tx?                              1
                                 :search.entity-retrieval.mirror/search-unfiltered  2}
