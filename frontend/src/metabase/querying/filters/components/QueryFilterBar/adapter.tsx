@@ -30,6 +30,7 @@ import {
   toFilterColumn,
 } from "./columns";
 import { buildDateFilterClause, readDateParts } from "./dates";
+import { normalizeNumber } from "./numbers";
 import {
   buildFilterClause,
   findOperator,
@@ -60,6 +61,21 @@ const toFilter = (
       buildFilterClause(column, operator.operator, values.map(String)),
     );
   return clause ? toFilterClause(query, stageIndex, clause) : null;
+};
+
+const parsePastedValues = (
+  column: unknown,
+  texts: readonly string[],
+  numberSeparators: string | undefined,
+) => {
+  if (!Lib.isColumnMetadata(column) || !Lib.isNumeric(column)) {
+    return texts;
+  }
+  // "100,200,300" pasted into an ID column is a list of IDs, not one big number
+  const isIdList = Lib.isID(column) && texts.length === 1;
+  return isIdList
+    ? texts
+    : texts.map((text) => normalizeNumber(text, numberSeparators));
 };
 
 const formatTextValues = ({ operator, values }: FilterParts) => {
@@ -195,6 +211,10 @@ type QueryAdapterCallbacks = {
   onCustomExpressionCreate?: () => void;
 };
 
+type QueryAdapterOptions = QueryAdapterCallbacks & {
+  numberSeparators?: string;
+};
+
 type QueryExternalEditorProps = ExternalEditorProps<Lib.FilterClause> &
   QueryAdapterCallbacks;
 
@@ -252,7 +272,7 @@ export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  { onCustomExpressionCreate }: QueryAdapterCallbacks = {},
+  { onCustomExpressionCreate, numberSeparators }: QueryAdapterOptions = {},
 ): FilterBarAdapter<Lib.FilterClause> => ({
   PopoverContext: StatsContextProvider,
   tree: (treeIndex) => {
@@ -264,6 +284,8 @@ export const createQueryAdapter = (
       toFilter: (parts) => toFilter(query, stageIndex, parts),
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: (parts) => formatValues(parts, dateFormatting),
+      parsePastedValues: ({ value: column }, texts) =>
+        parsePastedValues(column, texts, numberSeparators),
       renderExternalEditor: (props) =>
         renderExternalEditor(query, stageIndex, {
           ...props,

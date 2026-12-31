@@ -20,7 +20,11 @@ import {
   selectText,
   type,
 } from "../../test-utils";
-import type { FilterColumn, FilterOperator } from "../../types";
+import type {
+  FilterBarAdapter,
+  FilterColumn,
+  FilterOperator,
+} from "../../types";
 import { tokensToContent } from "../document";
 
 import { handleNodeClick } from "./click";
@@ -63,11 +67,12 @@ const toOperatorPart = (operator: FilterOperator): OperatorPart => ({
 
 type SetupOpts = {
   tokensByTree: Token<string>[][];
+  adapter?: FilterBarAdapter<string>;
 };
 
-const setup = ({ tokensByTree }: SetupOpts) => {
+const setup = ({ tokensByTree, adapter = TEST_ADAPTER }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createTestExtensions({ getAdapter: () => TEST_ADAPTER }),
+    extensions: createTestExtensions({ getAdapter: () => adapter }),
     content: tokensToContent(tokensByTree),
   });
   return { editor };
@@ -91,8 +96,12 @@ const setupColumnDraft = () => {
   return { editor, read };
 };
 
-const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
-  const { editor } = setup({ tokensByTree: [[A]] });
+const setupPillDraft = (
+  operator: FilterOperator,
+  values: unknown[],
+  adapter?: FilterBarAdapter<string>,
+) => {
+  const { editor } = setup({ tokensByTree: [[A]], adapter });
   const operatorPart = toOperatorPart(operator);
   insertPillDraft(
     editor,
@@ -270,6 +279,32 @@ describe("draft", () => {
       const { editor, read } = setupPillDraft(LIST, []);
       pastePlainText(editor, text);
       expect(read().values).toEqual(values);
+    });
+
+    describe("with an adapter that converts pasted values", () => {
+      const adapter: FilterBarAdapter<string> = {
+        tree: (index) => ({
+          ...TEST_ADAPTER.tree(index),
+          parsePastedValues: (_column, texts) =>
+            texts.map((text) => (text === "1,234" ? "1234" : text)),
+        }),
+      };
+
+      it("converts pasted lines", () => {
+        const { editor, read } = setupPillDraft(LIST, ["1234"], adapter);
+        pastePlainText(editor, "1,234\n5678");
+        expect(read().values).toEqual(["1234", "5678"]);
+      });
+
+      it.each([
+        ["1,234", "1234"],
+        ["1,234\n", "1234"],
+        ["1, 2, 3", "1, 2, 3"],
+      ])("pastes a single line %j as the text %j", (text, expected) => {
+        const { editor, read } = setupPillDraft(LIST, [], adapter);
+        pastePlainText(editor, text);
+        expect(read()).toMatchObject({ values: [], texts: [expected] });
+      });
     });
 
     it("adds pasted lines after the list values, without repeats", () => {

@@ -3,6 +3,7 @@ import { Plugin } from "@tiptap/pm/state";
 
 import { parseCsv } from "metabase/utils/csv";
 
+import { getContext } from "../../context";
 import { setDraftValues } from "../layout";
 import { parseValues } from "../parse-values";
 import { addListValues, findDraftAt, isInDraftInput, readDraft } from "../read";
@@ -30,11 +31,24 @@ const isListValueStep = (draft: DraftPos) => {
   return step === "value" && operator?.operator.valueKind === "multi";
 };
 
+const parsePastedValues = (
+  editor: Editor,
+  draft: DraftPos,
+  cells: readonly string[],
+) => {
+  const { step, column } = readDraft(draft);
+  if (step !== "value" || !column) {
+    return cells;
+  }
+  const adapter = getContext(editor).getAdapter().tree(column.targetTree);
+  return adapter.parsePastedValues?.(column.column, cells) ?? cells;
+};
+
 /** Each cell becomes a list value, and so does the text typed around the selection, like on `,` */
 const pasteListValues = (
   editor: Editor,
   draft: DraftPos,
-  cells: readonly string[],
+  pastedValues: readonly string[],
 ) => {
   const { $from, $to } = editor.state.selection;
   const before = $from.parent.textBetween(0, $from.parentOffset);
@@ -44,31 +58,32 @@ const pasteListValues = (
   );
   const values = addListValues(readDraft(draft).values, [
     ...parseValues(before),
-    ...cells,
+    ...pastedValues,
     ...parseValues(after),
   ]);
   return setDraftValues(editor, draft, values);
 };
 
-const pasteJoinedCells = (editor: Editor, cells: readonly string[]) => {
+const pasteJoinedValues = (editor: Editor, values: readonly string[]) => {
   const { from, to } = editor.state.selection;
-  editor.view.dispatch(editor.state.tr.insertText(cells.join(", "), from, to));
+  editor.view.dispatch(editor.state.tr.insertText(values.join(", "), from, to));
   return true;
 };
 
 const handlePaste = (editor: Editor, event: ClipboardEvent) => {
   const text = event.clipboardData?.getData("text/plain") ?? "";
-  const cells = splitCells(text);
   const { selection } = editor.state;
   const draft = findDraftAt(selection.$from);
-  const isListPaste =
-    draft !== undefined && isInDraftInput(selection) && cells.length > 1;
-  if (!isListPaste) {
+  if (!draft || !isInDraftInput(selection)) {
     return false;
   }
-  return isListValueStep(draft)
-    ? pasteListValues(editor, draft, cells)
-    : pasteJoinedCells(editor, cells);
+  const cells = splitCells(text);
+  const values = parsePastedValues(editor, draft, cells);
+  if (values.length > 1 && isListValueStep(draft)) {
+    return pasteListValues(editor, draft, values);
+  }
+  const isPlainText = values.length <= 1 && values[0] === cells[0];
+  return isPlainText ? false : pasteJoinedValues(editor, values);
 };
 
 /**

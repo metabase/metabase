@@ -143,6 +143,38 @@ describe("QueryFilterBar adapter", () => {
     expect(adapter.formatValues({ column, operator, values })).toBe(text);
   });
 
+  describe("pasted values", () => {
+    const query = createQuery();
+    const parse = (
+      column: Lib.ColumnMetadata,
+      texts: string[],
+      numberSeparators?: string,
+    ) =>
+      createQueryAdapter(query, [0], undefined, { numberSeparators })
+        .tree(0)
+        .parsePastedValues?.(toFilterColumn(query, 0, column, "Column"), texts);
+    const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+
+    it("reads numbers with the separators from the settings", () => {
+      const column = findNumericColumn(query);
+      expect(parse(column, ["1.234,5"], ",.")).toEqual(["1234.5"]);
+      expect(parse(column, ["1,234", "5,678"])).toEqual(["1234", "5678"]);
+    });
+
+    it("keeps text", () => {
+      expect(parse(findStringColumn(query), ["1,234"])).toEqual(["1,234"]);
+    });
+
+    it.each(["ID", "PRODUCT_ID"])(
+      "keeps a single line of IDs in %s, but reads each of several lines",
+      (columnName) => {
+        const column = findColumn("ORDERS", columnName);
+        expect(parse(column, ["100,200,300"])).toEqual(["100,200,300"]);
+        expect(parse(column, ["1,234", "5,678"])).toEqual(["1234", "5678"]);
+      },
+    );
+  });
+
   it("keeps integers outside the JS number range next to regular ones", () => {
     const { query, filter } = createQueryWithNumberFilter();
     const adapter = createQueryAdapter(query, [0]).tree(0);
