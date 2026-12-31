@@ -1,11 +1,11 @@
 (ns metabase.util.malli.registry-test
   (:require
    #?@(:clj
-       ([metabase.config.core :as config]
-        [metabase.util.i18n :as i18n]))
+       ([metabase.util.i18n :as i18n]))
    [clojure.test :refer [are deftest is testing]]
    [malli.core :as mc]
    [malli.error :as me]
+   [malli.util :as mut]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.registry-test-macro :refer [with-returning-cache-miss-count]]))
 
@@ -106,7 +106,8 @@
 (deftest ^:parallel validator-compiled-schema-cache-test
   (testing "compiling the same schema again adds nothing to the validator cache (#91531)"
     (doseq [compile-schema [#(mc/schema [:maybe ::id])
-                            #(compiled-id-schema {::id ::exported-id})]]
+                            #(compiled-id-schema {::id ::exported-id})
+                            #(mc/schema [:map [:type [:= "a"]] [:id [:>= 1]]])]]
       (mr/validator (compile-schema))
       (let [schema (compile-schema)]
         (is (= 0 (with-returning-cache-miss-count
@@ -116,17 +117,19 @@
    (deftest register-another-definition-test
      (let [k (keyword (str `registered) (str (gensym)))]
        (mr/register! k :int)
-       (with-redefs [config/is-test? true]
-         (testing "in tests, registering another definition throws and keeps the first one"
-           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is already registered with another definition"
-                                 (mr/register! k :string)))
-           (is (= :int (mr/registered-schema k))))
-         (testing "the same definition is fine"
-           (is (nil? (mr/register! k :int)))))
-       (with-redefs [config/is-test? false]
-         (testing "outside tests, such as when a namespace is loaded again at the REPL, it replaces the first one"
-           (mr/register! k :string)
-           (is (= :string (mr/registered-schema k))))))))
+       (with-redefs-fn {#'mr/redefining-forbidden? (atom true)}
+         (fn []
+           (testing "in a test run, registering another definition throws and keeps the first one"
+             (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is already registered with another definition"
+                                   (mr/register! k :string)))
+             (is (= :int (mr/registered-schema k))))
+           (testing "the same definition is fine"
+             (is (nil? (mr/register! k :int))))))
+       (with-redefs-fn {#'mr/redefining-forbidden? (atom false)}
+         (fn []
+           (testing "otherwise, such as when a namespace is loaded again at the REPL, it replaces the first one"
+             (mr/register! k :string)
+             (is (= :string (mr/registered-schema k)))))))))
 
 (deftest validator-redefined-schema-test
   (testing "a schema that was compiled before a definition changed is validated by the new definition"
@@ -139,23 +142,50 @@
         (is (= [false true] (map (mr/validator schema) [1 "a"])))
         (is (= [false true] (map (mr/validator [:maybe ::redefined]) [1 "a"])))))))
 
+(deftest validator-redefined-default-definition-test
+  (testing "a local definition that the default registry had too, until that one changed"
+    (letfn [(compile-schema [definition]
+              (first (mc/children (mc/schema [:schema {:registry {::repeated definition, ::other :boolean}}
+                                              [:maybe ::repeated]]))))]
+      (mr/redefine! ::repeated :int)
+      (let [old-schema (compile-schema :int)]
+        (mr/validator old-schema)
+        (mr/redefine! ::repeated :string)
+        (is (= [true false] (map (mr/validator old-schema) [1 "a"])))
+        (is (= [false true] (map (mr/validator (compile-schema :string)) [1 "a"])))))))
+
+(deftest ^:parallel validator-unregistered-type-test
+  (testing "a schema of a type that the registry doesn't have"
+    (testing "the value of a map entry"
+      (let [schema (val (first (mc/entries (mc/schema [:map [:id ::id]]))))]
+        (is (= [true false] (map (mr/validator schema) [1 "a"])))))
+    (testing "two types with one name"
+      (are [pred expected] (= expected (map (mr/validator (mc/schema (mc/-simple-schema {:type ::custom, :pred pred})))
+                                            [1 "a"]))
+        int?    [true false]
+        string? [false true]))))
+
 (deftest ^:parallel validator-mixed-registries-test
   (let [part (compiled-id-schema {::id ::exported-id})]
-    (testing "a schema with a reference that was compiled with another registry is refused"
-      (are [form] (thrown-with-msg? #?(:clj clojure.lang.ExceptionInfo :cljs js/Error)
-                                    #"different registries"
-                                    (mr/validator (mc/schema form)))
-        [:vector part]
-        [:map [:id part]]))
-    (testing "and the validator of its form is right"
+    (testing "a schema with a part that was compiled with another registry"
+      (are [form valid invalid] (let [schema (mc/schema form)]
+                                  (and (= [true false] (map (mr/validator schema) [valid invalid]))
+                                       (identical? (mr/validator schema) (mr/validator schema))))
+        [:vector part]                              ["a"]    [1]
+        [:map [:id part]]                           {:id "a"} {:id 1}
+        [:schema {:registry {::part part}} ::part]  "a"      1
+        (mut/optional-keys
+         (mc/schema [:map {:registry {::id ::exported-id}} [:id ::id]]))
+        {:id "a"}
+        {:id 1}))
+    (testing "doesn't change the validator of its form"
       (is (= [true false] (map (mr/validator [:vector [:maybe ::id]]) [[1] ["a"]]))))
-    (testing "a part without references is fine"
-      (is (= [true false]
-             (map (mr/validator (compiled-id-schema {::id [:or (mc/schema :int) :keyword]})) [1 "a"]))))
-    (testing "a part whose form gives its registry is fine"
+    (testing "a part whose form gives its registry"
       (is (= [false true]
              (map (mr/validator (mc/schema [:vector [:schema {:registry {::id ::exported-id}} [:maybe ::id]]]))
-                  [[1] ["a"]]))))))
+                  [[1] ["a"]]))))
+    (testing "a nil registry is the default one"
+      (is (= [true false] (map (mr/validator (mc/schema [:maybe ::id] {:registry nil})) [1 "a"]))))))
 
 (deftest ^:parallel explainer-test
   (is (= ["should be an integer"]

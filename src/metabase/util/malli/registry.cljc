@@ -101,21 +101,22 @@
   #?(:clj  (.build (.softValues (.weakKeys (com.google.common.cache.CacheBuilder/newBuilder))))
      :cljs (js/WeakMap.)))
 
-(defn- identity-cached [cache k value-thunk]
-  (or #?(:clj  (.getIfPresent ^com.google.common.cache.Cache cache k)
-         :cljs (.get cache k))
-      (let [v (value-thunk)]
-        #?(:clj  (.put ^com.google.common.cache.Cache cache k v)
-           :cljs (.set cache k v))
-        v)))
-
-(def ^:private registry->local-definitions (identity-cache))
+(defn- identity-cached
+  "Get a cached value for `k` + `x`, compared by identity. It lasts while `x` is alive and no schema is (re)defined."
+  [k x value-thunk]
+  (let [identity-cache (cached k k identity-cache)]
+    (or #?(:clj  (.getIfPresent ^com.google.common.cache.Cache identity-cache x)
+           :cljs (.get identity-cache x))
+        (let [v (value-thunk)]
+          #?(:clj  (.put ^com.google.common.cache.Cache identity-cache x v)
+             :cljs (.set identity-cache x v))
+          v))))
 
 (defn- local-definitions
   "The definitions of `local-registry` that aren't `identical?` to the default registry's definition of the same name."
   [local-registry]
   (identity-cached
-   registry->local-definitions local-registry
+   ::local-definitions local-registry
    (fn []
      (let [default-definitions (malli.registry/schemas mc/default-registry)]
        (into {}
@@ -126,48 +127,52 @@
 (defn- schema-registry
   "The registry `compiled-schema` was compiled with, as it was given: [[mc/-registry]] makes a new object from a map."
   [compiled-schema]
-  (:registry (mc/options compiled-schema) mc/default-registry))
+  (or (:registry (mc/options compiled-schema)) mc/default-registry))
 
-(defn- hides-registry?
-  "Whether `x`, a compiled schema or one of its children, has a reference that was compiled with a registry other than
-  `registry` and whose registry isn't in the form of `x`."
+(defn- described-by-form?
+  "Whether compiling the form of `x`, a compiled schema or something inside one, with `registry` gives the same schema.
+  It might not if a part was compiled with another registry, or has a type that its registry doesn't have,
+  such as the `::mc/val` of [[mc/entries]]."
   [registry x]
   (cond
     ;; an entry of a `:map`, `:multi` and the like
-    (vector? x)                       (boolean (some #(hides-registry? registry %) x))
-    (not (mc/schema? x))              false
-    (#{:ref ::mc/schema} (mc/type x)) (not (identical? registry (schema-registry x)))
-    :else                             (let [registry (if (:registry (mc/properties x))
-                                                       (schema-registry x)
-                                                       registry)]
-                                        (boolean (some #(hides-registry? registry %) (mc/children x))))))
-
-(def ^:private compiled-schema->cache-key (identity-cache))
+    (vector? x)                       (every? #(described-by-form? registry %) x)
+    (not (mc/schema? x))              true
+    (#{:ref ::mc/schema} (mc/type x)) (identical? registry (schema-registry x))
+    :else                             (let [definitions (:registry (mc/properties x))
+                                            registry    (if definitions (schema-registry x) registry)]
+                                        (and (some? (malli.registry/schema (malli.registry/registry registry)
+                                                                           (mc/type x)))
+                                             (every? #(described-by-form? registry %) (vals definitions))
+                                             (every? #(described-by-form? registry %) (mc/children x))))))
 
 (defn- compiled-schema-cache-key
-  "A cache key that is equal for two compiled schemas with the same form and the same definitions. Throws if
-  `compiled-schema` has a reference that was compiled with another registry and its form doesn't show that."
+  "A cache key that is equal for two compiled schemas with the same form and the same definitions, or `compiled-schema`
+  itself if its form might not describe it."
   [compiled-schema]
   (identity-cached
-   compiled-schema->cache-key compiled-schema
+   ::cache-key compiled-schema
    (fn []
      (let [registry (schema-registry compiled-schema)]
-       (when (hides-registry? registry compiled-schema)
-         (throw (ex-info "Can't cache a validator for a schema with references compiled with different registries"
-                         {:schema (mc/form compiled-schema)})))
-       (schema-cache-key
-        (if (identical? registry mc/default-registry)
-          (mc/form compiled-schema)
-          [::local-registry (local-definitions registry) (mc/form compiled-schema)]))))))
+       (cond
+         (not (described-by-form? registry compiled-schema))
+         compiled-schema
 
-(defn- make-validator [schema]
+         (identical? registry mc/default-registry)
+         (schema-cache-key (mc/form compiled-schema))
+
+         :else
+         (schema-cache-key [::local-registry (local-definitions registry) (mc/form compiled-schema)]))))))
+
+(defn- make-validator [schema cache-key]
   (let [validator (try
                     ;; this is the sanctioned caching wrapper; it must call raw malli once to build the cached fn
                     #_{:clj-kondo/ignore [:discouraged-var]}
-                    (mc/validator (if (mc/schema? schema)
+                    (mc/validator (cond
+                                    (not (mc/schema? schema))     (cached-schema schema)
+                                    (identical? schema cache-key) schema
                                     ;; compile it again, since a definition may have changed since it was compiled
-                                    (mc/schema (mc/form schema) (mc/options schema))
-                                    (cached-schema schema)))
+                                    :else                         (mc/schema (mc/form schema) (mc/options schema))))
                     (catch #?(:clj Throwable :cljs :default) e
                       (throw (ex-info (str "Error making validator for " (pr-str schema) ":" (ex-message e))
                                       {:schema schema}
@@ -182,12 +187,15 @@
 
 (defn validator
   "Fetch a cached [[mc/validator]] for `schema`, a schema form or a compiled schema, creating one if needed. The cache
-  is flushed whenever the registry changes. Throws for a compiled schema with references compiled with
-  different registries, which its form doesn't show."
+  is flushed whenever the registry changes."
   [schema]
-  (cached :validator
-          (if (mc/schema? schema) (compiled-schema-cache-key schema) schema)
-          #(make-validator schema)))
+  (if (mc/schema? schema)
+    (let [cache-key (compiled-schema-cache-key schema)
+          thunk     #(make-validator schema cache-key)]
+      (if (identical? schema cache-key)
+        (identity-cached ::validator schema thunk)
+        (cached :validator cache-key thunk)))
+    (cached :validator schema #(make-validator schema schema))))
 
 (defn validate
   "[[mc/validate]], but uses a cached validator from [[validator]]."
@@ -303,10 +311,21 @@
       (reset! cache {})))
   nil)
 
+#?(:clj
+   (defonce ^:private redefining-forbidden? (atom false)))
+
+#?(:clj
+   (defn forbid-redefining!
+     "Make [[register!]] and [[def]] throw from now on if a schema already has another definition. This is for test
+  runs: tools that evaluate a namespace again, such as the REPL and Eastwood, redefine schemas."
+     []
+     (reset! redefining-forbidden? true)))
+
 (defn register!
-  "Register a spec with our Malli spec registry. In tests, throws if `schema` already has another definition."
+  "Register a spec with our Malli spec registry. Throws if `schema` already has another definition and
+  [[forbid-redefining!]] was called."
   [schema definition]
-  #?(:clj (when config/is-test?
+  #?(:clj (when @redefining-forbidden?
             (let [previous (get @registry* schema definition)]
               (when (not= previous definition)
                 (throw (ex-info (str schema " is already registered with another definition")
