@@ -864,8 +864,7 @@
                                     :effective_type :type/Integer
                                     :field_ref      [:field "N" {:base-type :type/Integer}]
                                     :source         :native
-                                    :settings       {:click_behavior bad-click-behavior}}]
-                                  :metadata/own-model-query? true})
+                                    :settings       {:click_behavior bad-click-behavior}}]})
               rows  (streaming.test-util/process-query-basic-streaming export-format query ["N"])]
           (is (= 1 (count (cond-> rows (= export-format :csv) rest)))
               "the export should contain the one data row, not die mid-stream"))))))

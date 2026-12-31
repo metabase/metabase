@@ -138,7 +138,7 @@
 
 (defn- updated-result-metadata
   "The `:result-metadata` of `card` with the current `:active` and `:visibility-type` of each Field. A model keeps its
-  own `:visibility-type`, which people can edit, except for a column that must not be offered in queries at all."
+  own `:visibility-type`, which people can edit, unless that of the Field is `:sensitive` or `:retired`."
   [metadata-providerable card]
   (when-let [saved-metadata-cols (not-empty (:result-metadata card))]
     (let [ids                       (into #{} (keep :id) saved-metadata-cols)
@@ -185,9 +185,9 @@
     native-model? (conj :id)))
 
 (mu/defn merge-model-metadata :- [:sequential ::lib.schema.metadata/column]
-  "Merge the edits of a model into `result-cols`, the result columns of the model's own query: the values of the
-  [[model-preserved-keys]] that the column of `model-cols` with the same name has. `native-model?` says whether the
-  query of the model is native."
+  "Merge the edits of a model into `result-cols`, the result columns of the model's own query. Each column takes the
+  values of the [[model-preserved-keys]] from the column of `model-cols` with the same name. Without `result-cols`,
+  returns `model-cols`. `native-model?` says whether the query of the model is native."
   [result-cols   :- [:maybe [:sequential ::lib.schema.metadata/column]]
    model-cols    :- [:maybe [:sequential ::lib.schema.metadata/column]]
    native-model? :- :boolean]
@@ -207,9 +207,10 @@
             result-cols))))
 
 (mu/defn- known-query-on-cards? :- :boolean
-  "Whether `query` uses other Cards, and the metadata provider has everything that it uses. The provider of the browser
-  has only what was loaded, so it can have a question without a Table that the question joins."
+  "Whether `query` has a `:source-card`, and the metadata provider has every source Card, source Table and Field ID in
+  it."
   [query :- ::lib.schema/query]
+  ;; the provider in the browser has only what was loaded, and that can lack e.g. a Table that a question joins
   (let [clauses (filter vector? (tree-seq coll? seq (:stages query)))
         ;; the entries of a map are vectors too
         ids     (fn [tag f]
@@ -220,12 +221,13 @@
     (boolean
      (and (seq cards)
           (perf/every? #(lib.metadata/card query %) cards)
-          (perf/every? #(lib.metadata.protocols/table (lib.metadata/->metadata-provider query) %) (ids :source-table second))
+          (perf/every? #(lib.metadata.protocols/table (lib.metadata/->metadata-provider query) %)
+                       (ids :source-table second))
           (perf/every? #(lib.metadata/field query %) (ids :field #(get % 2)))))))
 
 (mu/defn- column-finder :- fn?
-  "A function that finds the one of `card-cols`, columns from the metadata of a Card, that a column which the query of
-  the Card returns is."
+  "A function from a column that the query of a Card returns to the same column in `card-cols`, the columns from the
+  metadata of that Card, or nil."
   [card-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]]
   (let [alias->col (m/index-by (some-fn :lib/desired-column-alias :lib/source-column-alias :name) card-cols)
         id->cols   (group-by :id card-cols)]
@@ -234,7 +236,8 @@
             same-id    (when id
                          (get id->cols id))]
         ;; The alias comes first: a Card can return several columns with one ID (e.g. with different bucketing units),
-        ;; and an expression that is only a field has the ID of that field here, but not in the metadata of the Card.
+        ;; and an expression that is only a field has the ID of that field in the columns of the query, but not in the
+        ;; metadata of the Card.
         (cond
           (and same-alias (or (nil? id) (contains? #{nil id} (:id same-alias))))
           same-alias
@@ -250,13 +253,14 @@
         (model-preserved-keys true)))
 
 (def ^:private question-keys
-  "Keys that the metadata of a question has the final values for. A question has no edits, so its query already gives
-  everything but what comes from running it."
+  "Keys that the metadata of a question has the final values for: `:active` is that of the current Field, and
+  `:fingerprint` comes from a run. A question has no edits, so its query gives the rest."
   [:active :fingerprint])
 
 (mu/defn add-card-metadata :- [:maybe [:sequential ::lib.schema.metadata/column]]
-  "Give `cols`, the columns that the query of `card` returns, the final values that `card-cols`, the columns from its
-  metadata, have for them."
+  "Merge what `card-cols`, the columns from the metadata of `card`, decide into `cols`, the columns that its query
+  returns: for a model the values of the [[model-keys]], for a question those of the [[question-keys]], and for both the
+  `:id` of a column that has none."
   [card      :- ::lib.schema.metadata/card
    card-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]
    cols      :- [:maybe [:sequential ::lib.schema.metadata/column]]]
@@ -290,8 +294,9 @@
       saved-cols)))
 
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
-  "The columns that Lib gives a query that uses `card` as its source, with the edits of a model applied, so that the
-  query doesn't have to know whether they are from a model.
+  "The columns that a query on `card`, a model or a question, gets from it, with the edits of a model applied. If the
+  query of a question uses other Cards and the metadata provider doesn't have everything that it uses, then the columns
+  can lack edits made after the question was saved.
 
   The columns that remappings add to the Card's own results are left out."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
@@ -303,7 +308,9 @@
              ;; do not truncate the desired column aliases coming back in card metadata, if the query returns a
              ;; 'crazy long' column name then we need to use that in the next stage.
              ;; See [[metabase.lib.card-test/propagate-crazy-long-identifiers-from-card-metadata-test]]
-             (comp (lib.field.util/add-source-and-desired-aliases-xform metadata-providerable (lib.util.unique-name-generator/non-truncating-unique-name-generator))
+             (comp (lib.field.util/add-source-and-desired-aliases-xform
+                    metadata-providerable
+                    (lib.util.unique-name-generator/non-truncating-unique-name-generator))
                    (remove :remapped-from))
              (card-cols* metadata-providerable card))))))
 

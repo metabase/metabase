@@ -1,5 +1,5 @@
 (ns metabase.lib.stage.source
-  "The columns that a stage gets from what it is on: the stage before it, a source Card, or a join."
+  "The one place where the columns of an earlier stage, a source Card or a join enter a stage."
   (:refer-clojure :exclude [not-empty])
   (:require
    [metabase.lib.card :as lib.card]
@@ -33,13 +33,9 @@
   (map lib.field.util/update-keys-for-col-from-previous-stage))
 
 (mu/defn source-columns :- [:maybe ::lib.metadata.calculation/visible-columns]
-  "The columns that the stage `stage-number` gets from the stage before it or from its source Card, or nil if it has
-  neither, as they are in `stage-number`.
-
-  This is the one place where columns enter a stage from there, and they are final: their display names include what
-  was done with them before, such as the name of a join, and columns of a model have its edits, also when the Query
-  Processor has replaced the Card with the stages of its query. So nothing that uses them has to know where they are
-  from."
+  "The columns that the stage `stage-number` gets from the stage before it or from its source Card, as they are in
+  `stage-number`, or nil if it has neither. Their display names are long. The columns of a model have its edits, also
+  when the Query Processor has replaced the Card with the stages of its query."
   ([query        :- ::lib.schema/query
     stage-number :- :int]
    (source-columns query stage-number nil))
@@ -64,7 +60,7 @@
 
 (mu/defn join-columns :- [:maybe ::lib.metadata.calculation/visible-columns]
   "The columns that the last stage of `join` returns, as they are in the stage `stage-number` that has the join, but
-  without what the join itself adds to them, see [[metabase.lib.join/column-from-join]]."
+  without the alias and the name that the join itself adds to them."
   ([query        :- ::lib.schema/query
     stage-number :- :int
     join         :- ::lib.schema.join/join]

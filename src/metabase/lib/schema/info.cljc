@@ -88,16 +88,14 @@
    ;; For a query that draws a chart of a Metabot reply: whether this is a later run of the chart, not its first.
    [:metabot-rerun?          {:optional true} [:maybe :boolean]]
    [:visualization-settings  {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
-   ;; The saved metadata of a model. Its edits are merged into the result columns only if `:metadata/own-model-query?`
-   ;; is true, that is, if this is the model's own query. A query that uses the model as its source gets the edits from
-   ;; the columns of the model.
+   ;; If this is the query of a model, the saved metadata of that model, whose edits are merged into the result columns.
+   ;; A query that uses a model as its source must not have it: it gets the edits with the columns of the model.
    ;;
    ;; This should match the shape of Card result-metadata
    ;;
    ;; TODO (Cam 6/13/25) -- weird to put this at the top-level of the query as opposed to in the stage to which this
    ;; applies... I guess it's mostly only used to in [[metabase.lib.metadata.result-metadata]] tho
    [:metadata/model-metadata {:optional true} [:maybe [:sequential ::lib.schema.metadata/lib-or-legacy-column]]]
-   [:metadata/own-model-query? {:optional true} :boolean]
    [:pivot/original-query    {:optional true} [:maybe [:ref :metabase.lib.schema/query]]]
    ;; Hash of the pivot query as the caller submitted it, before the pivot QP rewrote it into subqueries. Added by
    ;; [[metabase.query-processor.pivot]] to the first subquery only, so that

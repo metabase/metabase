@@ -454,7 +454,7 @@
    ;; For nested fields (fields with a `:parent-id`, e.g. JSON columns), the pre-computed display name including the
    ;; full parent chain prefix, e.g. `"Grandparent: Parent: Child"`. Used as the highest-priority initial display
    ;; name in the display name pipeline, before join alias, binning, and temporal bucketing decorations are added.
-   ;; This is distinct from `:lib/original-display-name`, which for a nested field stores just the leaf name
+   ;; This is distinct from `:lib/original-display-name`, which for a nested field of a Table stores just the leaf name
    ;; (e.g. `"Child"`) — both may coexist on the same column.
    [:lib/simple-display-name {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:lib/original-effective-type {:optional true} [:maybe ::lib.schema.common/base-type]]
@@ -503,13 +503,10 @@
    [:lib/original-name     {:optional true} ::original-name]
    [:lib/deduplicated-name {:optional true} ::deduplicated-name]
    ;;
-   ;; the original display name of this column before adding join/temporal bucketing/binning stuff to it. `Join ->
-   ;; <whatever>` or `<whatever>: Month` or `<whatever>: Auto-binned`. Should be equal to the very first
-   ;; `:display-name` we see when the column comes out of a metadata provider. Usually this is auto-generated with
-   ;; humanized names from `:name`, but may differ.
-   ;;
-   ;; This is about the current stage. For a column that comes from a Card or an earlier stage, this is the final display
-   ;; name that the column has there, with everything that was added to it there.
+   ;; the display name of this column before the current stage adds its join, temporal unit or binning to it, as in
+   ;; `Join -> <whatever>`, `<whatever>: Month` or `<whatever>: Auto-binned`. For a column that comes from a Card or an
+   ;; earlier stage, this is its display name there, with what was added to it there. Otherwise it is the name that the
+   ;; metadata provider gives, usually a humanized `:name`.
    [:lib/original-display-name {:optional true} [:maybe :string]]
    ;;
    ;; If this metadata was resolved from a ref (e.g. a `:field` ref) that contained a `:display-name` in the options,

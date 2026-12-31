@@ -113,9 +113,12 @@
           humanized-name)
         (str field-name))))
 
-(defn- join-display-name
+(mu/defn- join-display-name :- [:maybe :string]
   "The name that the join of the current stage adds to the display name of a column."
-  [query stage-number {join-alias :lib/join-alias, :keys [fk-field-id table-id]} style]
+  [query                                                      :- ::lib.schema/query
+   stage-number                                               :- :int
+   {join-alias :lib/join-alias, :keys [fk-field-id table-id]} :- ::lib.schema.metadata/column.map
+   style                                                      :- ::lib.metadata.calculation/display-name-style]
   (or (when fk-field-id
         ;; Implicitly joined column pickers don't use the target table's name, they use the
         ;; FK field's name with "ID" dropped instead.
@@ -138,7 +141,7 @@
         separator lib.display-name/join-display-name-separator]
     (if (or (nil? join-name)
             (str/starts-with? display-name (str join-name separator))
-            ;; an implicit join inside of what is joined here is enough to tell the column from the others
+            ;; the name of an implicit join inside of what is joined here already tells the column from the others
             (and original-fk-field-id (str/includes? display-name separator)))
       display-name
       (str join-name separator display-name))))

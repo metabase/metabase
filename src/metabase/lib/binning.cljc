@@ -274,9 +274,11 @@
     s
     (lib.util/format "%s: %s" s (binning-display-name binning-options semantic-type))))
 
-(defn strip-binning
+(mu/defn strip-binning :- [:maybe :string]
   "Remove the name of a binning, which can be nil, from the end of `s`, if it is there."
-  [s binning-options semantic-type]
+  [s               :- [:maybe :string]
+   binning-options :- [:maybe ::lib.schema.binning/binning]
+   semantic-type   :- [:maybe ::lib.schema.common/semantic-or-relation-type]]
   (cond-> s
     (and (string? s)
          (:strategy binning-options)

@@ -506,9 +506,10 @@
     s
     (str s lib.display-name/column-display-name-separator (describe-temporal-unit temporal-unit))))
 
-(defn strip-temporal-unit
+(mu/defn strip-temporal-unit :- [:maybe :string]
   "Remove the name of `temporal-unit`, which can be nil, from the end of `s`, if it is there."
-  [s temporal-unit]
+  [s             :- [:maybe :string]
+   temporal-unit :- [:maybe ::lib.schema.temporal-bucketing/unit]]
   (cond-> s
     (and (string? s) temporal-unit (ends-with-temporal-unit? s temporal-unit))
     (subs 0 (- (count s)

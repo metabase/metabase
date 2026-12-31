@@ -17,10 +17,12 @@
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.binning :as lib.schema.binning]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
+   [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.stage.source :as lib.stage.source]
    [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.util :as lib.util]
@@ -93,8 +95,7 @@
          :lib/deduplicated-name]))
 
 (mu/defn- resolve-in-columns :- [:maybe ::lib.metadata.calculation/visible-column]
-  "Find the column for `id-or-name` in `cols`, which are relative to the current stage,
-  see [[metabase.lib.stage.source]]."
+  "Find the column for `id-or-name` in `cols`, which are relative to the current stage."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    cols                  :- [:maybe [:sequential ::lib.metadata.calculation/visible-column]]
    id-or-name            :- ::id-or-name]
@@ -560,15 +561,16 @@
   "If `col` is grouped by `temporal-unit` or `binning`, then remove the name of the unit or binning of an earlier stage
   from the end of `display-name`, since the new one replaces it."
   [display-name  :- [:maybe :string]
-   col           :- :map
-   temporal-unit :- [:maybe :keyword]
-   binning       :- [:maybe :map]]
+   col           :- ::lib.schema.metadata/column.map
+   temporal-unit :- [:maybe ::lib.schema.temporal-bucketing/unit]
+   binning       :- [:maybe ::lib.schema.binning/binning]]
   (cond-> display-name
     temporal-unit (lib.temporal-bucket/strip-temporal-unit (:inherited-temporal-unit col))
     binning       (lib.binning/strip-binning (:lib/original-binning col) (:semantic-type col))))
 
 (mu/defn- resolve-ref-column :- ::lib.metadata.calculation/visible-column
-  "Find the column that a `:field` ref is for, without what the options of the ref say about it."
+  "Find the column that a `:field` ref is for, by its ID or name, `:join-alias` and `:source-field`. The other options
+  of the ref are not applied to the column."
   [query                                       :- ::lib.schema/query
    stage-number                                :- :int
    {:keys [source-field join-alias], :as opts} :- ::lib.schema.ref/field.options

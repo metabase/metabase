@@ -546,7 +546,7 @@
       (is (some? (:lib/stage-metadata (last stages)))))))
 
 (deftest ^:parallel display-names-of-card-columns-are-final-test
-  (testing "the names of columns of a Card have the names of joins inside the Card, and are final"
+  (testing "the display names of the columns of a Card include the names of joins inside the Card"
     (doseq [card-type [:question :model]]
       (testing card-type
         (let [query (lib.tu.mocks-31368/query-with-legacy-source-card true card-type)]
@@ -819,12 +819,12 @@
         (is (=? {:id           (meta/id :products :created-at)
                  :display-name "Products → Created At"}
                 (column (model edits) (meta/id :products :created-at)))))
-      (testing "are the same as in the model without edits"
+      (testing "that the model did not edit are the same as in the model"
         (is (=? {:id total, :display-name "Total"}
                 (column (model edits) total)))))))
 
 (deftest ^:parallel renamed-joined-column-of-model-test
-  (testing "the name that a model gives a column of its own join is final"
+  (testing "the name that a model gives a column of its own join is kept, except for the name of the join if the model is joined"
     (let [orders   (orders-with-products (lib/query meta/metadata-provider (meta/table-metadata :orders)))
           category (meta/id :products :category)]
       (doseq [[model-name joined-name] {"Products → Category" "Card 1 - Product → Category"

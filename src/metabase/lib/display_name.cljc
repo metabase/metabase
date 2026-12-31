@@ -54,8 +54,8 @@
        :column     (subs display-name (+ arrow-idx (count join-display-name-separator)))})))
 
 (mu/defn strip-join-display-name :- [:maybe :string]
-  "Remove the name of the join that `col` is from, inside a Card or an earlier stage, from the start of `display-name`,
-  e.g. `Products → Created At` => `Created At`."
+  "Remove the `:lib/original-join-alias` of `col`, the alias of a join inside a Card or an earlier stage, from the start
+  of `display-name`, if it is there, e.g. `Products → Created At` => `Created At`."
   [display-name                                                       :- [:maybe :string]
    {:lib/keys [original-join-alias], :as _col} :- [:map]]
   (let [arrow-idx (some-> display-name (str/index-of join-display-name-separator))]

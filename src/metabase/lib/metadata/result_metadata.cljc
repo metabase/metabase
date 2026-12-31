@@ -395,13 +395,11 @@
     (assoc col :name (:lib/deduplicated-name col))))
 
 (mu/defn- merge-model-metadata :- [:sequential ::kebab-cased-map]
-  "Merge the edits in the snake-cased `:metadata/model-metadata` into `cols` if `query` is the model's own query, as
-  `:metadata/own-model-query?` says."
+  "If `query` is the query of a model, then merge the edits in its `:metadata/model-metadata` into `cols`."
   [query :- ::lib.schema/query
    cols  :- [:sequential ::kebab-cased-map]]
-  (let [model-metadata (when (get-in query [:info :metadata/own-model-query?])
-                         (some->> (get-in query [:info :metadata/model-metadata])
-                                  (lib.card/->card-metadata-columns query)))]
+  (let [model-metadata (some->> (get-in query [:info :metadata/model-metadata])
+                                (lib.card/->card-metadata-columns query))]
     (cond-> cols
       (seq model-metadata)
       (lib.card/merge-model-metadata model-metadata (lib.util/native-stage? query -1)))))

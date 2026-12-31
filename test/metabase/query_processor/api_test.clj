@@ -667,7 +667,9 @@
                  :visibility_type    "details-only"}]
       (is (= (set (map u/->snake_case_en (lib/model-preserved-keys false)))
              (set (keys edits))))
-      (mt/with-temp [:model/Card {model-id :id} (update (orders-model (mt/mbql-query orders)) :result_metadata
+      (mt/with-temp [:model/Card {model-id :id} (update (orders-model (let [mp (mt/metadata-provider)]
+                                                                        (lib/query mp (lib.metadata/table mp (mt/id :orders)))))
+                                                        :result_metadata
                                                         (partial mapv #(cond-> % (= "QUANTITY" (:name %)) (merge edits))))]
         (let [mp    (mt/metadata-provider)
               query (lib/query mp (lib.metadata/card mp model-id))]
@@ -678,7 +680,7 @@
                                           [:data :cols]))))))))))
 
 (deftest custom-column-of-model-that-copies-field-test
-  (testing "POST /api/dataset on a model doesn't take a custom column that is only a field for that field"
+  (testing "POST /api/dataset on a model keeps a custom column that only copies a field apart from that field"
     (let [mp       (mt/metadata-provider)
           orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
           subtotal (lib.metadata/field mp (mt/id :orders :subtotal))
@@ -703,7 +705,7 @@
                           ((juxt :display_name :description))))))))))))
 
 (deftest old-refs-to-renamed-joined-column-of-model-test
-  (testing "POST /api/dataset on a model gives a joined column the name of the model, however the query refers to it"
+  (testing "POST /api/dataset on a model gives a joined column the name that the model gives it, however the query refers to it"
     (let [mp         (mt/metadata-provider)
           orders     (lib/query mp (lib.metadata/table mp (mt/id :orders)))
           product-id (lib.metadata/field mp (mt/id :orders :product_id))
@@ -727,6 +729,7 @@
             (testing field-ref
               (is (=? [{:display_name "Kind", :description "Of product"} {:display_name "Count"}]
                       (get-in (mt/user-http-request :crowberto :post 202 "dataset"
+                                                    ;; Lib does not make these refs anymore, but saved queries have them
                                                     {:database (mt/id)
                                                      :type     :query
                                                      :query    {:source-table (str "card__" model-id)
