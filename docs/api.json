@@ -36246,13 +36246,44 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.user-invited"
+                "type" : "object",
+                "properties" : {
+                  "action" : {
+                    "type" : "string",
+                    "enum" : [ "created", "regenerated" ]
+                  },
+                  "actor" : {
+                    "type" : "string"
+                  },
+                  "group-name" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "ip-address" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "key-name" : {
+                    "type" : "string"
+                  },
+                  "timestamp" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "action", "actor", "ip-address", "timestamp", "key-name", "group-name" ],
+                "additionalProperties" : false
               }, {
                 "type" : "null"
               } ]
             },
             "event_topic" : {
-              "const" : "event/user-invited"
+              "const" : "event/api-key-generated"
             }
           },
           "required" : [ "event_topic" ],
@@ -36269,13 +36300,36 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.notification-create"
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.transform-failed"
               }, {
                 "type" : "null"
               } ]
             },
             "event_topic" : {
-              "const" : "event/notification-create"
+              "const" : "event/transform-failed"
+            }
+          },
+          "required" : [ "event_topic" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "disable_links" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_info" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.user-invited"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_topic" : {
+              "const" : "event/user-invited"
             }
           },
           "required" : [ "event_topic" ],
@@ -36317,29 +36371,6 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.comment-created"
-              }, {
-                "type" : "null"
-              } ]
-            },
-            "event_topic" : {
-              "const" : "event/comment-created"
-            }
-          },
-          "required" : [ "event_topic" ],
-          "additionalProperties" : false
-        }, {
-          "type" : "object",
-          "properties" : {
-            "disable_links" : {
-              "anyOf" : [ {
-                "type" : "boolean"
-              }, {
-                "type" : "null"
-              } ]
-            },
-            "event_info" : {
-              "anyOf" : [ {
                 "$ref" : "#/components/schemas/metabase.notification.models..event-info.support-access-grant-created"
               }, {
                 "type" : "null"
@@ -36363,13 +36394,36 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.transform-failed"
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.notification-create"
               }, {
                 "type" : "null"
               } ]
             },
             "event_topic" : {
-              "const" : "event/transform-failed"
+              "const" : "event/notification-create"
+            }
+          },
+          "required" : [ "event_topic" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "disable_links" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_info" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.comment-created"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_topic" : {
+              "const" : "event/comment-created"
             }
           },
           "required" : [ "event_topic" ],
@@ -53276,7 +53330,7 @@
       "put" : {
         "operationId" : "put-api-database-id",
         "summary" : "PUT /api/database/{id}",
-        "description" : "Update a `Database`.",
+        "description" : "Update a `Database`.\n\n  A 409 with the `error-code` `connection-changed` means that another request changed the connection settings or the\n  engine after this request read them. Nothing in this request was saved.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
