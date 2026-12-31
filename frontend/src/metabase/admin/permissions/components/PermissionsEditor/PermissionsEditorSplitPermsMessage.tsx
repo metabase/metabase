@@ -9,7 +9,13 @@ export const PermissionsEditorSplitPermsMessage = () => {
   const [updateSetting] = useUpdateSettingMutation();
 
   const docsUrl = useSelector((state) =>
-    getDocsUrl(state, { page: "permissions/no-self-service-deprecation" }),
+    getDocsUrl(state, {
+      page: "permissions/no-self-service-deprecation",
+      utm: {
+        utm_campaign: "permissions",
+        utm_content: "split_permissions_banner",
+      },
+    }),
   );
 
   const handleDismiss = () => {

@@ -77,11 +77,20 @@ export function DataTestRunSection({
   const { url: prerequisitesDocsUrl, showMetabaseLinks: showPrerequisites } =
     useDocsUrl("data-modeling/tools/tests", {
       anchor: "prerequisites-and-permissions-for-tests",
+      utm: {
+        utm_campaign: "data_testing",
+        utm_content: "test_run-prerequisites",
+      },
     });
   const {
     url: writableConnectionDocsUrl,
     showMetabaseLinks: showWritableConnection,
-  } = useDocsUrl("databases/writable-connection");
+  } = useDocsUrl("databases/writable-connection", {
+    utm: {
+      utm_campaign: "data_testing",
+      utm_content: "test_run-writable_connection",
+    },
+  });
   const docsUrl = isWritableRefusal
     ? writableConnectionDocsUrl
     : prerequisitesDocsUrl;

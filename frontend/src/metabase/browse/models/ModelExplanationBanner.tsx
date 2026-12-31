@@ -15,7 +15,9 @@ export const ModelExplanationBanner = () => {
 
   const [opened, setOpened] = useState(false);
 
-  const { showMetabaseLinks, url } = useDocsUrl("data-modeling/models/models");
+  const { showMetabaseLinks, url } = useDocsUrl("data-modeling/models/models", {
+    utm: { utm_campaign: "models", utm_content: "browse_models-banner" },
+  });
 
   const dismissBanner = () => {
     setHasDismissedBanner(true);

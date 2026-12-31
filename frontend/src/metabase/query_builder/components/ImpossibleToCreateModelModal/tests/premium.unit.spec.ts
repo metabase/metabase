@@ -19,7 +19,7 @@ describe("ImpossibleToCreateModelModal (EE with token)", () => {
     expect(sqlSnippetLink).toBeInTheDocument();
     expect(sqlSnippetLink).toHaveProperty(
       "href",
-      "https://www.metabase.com/docs/latest/questions/native-editor/snippets.html",
+      "https://www.metabase.com/docs/latest/questions/native-editor/snippets?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=impossible_model_modal-snippets&source_plan=pro-self-hosted",
     );
 
     const referenceLink = screen.getByRole("link", {
@@ -28,7 +28,7 @@ describe("ImpossibleToCreateModelModal (EE with token)", () => {
     expect(referenceLink).toBeInTheDocument();
     expect(referenceLink).toHaveProperty(
       "href",
-      "https://www.metabase.com/docs/latest/questions/native-editor/referencing-saved-questions-in-queries.html#referencing-models-and-saved-questions",
+      "https://www.metabase.com/docs/latest/questions/native-editor/referencing-saved-questions-in-queries?utm_source=product&utm_medium=docs&utm_campaign=models&utm_content=impossible_model_modal-referencing_questions&source_plan=pro-self-hosted#referencing-models-and-saved-questions",
     );
   });
 

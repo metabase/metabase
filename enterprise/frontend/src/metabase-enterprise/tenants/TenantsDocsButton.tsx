@@ -6,7 +6,9 @@ import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 
 export const TenantsDocsButton = () => {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- we can always show links in admin panels, showMetabaseLinks doesn't apply
-  const { url } = useDocsUrl("embedding/tenants");
+  const { url } = useDocsUrl("embedding/tenants", {
+    utm: { utm_campaign: "tenants", utm_content: "tenants_docs_button" },
+  });
 
   if (!url) {
     return null;

@@ -44,9 +44,17 @@ export function DomainsSettingsPage() {
 
   const { url: iframeDocsUrl } = useDocsUrl("configuring-metabase/domains", {
     anchor: "allow-iframes-from-a-site-in-dashboards",
+    utm: {
+      utm_campaign: "admin_settings",
+      utm_content: "domains_settings-iframes",
+    },
   });
   const { url: imgDocsUrl } = useDocsUrl("configuring-metabase/domains", {
     anchor: "restrict-where-images-can-load-from",
+    utm: {
+      utm_campaign: "admin_settings",
+      utm_content: "domains_settings-images",
+    },
   });
 
   const customVizAvailable = useHasTokenFeature("custom-viz-available");

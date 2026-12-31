@@ -8,6 +8,7 @@ export const SetByEnvVar = ({ varName }: { varName: string }) => {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- This component is only shown to admins.
   const { url } = useDocsUrl("configuring-metabase/environment-variables", {
     anchor: varName?.toLowerCase(),
+    utm: { utm_campaign: "admin_settings", utm_content: "set_by_env_var" },
   });
 
   return (

@@ -128,12 +128,12 @@ describe("DataTestRunSection", () => {
     {
       name: "no writable connection",
       databaseRefusal: NO_WRITABLE_CONNECTION,
-      href: "https://www.metabase.com/docs/v0.66/databases/writable-connection.html",
+      href: "https://www.metabase.com/docs/v0.66/databases/writable-connection?utm_source=product&utm_medium=docs&utm_campaign=data_testing&utm_content=test_run-writable_connection&source_plan=pro-self-hosted",
     },
     {
       name: "database routing",
       databaseRefusal: ROUTING,
-      href: "https://www.metabase.com/docs/v0.66/data-modeling/tools/tests.html#prerequisites-and-permissions-for-tests",
+      href: "https://www.metabase.com/docs/v0.66/data-modeling/tools/tests?utm_source=product&utm_medium=docs&utm_campaign=data_testing&utm_content=test_run-prerequisites&source_plan=pro-self-hosted#prerequisites-and-permissions-for-tests",
     },
   ])(
     "links a refusal for $name to its page in the running version's docs",

@@ -18,6 +18,7 @@ export const DashCardLoadingView = ({
 }: LoadingViewProps & { display?: CardDisplayType }) => {
   const { url, showMetabaseLinks } = useLearnUrl(
     "metabase-basics/administration/administration-and-operation/making-dashboards-faster",
+    { utm: { utm_campaign: "performance", utm_content: "slow_dashcard" } },
   );
   const getPreamble = () => {
     if (isSlow === "usually-fast") {

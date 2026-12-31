@@ -50,7 +50,7 @@ describe("CustomMapFooter (EE with token)", () => {
       expect(customMapOption).toBeInTheDocument();
       expect(customMapOption).toHaveProperty(
         "href",
-        "https://www.metabase.com/docs/latest/configuring-metabase/custom-maps.html",
+        "https://www.metabase.com/docs/latest/configuring-metabase/custom-maps?utm_source=product&utm_medium=docs&utm_campaign=visualizations&utm_content=custom_map_footer&source_plan=pro-self-hosted",
       );
     });
 

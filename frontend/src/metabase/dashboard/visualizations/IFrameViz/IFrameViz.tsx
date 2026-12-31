@@ -182,7 +182,10 @@ function ForbiddenDomainError({ url }: { url: string }) {
   const isAdmin = useSelector(getUserIsAdmin);
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     "configuring-metabase/domains",
-    { anchor: "allow-iframes-from-a-site-in-dashboards" },
+    {
+      anchor: "allow-iframes-from-a-site-in-dashboards",
+      utm: { utm_campaign: "dashboards", utm_content: "iframe_card" },
+    },
   );
 
   const domain = useMemo(() => {

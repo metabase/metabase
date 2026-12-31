@@ -17,7 +17,6 @@ import scatterImage from "assets/img/empty-states/visualizations/scatter.svg?url
 import smartscalarImage from "assets/img/empty-states/visualizations/smartscalar.svg?url";
 import treemapImage from "assets/img/empty-states/visualizations/treemap.svg?url";
 import waterfallImage from "assets/img/empty-states/visualizations/waterfall.svg?url";
-import { getSubpathSafeUrl } from "metabase/urls";
 import type { CardDisplayType } from "metabase-types/api";
 
 /**
@@ -77,7 +76,7 @@ const emptyVizConfig: Record<SupportedDisplayType, EmptyVizConfig> = {
     get secondaryText() {
       return t`Read the docs`;
     },
-    docsLink: getSubpathSafeUrl("questions/visualizations/funnel"),
+    docsLink: "questions/visualizations/funnel",
   },
   gauge: {
     imgSrc: gaugeImage,

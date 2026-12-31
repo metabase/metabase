@@ -47,7 +47,9 @@ export const BrowseModels = () => {
   const { isLoading, error, models, recentModels, hasCuratedModels } =
     useFilteredModels(modelFilters);
 
-  const { showMetabaseLinks, url } = useDocsUrl("data-modeling/models/models");
+  const { showMetabaseLinks, url } = useDocsUrl("data-modeling/models/models", {
+    utm: { utm_campaign: "models", utm_content: "browse_models-empty" },
+  });
 
   const isEmpty = !isLoading && !error && models.length === 0;
   const titleId = useMemo(() => _.uniqueId("browse-models"), []);

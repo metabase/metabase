@@ -5,7 +5,12 @@ import { useDocsUrl } from "metabase/common/hooks";
 import { Flex, Stack, Text, Title, rem } from "metabase/ui";
 
 export const ApplicationPermissionsHelp = () => {
-  const { url } = useDocsUrl("permissions/application");
+  const { url } = useDocsUrl("permissions/application", {
+    utm: {
+      utm_campaign: "permissions",
+      utm_content: "application_permissions-help",
+    },
+  });
   return (
     <Flex direction="column" py={rem(22)} px="xl">
       <Title order={3}>{t`Applications permissions`}</Title>

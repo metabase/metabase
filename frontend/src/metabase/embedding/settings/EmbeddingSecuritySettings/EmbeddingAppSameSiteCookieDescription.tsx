@@ -14,6 +14,10 @@ export const EmbeddingAppSameSiteCookieDescription = () => {
     getDocsUrl(state, {
       page: "embedding/full-app-embedding",
       anchor: "embedding-metabase-in-a-different-domain",
+      utm: {
+        utm_campaign: "embedding",
+        utm_content: "embedding_settings-samesite_cookie",
+      },
     }),
   );
 

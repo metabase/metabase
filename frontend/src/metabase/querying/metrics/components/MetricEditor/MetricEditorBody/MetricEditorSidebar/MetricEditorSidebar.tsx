@@ -12,6 +12,7 @@ export function MetricEditorSidebar() {
     getDocsUrl(state, {
       page: "data-modeling/semantic-layer/metrics",
       anchor: "create-a-metric",
+      utm: { utm_campaign: "metrics", utm_content: "metric_editor" },
     }),
   );
 

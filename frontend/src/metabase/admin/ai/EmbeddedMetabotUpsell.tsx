@@ -3,6 +3,7 @@ import { t } from "ttag";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { PLUGIN_UPSELLS } from "metabase/common/components/upsells";
 import { UpsellCard } from "metabase/common/components/upsells/UpsellCard";
+import { useDocsUrl } from "metabase/common/hooks";
 import { Text } from "metabase/ui";
 
 export function EmbeddedMetabotUpsell() {
@@ -11,6 +12,10 @@ export function EmbeddedMetabotUpsell() {
   const upsellAction = PLUGIN_UPSELLS.useUpsellFlow({
     campaign,
     location,
+  });
+  const { url: docsUrl } = useDocsUrl("embedding/ai-chat", {
+    latest: true,
+    utm: { utm_campaign: campaign, utm_content: location },
   });
 
   return (
@@ -25,7 +30,7 @@ export function EmbeddedMetabotUpsell() {
     >
       <Text lh="lg">
         {t`With Modular Embedding, you can put an AI chat component in your app to make it easier for your customers to get answers from data.`}{" "}
-        <ExternalLink href="https://www.metabase.com/docs/latest/embedding/ai-chat">{t`Learn more`}</ExternalLink>
+        <ExternalLink href={docsUrl}>{t`Learn more`}</ExternalLink>
       </Text>
     </UpsellCard>
   );

@@ -211,6 +211,7 @@ export const TagEditorHelp = ({
 
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     "questions/native-editor/sql-parameters",
+    { utm: { utm_campaign: "native_editor", utm_content: "variables_help" } },
   );
 
   return (

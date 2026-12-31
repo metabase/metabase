@@ -195,7 +195,7 @@ describe("ParameterLinkedFilters", () => {
     expect(link).toBeInTheDocument();
     expect(link).toHaveAttribute(
       "href",
-      "https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/field-filters",
+      "https://www.metabase.com/learn/metabase-basics/querying-and-dashboards/sql-in-metabase/field-filters?utm_source=product&utm_medium=learn&utm_campaign=filters&utm_content=linked_filters-field_filters",
     );
   });
 

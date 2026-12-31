@@ -58,7 +58,9 @@ export const Onboarding = () => {
       utm_content: "getting-started",
     },
   });
-  const { url: learnLink } = useLearnUrl("");
+  const { url: learnLink } = useLearnUrl("", {
+    utm: { utm_campaign: "help", utm_content: "getting-started" },
+  });
 
   const helpLink = useHelpLink();
 

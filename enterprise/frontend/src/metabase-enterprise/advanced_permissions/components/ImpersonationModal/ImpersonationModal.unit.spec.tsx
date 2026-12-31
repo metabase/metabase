@@ -113,7 +113,7 @@ describe("impersonation modal", () => {
       await screen.findByRole("link", { name: /learn more/i }),
     ).toHaveAttribute(
       "href",
-      "https://www.metabase.com/docs/latest/permissions/data.html",
+      "https://www.metabase.com/docs/latest/permissions/data?utm_source=product&utm_medium=docs&utm_campaign=permissions&utm_content=impersonation_modal&source_plan=oss",
     );
 
     expect(

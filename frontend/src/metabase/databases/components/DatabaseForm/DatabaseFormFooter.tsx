@@ -40,7 +40,9 @@ export const DatabaseFormFooter = ({
   const isDirty = useIsFormDirty();
 
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Metabase setup + admin pages only
-  const { url: docsUrl } = useDocsUrl("databases/connecting");
+  const { url: docsUrl } = useDocsUrl("databases/connecting", {
+    utm: { utm_campaign: "databases", utm_content: "database_form-footer" },
+  });
 
   const hasSampleDatabase = useSetting("has-sample-database?");
 

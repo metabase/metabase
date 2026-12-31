@@ -154,9 +154,13 @@ export function VisualizationError({
             {isSql && showMetabaseLinks && (
               <Button
                 component={ExternalLink}
-                href={getLearnUrl(
-                  "grow-your-data-skills/learn-sql/debugging-sql/sql-syntax",
-                )}
+                href={getLearnUrl({
+                  page: "sql/debugging-sql/sql-syntax",
+                  utm: {
+                    utm_campaign: "native_editor",
+                    utm_content: "query_error",
+                  },
+                })}
                 variant="subtle"
               >
                 {t`Learn how to debug SQL errors`}

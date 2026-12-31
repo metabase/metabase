@@ -30,7 +30,10 @@ export const HealthCheckCard = ({ check }: HealthCheckCardProps) => {
   const [isShowingDetails, setIsShowingDetails] = useState(false);
   const { url: docsUrl, showMetabaseLinks } = useSecurityCenterDocsUrl(
     check.docs.page,
-    { anchor: check.docs.anchor },
+    {
+      anchor: check.docs.anchor,
+      utm: { utm_campaign: "security_center", utm_content: "health_check" },
+    },
   );
   const isAdmin = useSelector(getUserIsAdmin);
   const isFailing = check.status === "fail";

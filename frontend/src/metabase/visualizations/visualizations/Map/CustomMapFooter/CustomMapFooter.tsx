@@ -12,7 +12,10 @@ import { Flex, Icon } from "metabase/ui";
 export function CustomMapFooter() {
   const isAdmin = useSelector(getUserIsAdmin);
   const docsUrl = useSelector((state) =>
-    getDocsUrl(state, { page: "configuring-metabase/custom-maps" }),
+    getDocsUrl(state, {
+      page: "configuring-metabase/custom-maps",
+      utm: { utm_campaign: "visualizations", utm_content: "custom_map_footer" },
+    }),
   );
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
 

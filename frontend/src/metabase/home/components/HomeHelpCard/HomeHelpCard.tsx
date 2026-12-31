@@ -6,7 +6,7 @@ import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { useUniqueId } from "metabase/common/hooks/use-unique-id";
 import CS from "metabase/css/core/index.css";
 import { useSelector } from "metabase/redux";
-import { getLearnUrl } from "metabase/selectors/settings";
+import { getDocsUrl } from "metabase/selectors/settings";
 import {
   getApplicationName,
   getShowMetabaseLinks,
@@ -17,6 +17,13 @@ export const HomeHelpCard = (): JSX.Element | null => {
   const cardTitleId = useUniqueId();
   const applicationName = useSelector(getApplicationName);
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
+  const docsUrl = useSelector((state) =>
+    getDocsUrl(state, {
+      page: "getting-started/start",
+      latest: true,
+      utm: { utm_campaign: "home", utm_content: "home_help_card" },
+    }),
+  );
 
   if (!showMetabaseLinks) {
     return null;
@@ -25,7 +32,7 @@ export const HomeHelpCard = (): JSX.Element | null => {
   return (
     <Card
       component={ExternalLink}
-      href={getLearnUrl()}
+      href={docsUrl}
       aria-labelledby={cardTitleId}
       withBorder
       shadow="none"

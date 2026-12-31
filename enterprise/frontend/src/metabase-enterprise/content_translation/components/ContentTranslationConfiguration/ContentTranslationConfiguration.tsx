@@ -57,7 +57,13 @@ export const ContentTranslationConfiguration = () => {
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- This is used in admin settings
   const availableLocalesDocsUrl = useDocsUrl(
     "configuring-metabase/localization",
-    { anchor: "supported-languages" },
+    {
+      anchor: "supported-languages",
+      utm: {
+        utm_campaign: "content_translation",
+        utm_content: "content_translation_settings",
+      },
+    },
   ).url;
   const [downloadErrorMessage, setDownloadErrorMessage] = useState<
     string | null

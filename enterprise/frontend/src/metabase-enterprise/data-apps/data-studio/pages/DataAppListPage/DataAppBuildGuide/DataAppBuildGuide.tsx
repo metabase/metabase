@@ -20,7 +20,9 @@ const BUILD_GUIDE_ID = "data-apps-build-guide";
 export const DataAppBuildGuide = () => {
   const titleId = useId();
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Data Studio is only for admins.
-  const { url: buildDocsUrl } = useDocsUrl("data-apps/build");
+  const { url: buildDocsUrl } = useDocsUrl("data-apps/build", {
+    utm: { utm_campaign: "data_apps", utm_content: "data_app_build_guide" },
+  });
 
   return (
     <UserHasSeen id={BUILD_GUIDE_ID}>

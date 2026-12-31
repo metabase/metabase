@@ -28,7 +28,7 @@ describe("HelpText (OSS)", () => {
     expect(link).toBeInTheDocument();
     expect(link).toHaveProperty(
       "href",
-      "https://www.metabase.com/docs/latest/questions/query-builder/expressions/concat.html",
+      "https://www.metabase.com/docs/latest/questions/query-builder/expressions/concat?utm_source=product&utm_medium=docs&utm_campaign=expressions&utm_content=expression_help&source_plan=oss",
     );
   });
 
@@ -46,7 +46,7 @@ describe("HelpText (OSS)", () => {
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute(
       "href",
-      "https://www.metabase.com/docs/latest/questions/query-builder/expressions/case.html",
+      "https://www.metabase.com/docs/latest/questions/query-builder/expressions/case?utm_source=product&utm_medium=docs&utm_campaign=expressions&utm_content=expression_help&source_plan=oss",
     );
 
     fireEvent.mouseDown(link);

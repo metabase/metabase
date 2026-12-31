@@ -13,7 +13,13 @@ import { CustomGeoJSONWidget } from "../widgets/CustomGeoJSONWidget";
 export function MapsSettingsPage() {
   const { url: tileServerDocsUrl } = useDocsUrl(
     "configuring-metabase/custom-maps",
-    { anchor: "map-tile-server" },
+    {
+      anchor: "map-tile-server",
+      utm: {
+        utm_campaign: "admin_settings",
+        utm_content: "maps_settings-tile_server",
+      },
+    },
   );
 
   return (

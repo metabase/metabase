@@ -17,7 +17,7 @@ import { createMockDataApp } from "metabase-types/api/mocks";
 import { DataAppListPage } from "./DataAppListPage";
 
 const BUILD_DOCS_URL =
-  "https://www.metabase.com/docs/latest/data-apps/build.html";
+  "https://www.metabase.com/docs/latest/data-apps/build?utm_source=product&utm_medium=docs&utm_campaign=data_apps&utm_content=data_app_build_guide&source_plan=oss";
 const INTRO_TITLE = "Apps built on your semantic layer";
 const INTRO_DESCRIPTION =
   "Data apps are highly customizable applications built on top of your vetted metrics and data. Create a data app with your AI agent of choice and the Metabase CLI, then sync it with git, and choose which groups can open and use it.";

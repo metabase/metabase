@@ -11,6 +11,7 @@ import type {
 export const useGetEnvVarDocsUrl = (envName: string | undefined) => {
   return useDocsUrl("configuring-metabase/environment-variables", {
     anchor: envName?.toLowerCase(),
+    utm: { utm_campaign: "authentication", utm_content: "auth_card-env_var" },
   });
 };
 

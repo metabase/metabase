@@ -150,6 +150,7 @@ function MetricsEmptyState({
 }) {
   const { url: metricsDocsLink, showMetabaseLinks } = useDocsUrl(
     "data-modeling/semantic-layer/metrics",
+    { utm: { utm_campaign: "metrics", utm_content: "browse_metrics-empty" } },
   );
 
   return (

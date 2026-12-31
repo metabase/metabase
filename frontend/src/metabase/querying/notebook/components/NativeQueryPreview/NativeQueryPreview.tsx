@@ -33,9 +33,13 @@ export function NativeQueryPreview({
   });
 
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
-  const learnUrl = getLearnUrl(
-    "grow-your-data-skills/learn-sql/debugging-sql/sql-syntax",
-  );
+  const learnUrl = getLearnUrl({
+    page: "sql/debugging-sql/sql-syntax",
+    utm: {
+      utm_campaign: "query_builder",
+      utm_content: "native_query_preview-error",
+    },
+  });
 
   const engine = Lib.engine(query);
   const formattedQuery = getFormattedQuery(data, engine);

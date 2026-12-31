@@ -77,7 +77,9 @@ const SlackConnectionStatus = ({
 export const SlackSetup = () => {
   const hasCompletedSetup = !!useSetting("slack-configured?");
   const isValid = useSetting("slack-token-valid?") ?? false;
-  const { url: docsUrl } = useDocsUrl("configuring-metabase/slack");
+  const { url: docsUrl } = useDocsUrl("configuring-metabase/slack", {
+    utm: { utm_campaign: "notifications", utm_content: "slack_setup" },
+  });
 
   const { data: manifest } = useGetSlackManifestQuery();
 

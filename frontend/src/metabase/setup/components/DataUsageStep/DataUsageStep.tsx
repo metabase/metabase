@@ -42,7 +42,10 @@ export const DataUsageStep = ({
     }
   };
 
-  const { url: docsUrl } = useDocsUrl("other-resources/information-collection");
+  const { url: docsUrl } = useDocsUrl(
+    "other-resources/information-collection",
+    { utm: { utm_campaign: "setup", utm_content: "setup-data_usage" } },
+  );
 
   if (!isStepActive) {
     return (

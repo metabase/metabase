@@ -17,6 +17,7 @@ import {
   Tooltip,
 } from "metabase/ui";
 
+import { UPSELL_CAMPAIGN_BEHAVIOR, UTM_LOCATION } from "../../../analytics";
 import { useSdkIframeEmbedSetupContext } from "../../../context";
 import { getBehaviorDocsUrlParams } from "../../../utils/get-behavior-docs-url-params";
 import { WithNotAvailableForOssOrGuestEmbedsGuard } from "../../Common/WithNotAvailableForOssOrGuestEmbedsGuard";
@@ -28,7 +29,12 @@ export const BehaviorCard = () => {
 
   const behaviorDocsParams = getBehaviorDocsUrlParams(settings);
   // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Only admins can see the EmbedJS Wizard
-  const { url: behaviorDocsUrl } = useDocsUrl(behaviorDocsParams?.page ?? "");
+  const { url: behaviorDocsUrl } = useDocsUrl(behaviorDocsParams?.page ?? "", {
+    utm: {
+      utm_campaign: UPSELL_CAMPAIGN_BEHAVIOR,
+      utm_content: `${UTM_LOCATION}-behavior_card`,
+    },
+  });
 
   const behaviorSection = useMemo(() => {
     return match(settings)

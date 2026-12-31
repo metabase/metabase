@@ -7,7 +7,12 @@ import { Flex, Stack, Text, Title, rem } from "metabase/ui";
 import { PermissionHelpDescription } from "../PermissionHelpDescription";
 
 export const CollectionPermissionsHelp = () => {
-  const { url } = useDocsUrl("permissions/collections");
+  const { url } = useDocsUrl("permissions/collections", {
+    utm: {
+      utm_campaign: "permissions",
+      utm_content: "collection_permissions-help",
+    },
+  });
 
   return (
     <Flex direction="column" py={rem(22)} px="xl">

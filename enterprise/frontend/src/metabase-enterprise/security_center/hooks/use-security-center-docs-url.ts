@@ -8,7 +8,7 @@ import { useSelector } from "metabase/redux";
  */
 export const useSecurityCenterDocsUrl = (
   page: string,
-  options?: { anchor?: string; latest?: boolean },
+  options?: Parameters<typeof useDocsUrl>[1],
 ) => {
   const { url, showMetabaseLinks } = useDocsUrl(page, options);
   const isAdmin = useSelector(getUserIsAdmin);

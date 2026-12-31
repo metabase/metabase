@@ -48,6 +48,7 @@ export function SegmentList({ style }: SegmentListProps) {
     getDocsUrl(state, {
       page: "data-modeling/semantic-layer/segments",
       anchor: "create-segments",
+      utm: { utm_campaign: "segments", utm_content: "segment_list-empty" },
     }),
   );
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);

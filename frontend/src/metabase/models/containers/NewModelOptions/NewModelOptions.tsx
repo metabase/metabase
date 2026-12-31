@@ -24,7 +24,10 @@ import * as Urls from "metabase/urls";
 
 import S from "./NewModelOptions.module.css";
 
-const EDUCATIONAL_LINK = getLearnUrl("metabase-basics/getting-started/models");
+const EDUCATIONAL_LINK = getLearnUrl({
+  page: "metabase-basics/querying-and-dashboards/models",
+  utm: { utm_campaign: "models", utm_content: "new_model_options" },
+});
 
 const NewModelOptions = () => {
   const location = useLocation();

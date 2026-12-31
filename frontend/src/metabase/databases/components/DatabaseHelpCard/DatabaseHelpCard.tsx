@@ -16,7 +16,10 @@ export const DatabaseHelpCard = ({
 }: DatabaseHelpCardProps): JSX.Element => {
   const docsUrl = useSelector((state) =>
     // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Metabase setup
-    getDocsUrl(state, { page: "databases/connecting" }),
+    getDocsUrl(state, {
+      page: "databases/connecting",
+      utm: { utm_campaign: "databases", utm_content: "database_help_card" },
+    }),
   );
   const isHosted = useSelector((state) => getSetting(state, "is-hosted?"));
 

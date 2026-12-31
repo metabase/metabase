@@ -41,14 +41,11 @@ export function getStoreUrl(state: State, path: StorePaths = "") {
   }
 }
 
-export const migrateToCloudGuideUrl = () =>
-  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Only shown on Cloud during setup, before whitelabeling can be configured
-  "https://www.metabase.com/docs/latest/cloud/migrate/guide";
+// eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- This is the implementation of getLearnUrl()
+const LEARN_URL = "https://www.metabase.com/learn";
 
-export const getLearnUrl = (path = "") => {
-  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- This is the implementation of getLearnUrl()
-  return `https://www.metabase.com/learn/${path}`;
-};
+const getLearnUrlForPage = (page = "") =>
+  page ? `${LEARN_URL}/${page}` : LEARN_URL;
 
 export const CROWDIN_URL = "https://crowdin.com/project/metabase-i18n";
 
@@ -61,32 +58,19 @@ export type UtmProps = {
 
 type UrlWithUtmProps = { url: string } & UtmProps;
 
+/** `url` with the given UTM parameters; `utm_source` defaults to `product`. */
+const addUtmParams = (
+  url: string,
+  { utm_source = "product", utm_medium, utm_campaign, utm_content }: UtmProps,
+) =>
+  withSearchParams(url, { utm_source, utm_medium, utm_campaign, utm_content });
+
+/** `url` with the given UTM parameters and the instance's plan as `source_plan`. */
 export const getUrlWithUtm = createSelector(
   (state: State, props: UrlWithUtmProps) => props,
   (state: State) => getPlan(getSetting(state, "token-features")),
-  (props: UrlWithUtmProps, plan: string) => {
-    const {
-      utm_source = "product",
-      utm_medium,
-      utm_campaign,
-      utm_content,
-    } = props;
-
-    const url = new URL(props.url);
-    url.searchParams.set("utm_source", utm_source);
-    if (utm_medium) {
-      url.searchParams.set("utm_medium", utm_medium);
-    }
-    if (utm_campaign) {
-      url.searchParams.set("utm_campaign", utm_campaign);
-    }
-    if (utm_content) {
-      url.searchParams.set("utm_content", utm_content);
-    }
-    url.searchParams.set("source_plan", plan);
-
-    return url.toString();
-  },
+  ({ url, ...utm }: UrlWithUtmProps, plan: string) =>
+    withSearchParams(addUtmParams(url, utm), { source_plan: plan }),
 );
 
 interface DocsUrlProps {
@@ -94,9 +78,11 @@ interface DocsUrlProps {
   anchor?: string;
   /** Link to the latest docs instead of the running version's. */
   latest?: boolean;
+  /** Says where in the product the link is; `utm_medium` defaults to `docs`. */
   utm?: UtmProps;
 }
 
+/** A link to a docs page, tagged with UTM parameters and the instance's plan. */
 export const getDocsUrl = (state: State, props: DocsUrlProps) => {
   const url = getDocsUrlForVersion(
     props.latest ? undefined : getSetting(state, "version"),
@@ -104,12 +90,26 @@ export const getDocsUrl = (state: State, props: DocsUrlProps) => {
     props.anchor,
   );
 
-  if (!props.utm) {
-    return url;
-  }
-
-  return getUrlWithUtm(state, { url, ...props.utm });
+  return getUrlWithUtm(state, {
+    ...props.utm,
+    url,
+    utm_medium: props.utm?.utm_medium ?? "docs",
+  });
 };
+
+interface LearnUrlProps {
+  /** Path under metabase.com/learn, optionally with an `#anchor`. */
+  page?: string;
+  /** Says where in the product the link is; `utm_medium` defaults to `learn`. */
+  utm?: UtmProps;
+}
+
+/** A link to a Learn page, tagged with UTM parameters. */
+export const getLearnUrl = ({ page, utm }: LearnUrlProps = {}) =>
+  addUtmParams(getLearnUrlForPage(page), {
+    ...utm,
+    utm_medium: utm?.utm_medium ?? "learn",
+  });
 
 export const getDocsUrlForVersion = (
   version: Version | undefined,
@@ -134,10 +134,6 @@ export const getDocsUrlForVersion = (
   } else {
     // otherwise, just link to the latest tag
     tag = "latest";
-  }
-
-  if (page) {
-    page = `${page}.html`;
   }
 
   if (anchor) {

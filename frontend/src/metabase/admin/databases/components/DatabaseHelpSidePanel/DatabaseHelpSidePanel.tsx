@@ -36,6 +36,7 @@ export const DatabaseHelpSidePanel = ({ engineKey, onClose }: Props) => {
   const { data: engines = {} } = useListEnginesQuery();
   const { url: fullDocsUrl, showMetabaseLinks } = useDocsUrl(
     `databases/connections/${ENGINE_DOC_MAP[engineKey]}`,
+    { utm: { utm_campaign: "databases", utm_content: "database_help_panel" } },
   );
   const [showUserModal, { toggle: toggleUserModal }] = useDisclosure(false);
   const isPaidPlan = useSelector(getIsPaidPlan);

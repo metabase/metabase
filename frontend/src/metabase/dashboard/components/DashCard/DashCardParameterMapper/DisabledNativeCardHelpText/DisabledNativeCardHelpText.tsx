@@ -36,9 +36,13 @@ export function DisabledNativeCardHelpText({
 
 function ModelHelpText() {
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
-  const learnUrl = getLearnUrl(
-    "metabase-basics/getting-started/models#skip-the-sql-variables",
-  );
+  const learnUrl = getLearnUrl({
+    page: "metabase-basics/querying-and-dashboards/models#skip-the-sql-variables",
+    utm: {
+      utm_campaign: "filters",
+      utm_content: "dashcard_filter_mapping-models",
+    },
+  });
 
   return (
     <NativeCardDefault>
@@ -60,7 +64,13 @@ interface ParameterHelpTextProps {
 function ParameterHelpText({ parameter }: ParameterHelpTextProps) {
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
   const docsUrl = useSelector((state) =>
-    getDocsUrl(state, { page: "questions/native-editor/sql-parameters" }),
+    getDocsUrl(state, {
+      page: "questions/native-editor/sql-parameters",
+      utm: {
+        utm_campaign: "filters",
+        utm_content: "dashcard_filter_mapping-sql_parameters",
+      },
+    }),
   );
 
   return (

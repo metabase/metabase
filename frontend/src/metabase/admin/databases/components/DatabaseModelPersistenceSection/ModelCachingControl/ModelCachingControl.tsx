@@ -55,7 +55,15 @@ export function ModelCachingControl({ database, disabled }: Props) {
     }
   };
 
-  const { url: docsUrl } = useDocsUrl("data-modeling/models/model-persistence");
+  const { url: docsUrl } = useDocsUrl(
+    "data-modeling/models/model-persistence",
+    {
+      utm: {
+        utm_campaign: "model_persistence",
+        utm_content: "database_settings",
+      },
+    },
+  );
 
   return (
     <div>

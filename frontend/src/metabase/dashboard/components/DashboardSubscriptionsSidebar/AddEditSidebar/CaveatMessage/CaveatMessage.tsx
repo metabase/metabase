@@ -10,6 +10,12 @@ import S from "./CaveatMessage.module.css";
 export function CaveatMessage() {
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
     "dashboards/subscriptions",
+    {
+      utm: {
+        utm_campaign: "subscriptions",
+        utm_content: "subscription_caveat",
+      },
+    },
   );
 
   return (

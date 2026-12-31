@@ -8,7 +8,10 @@ import { Text } from "metabase/ui";
 
 export function Description() {
   const docsLink = useSelector((state) =>
-    getDocsUrl(state, { page: "data-modeling/models/actions/custom" }),
+    getDocsUrl(state, {
+      page: "data-modeling/models/actions/custom",
+      utm: { utm_campaign: "actions", utm_content: "action_form-description" },
+    }),
   );
   const showMetabaseLinks = useSelector(getShowMetabaseLinks);
 

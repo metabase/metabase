@@ -95,7 +95,7 @@ describe("McpAppsSettings", () => {
 
     expect(screen.getByRole("link", { name: "Learn more" })).toHaveAttribute(
       "href",
-      "https://www.metabase.com/docs/latest/ai/mcp.html",
+      "https://www.metabase.com/docs/latest/ai/mcp?utm_source=product&utm_medium=docs&utm_campaign=ai&utm_content=mcp_settings&source_plan=oss",
     );
   });
 

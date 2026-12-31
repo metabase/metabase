@@ -18,9 +18,15 @@ export const MarkdownLink = ({ href, children }: ComponentProps<"a">) => {
 
 const getParsedMDLinkUrl = (state: State, href?: string) => {
   if (href?.includes(".md") && !href?.startsWith("http")) {
-    const relativeDocPath = href.replace(".md", "");
-    const finalPath = `databases/connections/${relativeDocPath}`;
-    return getDocsUrl(state, { page: finalPath });
+    const [relativeDocPath, anchor] = href.replace(".md", "").split("#");
+    return getDocsUrl(state, {
+      page: `databases/connections/${relativeDocPath}`,
+      anchor,
+      utm: {
+        utm_campaign: "databases",
+        utm_content: "database_help_panel-engine_docs",
+      },
+    });
   }
 
   return href || "";

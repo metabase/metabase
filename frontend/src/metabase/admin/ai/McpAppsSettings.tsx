@@ -52,7 +52,9 @@ export const McpAppsSettings = ({ id }: { id?: string }) => {
     isLoading,
   } = useAdminSetting("mcp-enabled?");
 
-  const { url: mcpDocsUrl } = useDocsUrl("ai/mcp");
+  const { url: mcpDocsUrl } = useDocsUrl("ai/mcp", {
+    utm: { utm_campaign: "ai", utm_content: "mcp_settings" },
+  });
 
   const isEnabled = mcpEnabled !== false;
 
