@@ -66,7 +66,7 @@
   (testing "two turns with the same profile, user, tools and settings give the same four values"
     (let [a (turn-fingerprint!)
           b (turn-fingerprint!)]
-      (is (=? {:prompt-template          "internal.selmer"
+      (is (=? {:prompt-template          "internal_v2.selmer"
                :prompt-template-hash     hex-64
                :custom-instructions-hash nil
                :tools-hash               hex-64}
@@ -191,7 +191,7 @@
           without (binding [scope/*current-user-metabot-permissions*
                             (assoc scope/all-yes-permissions :permission/metabot-sql-generation :no)]
                     (turn-fingerprint! {:context context}))]
-      (is (= "internal.selmer" (:prompt-template with) (:prompt-template without)))
+      (is (= "internal_v2.selmer" (:prompt-template with) (:prompt-template without)))
       (is (not= (:prompt-template-hash with) (:prompt-template-hash without))))))
 
 (deftest templates-without-custom-instructions-record-none-test
