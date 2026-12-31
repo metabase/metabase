@@ -26,6 +26,12 @@
   [model entity]
   ((:name (remote-sync.spec/spec model) :name) entity))
 
+(defn repository-entity
+  "`entity`, an entity of `model` read from a repository, with what being in the repository says about it, such as that
+  a Collection is synced."
+  [model entity]
+  ((:repository-entity (remote-sync.spec/spec model) identity) entity))
+
 (defn after-pull-synced-opts
   "The `::metabase.remote-sync.schema/synced-filter-opts` that a pull loading the entities with the keys `loaded`, each
   `[model ref]`, turns on, as a map."

@@ -20,6 +20,7 @@
   current-worktree-read-only?
   exported-models
   library-synced?
+  repository-entity
   synced-changes?
   synced-content-official?
   synced-models

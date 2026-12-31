@@ -417,6 +417,50 @@
               (is (t2/exists? :model/Action :entity_id (:entity_id entity)))
               (is (= [] (remote-sync.tu/local-changes! url v2))))))))))
 
+(deftest pull-of-collection-without-synced-flag-test
+  (testing "a Collection in the repository syncs, whether its file says so or not"
+    (doseq [[what line] {"no line" "", "false" "is_remote_synced: false\n"}]
+      (testing what
+        (remote-sync.tu/with-repository [url]
+          (remote-sync.tu/with-remote-sync [url :read-write]
+            (mt/with-model-cleanup [:model/Collection]
+              (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                             :model/Collection child  {:name "Child" :is_remote_synced true
+                                                       :location (collection/children-location synced)}
+                             :model/Card       card   {:name "Synced card" :collection_id (:id child)}]
+                (let [{v1 :version} (remote-sync.tu/push! url nil)
+                      collections   [synced child]
+                      path          #(remote-sync.tu/entity-path! url "main" %)
+                      paths         (mapv path collections)
+                      without-line  #(str/replace (remote-sync.tu/read-file! url "main" %) "is_remote_synced: true\n" line)
+                      files         (into {} (map (juxt identity without-line)) paths)
+                      v2            (remote-sync.tu/commit! url "main" files)
+                      flags         #(t2/select-fn-set :is_remote_synced :model/Collection :id [:in (mapv :id collections)])]
+                  (is (every? #(not (str/includes? % "is_remote_synced: true")) (vals files)))
+                  (collection/set-remote-synced! [synced] false)
+                  (is (=? {:status :success :version v2} (remote-sync.tu/pull! url v1 {:force? true})))
+                  (testing "a pull makes the Collections synced and leaves nothing to push"
+                    (is (= #{true} (flags)))
+                    (is (= [] (remote-sync.tu/local-changes! url v2)))
+                    (is (=? {:status :success :outcome {:kind "push-skipped"}} (remote-sync.tu/push! url v2))))
+                  (testing "a push of another change keeps their files as they are"
+                    (card/update-cards! [{:id (:id card) :name "Renamed card"}])
+                    (is (=? {:status :success :outcome {:kind "pushed" :count 1}} (remote-sync.tu/push! url v2)))
+                    (is (= files (into {} (map (juxt identity #(remote-sync.tu/read-file! url "main" %))) paths)))))))))))))
+
+(deftest pull-of-snippet-folder-test
+  (testing "a Collection of a namespace that syncs as a whole keeps the flag of its file"
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temp [:model/Collection _      {:name "Library" :type "library" :location "/" :is_remote_synced true
+                                                 :entity_id collections/library-entity-id}
+                       :model/Collection folder {:name "Folder" :namespace "snippets" :location "/"}]
+          (let [{v1 :version} (remote-sync.tu/push! url nil)]
+            (is (some? (remote-sync.tu/entity-path! url "main" folder)))
+            (is (= [] (remote-sync.tu/local-changes! url v1)))
+            (is (=? {:status :success} (remote-sync.tu/pull! url v1 {:force? true})))
+            (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id folder))))))))))
+
 (deftest push-refuses-unsynced-goal-sources-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
