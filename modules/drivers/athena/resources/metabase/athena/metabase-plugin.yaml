@@ -45,6 +45,9 @@ driver:
       display-name: Specific database
       helper-text: Specify a single database to enable features like DB routing
       required: false
+    - name: schema-filters
+      type: schema-filters
+      display-name: Databases
     - advanced-options-start
     - merge:
         - additional-options
