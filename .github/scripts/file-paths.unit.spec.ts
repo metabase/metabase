@@ -184,6 +184,7 @@ describe("file-paths.yaml", () => {
     "cross-version/test.sh",
     "cross-version/docker-compose.head.yml",
     ".github/scripts/build-cross-version-matrix.js",
+    ".github/scripts/uberjar-content-key.sh",
     "release/src/cross-version-helpers.ts",
   ])("builds the uberjar for %s", (path) => {
     expect(matches("build_uberjar", path)).toBe(true);
