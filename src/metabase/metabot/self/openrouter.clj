@@ -75,6 +75,11 @@
    "deepseek/deepseek-v4-pro"        {:display-name "DeepSeek V4 Pro 0423"    :context-window 1048576 :reasoning :renderable}
    "deepseek/deepseek-v4-pro-0813"   {:display-name "DeepSeek V4 Pro 0813"    :context-window 1048575 :reasoning :renderable}
    "deepseek/deepseek-v4-flash-0731" {:display-name "DeepSeek V4 Flash 0731"  :context-window 1048576 :reasoning :renderable}
+   ;; Classified 2026-12-23 from the catalog: reasoning is `mandatory`, with efforts low, high and max.
+   "mistralai/mistral-5-flash"       {:display-name "Mistral 5 Flash"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
+   ;; Classified 2026-12-23. The catalog lists effort `none`, but Mistral documents that the model always reasons and
+   ;; rejects `none` (https://docs.mistral.ai/inference/conversations/reasoning).
+   "mistralai/mistral-large-4-0"     {:display-name "Mistral Large 4"         :context-window 1048576 :reasoning :renderable :reasoning-mandatory? true}
    "mistralai/mistral-medium-3-5"    {:display-name "Mistral Medium 3.5"      :context-window  262144 :reasoning :renderable}
    ;; probed 2026-09-08: OpenRouter honors `reasoning {:enabled false}` for kimi-k3 even though the
    ;; native Moonshot API cannot turn k3's thinking off — a title-shaped forced tool call under the
@@ -209,14 +214,15 @@
             "sonnet" (>= major 5))))))
 
 (defn- model-supports-temperature?
-  "Whether an OpenRouter model id accepts an explicit `temperature`. Two families reject it: OpenAI's
-  GPT-5 and o-series, and current-generation Claude. Neither `openai.clj`'s nor `claude.clj`'s
-  predicate can be reused — both are keyed to their own provider's id shape, and would silently
-  return true for OpenRouter's `vendor/model` ids with dotted versions."
+  "Whether an OpenRouter model id accepts an explicit `temperature`."
   [model]
   (let [model (str model)]
     (not (or (str/starts-with? model "openai/gpt-5")
              (re-find #"^openai/o\d" model)
+             ;; "temperature is controlled by reasoning_effort for this model; omit it or use 1.0."
+             ;; https://github.com/langchain-ai/langchain/issues/42541
+             (re-find #"^mistralai/mistral-5" model)
+             ;; `claude.clj`'s predicate is keyed to Anthropic's own ids and would return true for OpenRouter's.
              (anthropic-current-gen? model)))))
 
 (def ^:private required-tool-choice-unsupported-models
