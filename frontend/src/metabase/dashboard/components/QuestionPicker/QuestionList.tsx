@@ -160,7 +160,7 @@ export function QuestionList({
                 { isSyncedContentOfficial },
               )}
             />
-            <Tooltip label={t`Visualize another way`}>
+            <Tooltip label={t`Visualize another way`} withinPortal={false}>
               <ActionIcon
                 variant="filled"
                 className={S.VisualizerButton}
