@@ -650,7 +650,19 @@
                                        12 "가나다라"
                                        13 "가나다라"
                                        15 "가나다라"
-                                       20 "가나다라"}}
+                                       20 "가나다라"}
+
+                                      ;; an emoji is 4 bytes in UTF-8 and two chars in a string
+                                      "😀a😀"
+                                      {1  ""
+                                       2  ""
+                                       3  ""
+                                       4  "😀"
+                                       5  "😀a"
+                                       6  "😀a"
+                                       8  "😀a"
+                                       9  "😀a😀"
+                                       10 "😀a😀"}}
             [max-length expected] max-length->expected]
       (testing (pr-str (list `lib.util/truncate-string-to-byte-count s max-length))
         (is (= expected

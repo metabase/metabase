@@ -52,7 +52,15 @@
                                       15 "a가b_99a0fe0c"
                                       20 "a가b나c_99a0fe0c"
                                       30 "a가b나c다d라e마f_99a0fe0c"
-                                      40 "a가b나c다d라e마f바g사h아i"}}
+                                      40 "a가b나c다d라e마f바g사h아i"}
+
+                                     ;; Emoji string: 16 emoji, 64 bytes
+                                     "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+                                     {12 "_f9e26b7b"
+                                      13 "😀_f9e26b7b"
+                                      16 "😀_f9e26b7b"
+                                      60 "😀😀😀😀😀😀😀😀😀😀😀😀_f9e26b7b"
+                                      64 "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"}}
             [max-bytes expected] max-bytes->expected]
       (testing (pr-str (list `lib.util.unique-name-generator/truncate-alias s max-bytes))
         (is (= expected
