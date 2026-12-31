@@ -927,34 +927,6 @@
 (defn- edit-column [cols field-id edits]
   (mapv #(cond-> % (= (:id %) field-id) (merge edits)) cols))
 
-(deftest ^:parallel question-on-model-columns-test
-  (testing "the columns of a question on a model"
-    (let [orders  (lib/query meta/metadata-provider (meta/table-metadata :orders))
-          total   (meta/id :orders :total)
-          created (meta/id :orders :created-at)
-          model   (fn [edits]
-                    (mock-card-provider meta/metadata-provider 1 :model orders
-                                        (edit-column (long-returned-columns orders) created edits)))
-          ;; the question is saved when the model has no edits, so its own saved metadata has none
-          column  (fn [mp field-id]
-                    (let [query     (orders-with-products (lib/query mp (lib.metadata/card mp 1)))
-                          breakout  (m/find-first #(= (:id %) field-id) (lib/breakoutable-columns query))
-                          question  (lib/breakout query breakout)
-                          old-query (assoc question :lib/metadata (model {}))
-                          mp        (mock-card-provider mp 2 :question question (long-returned-columns old-query))]
-                      (first (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))
-          edits   {:display-name "Ordered on", :description "Order date"}]
-      (testing "have the current metadata of the model"
-        (is (=? (assoc edits :id created)
-                (column (model edits) created))))
-      (testing "don't have it when they are joined columns with the same name"
-        (is (=? {:id           (meta/id :products :created-at)
-                 :display-name "Products → Created At"}
-                (column (model edits) (meta/id :products :created-at)))))
-      (testing "that the model did not edit are the same as in the model"
-        (is (=? {:id total, :display-name "Total"}
-                (column (model edits) total)))))))
-
 (deftest ^:parallel renamed-joined-column-of-model-test
   (testing "a column of a model's own join keeps its name in the model; joining the model only replaces the join name"
     (let [orders   (orders-with-products (lib/query meta/metadata-provider (meta/table-metadata :orders)))

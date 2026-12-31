@@ -263,7 +263,7 @@
                       (:id col))]
         (when-some [card (lib.metadata/card query card-id)]
           (when-some [potential-card-cols (not-empty
-                                           (cond->> (lib.metadata.calculation/returned-columns-for-next-stage query card)
+                                           (cond->> (lib.metadata.calculation/returned-columns query card)
                                              ;; if we have `id` then filter out anything that is definitely not a match
                                              id (filter #(= (:id %) id))))]
             ;; prefer resolution with `:lib/source-column-alias` over `:id` if multiple versions of the column (e.g.
@@ -340,7 +340,7 @@
                                     (lib.metadata.calculation/returned-columns-for-next-stage query previous-stage-number))
                                   (when-some [source-card-id (:source-card (lib.util/query-stage query stage-number))]
                                     (when-some [card (lib.metadata/card query source-card-id)]
-                                      (lib.metadata.calculation/returned-columns-for-next-stage query card))))]
+                                      (lib.metadata.calculation/returned-columns query card))))]
           (let [previous-stage-cols (filter #(= (:lib/original-join-alias %) join-alias)
                                             source-cols)]
             ;; try to resolve by what is PROBABLY the correct name in a previous stage e.g. `Join` + `COLUMN` becomes
@@ -496,7 +496,7 @@
    id-or-name     :- ::id-or-name]
   (log/debugf "Resolving %s in source Card %s metadata" (pr-str id-or-name) (pr-str source-card-id))
   (when-some [card (lib.metadata/card query source-card-id)]
-    (let [card-metadata-columns (lib.metadata.calculation/returned-columns-for-next-stage query card)]
+    (let [card-metadata-columns (lib.metadata.calculation/returned-columns query card)]
       (when-some [col (resolve-in-previous-stage-returned-columns-and-update-keys query card-metadata-columns id-or-name)]
         (-> col
             (assoc :lib/source :source/card, :lib/card-id source-card-id))))))

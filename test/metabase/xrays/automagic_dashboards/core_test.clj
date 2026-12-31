@@ -413,26 +413,6 @@
                          (ex-message e))))
                   (:name card)))))))))
 
-(deftest internal-remap-column-of-model-generates-runnable-cards-test
-  (testing "every card of an X-ray of a model with an internal remap column runs"
-    (mt/with-column-remappings [venues.price {1 "US", 2 "FR", 3 "DE", 4 "CA"}]
-      (let [mp    (mt/metadata-provider)
-            query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
-        (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query query) :type :model)]
-          (mt/with-test-user :crowberto
-            (let [model     (t2/select-one :model/Card :id model-id)
-                  dashboard (magic/automagic-analysis model {})
-                  cards     (into [] (comp (keep :card) (filter :dataset_query)) (:dashcards dashboard))]
-              (is (some :remapped_from (:result_metadata model)))
-              (is (seq cards))
-              (doseq [card cards]
-                (is (= :completed
-                       (try
-                         (:status (qp/process-query (lib-be/normalize-query (:dataset_query card))))
-                         (catch Exception e
-                           (ex-message e))))
-                    (:name card))))))))))
-
 (deftest external-remap-column-of-model-is-not-a-dimension-test
   (testing "X-ray of a model makes no card from an external remap column"
     (mt/with-column-remappings [orders.product_id products.category]

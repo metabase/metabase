@@ -6,7 +6,6 @@
    [medley.core :as m]
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.binning :as lib.binning]
-   [metabase.lib.computed :as lib.computed]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
@@ -81,47 +80,16 @@
     (when (every? some? path)
       (str/join ": " path))))
 
-(defn- clauses-in-stage-by-uuid
-  [query stage-number]
-  (lib.computed/with-cache-ephemeral* query [::clauses-in-stage-by-uuid stage-number]
-    (fn []
-      (let [sink (volatile! (transient {}))]
-        (lib.walk/walk-clauses-in-stage
-         (lib.util/query-stage query stage-number)
-         (fn [clause]
-           (when-let [lib-uuid (lib.options/uuid clause)]
-             (vswap! sink assoc! lib-uuid clause))
-           nil))
-        (persistent! @sink)))))
-
-(defn- find-stage-index-and-clause-by-uuid
-  "Find the clause in `query` with the given `lib-uuid`. Return a [stage-index clause] pair, if found."
-  [query stage-number lib-uuid]
-  (let [max-stage (lib.util/canonical-stage-index query stage-number)]
-    (loop [stage-number 0]
-      (if (> stage-number max-stage)
-        nil
-        (if-let [clause (get (clauses-in-stage-by-uuid query stage-number) lib-uuid)]
-          [stage-number clause]
-          (recur (inc stage-number)))))))
-
 (defn- field-display-name-initial-display-name
   [query
-   stage-number
    {field-display-name    :display-name
     field-name            :name
-    join-alias            :lib/join-alias
-    fk-field-id           :fk-field-id
-    original-fk-field-id  :lib/original-fk-field-id
     parent-id             :parent-id
     ;; TODO (Cam 6/19/25) -- not sure why we need both "simple display name" and "original display name". QUE-1408
     simple-display-name   :lib/simple-display-name
     original-display-name :lib/original-display-name
     ref-display-name      :lib/ref-display-name
-    source                :lib/source
-    source-uuid           :lib/source-uuid
-    :as                   col}
-   style]
+    :as                   col}]
   (let [humanized-name     (u.humanization/name->human-readable-name :simple field-name)
         field-display-name (or ref-display-name
                                ;; the `:display-name` of a column from an earlier stage or a Card already has the
@@ -130,8 +98,7 @@
                                (when (or (not (lib.field.util/inherited-column? col))
                                          (nil? field-display-name))
                                  original-display-name)
-                               field-display-name)
-        fk-field-id        (or fk-field-id original-fk-field-id)]
+                               field-display-name)]
     (or simple-display-name
         (when (and parent-id
                    ;; check that we haven't nested yet
@@ -146,21 +113,6 @@
                          (when-let [raw-field (lib.metadata/field query field-id)]
                            (= field-display-name (:display-name raw-field))))))
           (nest-display-name query col))
-        (when-let [[source-index source-clause]
-                   (and source-uuid
-                        field-display-name
-                        (= style :long)
-                        (= source :source/previous-stage)
-                        (not (or fk-field-id join-alias))
-                        (not (str/includes? field-display-name " → "))
-                        (when-let [previous-stage-number (lib.util/previous-stage-number query stage-number)]
-                          (find-stage-index-and-clause-by-uuid query previous-stage-number source-uuid)))]
-          ;; The :display-name from the field metadata is probably not a :long display name, so
-          ;; if the caller requested a :long name and we can lookup the original clause by the
-          ;; source-uuid, use that to get the :long name. This allows display-info to get the
-          ;; long display-name with join info included for aggregations over a joined field
-          ;; from the previous stage, like "Max of Products -> ID" rather than "Max of ID".
-          (lib.metadata.calculation/display-name query source-index source-clause style))
         field-display-name
         (when (string? field-name)
           humanized-name)
@@ -257,9 +209,8 @@
                 :long
                 style)]
     (->> (field-display-name-initial-display-name
-          query stage-number
-          (lib.field.display-name/remove-replaced-bucket-name col (:lib/temporal-unit col) (:lib/binning col))
-          style)
+          query
+          (lib.field.display-name/remove-replaced-bucket-name col (:lib/temporal-unit col) (:lib/binning col)))
          (field-display-name-add-join-alias query stage-number col style)
          (field-display-name-add-binning col)
          (field-display-name-add-bucketing col))))

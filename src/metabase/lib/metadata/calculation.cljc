@@ -663,8 +663,8 @@
        (returned-columns-method query stage-number x options)))))
 
 (mu/defn returned-columns-for-next-stage :- [:maybe ::returned-columns]
-  "The [[returned-columns]] of an earlier stage, a Card or a join, for the stage that uses them. The display names that
-  Lib computes for them have the `:long` style; the saved display names of a Card stay as they are."
+  "The [[returned-columns]] of an earlier stage or a join, for the stage that uses them. The display names that Lib
+  computes for them have the `:long` style; the saved display names of a Card stay as they are."
   ([query :- ::lib.schema/query
     x     :- ::returned-columns-arg]
    (returned-columns-for-next-stage query -1 x))

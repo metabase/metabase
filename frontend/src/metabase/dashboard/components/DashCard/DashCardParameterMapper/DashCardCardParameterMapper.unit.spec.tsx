@@ -1212,7 +1212,7 @@ describe("DashCardParameterMapper connected to the dashboard store", () => {
       [
         "a breakout of the last stage",
         MULTI_STAGE_QUESTION,
-        ["Created At: Month: Year"],
+        ["Created At: Year"],
       ],
       [
         "a breakout by an expression",
