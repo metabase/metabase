@@ -270,16 +270,24 @@
       (is (=? {:database-partitioned true}
               (lib.metadata/field mp (:id buyer-id)))))))
 
+(defn- segment-definition
+  "A Segment definition on `table`."
+  [{db-id :db_id, table-id :id}]
+  (let [mp (lib.metadata.jvm/application-database-metadata-provider db-id)]
+    (-> (lib/query mp (lib.metadata/table mp table-id))
+        (lib/filter (lib/= 1 1)))))
+
 (deftest ^:synchronized required-filter-and-default-segment-metadata-test
   (mt/with-temp [:model/Database          db           {:engine :h2}
                  :model/Table             with-rule    {:name "WITH_RULE" :db_id (:id db)}
                  :model/Table             without-rule {:name "WITHOUT_RULE" :db_id (:id db)}
                  :model/Field             date-field   {:name "CREATED_AT" :table_id (:id with-rule)
                                                         :base_type :type/DateTime :effective_type :type/DateTime}
-                 :model/Segment           segment      {:table_id (:id with-rule)}
+                 :model/Segment           segment      {:definition (segment-definition with-rule)}
                  :model/TableUserSettings _            {:table_id (:id with-rule) :default_segment_id (:id segment)}
                  :model/Table             archived-default {:name "ARCHIVED_DEFAULT" :db_id (:id db)}
-                 :model/Segment           archived-segment {:table_id (:id archived-default) :archived true}
+                 :model/Segment           archived-segment {:definition (segment-definition archived-default)
+                                                            :archived   true}
                  :model/TableUserSettings _            {:table_id           (:id archived-default)
                                                         :default_segment_id (:id archived-segment)}]
     (let [default {:type "relative-date" :value -30 :unit "day"}]
@@ -303,6 +311,16 @@
                                :required-filter-set-at :default-segment-id]))))
         (testing "a Table whose default segment is archived returns no default segment"
           (is (nil? (:default-segment-id (lib.metadata/table mp (:id archived-default))))))))))
+
+(deftest ^:synchronized default-segment-of-another-table-metadata-test
+  (testing "a Table whose default segment is a segment of another Table returns no default segment"
+    (mt/with-temp [:model/Database          db      {:engine :h2}
+                   :model/Table             orders  {:db_id (:id db)}
+                   :model/Table             people  {:db_id (:id db)}
+                   :model/Segment           segment {:definition (segment-definition people)}
+                   :model/TableUserSettings _       {:table_id (:id orders) :default_segment_id (:id segment)}]
+      (let [mp (lib.metadata.jvm/application-database-metadata-provider (:id db))]
+        (is (nil? (:default-segment-id (lib.metadata/table mp (:id orders)))))))))
 
 (deftest ^:parallel data-sensitivity-metadata-test
   (mt/with-temp [:model/Database db      {:engine :h2}

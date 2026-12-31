@@ -887,7 +887,8 @@
                        {:description "Public telemetry relay requests rejected without forwarding, by relay and reason."
                         :labels [:relay :reason]})
    (prometheus/counter :metabase-required-filter/rejections
-                       {:description "Requests rejected for lacking a Table's required filter, by where the check ran."
+                       {:description (str "Requests rejected, and exploration queries marked as failed, for lacking a "
+                                          "Table's required filter, by where the check ran.")
                         :labels [:source]})
    (prometheus/gauge :metabase-memoize/cache-size
                      {:description "Number of entries currently held in a monitored in-memory memoization cache."

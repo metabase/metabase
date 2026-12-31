@@ -3121,6 +3121,19 @@
   (mt/with-dynamic-fn-redefs [query-perms/check-run-permissions-for-queries (fn [_] nil)]
     (apply eqr/create-ephemeral-card-for-exploration-queries! args)))
 
+(deftest exploration-append-result-without-required-filter-test
+  (testing "a result whose query has no filter on its Table's required field can be added to the summary"
+    (mt/with-model-cleanup [:model/User]
+      (let [[u] (user/create-users! [{:email "append-required-filter@example.com"}])]
+        (mt/with-temp [:model/Card metric (valid-metric-card (:id u))]
+          (let [{:keys [exploration-id document-id query-ids]} (two-ready-queries! u metric)]
+            (mt/with-temp-vals-in-db :model/Table (mt/id :venues)
+                                     {:required_filter_field_id (mt/id :venues :price)
+                                      :required_filter_set_at   (t/offset-date-time)}
+              (mt/user-http-request u :post 200 (format "exploration/%d/summary/append" exploration-id)
+                                    (assoc append-display+viz :exploration_query_ids (take 1 query-ids)))
+              (is (= 1 (t2/count :model/Card :document_id document-id))))))))))
+
 (deftest composite-snapshot-carries-a-data-access-token-test
   (testing "A multi-query composite snapshot is stamped with its sources' data-access lens — without one the
             read gate denies the embed to every non-superuser, including the collaborators it was added for"

@@ -265,6 +265,10 @@
              (set (keys (lib/required-filter-rule
                          (orders-query (provider {} [{:id              (meta/id :orders :created-at)
                                                       :visibility-type :sensitive}]))))))))
+    (testing "the required field is a field of another Table: the segment only"
+      (is (= #{:segment}
+             (set (keys (lib/required-filter-rule
+                         (orders-query (provider {:required-filter-field-id (meta/id :people :created-at)}))))))))
     (testing "the Table has no rule and no default segment"
       (is (nil? (lib/required-filter-rule
                  (orders-query (provider {:required-filter-field-id nil, :default-segment-id nil}))))))))

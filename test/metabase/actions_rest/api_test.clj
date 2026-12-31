@@ -4,6 +4,7 @@
   (:require
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.actions-rest.api :as api.action]
    [metabase.analytics.snowplow-test :as snowplow-test]
@@ -1472,3 +1473,16 @@
         (testing "DELETE /api/action/:action-id accepts an entity id"
           (mt/user-http-request :crowberto :delete 204 (str "action/" entity-id))
           (is (not (t2/exists? :model/Action :id action-id))))))))
+
+(deftest fetch-values-on-table-with-required-filter-test
+  (testing "POST /api/action/:id/execute/values returns the row of a Table with a required filter"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-actions [_ {:type :model :dataset_query (let [mp (mt/metadata-provider)]
+                                                         (lib/query mp (lib.metadata/table mp (mt/id :categories))))}
+                        {action-id :action-id} {:type :implicit :kind "row/update"}]
+        (mt/with-temp-vals-in-db :model/Table (mt/id :categories)
+                                 {:required_filter_field_id (mt/id :categories :name)
+                                  :required_filter_set_at   (t/offset-date-time)}
+          (is (= {:id 1, :name "African"}
+                 (mt/user-http-request :crowberto :post 200 (format "action/%d/execute/values" action-id)
+                                       {:parameters {"id" 1}}))))))))

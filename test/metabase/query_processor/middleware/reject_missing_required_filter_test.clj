@@ -34,12 +34,18 @@
                 {:tables [{:id (mt/id :orders), :required-filter-field-id (mt/id :orders :created_at)}]}
                 extra))))
 
+(defn- process-written-query
+  "Runs `query` against `mp` as an entry point runs a query that a person or an agent wrote."
+  [mp query]
+  (binding [qp.i/*check-required-filter* true]
+    (qp/process-query (lib/query mp query))))
+
 (defn- run [mp query]
-  (mt/rows (qp/process-query (lib/query mp query))))
+  (mt/rows (process-written-query mp query)))
 
 (defn- missing-filter-error [mp query]
   (try
-    (qp/process-query (lib/query mp query))
+    (process-written-query mp query)
     nil
     (catch clojure.lang.ExceptionInfo e
       e)))
@@ -83,9 +89,24 @@
                             (qp/process-query query)
                             (call-count)))]
         (count-calls)
-        (is (= (binding [qp.i/*skip-required-filter-check* true]
-                 (count-calls))
-               (count-calls)))))))
+        (is (= (count-calls)
+               (binding [qp.i/*check-required-filter* true]
+                 (count-calls))))))))
+
+(deftest ^:parallel query-built-by-metabase-test
+  (testing "a query with a user runs without the filter unless an entry point turns the check on"
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [mp (orders-rule-provider)]
+        (is (= 1 (count (mt/rows (qp/process-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                       (lib/limit 1)))))))))))
+
+(deftest ^:parallel skip-inside-entry-point-test
+  (testing "a query Metabase builds while it runs a user's query is not checked"
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [mp (orders-rule-provider)]
+        (binding [qp.i/*skip-required-filter-check* true]
+          (is (= 1 (count (run mp (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                      (lib/limit 1)))))))))))
 
 (deftest ^:parallel no-user-test
   (testing "a query with no user, such as sync, runs"
@@ -141,7 +162,8 @@
   (do-with-orders-rule!
    (fn []
      (let [query (unfiltered-orders-query)]
-       (doseq [[endpoint body context] (dataset-requests query)]
+       (doseq [[endpoint body context] (conj (dataset-requests query)
+                                             ["dataset/stats" query "filter-stats"])]
          (testing (str "POST /api/" endpoint " responds with a 400 and a message that names the Table and the field")
            (is (=? {:status 400
                     :body   {:status           "failed"

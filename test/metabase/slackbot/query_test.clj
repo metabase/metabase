@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.channel.render.core :as channel.render]
    [metabase.config.core :as config]
    [metabase.dynamic-goals.core :as dynamic-goals]
@@ -56,6 +57,19 @@
           (let [col-names (map :name (get-in results [:data :cols]))]
             (is (some #(re-find #"(?i)category" %) col-names))
             (is (some #(re-find #"(?i)count" %) col-names))))))))
+
+(deftest execute-adhoc-query-required-filter-test
+  (testing "execute-adhoc-query rejects a query with no filter on its Table's required field"
+    (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                             {:required_filter_field_id (mt/id :orders :created_at)
+                              :required_filter_set_at   (t/offset-date-time)}
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [mp (mt/metadata-provider)]
+          (is (=? {:status :failed
+                   :error  "Queries on Orders need a filter on Created At."}
+                  (slackbot.query/execute-adhoc-query
+                   (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                       (lib/limit 5))))))))))
 
 (deftest chart-query-runs-name-their-reply-test
   (testing "a chart's query run names the Metabot reply it belongs to in :info (BOT-2381)"

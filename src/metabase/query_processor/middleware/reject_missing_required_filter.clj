@@ -12,10 +12,11 @@
    [metabase.query-processor.middleware.permissions :as qp.perms]))
 
 (defn- skip-check?
-  "Queries with no user are run by Metabase itself, as are queries that read the values of a Table. Saved cards and
+  "Only a query that has a user and is run with [[qp.i/*check-required-filter*]] true is checked. Saved cards and
   dashboard filter values come from saved content."
   []
-  (or (nil? api/*current-user-id*)
+  (or (not qp.i/*check-required-filter*)
+      (nil? api/*current-user-id*)
       qp.perms/*card-id*
       qp.perms/*param-values-query*
       qp.i/*skip-required-filter-check*))
@@ -40,12 +41,12 @@
                false))))))
 
 (defn reject-missing-required-filter
-  "Around middleware. Throw a 400 if an ad-hoc query starts from a Table whose required filter is in effect and has no
-  first-stage filter on the required field. Superusers are checked too. Runs before preprocessing expands segments, so
-  only the filters the user wrote count. A user who can't build queries on the Table gets the error of the permissions
-  check instead, because this error names the Table. It names the field only when the user's column sandbox keeps it.
-  A query run as an edit of a pre-existing question the user can read, named by [[qp.i/*edited-question-id*]], is not
-  rejected."
+  "Around middleware. Throw a 400 if an ad-hoc query run with [[qp.i/*check-required-filter*]] true starts from a
+  Table whose required filter is in effect and has no first-stage filter on the required field. Superusers are checked
+  too. Runs before preprocessing expands segments, so only the filters the user wrote count. A user who can't build
+  queries on the Table gets the error of the permissions check instead, because this error names the Table. It names the
+  field only when the user's column sandbox keeps it. A query run as an edit of a pre-existing question the user can
+  read, named by [[qp.i/*edited-question-id*]], is not rejected."
   [qp]
   (fn [query rff]
     (when-not (skip-check?)

@@ -22,6 +22,8 @@
    [metabase.explorations.runner :as runner]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.mq.core :as mq]
    [metabase.mq.queue.registry :as q.registry]
    [metabase.mq.test-util :as mq.tu]
@@ -318,6 +320,65 @@
           "the failure propagates, so mq retries the batch with backoff")
       (is (= [] @failed)
           "and nothing was stamped terminally on the way out — the batch is going to be retried"))))
+
+(defn- missing-required-filter-error []
+  (let [mp (lib.tu/merged-mock-metadata-provider
+            meta/metadata-provider
+            {:tables [{:id (meta/id :orders), :required-filter-field-id (meta/id :orders :created-at)}]})]
+    (-> (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+        lib/required-filter-violation
+        (lib/required-filter-violation-error true))))
+
+(deftest whole-batch-of-required-filter-failures-is-recorded-not-rethrown-test
+  (testing "a retry cannot add a filter that a Table's rule needs, so a batch in which every message lacks one is
+            recorded at once and the user does not wait out the backoff ladder"
+    (let [error   (missing-required-filter-error)
+          failed  (atom [])
+          handle! (fn [_] (throw error))
+          fail!   (fn [msg e] (swap! failed conj [msg (ex-message e)]) 7)]
+      (is (= #{7} (#'explorations.queues/deliver-batch! [{:id 1} {:id 2}] handle! fail!)))
+      (is (= [[{:id 1} "Queries on Orders need a filter on Created At."]
+              [{:id 2} "Queries on Orders need a filter on Created At."]]
+             @failed)))))
+
+(deftest required-filter-rejection-is-counted-once-test
+  (testing "a query counts as one required filter rejection when it is marked as failed for a missing filter"
+    (do-with-fixtures!
+     (fn [{:keys [card thread]}]
+       (mt/with-prometheus-system! [_ system]
+         (let [rejections (fn [] (mt/metric-value system :metabase-required-filter/rejections {:source "exploration"}))
+               query!     (fn [] (insert-query! (:id thread) (:id card) (venues-query)))
+               deliver!   (fn [query-id error]
+                            (#'explorations.queues/deliver-batch! [{:query-id query-id}]
+                                                                  (fn [_] (throw error))
+                                                                  @#'explorations.queues/mark-query-errored!))]
+           (testing "another failure is not counted"
+             (deliver! (query!) (ex-info "the warehouse is down" {}))
+             (is (== 0 (rejections))))
+           (testing "a query canceled before its failure is recorded is not counted"
+             (let [query-id (query!)]
+               (t2/update! :model/ExplorationQuery :id query-id {:status "canceled"})
+               (deliver! query-id (missing-required-filter-error))
+               (is (== 0 (rejections)))))
+           (testing "a query delivered twice is counted once"
+             (let [query-id (query!)]
+               (deliver! query-id (missing-required-filter-error))
+               (deliver! query-id (missing-required-filter-error))
+               (is (= "error" (status query-id)))
+               (is (== 1 (rejections)))))))))))
+
+(deftest outage-with-a-required-filter-failure-is-rethrown-test
+  (testing "a query that lacks a Table's required filter does not stop the retry of batch-mates that hit an outage"
+    (let [failed  (atom [])
+          handle! (fn [{:keys [id]}]
+                    (throw (if (= id 1)
+                             (missing-required-filter-error)
+                             (ex-info "the warehouse is down" {}))))
+          fail!   (fn [msg _e] (swap! failed conj msg) 7)]
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo #"the warehouse is down"
+           (#'explorations.queues/deliver-batch! [{:id 1} {:id 2} {:id 3}] handle! fail!)))
+      (is (= [] @failed)))))
 
 (deftest lone-failing-message-is-recorded-not-rethrown-test
   (testing "a batch of one that fails is far more likely a bad query than an outage — there are no

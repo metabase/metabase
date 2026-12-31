@@ -4,6 +4,9 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.test :as met]
+   [metabase.explorations.query-plan.context :as qp.context]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -59,6 +62,38 @@
           (is (=? {:status "failed"
                    :error  "Queries on Orders need a filter on Total."}
                   (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))))))
+
+(defn- orders-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :orders)))))
+
+(deftest ^:synchronized exploration-query-hidden-required-field-test
+  (testing "an exploration of a metric with no filter does not name or add a required field the creator cannot see"
+    (met/with-gtaps! {:gtaps {:orders {:query (let [query (orders-query)]
+                                                (lib/with-fields query
+                                                  (for [column [:id :user_id :product_id :total]]
+                                                    (lib.metadata/field query
+                                                                        (mt/id :orders column)))))}}}
+      (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                               {:required_filter_field_id (mt/id :orders :created_at)
+                                :required_filter_default  {:type "relative-date", :value -30, :unit "day"}
+                                :required_filter_set_at   (t/offset-date-time)}
+        (mt/with-temp [:model/Card              {card-id :id}        {:type          :metric
+                                                                      :dataset_query (lib/aggregate (orders-query)
+                                                                                                    (lib/count))}
+                       :model/Exploration       {exploration-id :id} {:name "x"}
+                       :model/ExplorationThread {thread-id :id}      {:exploration_id exploration-id}
+                       :model/ExplorationBlock  {block-id :id}       {:exploration_thread_id thread-id
+                                                                      :metrics               [{:card_id card-id}]
+                                                                      :dimensions            [{:dimension-id "d1"}]}
+                       :model/ExplorationPage   {page-id :id}        {:exploration_block_id block-id
+                                                                      :card_id              card-id
+                                                                      :dimension_id         "d1"
+                                                                      :query_type           "default"}]
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               (re-pattern masked-message)
+               (qp.context/build-row-context {:card_id card-id, :dimension_id "d1", :page_id page-id}))))))))
 
 (deftest ^:synchronized query-metadata-statement-count-does-not-grow-with-sandboxed-rules-test
   (testing "the query metadata's app DB statement count does not depend on how many sandboxed Tables have a rule"

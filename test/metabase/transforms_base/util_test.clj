@@ -5,6 +5,7 @@
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.sync :as sync]
    [metabase.test :as mt]
@@ -236,3 +237,22 @@
       (is (= 9 (:transform/checkpoint-field-id attrs)))
       (is (string? (:transform/checkpoint-hi attrs)))
       (is (re-find #"2024-01-16" (:transform/checkpoint-hi attrs))))))
+
+(deftest get-source-range-params-required-filter-test
+  (testing "a user's run of an incremental transform reads the range of a source Table with a required filter"
+    (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                             {:required_filter_field_id (mt/id :orders :created_at)
+                              :required_filter_set_at   (t/offset-date-time)}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [mp    (mt/metadata-provider)
+              query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+          (is (=? {:hi             {:value some?}
+                   :rows-available 18760}
+                  (transforms-base.u/get-source-range-params
+                   {:source {:type                        :query
+                             :query                       query
+                             :source-incremental-strategy {:type                       "checkpoint"
+                                                           :checkpoint-filter-field-id (mt/id :orders :id)}}
+                    :target {:type     "table-incremental"
+                             :name     "orders_copy"
+                             :database (mt/id)}}))))))))

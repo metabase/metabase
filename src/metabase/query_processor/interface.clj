@@ -22,6 +22,12 @@
   false)
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *check-required-filter*
+  "Whether to check a query for its Table's required filter. Only the queries of an entry point that binds it to true
+  are checked."
+  false)
+
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *skip-required-filter-check*
   "True while Metabase runs a query that the user did not write: one it builds itself to read the values of a Table,
   or a measure that a dynamic goal runs as saved. Such a query is not checked for the Table's required filter. It is a

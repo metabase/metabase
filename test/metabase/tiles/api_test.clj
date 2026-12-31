@@ -3,6 +3,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.tiles.api-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.api.macros :as api.macros]
    [metabase.lib.core :as lib]
@@ -86,6 +87,18 @@
                :query (json/encode (venues-query))
                :latField (encoded-lat-field-ref :mbql)
                :lonField (encoded-lon-field-ref :mbql))))))
+
+(deftest ad-hoc-query-on-table-with-required-filter-test
+  (testing "GET /api/tiles/:zoom/:x/:y returns a tile for a query with no filter on the Table's required field"
+    (mt/with-temp-vals-in-db :model/Table (mt/id :people)
+                             {:required_filter_field_id (mt/id :people :created_at)
+                              :required_filter_set_at   (t/offset-date-time)}
+      (is (png? (mt/user-http-request
+                 :crowberto :get 200 "tiles/4/2/4"
+                 :query (json/encode (let [mp (mt/metadata-provider)]
+                                       (lib/query mp (lib.metadata/table mp (mt/id :people)))))
+                 :latField (encoded-lat-field-ref :mbql)
+                 :lonField (encoded-lon-field-ref :mbql)))))))
 
 (deftest ^:parallel data-app-tiles-test
   (testing "a data app's tile requests, which reach the server with the data-app marker, are answered"

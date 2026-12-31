@@ -179,7 +179,7 @@
 
 (mr/def ::write-opts
   "The options the write functions of most models take: `:writer`, who writes when it is not a user, `:context`, and
-  `:copy?`, true when a user's write creates copies of stored rows."
+  `:copy?`, true when a user's write creates copies of stored rows, or a card for a result that is already stored."
   [:maybe [:map {:closed true}
            [:writer  {:optional true} [:enum :import :revert :replacement :sync :cascade]]
            [:context {:optional true} [:maybe ::context]]

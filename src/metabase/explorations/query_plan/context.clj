@@ -19,8 +19,11 @@
    [metabase.explorations.query-plan.mbql :as qp.mbql]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.metrics.core :as metrics]
-   [metabase.util :as u]))
+   [metabase.permissions.core :as perms]
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -337,6 +340,21 @@
           card
           explore-filters))
 
+(mu/defn- apply-required-filter-default :- [:map [:dataset_query :map]]
+  "The metric `card` with the default of the starting Table's required filter added to its `dataset_query`, unchanged
+  when the query needs none. Throws a 400 when the rule has no default value that fits the field, or when the current
+  user's column sandbox hides the field, which the default would show."
+  [mp   :- ::lib.schema.metadata/metadata-provider
+   card :- [:map [:dataset_query :map]]]
+  (let [query (lib/query mp (:dataset_query card))]
+    (if-let [violation (lib/required-filter-violation query)]
+      (let [visible?                    (perms/sandbox-keeps-field? (:field violation))
+            {:keys [query needs-value]} (lib/apply-required-filter-default query)]
+        (when (or needs-value (not visible?))
+          (throw (lib/required-filter-violation-error violation visible?)))
+        (assoc card :dataset_query query))
+      card)))
+
 (defn build-row-context
   "Resolve everything the variant multimethods need to finalize a single
   pending `ExplorationQuery` row at execution time. Returns the ctx map
@@ -364,7 +382,8 @@
             ;; the block's metric selection; bake them into the Card query so all variants inherit.
             ;; An unresolvable filter throws out of here — the runner records a row-level error
             ;; rather than render an unfiltered chart the title still labels with the segment.
-            card            (apply-explore-filters mp card explore-filters)
+            card            (->> (apply-explore-filters mp card explore-filters)
+                                 (apply-required-filter-default mp))
             target          (qp.mbql/find-dimension-target dimension_id mappings)
             segment         (when segment_id
                               (try

@@ -2132,6 +2132,24 @@
                  :required_filter_set_at   nil}
                 (put! {:required_filter_field_id nil})))))))
 
+(deftest default-segment-moved-to-another-table-test
+  (testing "a Table whose default segment moves to another Table has no default segment, and new queries on it run"
+    (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id) (mt/id :orders))}]
+      (mt/with-temp [:model/TableUserSettings _ {:table_id           (mt/id :orders)
+                                                 :default_segment_id segment-id}]
+        (let [path              (str "table/" (mt/id :orders))
+              default-segment   #(:default_segment_id (mt/user-http-request :crowberto :get 200 path))
+              people            (lib/query (mt/metadata-provider)
+                                           (lib.metadata/table (mt/metadata-provider) (mt/id :people)))
+              people-definition (lib/filter people (lib/> (lib.metadata/field people (mt/id :people :id)) 1))]
+          (is (= segment-id (default-segment)))
+          (mt/user-http-request :crowberto :put 200 (str "segment/" segment-id)
+                                {:definition       people-definition
+                                 :revision_message "moved to People"})
+          (is (nil? (default-segment)))
+          (is (=? {:status "completed"}
+                  (mt/user-http-request :crowberto :get 202 (str path "/data")))))))))
+
 (deftest required-filter-update-rejects-test
   (mt/with-temp [:model/Table   {table-id :id}     {:db_id (mt/id)}
                  :model/Table   {other-table :id}  {:db_id (mt/id)}

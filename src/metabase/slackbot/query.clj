@@ -7,6 +7,7 @@
    [metabase.formatter.core :as formatter]
    [metabase.lib.core :as lib]
    [metabase.query-processor.core :as qp]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.slackbot.db :as slackbot.db]
@@ -58,13 +59,14 @@
   ([query]
    (execute-adhoc-query query nil))
   ([query link]
-   (qp/process-query
-    (-> query
-        qp/userland-query-with-default-constraints
-        (update :info merge
-                (select-keys link link-keys)
-                {:executed-by api/*current-user-id*
-                 :context     :slackbot})))))
+   (binding [qp.i/*check-required-filter* true]
+     (qp/process-query
+      (-> query
+          qp/userland-query-with-default-constraints
+          (update :info merge
+                  (select-keys link link-keys)
+                  {:executed-by api/*current-user-id*
+                   :context     :slackbot}))))))
 
 (defn- generate-adhoc-png
   "Render query results to PNG."

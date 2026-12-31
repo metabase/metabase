@@ -33,11 +33,13 @@
     (lib.metadata.protocols/table (lib.metadata/->metadata-provider query) table-id)))
 
 (defn- required-field
-  "The required field of `table`, or nil when the Table has none or the field is inactive, sensitive or retired."
+  "The required field of `table`, or nil when the Table has none or the field is inactive, sensitive, retired or a field
+  of another Table."
   [query table]
   (when-let [field-id (:required-filter-field-id table)]
     (when-let [field (lib.metadata/field query field-id)]
-      (when ((lib.metadata.protocols/active-column-pred) field)
+      (when (and (= (:table-id field) (:id table))
+                 ((lib.metadata.protocols/active-column-pred) field))
         field))))
 
 (defn- refers-to-field?
@@ -148,8 +150,8 @@
 
 (mu/defn required-filter-rule :- [:maybe ::rule]
   "The parts of the rule of the Table that `query` starts from that are in effect, or nil when none is. A required field
-  that is inactive, sensitive or retired, a default value that does not fit the field, and an archived default segment
-  are left out."
+  that is inactive, sensitive, retired or of another Table, and a default value that does not fit the field, are left
+  out. The Table's metadata already leaves out a default segment that is archived or of another Table."
   [query :- ::lib.schema/query]
   (when-let [table (starting-table query)]
     (let [field   (required-field query table)

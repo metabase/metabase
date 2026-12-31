@@ -8,6 +8,7 @@
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.error-type :as qp.error-type]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -151,7 +152,9 @@
                          :info        (merge (run-link options)
                                              {:executed-by api/*current-user-id*
                                               :context     context})))]
-    (run-bounded! #(qp/process-query query) options)))
+    (run-bounded! #(binding [qp.i/*check-required-filter* true]
+                     (qp/process-query query))
+                  options)))
 
 (defn- page
   "The page `{:cols :rows :returned :truncated?}` of a `result` run for `row-limit` rows and one more.

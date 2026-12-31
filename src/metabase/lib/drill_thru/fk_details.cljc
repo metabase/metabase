@@ -20,6 +20,9 @@
   - Preserve filters from the original query that use `=` operator and are based on **other** FK columns targeting the
     same FK table as the selected FK. This can only happen when the target table's PK consists of multiple columns.
 
+  - Add the target table's required filter with its default value, if the table has both and the filters above do not
+    already include that column. Add nothing if the original query starts from the same table without that filter
+
   Question transformation:
 
   - Set default display
@@ -37,6 +40,7 @@
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.query :as lib.query]
+   [metabase.lib.required-filter :as lib.required-filter]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.drill-thru :as lib.schema.drill-thru]
    [metabase.lib.types.isa :as lib.types.isa]
@@ -92,9 +96,14 @@
                                      :when (and other-fk-target
                                                 (= (:table-id other-fk-target) (:id fk-column-table)) ; FK to this table
                                                 (not= (:id other-fk-target) fk-column-id))] ; But not this column
-                                 (lib.filter/= other-fk-target (first (:args parts))))]
-          (reduce
-           #(lib.filter/filter %1 stage-number %2)
-           (lib.query/query query fk-column-table)
-           (concat other-fk-filters
-                   [(lib.filter/= fk-column object-id)])))))))
+                                 (lib.filter/= other-fk-target (first (:args parts))))
+              details-query    (reduce #(lib.filter/filter %1 stage-number %2)
+                                       (lib.query/query query fk-column-table)
+                                       (concat other-fk-filters
+                                               [(lib.filter/= fk-column object-id)]))
+              ;; Only a question that is exempt from the rule runs without the filter. Its drills are exempt too.
+              runs-without-required-filter? (= (:id fk-column-table)
+                                               (-> (lib.required-filter/required-filter-violation query) :table :id))]
+          (if runs-without-required-filter?
+            details-query
+            (:query (lib.required-filter/apply-required-filter-default details-query))))))))
