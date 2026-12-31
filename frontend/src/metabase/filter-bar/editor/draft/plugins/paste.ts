@@ -72,8 +72,8 @@ const handlePaste = (editor: Editor, event: ClipboardEvent) => {
 };
 
 /**
- * Handles paste within a values draft input. If newline/tab-separated values are pasted, they are
- * added as individual values.
+ * Handles paste of newline/tab-separated values within a draft input. In a list of values each one
+ * is added as an individual value; any other input gets them as comma-separated text.
  */
 export const createDraftPaste = () =>
   Extension.create({
