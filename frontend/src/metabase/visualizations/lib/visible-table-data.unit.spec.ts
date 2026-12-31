@@ -31,41 +31,6 @@ describe("getVisibleTableData", () => {
     expect(rows).toEqual([[]]);
   });
 
-  it.each(["details-only", "sensitive", "retired"] as const)(
-    "hides %s columns unless asked to show them",
-    (visibility_type) => {
-      const series: RawSeries = [
-        {
-          card: createMockCard({ display: "table" }),
-          data: createMockDatasetData({
-            cols: [
-              createMockColumn({ name: "NAME" }),
-              createMockColumn({ name: "DETAIL", visibility_type }),
-            ],
-            rows: [["Widget", "d"]],
-          }),
-        },
-      ];
-      const settings = {
-        "table.columns": [
-          { name: "NAME", enabled: true },
-          { name: "DETAIL", enabled: true },
-        ],
-      };
-
-      expect(getVisibleTableData({ series, settings }).rows).toEqual([
-        ["Widget"],
-      ]);
-      expect(
-        getVisibleTableData({
-          series,
-          settings,
-          isShowingDetailsOnlyColumns: true,
-        }).rows,
-      ).toEqual([["Widget", "d"]]);
-    },
-  );
-
   it("keeps details-only columns while honoring hidden ones when the flags split", () => {
     const series: RawSeries = [
       {

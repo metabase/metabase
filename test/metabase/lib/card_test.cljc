@@ -1248,6 +1248,31 @@
              (price (long-returned-columns query))
              (price (lib/returned-columns (lib/append-stage query))))))))
 
+(deftest ^:parallel saved-coercion-that-field-does-not-have-test
+  (testing "a card and a question on it have the current type of a field, also if its coercion changed after the card was saved"
+    (let [with-coercion (fn [coercion effective-type]
+                          (lib.tu/merged-mock-metadata-provider
+                           meta/metadata-provider
+                           {:fields [{:id                (meta/id :orders :quantity)
+                                      :coercion-strategy coercion
+                                      :effective-type    effective-type}]}))
+          orders        (fn [mp]
+                          (lib/query mp (lib.metadata/table mp (meta/id :orders))))
+          saved         (long-returned-columns (orders (with-coercion :Coercion/UNIXSeconds->DateTime :type/Instant)))]
+      (doseq [card-type                 [:question :model]
+              [coercion effective-type] [[:Coercion/UNIXSeconds->DateTime :type/Instant]
+                                         [:Coercion/UNIXMilliSeconds->DateTime :type/DateTime]
+                                         [nil :type/Integer]]]
+        (testing [card-type coercion]
+          (let [mp (with-coercion coercion effective-type)
+                mp (mock-card-provider mp 1 card-type (orders mp) saved)
+                mp (mock-card-provider mp 2 :question (lib/query mp (lib.metadata/card mp 1)) saved)]
+            (doseq [card-id [1 2]]
+              (is (= effective-type
+                     (->> (lib/returned-columns (lib/query mp (lib.metadata/card mp card-id)))
+                          (m/find-first #(= (:name %) "QUANTITY"))
+                          :effective-type))))))))))
+
 (deftest ^:parallel renamed-bucketed-column-of-model-test
   (testing "the name that a model gives a bucketed or binned column is final"
     (let [orders (lib/query meta/metadata-provider (meta/table-metadata :orders))

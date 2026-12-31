@@ -87,12 +87,11 @@
   (some #(= (:name %) "pivot-grouping") cols))
 
 (defn- hidden-by-display?
-  "The table viz hides `:details-only`, `:sensitive` and `:retired` columns whatever `table.columns` says, so a table
-  export drops them too. Object detail shows them and charts plot whatever they are given, so every other display keeps
-  them (#70909)."
+  "The table viz hides `:details-only` columns whatever `table.columns` says, so a table export drops them too. Object
+  detail shows them and charts plot whatever they are given, so every other display keeps them (#70909)."
   [display col]
   (and (= display :table)
-       (contains? #{:details-only :sensitive :retired} (:visibility_type col))))
+       (= (:visibility_type col) :details-only)))
 
 (defn- setting-value
   "Look up `k` in a viz-settings map that may be keyed by either keywords or strings."

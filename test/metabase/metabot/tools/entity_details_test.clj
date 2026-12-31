@@ -1689,6 +1689,35 @@
                 (is (contains? (names :rasta card-id) "Total"))
                 (is (not-any? #{"Private total" "Private bonus"} (names :rasta card-id)))))))))))
 
+(deftest pivot-question-on-unreadable-model-test
+  (testing "the details of a question have the names of its model, also if it is a pivot table and the user can't read the model"
+    (mt/with-temp [:model/Collection {private-id :id} {}
+                   :model/Collection {public-id :id} {}]
+      (perms/revoke-collection-permissions! (perms/all-users-group) private-id)
+      (perms/grant-collection-read-permissions! (perms/all-users-group) public-id)
+      (let [mp     (mt/metadata-provider)
+            orders (mt/card-with-source-metadata-for-query (lib/query mp (lib.metadata/table mp (mt/id :orders))))]
+        (mt/with-temp [:model/Card {model-id :id} (-> orders
+                                                      (assoc :type :model, :collection_id private-id)
+                                                      (update :result_metadata
+                                                              (partial mapv #(cond-> %
+                                                                               (= (:name %) "CREATED_AT") (assoc :display_name "Ordered on")))))]
+          (let [mp       (mt/metadata-provider)
+                query    (lib/query mp (lib.metadata/card mp model-id))
+                question (lib/breakout query (m/find-first #(= (:name %) "CREATED_AT") (lib/breakoutable-columns query)))]
+            ;; for a pivot table, the tool gives the columns that its query can group by
+            (doseq [[display expected] {:table "Ordered on: Day", :pivot "Ordered on"}]
+              (mt/with-temp [:model/Card {question-id :id} (assoc (mt/card-with-source-metadata-for-query question)
+                                                                  :display       display
+                                                                  :collection_id public-id)]
+                (testing display
+                  (is (=? [{:display_name expected}]
+                          (mt/with-test-user :rasta
+                            (get-in (entity-details/get-table-details {:entity-type        :question
+                                                                       :entity-id          question-id
+                                                                       :with-field-values? false})
+                                    [:structured-output :fields])))))))))))))
+
 (deftest metric-on-unreadable-card-test
   (testing "the metric tools don't give what changed in a Card that the user can't read"
     (mt/with-temp [:model/Collection {private-id :id} {}

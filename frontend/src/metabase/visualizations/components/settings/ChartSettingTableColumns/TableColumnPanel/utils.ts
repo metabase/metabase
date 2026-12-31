@@ -1,6 +1,5 @@
 import { getColumnIcon } from "metabase/common/utils/columns";
 import type { ContentTranslationFunction } from "metabase/content-translation/types";
-import { isHiddenInTables } from "metabase/visualizations/lib/visible-table-data";
 import type { EditWidgetData } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
@@ -28,7 +27,10 @@ export function getColumnItems(
       const columnIndex = columnIndexes[columnSettingIndex];
       const column = columns[columnIndex];
 
-      if (isShowingDetailsOnlyColumns || !isHiddenInTables(column)) {
+      if (
+        isShowingDetailsOnlyColumns ||
+        column.visibility_type !== "details-only"
+      ) {
         columnItems.push({
           name: column.name,
           enabled: columnSetting.enabled,

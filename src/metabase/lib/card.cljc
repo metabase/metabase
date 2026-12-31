@@ -142,20 +142,27 @@
   references between one another."
   #{})
 
-(mu/defn- with-current-field-status :- [:maybe [:sequential ::lib.schema.metadata/column]]
-  "Give `cols`, the columns from the metadata of `card`, the current `:active` and `:visibility-type` of their Fields.
-  A model keeps its own `:visibility-type`, which people can edit, unless that of the Field is `:sensitive` or
-  `:retired`."
+(mu/defn- with-current-field-properties :- [:maybe [:sequential ::lib.schema.metadata/column]]
+  "Give `cols`, the columns from the metadata of `card`, the current `:active` and `:visibility-type` of their Fields,
+  and the current types of a Field that doesn't have the coercion that was saved. A model keeps its own
+  `:visibility-type`, which people can edit, unless that of the Field is `:sensitive` or `:retired`."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card                  :- ::lib.schema.metadata/card
    cols                  :- [:maybe [:sequential ::lib.schema.metadata/column]]]
   (let [id->field (m/index-by :id (lib.metadata/bulk-metadata metadata-providerable :metadata/column
                                                               (into #{} (keep :id) cols)))]
-    (mapv (fn [col]
-            (let [{:keys [visibility-type], :as field} (id->field (:id col))
+    (mapv (fn [{:keys [id coercion-strategy], :as col}]
+            (let [{:keys [visibility-type], :as field} (id->field id)
                   keep-visibility?                     (and (= (:type card) :model)
-                                                            (not (contains? #{:sensitive :retired} visibility-type)))]
-              (merge col (select-keys field (if keep-visibility? [:active] [:active :visibility-type])))))
+                                                            (not (contains? #{:sensitive :retired} visibility-type)))
+                  old-coercion?                        (and field
+                                                            coercion-strategy
+                                                            (not= coercion-strategy (:coercion-strategy field)))]
+              (merge (cond-> col
+                       old-coercion? (dissoc :coercion-strategy))
+                     (select-keys field (cond-> [:active]
+                                          (not keep-visibility?) (conj :visibility-type)
+                                          old-coercion?          (conj :coercion-strategy :base-type :effective-type))))))
           cols)))
 
 (mu/defn card->underlying-query :- ::lib.schema/query
@@ -305,7 +312,7 @@
    card                  :- ::lib.schema.metadata/card]
   (let [saved-cols (->> (or (not-empty (:fields card)) (:result-metadata card))
                         (->card-metadata-columns metadata-providerable card)
-                        (with-current-field-status metadata-providerable card))]
+                        (with-current-field-properties metadata-providerable card))]
     (cond
       (empty? saved-cols)
       (infer-returned-columns metadata-providerable card)

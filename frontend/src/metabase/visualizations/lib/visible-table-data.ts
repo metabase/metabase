@@ -5,21 +5,12 @@ import {
   isPivoted,
 } from "metabase/viz-core";
 import { findColumnIndexesForColumnSettings } from "metabase-lib/v1/queries/utils/dataset";
-import type { DatasetColumn, DatasetData, RawSeries } from "metabase-types/api";
+import type { DatasetData, RawSeries } from "metabase-types/api";
 
 export type VisibleTableData = Pick<
   DatasetData,
   "cols" | "rows" | "results_timezone" | "rows_truncated" | "sourceRows"
 >;
-
-/** Whether tables leave the column out, whatever the `table.columns` setting says. */
-export function isHiddenInTables({ visibility_type }: DatasetColumn) {
-  return (
-    visibility_type === "details-only" ||
-    visibility_type === "sensitive" ||
-    visibility_type === "retired"
-  );
-}
 
 export function getClassicPivotColumnIndexes(
   data: Pick<DatasetData, "cols">,
@@ -77,7 +68,9 @@ export function getVisibleTableData({
     if (columnIndex < 0) {
       return false;
     }
-    if (isHiddenInTables(cols[columnIndex]) && !isShowingDetailsOnlyColumns) {
+    const isDetailsOnlyColumn =
+      cols[columnIndex].visibility_type === "details-only";
+    if (isDetailsOnlyColumn && !isShowingDetailsOnlyColumns) {
       return false;
     }
     return isShowingDisabledColumns || columnSettings[settingIndex].enabled;
