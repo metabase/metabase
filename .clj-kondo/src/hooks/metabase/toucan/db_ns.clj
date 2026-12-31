@@ -24,7 +24,7 @@
            (= ns-str (str (modules/module-ns-prefix (:metabase/modules config) module) ".db")))
          (re-matches driver-db-namespace ns-str)))))
 
-(defn- test-file?
+(defn test-file?
   "Whether `filename` is in a test source tree. Test namespaces are exempt through the `test-namespaces` group in
   `config.edn`, but helper namespaces like `metabase.sso.test-helpers` don't match that group's pattern."
   [filename]
