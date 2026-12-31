@@ -2,531 +2,531 @@
   "durations": [
     {
       "spec": "../test/scenarios/actions/actions-on-dashboards.cy.spec.js",
-      "duration": 105069
+      "duration": 106090
     },
     {
       "spec": "../test/scenarios/actions/model-actions.cy.spec.ts",
-      "duration": 21880
+      "duration": 22796
     },
     {
       "spec": "../test/scenarios/actions/table-editing.cy.spec.ts",
-      "duration": 9206
+      "duration": 9766
     },
     {
       "spec": "../test/scenarios/admin/admin-reproductions.cy.spec.ts",
-      "duration": 7836
+      "duration": 7973
     },
     {
       "spec": "../test/scenarios/admin/authentication.cy.spec.ts",
-      "duration": 12604
+      "duration": 13269
     },
     {
       "spec": "../test/scenarios/admin/database-connection-strings.cy.spec.ts",
-      "duration": 13183
+      "duration": 13572
     },
     {
       "spec": "../test/scenarios/admin/database-routing/database-routing-admin.cy.spec.ts",
-      "duration": 33351
+      "duration": 34013
     },
     {
       "spec": "../test/scenarios/admin/database-routing/database-routing-usage.cy.spec.ts",
-      "duration": 31330
+      "duration": 31546
     },
     {
       "spec": "../test/scenarios/admin/databases.cy.spec.js",
-      "duration": 59963
+      "duration": 59177
     },
     {
       "spec": "../test/scenarios/admin/databases/database-writable-connection.cy.spec.ts",
-      "duration": 42288
+      "duration": 43659
     },
     {
       "spec": "../test/scenarios/admin/datamodel/datamodel.cy.spec.ts",
-      "duration": 73511
+      "duration": 70457
     },
     {
       "spec": "../test/scenarios/admin/datamodel/segments.cy.spec.ts",
-      "duration": 18559
+      "duration": 18456
     },
     {
       "spec": "../test/scenarios/admin/error-reporting.cy.spec.ts",
-      "duration": 3220
+      "duration": 3537
     },
     {
       "spec": "../test/scenarios/admin/fonts.cy.spec.ts",
-      "duration": 2469
+      "duration": 2525
     },
     {
       "spec": "../test/scenarios/admin/help.cy.spec.ts",
-      "duration": 4843
+      "duration": 4920
     },
     {
       "spec": "../test/scenarios/admin/i18n/content-translation/dashboards-and-questions.cy.spec.ts",
-      "duration": 21303
+      "duration": 21844
     },
     {
       "spec": "../test/scenarios/admin/i18n/content-translation/upload-and-download.cy.spec.ts",
-      "duration": 10220
+      "duration": 10250
     },
     {
       "spec": "../test/scenarios/admin/instance-stats-snowplow.cy.spec.ts",
-      "duration": 728
+      "duration": 758
     },
     {
       "spec": "../test/scenarios/admin/internal-analytics.cy.spec.ts",
-      "duration": 5757
+      "duration": 5773
     },
     {
       "spec": "../test/scenarios/admin/multi-factor-auth.cy.spec.ts",
-      "duration": 59346
+      "duration": 60842
     },
     {
       "spec": "../test/scenarios/admin/oauth-authorizations.cy.spec.ts",
-      "duration": 3037
+      "duration": 3117
     },
     {
       "spec": "../test/scenarios/admin/people.cy.spec.ts",
-      "duration": 34632
+      "duration": 33574
     },
     {
       "spec": "../test/scenarios/admin/performance/caching.cy.spec.ts",
-      "duration": 9330
+      "duration": 9760
     },
     {
       "spec": "../test/scenarios/admin/remote-sync-worktrees.cy.spec.ts",
-      "duration": 17991
+      "duration": 18381
     },
     {
       "spec": "../test/scenarios/admin/remote-sync.cy.spec.ts",
-      "duration": 94912
+      "duration": 94218
     },
     {
       "spec": "../test/scenarios/admin/security-center.cy.spec.ts",
-      "duration": 3526
+      "duration": 3379
     },
     {
       "spec": "../test/scenarios/admin/settings.cy.spec.js",
-      "duration": 70594
+      "duration": 71125
     },
     {
       "spec": "../test/scenarios/admin/sso/sso.cy.spec.ts",
-      "duration": 33152
+      "duration": 35725
     },
     {
       "spec": "../test/scenarios/admin/tenants.cy.spec.ts",
-      "duration": 23357
+      "duration": 22851
     },
     {
       "spec": "../test/scenarios/admin/whitelabel.cy.spec.ts",
-      "duration": 12873
+      "duration": 12935
     },
     {
       "spec": "../test/scenarios/analytics/metabase-track.cy.spec.ts",
-      "duration": 1835
+      "duration": 2030
     },
     {
       "spec": "../test/scenarios/binning/binning.cy.spec.ts",
-      "duration": 6570
+      "duration": 6917
     },
     {
       "spec": "../test/scenarios/collections/cleanup.cy.spec.ts",
-      "duration": 12611
+      "duration": 12418
     },
     {
       "spec": "../test/scenarios/collections/collection-pinned-overview.cy.spec.ts",
-      "duration": 5269
+      "duration": 5755
     },
     {
       "spec": "../test/scenarios/collections/collections.cy.spec.ts",
-      "duration": 28003
+      "duration": 27707
     },
     {
       "spec": "../test/scenarios/collections/instance-analytics.cy.spec.ts",
-      "duration": 24273
+      "duration": 24303
     },
     {
       "spec": "../test/scenarios/collections/permissions.cy.spec.ts",
-      "duration": 75987
+      "duration": 77406
     },
     {
       "spec": "../test/scenarios/collections/personal-collections.cy.spec.ts",
-      "duration": 8581
+      "duration": 9215
     },
     {
       "spec": "../test/scenarios/collections/revision-history.cy.spec.ts",
-      "duration": 21133
+      "duration": 22368
     },
     {
       "spec": "../test/scenarios/collections/tenant-collections.cy.spec.ts",
-      "duration": 6825
+      "duration": 6646
     },
     {
       "spec": "../test/scenarios/collections/trash.cy.spec.ts",
-      "duration": 47497
+      "duration": 49449
     },
     {
       "spec": "../test/scenarios/collections/uploads.cy.spec.ts",
-      "duration": 29149
+      "duration": 30831
     },
     {
       "spec": "../test/scenarios/coverage-baseline.cy.spec.js",
-      "duration": 1550
+      "duration": 1700
     },
     {
       "spec": "../test/scenarios/custom-column/cc-boolean-functions.cy.spec.ts",
-      "duration": 8510
+      "duration": 7960
     },
     {
       "spec": "../test/scenarios/custom-column/cc-typing-suggestion.cy.spec.js",
-      "duration": 11072
+      "duration": 11437
     },
     {
       "spec": "../test/scenarios/custom-column/custom-column-1.cy.spec.ts",
-      "duration": 23348
+      "duration": 25153
     },
     {
       "spec": "../test/scenarios/custom-column/custom-column-3.cy.spec.ts",
-      "duration": 41207
+      "duration": 41704
     },
     {
       "spec": "../test/scenarios/custom-column/custom-column-reproductions-2.cy.spec.ts",
-      "duration": 47373
+      "duration": 48226
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filter-data-permissions.cy.spec.ts",
-      "duration": 7737
+      "duration": 7378
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filter-values.cy.spec.ts",
-      "duration": 53413
+      "duration": 52801
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-2-stage-4.cy.spec.ts",
-      "duration": 176128
+      "duration": 180773
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-auto-apply.cy.spec.ts",
-      "duration": 6568
+      "duration": 7216
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-auto-wiring.cy.spec.ts",
-      "duration": 14430
+      "duration": 14142
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-boolean.cy.spec.ts",
-      "duration": 24619
+      "duration": 24871
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-management.cy.spec.ts",
-      "duration": 4974
+      "duration": 4870
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-reproductions-1.cy.spec.ts",
-      "duration": 61922
+      "duration": 66962
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-reproductions-2.cy.spec.ts",
-      "duration": 83165
+      "duration": 80346
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-reset-clear.cy.spec.ts",
-      "duration": 11417
+      "duration": 11573
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-sql.cy.spec.ts",
-      "duration": 15070
+      "duration": 16308
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-types.cy.spec.ts",
-      "duration": 28574
+      "duration": 30066
     },
     {
       "spec": "../test/scenarios/dashboard-filters/dashboard-filters-with-question-revert.cy.spec.ts",
-      "duration": 18780
+      "duration": 19446
     },
     {
       "spec": "../test/scenarios/dashboard-filters/parameters.cy.spec.ts",
-      "duration": 40049
+      "duration": 41337
     },
     {
       "spec": "../test/scenarios/dashboard-filters/temporal-unit-parameters.cy.spec.ts",
-      "duration": 50203
+      "duration": 48860
     },
     {
       "spec": "../test/scenarios/dashboard/dashboard-back-navigation.cy.spec.ts",
-      "duration": 37047
+      "duration": 39176
     },
     {
       "spec": "../test/scenarios/dashboard/dashboard-management.cy.spec.ts",
-      "duration": 51375
+      "duration": 53040
     },
     {
       "spec": "../test/scenarios/dashboard/dashboard-questions.cy.spec.ts",
-      "duration": 111575
+      "duration": 112388
     },
     {
       "spec": "../test/scenarios/dashboard/dashboard.cy.spec.js",
-      "duration": 97665
+      "duration": 97726
     },
     {
       "spec": "../test/scenarios/dashboard/dashcard-click-behavior-reproductions.cy.spec.ts",
-      "duration": 55419
+      "duration": 58594
     },
     {
       "spec": "../test/scenarios/dashboard/dashcard-click-behavior.cy.spec.ts",
-      "duration": 136963
+      "duration": 140034
     },
     {
       "spec": "../test/scenarios/dashboard/dashcard-drill.cy.spec.js",
-      "duration": 49713
+      "duration": 48220
     },
     {
       "spec": "../test/scenarios/dashboard/dashcard-editing.cy.spec.js",
-      "duration": 60786
+      "duration": 61688
     },
     {
       "spec": "../test/scenarios/dashboard/dashcard-resizing.cy.spec.ts",
-      "duration": 40381
+      "duration": 42134
     },
     {
       "spec": "../test/scenarios/dashboard/tabs.cy.spec.ts",
-      "duration": 36654
+      "duration": 38405
     },
     {
       "spec": "../test/scenarios/dashboard/x-rays.cy.spec.ts",
-      "duration": 42827
+      "duration": 44481
     },
     {
       "spec": "../test/scenarios/data-apps/data-app-tenant-access.cy.spec.ts",
-      "duration": 16026
+      "duration": 9980
     },
     {
       "spec": "../test/scenarios/data-apps/data-app-web-components.cy.spec.ts",
-      "duration": 18979
+      "duration": 25116
     },
     {
       "spec": "../test/scenarios/data-apps/data-apps-monitor.cy.spec.ts",
-      "duration": 13761
+      "duration": 13896
     },
     {
       "spec": "../test/scenarios/data-apps/data-apps-sandbox.cy.spec.ts",
-      "duration": 45916
+      "duration": 48527
     },
     {
       "spec": "../test/scenarios/data-apps/data-apps.cy.spec.ts",
-      "duration": 26072
+      "duration": 18865
     },
     {
       "spec": "../test/scenarios/data-apps/embed-wizard-data-app.cy.spec.ts",
-      "duration": 15816
+      "duration": 12927
     },
     {
       "spec": "../test/scenarios/data-apps/isolated-origin.cy.spec.ts",
-      "duration": 62747
+      "duration": 63312
     },
     {
       "spec": "../test/scenarios/data-model/data-model-shared-1.cy.spec.ts",
-      "duration": 44923
+      "duration": 45045
     },
     {
       "spec": "../test/scenarios/data-model/data-model-shared-2.cy.spec.ts",
-      "duration": 92982
+      "duration": 95978
     },
     {
       "spec": "../test/scenarios/data-model/data-model-shared-3.cy.spec.ts",
-      "duration": 79219
+      "duration": 80796
     },
     {
       "spec": "../test/scenarios/data-studio/data-actions.cy.spec.ts",
-      "duration": 14051
+      "duration": 14422
     },
     {
       "spec": "../test/scenarios/data-studio/data-model/datamodel-data-studio.cy.spec.ts",
-      "duration": 61658
+      "duration": 64004
     },
     {
       "spec": "../test/scenarios/data-studio/data-model/model-to-transform.cy.spec.ts",
-      "duration": 22133
+      "duration": 22059
     },
     {
       "spec": "../test/scenarios/data-studio/data-model/segments-data-studio.cy.spec.ts",
-      "duration": 21471
+      "duration": 22295
     },
     {
       "spec": "../test/scenarios/data-studio/data-model/source-replacement.cy.spec.ts",
-      "duration": 87147
+      "duration": 87364
     },
     {
       "spec": "../test/scenarios/data-studio/data-studio-library.cy.spec.ts",
-      "duration": 31451
+      "duration": 31164
     },
     {
       "spec": "../test/scenarios/data-studio/data-studio-metrics.cy.spec.ts",
-      "duration": 18566
+      "duration": 18162
     },
     {
       "spec": "../test/scenarios/data-studio/measures/measures-data-studio.cy.spec.ts",
-      "duration": 22657
+      "duration": 22029
     },
     {
       "spec": "../test/scenarios/data-studio/measures/measures-queries.cy.spec.ts",
-      "duration": 97648
+      "duration": 97554
     },
     {
       "spec": "../test/scenarios/data-studio/schema-viewer.cy.spec.ts",
-      "duration": 10734
+      "duration": 11114
     },
     {
       "spec": "../test/scenarios/data-studio/snippets.cy.spec.ts",
-      "duration": 14436
+      "duration": 13621
     },
     {
       "spec": "../test/scenarios/data-studio/table-collection-permissions.cy.spec.ts",
-      "duration": 72566
+      "duration": 76226
     },
     {
       "spec": "../test/scenarios/data-studio/transforms/transform-tests.cy.spec.ts",
-      "duration": 6256
+      "duration": 21643
     },
     {
       "spec": "../test/scenarios/data-studio/transforms/transforms-indexes.cy.spec.ts",
-      "duration": 5705
+      "duration": 5665
     },
     {
       "spec": "../test/scenarios/data-studio/transforms/transforms-inspect.cy.spec.ts",
-      "duration": 10863
+      "duration": 11225
     },
     {
       "spec": "../test/scenarios/data-studio/transforms/transforms.cy.spec.ts",
-      "duration": 268980
+      "duration": 277155
     },
     {
       "spec": "../test/scenarios/dependencies/dependency-diagnostics.cy.spec.ts",
-      "duration": 25221
+      "duration": 22706
     },
     {
       "spec": "../test/scenarios/dependencies/dependency-graph.cy.spec.ts",
-      "duration": 21621
+      "duration": 26962
     },
     {
       "spec": "../test/scenarios/detail-view/detail-view.cy.spec.ts",
-      "duration": 6322
+      "duration": 6130
     },
     {
       "spec": "../test/scenarios/documents/card-embed-node.cy.spec.ts",
-      "duration": 34148
+      "duration": 36331
     },
     {
       "spec": "../test/scenarios/documents/comments.cy.spec.ts",
-      "duration": 25809
+      "duration": 25949
     },
     {
       "spec": "../test/scenarios/documents/document-permissions.cy.spec.ts",
-      "duration": 8346
+      "duration": 8282
     },
     {
       "spec": "../test/scenarios/documents/documents.cy.spec.ts",
-      "duration": 41706
+      "duration": 45483
     },
     {
       "spec": "../test/scenarios/documents/rich-text-input.cy.spec.ts",
-      "duration": 48525
+      "duration": 48333
     },
     {
       "spec": "../test/scenarios/embedding/embed-resource-downloads.cy.spec.ts",
-      "duration": 35951
+      "duration": 35200
     },
     {
       "spec": "../test/scenarios/embedding/embedding-admin-redirects.cy.spec.ts",
-      "duration": 2712
+      "duration": 2863
     },
     {
       "spec": "../test/scenarios/embedding/embedding-dashboard.cy.spec.js",
-      "duration": 125671
+      "duration": 128072
     },
     {
       "spec": "../test/scenarios/embedding/embedding-hub.cy.spec.ts",
-      "duration": 37060
+      "duration": 39141
     },
     {
       "spec": "../test/scenarios/embedding/embedding-linked-filters.cy.spec.js",
-      "duration": 31845
+      "duration": 31234
     },
     {
       "spec": "../test/scenarios/embedding/embedding-native.cy.spec.js",
-      "duration": 51930
+      "duration": 53880
     },
     {
       "spec": "../test/scenarios/embedding/embedding-questions.cy.spec.js",
-      "duration": 14585
+      "duration": 15606
     },
     {
       "spec": "../test/scenarios/embedding/embedding-smoketests.cy.spec.js",
-      "duration": 5
+      "duration": 1
     },
     {
       "spec": "../test/scenarios/embedding/embedding-snippets.cy.spec.js",
-      "duration": 18057
+      "duration": 18113
     },
     {
       "spec": "../test/scenarios/embedding/embedding-theme-editor/theme-editor.cy.spec.ts",
-      "duration": 16028
+      "duration": 16109
     },
     {
       "spec": "../test/scenarios/embedding/embedding-theme-editor/theme-listing.cy.spec.ts",
-      "duration": 6770
+      "duration": 6490
     },
     {
       "spec": "../test/scenarios/embedding/embedding-theme-editor/theme-upsell.cy.spec.ts",
-      "duration": 2396
+      "duration": 2615
     },
     {
       "spec": "../test/scenarios/embedding/interactive-embedding.cy.spec.js",
-      "duration": 188730
+      "duration": 190037
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/common.cy.spec.ts",
-      "duration": 26550
+      "duration": 26441
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/embed-flow-enable-embed-js.cy.spec.ts",
-      "duration": 18869
+      "duration": 17195
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/embed-parameters-remapping.cy.spec.ts",
-      "duration": 14273
+      "duration": 14542
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/embed-parameters.cy.spec.ts",
-      "duration": 16983
+      "duration": 17096
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/get-code.cy.spec.ts",
-      "duration": 25521
+      "duration": 25261
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/guest-embed.cy.spec.ts",
-      "duration": 19315
+      "duration": 19899
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/select-embed-entity.cy.spec.ts",
-      "duration": 13128
+      "duration": 12529
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/select-embed-experience.cy.spec.ts",
-      "duration": 24847
+      "duration": 24979
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/select-embed-options.cy.spec.ts",
-      "duration": 66063
+      "duration": 68335
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding-setup/user-settings-persistence.cy.spec.ts",
-      "duration": 11538
+      "duration": 12038
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/authentication.cy.spec.ts",
-      "duration": 16569
+      "duration": 17105
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/content-translations.cy.spec.ts",
@@ -534,575 +534,575 @@
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/custom-elements-api.cy.spec.ts",
-      "duration": 48579
+      "duration": 46410
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/custom-viz.cy.spec.ts",
-      "duration": 3564
+      "duration": 3827
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/eajs-internal-navigation.cy.spec.ts",
-      "duration": 17486
+      "duration": 12423
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/embed-options.cy.spec.ts",
-      "duration": 7053
+      "duration": 6959
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/guest-embed.cy.spec.ts",
-      "duration": 3181
+      "duration": 3143
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/guest-token-refresh.cy.spec.ts",
-      "duration": 13870
+      "duration": 14794
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/metabase-browser.cy.spec.ts",
-      "duration": 11955
+      "duration": 12547
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/missing-tokens.cy.spec.ts",
-      "duration": 3548
+      "duration": 3874
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/sdk-csv-downloads.cy.spec.ts",
-      "duration": 4948
+      "duration": 5089
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/sdk-iframe-embedding.cy.spec.ts",
-      "duration": 35815
+      "duration": 37053
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/sdk-pdf-downloads.cy.spec.ts",
-      "duration": 4481
+      "duration": 4783
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/theming.cy.spec.ts",
-      "duration": 5037
+      "duration": 5403
     },
     {
       "spec": "../test/scenarios/embedding/sdk-iframe-embedding/view-and-curate-content.cy.spec.ts",
-      "duration": 17383
+      "duration": 17399
     },
     {
       "spec": "../test/scenarios/embedding/setup-guide/setup-guide.cy.spec.ts",
-      "duration": 62668
+      "duration": 65822
     },
     {
       "spec": "../test/scenarios/embedding/tenant-users-sidecar.cy.spec.ts",
-      "duration": 10879
+      "duration": 11094
     },
     {
       "spec": "../test/scenarios/explorations/explorations.cy.spec.ts",
-      "duration": 31292
+      "duration": 31811
     },
     {
       "spec": "../test/scenarios/filters/filter-bigint.cy.spec.ts",
-      "duration": 122354
+      "duration": 122968
     },
     {
       "spec": "../test/scenarios/filters/filter.cy.spec.ts",
-      "duration": 102556
+      "duration": 102159
     },
     {
       "spec": "../test/scenarios/joins/joins.cy.spec.ts",
-      "duration": 38943
+      "duration": 38663
     },
     {
       "spec": "../test/scenarios/metabot/ai-controls.cy.spec.ts",
-      "duration": 5342
+      "duration": 5501
     },
     {
       "spec": "../test/scenarios/metabot/mcp-apps-settings.cy.spec.ts",
-      "duration": 1699
+      "duration": 1714
     },
     {
       "spec": "../test/scenarios/metabot/metabot.cy.spec.ts",
-      "duration": 5267
+      "duration": 5316
     },
     {
       "spec": "../test/scenarios/metrics/browse.cy.spec.ts",
-      "duration": 25868
+      "duration": 25916
     },
     {
       "spec": "../test/scenarios/metrics/metric-page.cy.spec.ts",
-      "duration": 14653
+      "duration": 15932
     },
     {
       "spec": "../test/scenarios/metrics/metrics-dashboard.cy.spec.ts",
-      "duration": 19425
+      "duration": 18277
     },
     {
       "spec": "../test/scenarios/metrics/metrics-editing.cy.spec.ts",
-      "duration": 33258
+      "duration": 34341
     },
     {
       "spec": "../test/scenarios/metrics/metrics-explorer.cy.spec.ts",
-      "duration": 53006
+      "duration": 53693
     },
     {
       "spec": "../test/scenarios/metrics/metrics-question.cy.spec.ts",
-      "duration": 14093
+      "duration": 14688
     },
     {
       "spec": "../test/scenarios/models/model-indexes.cy.spec.ts",
-      "duration": 10985
+      "duration": 11267
     },
     {
       "spec": "../test/scenarios/models/models-editor.cy.spec.ts",
-      "duration": 61300
+      "duration": 66383
     },
     {
       "spec": "../test/scenarios/models/models-list-view.cy.spec.ts",
-      "duration": 9741
+      "duration": 9309
     },
     {
       "spec": "../test/scenarios/models/models.cy.spec.ts",
-      "duration": 23117
+      "duration": 23788
     },
     {
       "spec": "../test/scenarios/models/reproductions-2.cy.spec.ts",
-      "duration": 25269
+      "duration": 26020
     },
     {
       "spec": "../test/scenarios/models/reproductions-3.cy.spec.ts",
-      "duration": 26893
+      "duration": 28546
     },
     {
       "spec": "../test/scenarios/models/reproductions.cy.spec.ts",
-      "duration": 25993
+      "duration": 26424
     },
     {
       "spec": "../test/scenarios/monitor/ai-auditing/ai-auditing.cy.spec.ts",
-      "duration": 6726
+      "duration": 7008
     },
     {
       "spec": "../test/scenarios/monitor/api-key-usage.cy.spec.ts",
-      "duration": 3954
+      "duration": 4065
     },
     {
       "spec": "../test/scenarios/monitor/content-diagnostics/bulk-actions.cy.spec.ts",
-      "duration": 9459
+      "duration": 9699
     },
     {
       "spec": "../test/scenarios/monitor/content-diagnostics/finding-types.cy.spec.ts",
-      "duration": 26034
+      "duration": 32222
     },
     {
       "spec": "../test/scenarios/monitor/content-diagnostics/permissions.cy.spec.ts",
-      "duration": 4773
+      "duration": 5231
     },
     {
       "spec": "../test/scenarios/monitor/content-diagnostics/table-operations.cy.spec.ts",
-      "duration": 9837
+      "duration": 9696
     },
     {
       "spec": "../test/scenarios/monitor/content-diagnostics/transforms.cy.spec.ts",
-      "duration": 15841
+      "duration": 16673
     },
     {
       "spec": "../test/scenarios/monitor/session-management/session-management.cy.spec.ts",
-      "duration": 15654
+      "duration": 16356
     },
     {
       "spec": "../test/scenarios/monitor/tools/tools.cy.spec.ts",
-      "duration": 13864
+      "duration": 14677
     },
     {
       "spec": "../test/scenarios/native/native-database-source.cy.spec.js",
-      "duration": 36252
+      "duration": 39603
     },
     {
       "spec": "../test/scenarios/native/native-filters.cy.spec.ts",
-      "duration": 37220
+      "duration": 36488
     },
     {
       "spec": "../test/scenarios/native/native-reproductions.cy.spec.ts",
-      "duration": 102043
+      "duration": 103291
     },
     {
       "spec": "../test/scenarios/native/native.cy.spec.js",
-      "duration": 17096
+      "duration": 17736
     },
     {
       "spec": "../test/scenarios/native/snippets.cy.spec.ts",
-      "duration": 45474
+      "duration": 46105
     },
     {
       "spec": "../test/scenarios/onboarding/add-initial-data.cy.spec.ts",
-      "duration": 17519
+      "duration": 19262
     },
     {
       "spec": "../test/scenarios/onboarding/auth/forgot_password.cy.spec.js",
-      "duration": 4525
+      "duration": 4328
     },
     {
       "spec": "../test/scenarios/onboarding/auth/signin.cy.spec.js",
-      "duration": 11916
+      "duration": 12521
     },
     {
       "spec": "../test/scenarios/onboarding/auth/sso.cy.spec.js",
-      "duration": 5229
+      "duration": 5480
     },
     {
       "spec": "../test/scenarios/onboarding/command-palette.cy.spec.js",
-      "duration": 24878
+      "duration": 24465
     },
     {
       "spec": "../test/scenarios/onboarding/embedding-homepage.cy.spec.ts",
-      "duration": 2980
+      "duration": 3145
     },
     {
       "spec": "../test/scenarios/onboarding/home/browse-permalinks.cy.spec.ts",
-      "duration": 9858
+      "duration": 10346
     },
     {
       "spec": "../test/scenarios/onboarding/home/browse-slash-schema.cy.spec.ts",
-      "duration": 3877
+      "duration": 3735
     },
     {
       "spec": "../test/scenarios/onboarding/home/browse.cy.spec.ts",
-      "duration": 36037
+      "duration": 35993
     },
     {
       "spec": "../test/scenarios/onboarding/home/homepage.cy.spec.js",
-      "duration": 43867
+      "duration": 42170
     },
     {
       "spec": "../test/scenarios/onboarding/i18n.cy.spec.ts",
-      "duration": 82997
+      "duration": 82288
     },
     {
       "spec": "../test/scenarios/onboarding/navbar/navbar.cy.spec.js",
-      "duration": 14513
+      "duration": 15158
     },
     {
       "spec": "../test/scenarios/onboarding/navbar/new-menu.cy.spec.js",
-      "duration": 5026
+      "duration": 5119
     },
     {
       "spec": "../test/scenarios/onboarding/navbar/whats-new.cy.spec.js",
-      "duration": 4675
+      "duration": 4699
     },
     {
       "spec": "../test/scenarios/onboarding/notifications.cy.spec.js",
-      "duration": 6065
+      "duration": 6443
     },
     {
       "spec": "../test/scenarios/onboarding/onboarding-checklist.cy.spec.ts",
-      "duration": 13450
+      "duration": 13137
     },
     {
       "spec": "../test/scenarios/onboarding/reference/databases.cy.spec.js",
-      "duration": 7608
+      "duration": 7919
     },
     {
       "spec": "../test/scenarios/onboarding/reference/glossary.cy.spec.ts",
-      "duration": 7622
+      "duration": 7829
     },
     {
       "spec": "../test/scenarios/onboarding/reference/reproductions/5276-remove-field-type.cy.spec.js",
-      "duration": 2787
+      "duration": 2963
     },
     {
       "spec": "../test/scenarios/onboarding/setup/setup.cy.spec.ts",
-      "duration": 40553
+      "duration": 41168
     },
     {
       "spec": "../test/scenarios/onboarding/setup/user_settings.cy.spec.js",
-      "duration": 22064
+      "duration": 22345
     },
     {
       "spec": "../test/scenarios/onboarding/urls.cy.spec.js",
-      "duration": 9541
+      "duration": 9554
     },
     {
       "spec": "../test/scenarios/organization/bookmarks.cy.spec.ts",
-      "duration": 10736
+      "duration": 11553
     },
     {
       "spec": "../test/scenarios/organization/content-moderation.cy.spec.ts",
-      "duration": 14648
+      "duration": 15142
     },
     {
       "spec": "../test/scenarios/organization/edit-history-metadata.cy.spec.ts",
-      "duration": 6108
+      "duration": 6472
     },
     {
       "spec": "../test/scenarios/organization/entity-picker-shared-tenant-collection.cy.spec.ts",
-      "duration": 11474
+      "duration": 11247
     },
     {
       "spec": "../test/scenarios/organization/entity-picker.cy.spec.ts",
-      "duration": 36673
+      "duration": 37143
     },
     {
       "spec": "../test/scenarios/organization/timelines-collection.cy.spec.ts",
-      "duration": 21442
+      "duration": 23025
     },
     {
       "spec": "../test/scenarios/organization/timelines-dashboard.cy.spec.ts",
-      "duration": 39482
+      "duration": 38680
     },
     {
       "spec": "../test/scenarios/organization/timelines-question.cy.spec.ts",
-      "duration": 34957
+      "duration": 33567
     },
     {
       "spec": "../test/scenarios/permissions/admin-permissions.cy.spec.ts",
-      "duration": 15011
+      "duration": 13676
     },
     {
       "spec": "../test/scenarios/permissions/application-permissions.cy.spec.ts",
-      "duration": 11435
+      "duration": 11607
     },
     {
       "spec": "../test/scenarios/permissions/data-management-permissions.cy.spec.ts",
-      "duration": 8177
+      "duration": 8608
     },
     {
       "spec": "../test/scenarios/permissions/download-permissions.cy.spec.ts",
-      "duration": 74408
+      "duration": 75493
     },
     {
       "spec": "../test/scenarios/permissions/permission-preview.cy.spec.ts",
-      "duration": 18048
+      "duration": 18087
     },
     {
       "spec": "../test/scenarios/permissions/permissions-reproductions.cy.spec.ts",
-      "duration": 57249
+      "duration": 68011
     },
     {
       "spec": "../test/scenarios/permissions/sandboxing/sandboxing-via-api.cy.spec.ts",
-      "duration": 83626
+      "duration": 82630
     },
     {
       "spec": "../test/scenarios/permissions/sandboxing/sandboxing-via-ui.cy.spec.ts",
-      "duration": 174858
+      "duration": 179962
     },
     {
       "spec": "../test/scenarios/permissions/transforms-permissions.cy.spec.ts",
-      "duration": 14467
+      "duration": 15181
     },
     {
       "spec": "../test/scenarios/permissions/view-data.cy.spec.ts",
-      "duration": 33365
+      "duration": 34404
     },
     {
       "spec": "../test/scenarios/question/multiple-column-breakouts.cy.spec.ts",
-      "duration": 93096
+      "duration": 97174
     },
     {
       "spec": "../test/scenarios/question/native-query-drill.cy.spec.ts",
-      "duration": 20821
+      "duration": 22747
     },
     {
       "spec": "../test/scenarios/question/new.cy.spec.ts",
-      "duration": 32293
+      "duration": 31908
     },
     {
       "spec": "../test/scenarios/question/notebook-data-source.cy.spec.ts",
-      "duration": 38695
+      "duration": 40066
     },
     {
       "spec": "../test/scenarios/question/notebook-native-preview-sidebar.cy.spec.ts",
-      "duration": 17545
+      "duration": 16351
     },
     {
       "spec": "../test/scenarios/question/notebook.cy.spec.ts",
-      "duration": 61655
+      "duration": 62505
     },
     {
       "spec": "../test/scenarios/question/question-management.cy.spec.ts",
-      "duration": 51761
+      "duration": 51800
     },
     {
       "spec": "../test/scenarios/question/question-page.cy.spec.ts",
-      "duration": 9920
+      "duration": 10378
     },
     {
       "spec": "../test/scenarios/question/reproductions-1.cy.spec.ts",
-      "duration": 52823
+      "duration": 54698
     },
     {
       "spec": "../test/scenarios/question/reproductions-3.cy.spec.ts",
-      "duration": 47245
+      "duration": 48696
     },
     {
       "spec": "../test/scenarios/question/reproductions-4.cy.spec.ts",
-      "duration": 64748
+      "duration": 63949
     },
     {
       "spec": "../test/scenarios/question/reproductions.cy.spec.ts",
-      "duration": 42511
+      "duration": 42179
     },
     {
       "spec": "../test/scenarios/question/saved.cy.spec.ts",
-      "duration": 35917
+      "duration": 34606
     },
     {
       "spec": "../test/scenarios/question/settings.cy.spec.ts",
-      "duration": 11148
+      "duration": 10911
     },
     {
       "spec": "../test/scenarios/question/summarize-sidebar.cy.spec.ts",
-      "duration": 121192
+      "duration": 122935
     },
     {
       "spec": "../test/scenarios/question/summarize.cy.spec.ts",
-      "duration": 43392
+      "duration": 43046
     },
     {
       "spec": "../test/scenarios/question/undo-redo.cy.spec.ts",
-      "duration": 20220
+      "duration": 19237
     },
     {
       "spec": "../test/scenarios/search/recently-viewed.cy.spec.js",
-      "duration": 16715
+      "duration": 17936
     },
     {
       "spec": "../test/scenarios/search/search-filters.cy.spec.js",
-      "duration": 63263
+      "duration": 66409
     },
     {
       "spec": "../test/scenarios/search/search-pagination.cy.spec.js",
-      "duration": 8527
+      "duration": 8828
     },
     {
       "spec": "../test/scenarios/search/search-snowplow.cy.spec.js",
-      "duration": 26305
+      "duration": 26870
     },
     {
       "spec": "../test/scenarios/search/search.cy.spec.js",
-      "duration": 16432
+      "duration": 16260
     },
     {
       "spec": "../test/scenarios/sharing/alert/alert.cy.spec.ts",
-      "duration": 54227
+      "duration": 52729
     },
     {
       "spec": "../test/scenarios/sharing/downloads/downloads.cy.spec.ts",
-      "duration": 269309
+      "duration": 270105
     },
     {
       "spec": "../test/scenarios/sharing/invite-to-view.cy.spec.ts",
-      "duration": 12785
+      "duration": 12367
     },
     {
       "spec": "../test/scenarios/sharing/public-resource-downloads.cy.spec.ts",
-      "duration": 34850
+      "duration": 33970
     },
     {
       "spec": "../test/scenarios/sharing/public-sharing-embed-flow.cy.spec.ts",
-      "duration": 23199
+      "duration": 24985
     },
     {
       "spec": "../test/scenarios/sharing/public-sharing.cy.spec.ts",
-      "duration": 32597
+      "duration": 31652
     },
     {
       "spec": "../test/scenarios/sharing/sharing-reproductions.cy.spec.ts",
-      "duration": 64089
+      "duration": 63831
     },
     {
       "spec": "../test/scenarios/sharing/subscriptions.cy.spec.ts",
-      "duration": 68654
+      "duration": 69757
     },
     {
       "spec": "../test/scenarios/visualizations/charts/bar_chart.cy.spec.ts",
-      "duration": 18314
+      "duration": 19757
     },
     {
       "spec": "../test/scenarios/visualizations/charts/chart-tooltips-and-legend.cy.spec.ts",
-      "duration": 18437
+      "duration": 20432
     },
     {
       "spec": "../test/scenarios/visualizations/charts/funnel.cy.spec.ts",
-      "duration": 3066
+      "duration": 3148
     },
     {
       "spec": "../test/scenarios/visualizations/charts/line_chart.cy.spec.ts",
-      "duration": 30258
+      "duration": 31474
     },
     {
       "spec": "../test/scenarios/visualizations/charts/maps.cy.spec.ts",
-      "duration": 22403
+      "duration": 24132
     },
     {
       "spec": "../test/scenarios/visualizations/charts/pie_chart.cy.spec.ts",
-      "duration": 15246
+      "duration": 15662
     },
     {
       "spec": "../test/scenarios/visualizations/charts/sankey.cy.spec.ts",
-      "duration": 8590
+      "duration": 8836
     },
     {
       "spec": "../test/scenarios/visualizations/charts/scalar.cy.spec.ts",
-      "duration": 22843
+      "duration": 24155
     },
     {
       "spec": "../test/scenarios/visualizations/charts/scatter-boxplot.cy.spec.ts",
-      "duration": 8705
+      "duration": 8993
     },
     {
       "spec": "../test/scenarios/visualizations/charts/treemap.cy.spec.ts",
-      "duration": 7524
+      "duration": 7326
     },
     {
       "spec": "../test/scenarios/visualizations/charts/waterfall.cy.spec.ts",
-      "duration": 6474
+      "duration": 6550
     },
     {
       "spec": "../test/scenarios/visualizations/custom-viz/custom-viz.cy.spec.ts",
-      "duration": 127924
+      "duration": 128633
     },
     {
       "spec": "../test/scenarios/visualizations/drillthroughs/drillthroughs.cy.spec.ts",
-      "duration": 56247
+      "duration": 54732
     },
     {
       "spec": "../test/scenarios/visualizations/dynamic-goals.cy.spec.ts",
-      "duration": 56466
+      "duration": 55033
     },
     {
       "spec": "../test/scenarios/visualizations/tabular/column-shortcuts.cy.spec.ts",
-      "duration": 23277
+      "duration": 23940
     },
     {
       "spec": "../test/scenarios/visualizations/tabular/object_detail.cy.spec.ts",
-      "duration": 43099
+      "duration": 42335
     },
     {
       "spec": "../test/scenarios/visualizations/tabular/pivot_tables.cy.spec.ts",
-      "duration": 65747
+      "duration": 63804
     },
     {
       "spec": "../test/scenarios/visualizations/tabular/table-column-settings.cy.spec.ts",
-      "duration": 23498
+      "duration": 26697
     },
     {
       "spec": "../test/scenarios/visualizations/tabular/table.cy.spec.ts",
-      "duration": 25839
+      "duration": 26146
     },
     {
       "spec": "../test/scenarios/visualizer/basics.cy.spec.ts",
-      "duration": 20255
+      "duration": 21687
     },
     {
       "spec": "../test/scenarios/visualizer/cartesian.cy.spec.ts",
-      "duration": 11820
+      "duration": 11852
     },
     {
       "spec": "../test/scenarios/visualizer/drillthrough.cy.spec.ts",
-      "duration": 9409
+      "duration": 9906
     },
     {
       "spec": "../test/scenarios/visualizer/funnels.cy.spec.ts",
-      "duration": 7292
+      "duration": 7247
     },
     {
       "spec": "../test/scenarios/visualizer/snowplow-tracking.cy.spec.ts",
-      "duration": 4154
+      "duration": 4421
     }
   ]
 }
