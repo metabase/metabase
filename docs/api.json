@@ -40072,7 +40072,7 @@
       "put" : {
         "operationId" : "put-api-database-id",
         "summary" : "PUT /api/database/{id}",
-        "description" : "Update a `Database`.",
+        "description" : "Update a `Database`.\n\n  A 409 with the `error-code` `connection-changed` means that another request changed the connection settings or the\n  engine after this request read them. Nothing in this request was saved.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
