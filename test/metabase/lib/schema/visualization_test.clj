@@ -4,6 +4,7 @@
    [malli.core :as mc]
    [malli.transform :as mtx]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.registry-test-macro :refer [with-returning-cache-miss-count]]))
@@ -256,10 +257,22 @@
                                     {"click_behavior" {"type" "link" "parameterMapping" {"k" mapping}}})
                      [:click_behavior :parameterMapping "k"]))))))
 
+(def ^:private external-visualization-settings
+  [:schema {:registry lib.schema.id/external-registry} [:ref ::lib.schema.visualization/visualization-settings]])
+
 (deftest ^:parallel recompiled-normalizer-reuses-cached-validators-test
   (testing "compiling the normalizer again adds nothing to the validator cache (#91531)"
-    (let [compile-normalizer #(mc/decoder ::lib.schema.visualization/visualization-settings
-                                          (mtx/transformer {:name :normalize}))]
-      (compile-normalizer)
-      (is (= 0 (with-returning-cache-miss-count
-                 (compile-normalizer)))))))
+    (doseq [schema [::lib.schema.visualization/visualization-settings external-visualization-settings]]
+      (testing (pr-str schema)
+        (let [compile-normalizer #(mc/decoder schema (mtx/transformer {:name :normalize}))]
+          (compile-normalizer)
+          (is (= 0 (with-returning-cache-miss-count
+                     (compile-normalizer)))))))))
+
+(deftest ^:parallel normalize-keeps-settings-with-exported-ids-test
+  (testing "settings that hold the names and paths serialization writes in place of ids are kept"
+    (let [settings {:column_settings {"[\"ref\",[\"field\",[\"My Database\",\"PUBLIC\",\"ORDERS\",\"ID\"],null]]"
+                                      {:column_title "Order"}}
+                    :click_behavior  {:type "action", :tableId ["My Database" "PUBLIC" "ORDERS"]}}]
+      (is (= settings
+             (lib/normalize external-visualization-settings settings))))))
