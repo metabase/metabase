@@ -183,14 +183,12 @@
 ;;
 ;; Here's an overview of the approach used to efficiently add the info:
 ;;
-;; 1. Build a sequence of query hashes (both as-is and with default constraints) for every card and series in the
-;;    dashboard cards
+;; 1. Compute and retain the query hash pair (as-is and with default constraints) for each card and series entry
 ;;
 ;; 2. Fetch all matching entries from Query in the DB and build a map of hash (converted to a Clojure vector) ->
 ;;    average execution time
 ;;
-;; 3. Iterate back over each card and look for matching entries in the `hash-vec->avg-time` for either the normal hash
-;;    or the hash with default constraints, and add the result as `:average_execution_time`
+;; 3. Use each card's retained pair to look up its `:query_average_duration`, preferring the as-is hash
 
 (defn- card->query-hashes
   "Return a tuple of possible hashes that would be associated with executions of CARD. The first is the hash of the
@@ -207,20 +205,6 @@
         (log/errorf "Error hashing query: %s" (ex-message e))
         nil))))
 
-(defn- dashcard->query-hashes
-  "Return a sequence of all the query hashes for this `dashcard`, including the top-level Card and any Series."
-  [{:keys [card series]}]
-  (reduce concat
-          (card->query-hashes card)
-          (for [card series]
-            (card->query-hashes card))))
-
-(defn- dashcards->query-hashes
-  "Return a sequence of all the query hashes used in a `dashcards`."
-  [dashcards]
-  (apply concat (for [dashcard dashcards]
-                  (dashcard->query-hashes dashcard))))
-
 (defn- hashes->hash-vec->avg-time
   "Given some query `hashes`, return a map of hashes (as normal Clojure vectors) to the average query durations.
   (The hashes are represented as normal Clojure vectors because identical byte arrays aren't considered equal to one
@@ -233,29 +217,31 @@
 (defn- add-query-average-duration-to-card
   "Add `:query_average_duration` info to a `card` (i.e., the `:card` property of a DashCard or an entry in its `:series`
   array)."
-  [card hash-vec->avg-time]
+  [card hash-pair hash-vec->avg-time]
   (assoc card :query_average_duration (some (fn [query-hash]
-                                              (hash-vec->avg-time (vec query-hash)))
-                                            (card->query-hashes card))))
+                                              (get hash-vec->avg-time (vec query-hash)))
+                                            hash-pair)))
 
 (defn- add-query-average-duration-to-dashcards
   "Add `:query_average_duration` to the top-level Card and any Series in a sequence of `dashcards`."
-  ([dashcards]
-   (add-query-average-duration-to-dashcards dashcards (hashes->hash-vec->avg-time (dashcards->query-hashes dashcards))))
-  ([dashcards hash-vec->avg-time]
-   (for [dashcard dashcards]
-     (-> dashcard
-         (update :card   add-query-average-duration-to-card hash-vec->avg-time)
-         (update :series (fn [series]
-                           (for [card series]
-                             (add-query-average-duration-to-card card hash-vec->avg-time))))))))
+  [dashcards]
+  ;; Hash eagerly to use the MetadataProvider cache in the current dashboard-load context.
+  (let [hash-pairs (mapv (fn [{:keys [card series]}]
+                           (into [(card->query-hashes card)] (map card->query-hashes) series))
+                         dashcards)
+        hash-vec->avg-time (hashes->hash-vec->avg-time (into [] (comp cat cat) hash-pairs))
+        attach-duration (fn [card hash-pair]
+                          (add-query-average-duration-to-card card hash-pair hash-vec->avg-time))]
+    (mapv (fn [dashcard [card-hashes & series-hashes]]
+            (-> dashcard
+                (update :card attach-duration card-hashes)
+                (update :series #(mapv attach-duration % series-hashes))))
+          dashcards hash-pairs)))
 
 (defn add-query-average-durations
-  "Add a `average_execution_time` field to each card (and series) belonging to `dashboard`."
+  "Add a `:query_average_duration` field to each card and series entry belonging to `dashboard`."
   [dashboard]
-  ;; Doall is needed to fetch the average durations in this thread, in the context of *dashboard-load-key*.
-  ;; Otherwise it happens on other threads without the MetadataProvider caching and makes many more AppDB requests.
-  (update dashboard :dashcards (comp doall add-query-average-duration-to-dashcards)))
+  (update dashboard :dashcards add-query-average-duration-to-dashcards))
 
 ;; ## Dashboard load caching
 ;; When the FE loads a dashboard, there is a burst of requests sent to the BE:
