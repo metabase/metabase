@@ -71,15 +71,34 @@
     (cached :ref schema #(mc/-into-schema (mc/-ref-schema) {} [schema] {}))
     (cached :schema schema #(mc/schema schema))))
 
+(defn- local-definitions
+  "The definitions of `registry` that the default registry doesn't have, or has different ones of."
+  [registry]
+  (let [default-definitions (malli.registry/schemas mc/default-registry)]
+    (into {}
+          (remove (fn [[k definition]]
+                    (identical? definition (get default-definitions k))))
+          (malli.registry/schemas registry))))
+
+(defn- compiled-schema-cache-key
+  "A cache key for the compiled `schema`. Compiling the same form again makes a schema that isn't `=` to the one before,
+  so the schema itself would add an entry on every compilation. The form alone means a different schema in a different
+  registry, so the key of a schema compiled with a local registry has its definitions too."
+  [schema]
+  (let [registry (mc/-registry (mc/options schema))]
+    (if (identical? registry mc/default-registry)
+      (mc/form schema)
+      [::local-registry (local-definitions registry) (mc/form schema)])))
+
 (defn validator
-  "Fetch a cached [[mc/validator]] for `schema`, creating one if needed. The cache is flushed whenever the registry
-  changes."
+  "Fetch a cached [[mc/validator]] for `schema`, a schema form or a compiled schema, creating one if needed. The cache is
+  flushed whenever the registry changes."
   [schema]
   (letfn [(make-validator* []
             (try
               ;; this is the sanctioned caching wrapper; it must call raw malli once to build the cached fn
               #_{:clj-kondo/ignore [:discouraged-var]}
-              (mc/validator (cached-schema schema))
+              (mc/validator (if (mc/schema? schema) schema (cached-schema schema)))
               (catch #?(:clj Throwable :cljs :default) e
                 (throw (ex-info (str "Error making validator for " (pr-str schema) ":" (ex-message e))
                                 {:schema schema}
@@ -93,7 +112,9 @@
                          validator
                          (mr.validator-cache/memoized-validator validator))
                  :cljs validator)))]
-    (cached :validator schema make-validator)))
+    (cached :validator
+            (if (mc/schema? schema) (compiled-schema-cache-key schema) schema)
+            make-validator)))
 
 (defn validate
   "[[mc/validate]], but uses a cached validator from [[validator]]."
