@@ -335,22 +335,18 @@
 
 (deftest ^:parallel metrics-test-3
   (mt/test-drivers (mt/normal-drivers-with-feature :expression-aggregations)
-    (testing "check that Metrics with a nested aggregation still work inside an `:aggregation-options` clause"
-      (is (= {:rows    [[2 118]
-                        [3  39]
-                        [4  24]]
-              :columns [(mt/format-name "price")
-                        "auto_generated_name"]}
-             (mt/format-rows-by
-              [int int]
-              (mt/rows+column-names
-               (qp/process-query
-                (lib/query
-                 (metrics-test-metadata-provider)
-                 (mt/mbql-query venues
-                   {:aggregation  [[:aggregation-options [:metric 1] {:name "auto_generated_name"}]]
-                    :breakout     [$price]
-                    :source-table "card__1"}))))))))))
+    (testing "A named expression aggregation can multiply a nested metric sum"
+      (let [mp     (metrics-test-metadata-provider)
+            metric (lib.metadata/metric mp 1)
+            price  (lib.metadata/field mp (mt/id :venues :price))
+            query  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                       (lib/aggregate (lib/with-expression-name (lib/* 2 (lib/ref metric)) "Double price sum"))
+                       (lib/breakout price))
+            result (qp/process-query query)]
+        ;; The metric excludes price 1, so that breakout has no sum.
+        (is (= [[1 nil] [2 236] [3 78] [4 48]]
+               (mt/formatted-rows [int int] result)))
+        (is (= "Double price sum" (:display_name (second (mt/cols result)))))))))
 
 (deftest ^:parallel named-aggregations-metadata-test
   (mt/test-drivers (mt/normal-drivers-with-feature :expression-aggregations)

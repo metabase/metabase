@@ -423,11 +423,22 @@
 
 (deftest no-tenant-skips-tenant-check-test
   (mt/with-premium-features #{:ai-controls}
-    (ee.usage/clear-limit-cache!)
-    (testing "User without a tenant skips tenant limit check"
-      (mt/with-temp [:model/MetabotInstanceLimit _ {:tenant_id nil :max_usage 999999999}]
-        (mt/with-test-user :rasta
-          (is (nil? (usage/check-usage-limits!))))))))
+    (mt/with-temporary-setting-values [metabot-quota-reached-message "test limit reached"]
+      (mt/with-temp [:model/Tenant {tenant-id :id} {}
+                     :model/User {tenant-user-id :id} {:tenant_id tenant-id}
+                     :model/MetabotInstanceLimit _ {:tenant_id tenant-id :max_usage 50}]
+        (insert-usage! tenant-user-id 100000000 tenant-id)
+        (ee.usage/clear-limit-cache!)
+        (try
+          (testing "The tenant is over its limit"
+            (mt/with-current-user tenant-user-id
+              (is (= "test limit reached" (usage/check-usage-limits!)))))
+          (testing "The same tenant limit does not apply to a user without a tenant"
+            (mt/with-test-user :rasta
+              (is (nil? (usage/check-usage-limits!)))))
+          (finally
+            (cleanup-test-usage! tenant-user-id)
+            (ee.usage/clear-limit-cache!)))))))
 
 ;;; ------------------------------------------ User group limit tests ------------------------------------------
 

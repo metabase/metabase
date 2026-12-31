@@ -206,8 +206,7 @@
                      (t2/select-one-fn :name :model/Card :id (:id result)))))))))))
 
 (deftest duplicate-into-uncuratable-collection-still-refused-test
-  (testing "GHY-4218: dropping the authoring check must not drop the destination create-check —
-            copying into a collection the caller cannot curate is still refused"
+  (testing "A readable but non-curatable destination still refuses copies without writing (GHY-4151, GHY-4218)"
     (mt/with-model-cleanup [:model/Collection]
       (let [[{source-coll :id}] (collection/create-collections! [{:name (mt/random-name)}])
             [{dest-coll :id}] (collection/create-collections! [{:name (mt/random-name)}])]
@@ -566,28 +565,6 @@
                (tool-error (call-tool! :rasta {:type "question" :id card-id}))))
         (is (= (format "Dashboard %d not found — it may not exist, or you may not have access to it." dash-id)
                (tool-error (call-tool! :rasta {:type "dashboard" :id dash-id}))))))))
-
-(deftest destination-write-permission-test
-  (testing "GHY-4151: copying into a collection the caller can't curate is refused, and nothing is written"
-    (mt/with-model-cleanup [:model/Collection]
-      (let [[{source-coll :id}] (collection/create-collections! [{:name (mt/random-name)}])
-            [{dest-coll :id}] (collection/create-collections! [{:name (mt/random-name)}])]
-        (mt/with-temp [:model/Card {card-id :id} {:name          "Revenue"
-                                                  :type          :question
-                                                  :collection_id source-coll
-                                                  :dataset_query (venues-query)}]
-          (mt/with-non-admin-groups-no-collection-perms dest-coll
-            ;; A bare `:isError` cannot tell a permission refusal from a Malli failure, a not-found on
-            ;; the destination id, or an internal error sanitized to "Internal error" -- assert the
-            ;; refusal actually mentions permissions, the way every other error test here does. That
-            ;; needs the destination readable but not curatable: an unreadable one collapses to
-            ;; not-found in `resolve-collection-id` before the create-check runs.
-            (perms/grant-collection-read-permissions! (perms/all-users-group) dest-coll)
-            (is (re-find #"(?i)permission"
-                         (tool-error (call-tool! :rasta {:type          "question"
-                                                         :id            card-id
-                                                         :collection_id dest-coll}))))
-            (is (= 1 (t2/count :model/Card :name "Revenue")))))))))
 
 (deftest scope-test
   (testing "GHY-4151: the tool itself requires agent:content:write"

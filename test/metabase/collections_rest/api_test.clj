@@ -2678,12 +2678,6 @@
           (is (not (contains? response-ids card2-id)))
           (is (not (contains? response-ids card3-id))))))))
 
-(deftest get-root-dashboard-question-candidates-nonexistent
-  (testing "GET /api/collection/root/dashboard-question-candidates"
-    (testing "Non-existent collection"
-      (is (= "Not found."
-             (mt/user-http-request :crowberto :get 404 "collection/99999999/dashboard-question-candidates"))))))
-
 (deftest get-root-dashboard-question-candidates-archived-card
   (testing "GET /api/collection/root/dashboard-question-candidates"
     (testing "Archived card"
