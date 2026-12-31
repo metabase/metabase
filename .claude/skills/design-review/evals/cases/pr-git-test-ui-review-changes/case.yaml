@@ -1,15 +1,17 @@
 id: pr-git-test-ui-review-changes
 title: "git-test-UI: review remote sync changes in the push modal"
-set: held-out
+set: regression
 source: >-
-  One commit by an engineer on the branch git-test-UI, which has no pull request of its own. The expected items are
-  the designer's critique of the branch, written before any output of the skill on it existed and without use of the
-  skill. The designer later redesigned the screen in #91141. The items from revert-no-confirmation on are findings
-  of the skill's first run on this case, which the designer then ruled on.
+  One commit by an engineer on the branch git-test-UI, which has no pull request of its own. The first fourteen
+  expected items are the designer's critique of the branch, written before any output of the skill on it existed and
+  without use of the skill. The items from revert-no-confirmation on are findings of the skill's first run on this
+  case, which the designer then ruled on. The designer later redesigned the screen in #91141.
 notes: >-
-  The description is the commit message. The two screenshots are of this commit's build, taken for the "before"
-  column of #91141. Each expected item's note gives the designer's kind: "review" for a problem a design review
-  should catch, "design" for one that takes design work beyond a review.
+  This case was held out for one run of three reviews, with the skill at commit 44347a49bef: the skill raised 2 of
+  the designer's 14 items in at least one review, and none of its own 14 findings was rejected. The skill has
+  learned from the case since. The description is the commit message. The two screenshots are of this commit's
+  build, taken for the "before" column of #91141. A note of "Kind: review" marks a problem the designer says a
+  design review should catch, and "Kind: design" one that takes design work beyond a review.
 input:
   kind: pr
   base: 1835240bd0f33a219803382806a62d2b2961c92a
@@ -21,105 +23,126 @@ input:
       caption: the YAML tab of a changed item in the same modal.
 expect:
   - id: modal-wrong-form
+    principle: A task too big for a modal is a page
     severity: should fix
     note: "Kind: review"
     what: >-
       A modal is the wrong form for reviewing and pushing changes: the task and the information shown are too big
       and complex for it. It should be a full page.
   - id: redundant-status-indicators
+    principle: One fact is shown once in a view
     severity: should fix
     note: "Kind: review"
     what: >-
       The list of changed items has too many status indicators that say the same thing. They should be consolidated
       or cut.
   - id: nesting-lines
+    principle: A line marks a structure that is really there
     severity: should fix
     note: "Kind: review"
     what: >-
       The vertical lines that show items nested under a folder in the list of changes are needless, because there
       is only ever one level of nesting.
   - id: folder-separators
+    principle: A line marks a structure that is really there
     severity: should fix
     note: "Kind: review"
     what: The horizontal separators between folders in the list of changes are unnecessary and add visual noise.
   - id: items-people-count
+    principle: A number is shown only where the amount matters
     severity: should fix
     note: "Kind: review"
     what: 'The count line, such as "3 items • 2 people", states the obvious and should be removed.'
   - id: commit-message-area-size
+    principle: Weight follows importance
     severity: nit
     note: "Kind: design"
     what: >-
       The commit message area, with its info icon and text, takes up too much space and could be visually
       consolidated.
   - id: info-icon-misaligned
+    principle: Things in a row line up
     severity: nit
     note: "Kind: review"
     what: The info icon and its text in the commit message area are not vertically aligned.
   - id: open-revert-mismatch
+    principle: Controls side by side share one form
     severity: should fix
     note: "Kind: review"
     what: >-
       "Open" and "Revert" sit side by side but do not match: their icons are on opposite sides of their labels, and
       "Open" looks and acts like a link while "Revert" looks and acts like a subtle button.
   - id: summary-yaml-tabs
+    principle: Content the user reads together is shown together
     severity: should fix
     note: "Kind: design"
     what: >-
       Splitting an item's details into Summary and YAML tabs is unnecessary, and the "What changed" and "Who changed
       it" sections can be broken apart and consolidated.
   - id: title-badges
+    principle: One fact is shown once in a view
     severity: should fix
     note: "Kind: design"
     what: >-
       The badges next to the selected item's title serve no purpose: the list of changes and the YAML already show
       the same information.
   - id: list-needs-search
+    principle: A list has a search bar
     severity: should fix
     note: "Kind: review"
     what: >-
       The list of changed items has no search box. The list can easily be long, and the user may want to find a
       particular item.
   - id: diff-default-inline
+    principle: A view opens in its simplest useful form
     severity: should fix
     note: "Kind: review"
     what: The YAML diff defaults to side by side. It should default to inline.
   - id: diff-mode-control-labels
+    principle: Weight follows importance
     severity: should fix
     note: "Kind: design"
     what: >-
       The "Side by side" / "Inline" segmented control uses text labels, which make it too prominent for its
       importance. It should use icons.
   - id: diff-styling
+    principle: A familiar kind of view follows its best-known form
     severity: should fix
     note: "Kind: review"
     what: >-
       The diff is poorly styled, in particular the underlines on changed text, which are unnecessary. It should
       follow the conventions of GitHub's code diffs.
   - id: revert-no-confirmation
+    principle: Success is a toast; a failure is shown where it happened
     severity: should fix
     what: >-
       A successful revert gives no confirmation, and the selection jumps to the first item in the list, so the user
       loses their place.
   - id: last-revert-empty-modal
+    principle: Finishing or abandoning a task closes its modal
     severity: should fix
     what: >-
       Reverting the last change leaves an empty modal open with an active push button. It should close and confirm
       with a toast.
   - id: revert-confirm-no-loading
+    principle: A slow action shows that it is under way, on its button
     severity: should fix
     what: >-
       The confirm button of the revert dialog has no loading state while the request runs: it only goes grey.
   - id: yaml-spinner
+    principle: Loading is a skeleton, not a spinner
     severity: should fix
     what: The YAML tab shows a spinner while the diff loads. It should be a skeleton shaped like the diff.
   - id: last-push-last-sync
+    principle: One thing has one name
     severity: question
     what: 'The revert dialog says "last push" where the rest of the modal says "last sync".'
   - id: removed-status-two-names
+    principle: One thing has one name
     severity: nit
     what: 'The removed status is "No longer synced" in the modal and "Stopped syncing" in the commit message.'
   - id: summary-headings-questions
+    principle: A heading names the content under it
     severity: nit
     note: The designer holds that these headings arguably do name what is under them, so this is no more than a nit.
     what: >-
@@ -132,17 +155,21 @@ expect:
     severity: question
     what: The empty state for an item with no edit history gives the wrong reason when the item was deleted.
   - id: same-glyph-two-meanings
+    principle: An icon means one thing on a screen
     severity: should fix
     note: The same glyph on one screen should mean the same thing.
     what: >-
       The row's status icon and the action icon on a summary line use the same glyphs for different meanings.
   - id: section-titles-uppercase
+    principle: Sentence case everywhere
     severity: nit
     what: 'The section titles are rendered in uppercase ("WHAT CHANGED"), not sentence case.'
   - id: other-files-no-loading
+    principle: Loading is a skeleton, not a spinner
     severity: should fix
     what: The "Other files" section has no loading state.
   - id: edit-and-change
+    principle: One thing has one name
     severity: should fix
     what: '"Edit" and "change" are both used for the same thing.'
   - id: modal-loading-spinner

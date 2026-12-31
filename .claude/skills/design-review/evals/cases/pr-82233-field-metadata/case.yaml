@@ -57,7 +57,7 @@ expect:
       After the user applies the last suggestions, the Review modal stays open and shows "There are no suggestions to
       review." The modal should close.
   - id: review-modal-page
-    principle: A modal or dialog that scrolls should probably be a page
+    principle: A task too big for a modal is a page
     severity: question
     what: >-
       The Review modal is very large (three panes, inline editing, another modal opening over it) and should probably
