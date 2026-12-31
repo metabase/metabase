@@ -52,9 +52,14 @@ const isTreeTransitionAllowed = <F>(
 };
 
 /**
- * Prevents user edits and pill replacements from dropping a locked pill or
- * replacing it with a filter that no longer satisfies the tree's lock rule,
- * while allowing host document synchronization.
+ * Transaction-level guard for locked pills. Individual UI/key handlers hide the
+ * remove button and block single-pill Backspace/Delete and column switching,
+ * while this plugin catches any remaining document mutations that would drop or
+ * invalidate a locked pill—such as deleting/cutting/typing/pasting over a range
+ * selection (`Cmd+A` + `Backspace`, `Cmd+X`), drag-and-drop, or replacing a
+ * locked pill via an external editor with a filter that no longer satisfies the
+ * lock rule. Transactions marked with `ALLOW_LOCKED_CHANGE_META` (host sync and
+ * Clear all filters) bypass the check.
  */
 export const createLockedPills = <F>() =>
   Extension.create({
@@ -64,24 +69,22 @@ export const createLockedPills = <F>() =>
       return [
         new Plugin({
           filterTransaction: (transaction, state) => {
-            const allowLockedChange: unknown = transaction.getMeta(
-              ALLOW_LOCKED_CHANGE_META,
-            );
-            if (!transaction.docChanged || allowLockedChange === true) {
+            const allowLockedChange =
+              transaction.getMeta(ALLOW_LOCKED_CHANGE_META) === true;
+            if (!transaction.docChanged || allowLockedChange) {
               return true;
             }
             const adapter = getContext<F>(editor).getAdapter();
             const prevByTree = getDocumentFiltersByTree<F>(state.doc);
             const nextByTree = getDocumentFiltersByTree<F>(transaction.doc);
             return prevByTree.every((prevFilters, treeIndex) => {
-              const isLocked = adapter.tree(treeIndex).isLocked;
-              if (!isLocked || prevFilters.length === 0) {
+              if (prevFilters.length === 0) {
                 return true;
               }
               return isTreeTransitionAllowed(
                 prevFilters,
                 nextByTree[treeIndex] ?? [],
-                isLocked,
+                adapter.tree(treeIndex).isLockedFilter,
               );
             });
           },

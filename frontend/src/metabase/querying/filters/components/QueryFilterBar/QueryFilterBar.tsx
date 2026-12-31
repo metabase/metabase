@@ -53,7 +53,7 @@ export const QueryFilterBar = ({
     barRef,
   ]);
 
-  const isEnforced = requiredFilter?.isEnforced ?? true;
+  const isEnforced = requiredFilter?.isEnforced ?? false;
   const statsRequiredFilter = useMemo(
     () => ({ isEnforced, editedQuestionId }),
     [isEnforced, editedQuestionId],

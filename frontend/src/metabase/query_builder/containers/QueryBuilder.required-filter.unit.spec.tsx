@@ -104,6 +104,19 @@ describe("QueryBuilder > required filter", () => {
     expect(
       totalPill && within(totalPill).queryByLabelText("Remove filter"),
     ).toBeNull();
+
+    await userEvent.click(
+      within(filterPanel).getByLabelText("Clear all filters"),
+    );
+
+    expect(await screen.findByTestId("required-filter-pill")).toHaveTextContent(
+      "Total (required)",
+    );
+    expect(screen.getByText(/to run this question/)).toHaveTextContent(
+      "Pick a value for Total above to run this question",
+    );
+    expect(screen.getByTestId("filters-visibility-control")).toBeDisabled();
+    expect(getDatasetCalls()).toHaveLength(1);
   });
 
   it("shows the required filter pill in the notebook FilterBarStep and locks the added required filter", async () => {
@@ -141,8 +154,16 @@ describe("QueryBuilder > required filter", () => {
     expect(
       within(filterStep).queryByLabelText("Remove filter"),
     ).not.toBeInTheDocument();
+
+    await userEvent.click(
+      within(filterStep).getByLabelText("Clear all filters"),
+    );
+
     expect(
-      within(filterStep).queryByLabelText("Clear all filters"),
+      await within(filterStep).findByTestId("required-filter-pill"),
+    ).toHaveTextContent("Total (required)");
+    expect(
+      within(filterStep).queryByTestId("filter-pill"),
     ).not.toBeInTheDocument();
   });
 

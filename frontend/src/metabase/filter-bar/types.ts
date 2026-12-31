@@ -120,7 +120,7 @@ export type FilterBarTreeAdapter<F> = {
    * When true, the pill can be edited (while keeping its constraint) but not
    * removed or switched to another column. `treeFilters` holds the live filters in this tree.
    */
-  isLocked?: IsFilterLocked<F>;
+  isLockedFilter: IsFilterLocked<F>;
   renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
   renderValuePicker?: (props: ValuePickerProps<F>) => ReactNode;
 };

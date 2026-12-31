@@ -2290,7 +2290,7 @@ describe("QueryFilterBar", () => {
       ]);
     });
 
-    it("locks the required-field branch of a mixed OR and preserves it on Clear all filters", async () => {
+    it("locks the required-field branch of a mixed OR and clears all filters on Clear all filters", async () => {
       const { database, tableQuery, totalColumn, categoryColumn } =
         createTotalRequiredSetup();
       const mixedOrQuery = Lib.filter(
@@ -2320,10 +2320,8 @@ describe("QueryFilterBar", () => {
 
       await userEvent.click(screen.getByLabelText("Clear all filters"));
 
-      expect(getPillTexts()).toEqual(["Total>50"]);
-      expect(getFilterNames(getNewQuery(), 0)).toEqual([
-        "Total is greater than 50",
-      ]);
+      expect(getPillTexts()).toEqual([]);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([]);
       expect(
         screen.queryByLabelText("Clear all filters"),
       ).not.toBeInTheDocument();

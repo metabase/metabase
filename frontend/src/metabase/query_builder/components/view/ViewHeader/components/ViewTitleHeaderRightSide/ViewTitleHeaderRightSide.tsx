@@ -70,7 +70,7 @@ interface ViewTitleHeaderRightSideProps {
     },
   ) => void;
   areFiltersExpanded: boolean;
-  isFiltersBarForcedOpen?: boolean;
+  isFiltersBarForcedOpen: boolean;
   onExpandFilters: () => void;
   onCollapseFilters: () => void;
   onToggleFilters: () => void;

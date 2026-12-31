@@ -1,5 +1,4 @@
 import { match } from "ts-pattern";
-import { c } from "ttag";
 
 import type {
   ExternalEditorProps,
@@ -13,10 +12,7 @@ import {
   getDateFilterValueLabel,
   isDatePickerValue,
 } from "metabase/querying/filters/utils/dates";
-import {
-  type RequiredFilterState,
-  getRequiredColumnName,
-} from "metabase/querying/required-filter";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DateFormattingSettings } from "metabase-types/api";
@@ -43,7 +39,11 @@ import {
   isCaseSensitive,
   readValue,
 } from "./operators";
-import { replaceFilters, toFilterClause } from "./query-to-trees";
+import { toFilterClause } from "./query-to-trees";
+import {
+  type StageRequiredFilterChecker,
+  createStageRequiredFilterChecker,
+} from "./required-filter";
 import { StatsContextProvider } from "./stats/StatsContext";
 import { renderValuePicker } from "./value-pickers/value-pickers";
 
@@ -184,58 +184,6 @@ const toPill = (
       };
 };
 
-type StageRequiredFilterChecker = {
-  isLocked: IsFilterLocked<Lib.FilterClause>;
-  validateClause: NonNullable<ExpressionWidgetProps["validateClause"]>;
-};
-
-const createStageRequiredFilterChecker = (
-  query: Lib.Query,
-  stageIndex: number | undefined,
-  requiredFilter: RequiredFilterState | undefined,
-): StageRequiredFilterChecker | null => {
-  if (
-    stageIndex === undefined ||
-    requiredFilter?.isEnforced !== true ||
-    Lib.stageIndexes(query).at(stageIndex) !== 0
-  ) {
-    return null;
-  }
-  const unfilteredStageQuery = replaceFilters(query, 0, []);
-  const violation = Lib.requiredFilterViolation(unfilteredStageQuery);
-  if (violation === null) {
-    return null;
-  }
-  const requiredColumnName = getRequiredColumnName(
-    unfilteredStageQuery,
-    violation,
-  );
-  const cache = new WeakMap<Lib.FilterClause, boolean>();
-  const satisfies = (filter: Lib.FilterClause): boolean => {
-    const cached = cache.get(filter);
-    if (cached !== undefined) {
-      return cached;
-    }
-    const result =
-      Lib.requiredFilterViolation(
-        Lib.filter(unfilteredStageQuery, 0, filter),
-      ) === null;
-    cache.set(filter, result);
-    return result;
-  };
-  return {
-    isLocked: (filter, treeFilters) =>
-      satisfies(filter) && treeFilters.filter(satisfies).length === 1,
-    validateClause: (clause) =>
-      satisfies(toFilterClause(unfilteredStageQuery, 0, clause))
-        ? null
-        : new Error(
-            c("{0} is a column name")
-              .t`Filter must include ${requiredColumnName}.`,
-          ),
-  };
-};
-
 type QueryExternalEditorProps = ExternalEditorProps<Lib.FilterClause> &
   Pick<QueryAdapterOptions, "onCustomExpressionCreate"> &
   Pick<ExpressionWidgetProps, "validateClause">;
@@ -298,20 +246,32 @@ type QueryAdapterOptions = {
   requiredFilter?: RequiredFilterState;
 };
 
+const NO_LOCKED_FILTER: IsFilterLocked<Lib.FilterClause> = () => false;
+
 export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
   { onCustomExpressionCreate, requiredFilter }: QueryAdapterOptions = {},
 ): FilterBarAdapter<Lib.FilterClause> => {
-  const checkersByTree = stageIndexes.map((stageIndex) =>
-    createStageRequiredFilterChecker(query, stageIndex, requiredFilter),
-  );
+  const checkerByStage = new Map<number, StageRequiredFilterChecker | null>();
+  const getChecker = (
+    stageIndex: number,
+  ): StageRequiredFilterChecker | null => {
+    if (!checkerByStage.has(stageIndex)) {
+      checkerByStage.set(
+        stageIndex,
+        createStageRequiredFilterChecker(query, stageIndex, requiredFilter),
+      );
+    }
+    return checkerByStage.get(stageIndex) ?? null;
+  };
   return {
     PopoverContext: StatsContextProvider,
     tree: (treeIndex) => {
       const stageIndex = stageIndexes[treeIndex];
-      const requiredFilterChecker = checkersByTree[treeIndex] ?? null;
+      const requiredFilterChecker =
+        stageIndex === undefined ? null : getChecker(stageIndex);
       return {
         columnGroups: () => getColumnGroups(query, stageIndexes, stageIndex),
         operators: ({ value: column }) =>
@@ -319,7 +279,8 @@ export const createQueryAdapter = (
         toFilter: (parts) => toFilter(query, stageIndex, parts),
         toPill: (filter) => toPill(query, stageIndex, filter),
         formatValues: (parts) => formatValues(parts, dateFormatting),
-        isLocked: requiredFilterChecker?.isLocked,
+        isLockedFilter:
+          requiredFilterChecker?.isLockedFilter ?? NO_LOCKED_FILTER,
         renderExternalEditor: (props) =>
           renderExternalEditor(query, stageIndex, {
             ...props,

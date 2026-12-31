@@ -42,6 +42,7 @@ const createDefaultTestTreeAdapter = <F>(): FilterBarTreeAdapter<F> => ({
   toFilter: () => null,
   toPill: (filter) => createTestPill(String(filter)),
   formatValues: () => "",
+  isLockedFilter: () => false,
 });
 
 const createDefaultTestAdapter = <F>(): FilterBarAdapter<F> => {
@@ -289,6 +290,7 @@ export const MOCK_ADAPTER: FilterBarAdapter<MockFilter> = {
     }),
     toPill: toMockPill,
     formatValues: formatMockValues,
+    isLockedFilter: () => false,
   }),
 };
 

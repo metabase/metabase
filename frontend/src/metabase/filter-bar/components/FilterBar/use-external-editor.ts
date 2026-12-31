@@ -35,11 +35,10 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     const treeAdapter = adapter.tree(targetTree);
     const isLocked =
       request.filter !== undefined &&
-      (treeAdapter.isLocked?.(
+      treeAdapter.isLockedFilter(
         request.filter,
         getDocumentTreeFilters<F>(editor.state.doc, targetTree),
-      ) ??
-        false);
+      );
     return {
       range,
       content: treeAdapter.renderExternalEditor?.({

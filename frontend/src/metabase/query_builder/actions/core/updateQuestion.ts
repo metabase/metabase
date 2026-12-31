@@ -175,6 +175,11 @@ export const updateQuestion = (
     if (
       getRequiredFilterState(newQuestion, originalQuestion).violation !== null
     ) {
+      // UPDATE_QUESTION only updates the draft card in state. When that draft
+      // violates a required filter, abort any previously in-flight query, clear
+      // stale results so the empty-state prompt is shown (even when run is
+      // false / auto-run is off), and skip running the new query.
+      run = false;
       dispatch(cancelQuery());
       dispatch(clearQueryResult());
     }

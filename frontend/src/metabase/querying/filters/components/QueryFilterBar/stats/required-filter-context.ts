@@ -8,7 +8,7 @@ type StatsRequiredFilterContextValue = {
 };
 
 const DEFAULT_STATS_REQUIRED_FILTER: StatsRequiredFilterContextValue = {
-  isEnforced: true,
+  isEnforced: false,
 };
 
 export const StatsRequiredFilterContext =

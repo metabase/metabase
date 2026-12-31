@@ -159,15 +159,13 @@ export const isLockedPill = <F>(
     return false;
   }
   const treeIndex = getTreeIndexAt(editor.state.doc, pos);
-  return Boolean(
-    getContext<F>(editor)
-      .getAdapter()
-      .tree(treeIndex)
-      .isLocked?.(
-        token.filter,
-        getDocumentTreeFilters<F>(editor.state.doc, treeIndex),
-      ),
-  );
+  return getContext<F>(editor)
+    .getAdapter()
+    .tree(treeIndex)
+    .isLockedFilter(
+      token.filter,
+      getDocumentTreeFilters<F>(editor.state.doc, treeIndex),
+    );
 };
 
 /** Puts the pill in its tree in place of `range`. Returns the position after it */

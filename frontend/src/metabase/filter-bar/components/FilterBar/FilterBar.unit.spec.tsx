@@ -127,13 +127,13 @@ const EDITOR_COLUMN: FilterColumn = {
 
 const createAdapter = (
   renderValuePicker: (props: ValuePickerProps<MockFilter>) => ReactNode,
-  isLocked?: FilterBarTreeAdapter<MockFilter>["isLocked"],
+  isLockedFilter?: FilterBarTreeAdapter<MockFilter>["isLockedFilter"],
 ): FilterBarAdapter<MockFilter> => ({
   tree: (treeIndex) => {
     const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
     return {
       ...mockTreeAdapter,
-      isLocked,
+      isLockedFilter: isLockedFilter ?? mockTreeAdapter.isLockedFilter,
       columnGroups: () => [
         ...mockTreeAdapter.columnGroups(),
         {
@@ -164,14 +164,14 @@ type SetupOpts = {
   value?: Trees;
   autoFocus?: boolean;
   onPickerKeyDown?: KeyHandler;
-  isLocked?: FilterBarTreeAdapter<MockFilter>["isLocked"];
+  isLockedFilter?: FilterBarTreeAdapter<MockFilter>["isLockedFilter"];
 };
 
 const setup = async ({
   value = [],
   autoFocus,
   onPickerKeyDown = () => false,
-  isLocked,
+  isLockedFilter,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Trees]>();
   const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps<MockFilter>]>(
@@ -187,7 +187,7 @@ const setup = async ({
     },
   );
   const ref = createRef<FilterBarHandle<MockFilter>>();
-  const adapter = createAdapter(renderValuePicker, isLocked);
+  const adapter = createAdapter(renderValuePicker, isLockedFilter);
   const renderBar = () => (
     <FilterBar
       ref={ref}
@@ -394,17 +394,14 @@ describe("FilterBar", () => {
     const isIdLocked = (filter: MockFilter) =>
       filter.type === "column" && filter.column === "id";
 
-    it("hides remove and clear buttons when only a locked pill is present and resists Backspace", async () => {
+    it("hides the remove button on a locked pill and resists Backspace and select-all deletion", async () => {
       const locked = mockFilter("id", "=", "1");
       const { onChange } = await setup({
         value: [leaf(locked)],
-        isLocked: isIdLocked,
+        isLockedFilter: isIdLocked,
       });
 
       expect(screen.queryByLabelText("Remove filter")).not.toBeInTheDocument();
-      expect(
-        screen.queryByLabelText("Clear all filters"),
-      ).not.toBeInTheDocument();
 
       await focusBar();
       await userEvent.keyboard("{Backspace}");
@@ -414,19 +411,19 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
-    it("keeps locked pills when clearing all filters", async () => {
+    it("clears all filters including locked pills when clicking Clear all filters", async () => {
       const locked = mockFilter("id", "=", "1");
       const unlocked = mockSegment("Active users");
       const { onChange } = await setup({
         value: [and(leaf(locked), leaf(unlocked))],
-        isLocked: isIdLocked,
+        isLockedFilter: isIdLocked,
       });
 
       expect(screen.getAllByLabelText("Remove filter")).toHaveLength(1);
       await userEvent.click(screen.getByLabelText("Clear all filters"));
 
-      expect(getPillTexts()).toEqual(["ID=1"]);
-      expect(onChange).toHaveBeenCalledWith([and(leaf(locked))]);
+      expect(getPillTexts()).toEqual([]);
+      expect(onChange).toHaveBeenCalledWith([]);
       expect(
         screen.queryByLabelText("Clear all filters"),
       ).not.toBeInTheDocument();
@@ -436,7 +433,7 @@ describe("FilterBar", () => {
       const locked = mockFilter("id", "=", "1");
       const { onChange } = await setup({
         value: [leaf(locked)],
-        isLocked: isIdLocked,
+        isLockedFilter: isIdLocked,
       });
 
       await userEvent.click(screen.getByText("ID"));
@@ -464,7 +461,7 @@ describe("FilterBar", () => {
       const lockedExpression = mockExpression("ID > Discount");
       const { onChange } = await setup({
         value: [leaf(lockedExpression)],
-        isLocked: (filter) =>
+        isLockedFilter: (filter) =>
           filter.type === "expression" && filter.expression.includes("ID"),
       });
 
