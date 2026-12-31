@@ -20,9 +20,9 @@ nav: false
   Table responses, such as `GET /api/table/:id`, `GET /api/table/:id/query_metadata`, `GET /api/database/:id/metadata`
   and the Tables of `GET /api/database` and `GET /api/database/:id` with `include=tables`, return these keys and
   `required_filter_set_at`, the time the server last set or changed the required field. They return a
-  `default_segment_id` of `null` while the default segment is archived. They return a `required_filter_field_id` and
-  a `required_filter_default` of `null` to a user whose column sandbox hides the required field. `PUT /api/table` does
-  not accept the new keys.
+  `default_segment_id` of `null` while the default segment is archived or belongs to another table. They return a
+  `required_filter_field_id` and a `required_filter_default` of `null` to a user whose column sandbox hides the
+  required field. `PUT /api/table` does not accept the new keys.
 
 - Endpoints that save a question, model or metric return `400 Bad Request` when the new or changed query starts from a
   table with a required field and has no first-stage filter on that field. The error message names the table, and the
@@ -35,9 +35,10 @@ nav: false
 - Endpoints that run a query return `400 Bad Request` when an ad-hoc query starts from a table with a required field and
   has no first-stage filter on that field. The error message names the table, and the field unless the user's column
   sandbox hides it. This applies to `POST /api/dataset`, `POST /api/dataset/pivot`, `POST /api/dataset/:export-format`,
-  and the Metabot and MCP query tools. These three dataset endpoints take an optional `question-id` query
-  parameter, the id of the question being edited. The query is not checked when the user can read that question, and the
-  question was created before the table's `required_filter_set_at` with a stored query that starts from that table.
+  `POST /api/dataset/stats`, `POST /api/metric/dataset` for a single measure, and the Metabot and MCP query tools. The
+  first three endpoints take an optional `question-id` query parameter, the id of the question being edited.
+  The query is not checked when the user can read that question, and the question was created before the table's
+  `required_filter_set_at` with a stored query that starts from that table.
 
 - Card, transform, segment and measure tests are no longer refused because of how a database's connections are set up.
   `POST /api/ee/<type>-test`, `PUT /api/ee/<type>-test/:id`, `POST /api/revision/revert` and

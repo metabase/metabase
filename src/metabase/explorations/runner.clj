@@ -29,6 +29,8 @@
    [metabase.query-processor.core :as qp]
    [metabase.request.core :as request]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2])
   (:import
    (java.time Duration OffsetDateTime)))
@@ -383,20 +385,25 @@
           (:exploration_thread_id row))))
     (explorations.db/finished-query-thread-id query-id)))
 
-(defn fail-query!
-  "Terminally mark `query-id` as `error` with `message`, the user-visible failure state the UI
-  renders. With `missing-required-filter?`, also count a required filter rejection.
+(mu/defn missing-required-filter? :- :boolean
+  "Whether a query failed with `error` because it lacks a Table's required filter."
+  [error :- (ms/InstanceOfClass Throwable)]
+  (= :metabase.lib.required-filter/missing-required-filter (:type (ex-data error))))
+
+(mu/defn fail-query! :- [:maybe ms/PositiveInt]
+  "Terminally mark `query-id` as `error` with the message of `error`, the user-visible failure state the UI
+  renders. Also count a required filter rejection when that is what `error` is. Returns the query's thread id, or
+  nil when the query no longer exists.
 
   No-ops on a row that is no longer `pending` (a later delivery succeeded, or it was canceled)."
-  ([query-id message]
-   (fail-query! query-id message false))
-  ([query-id message missing-required-filter?]
-   (let [thread-id (explorations.db/query-thread-id query-id)]
-     (when (pos? (exploration-query/fail-pending-query! query-id message (OffsetDateTime/now)))
-       (record-query-outcome! "error")
-       (when missing-required-filter?
-         (analytics.interface/inc! :metabase-required-filter/rejections {:source "exploration"})))
-     thread-id)))
+  [query-id :- ms/PositiveInt
+   error    :- (ms/InstanceOfClass Throwable)]
+  (let [thread-id (explorations.db/query-thread-id query-id)]
+    (when (pos? (exploration-query/fail-pending-query! query-id (ex-message error) (OffsetDateTime/now)))
+      (record-query-outcome! "error")
+      (when (missing-required-filter? error)
+        (analytics.interface/inc! :metabase-required-filter/rejections {:source "exploration"})))
+    thread-id))
 
 (defn- canceled-mid-plan-cleanup!
   "Planner-race repair: the user can cancel a thread *after* the plan message was published but

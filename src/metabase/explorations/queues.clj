@@ -23,8 +23,6 @@
    [metabase.mq.core :as mq]
    [metabase.util :as u]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -55,11 +53,6 @@
     (catch Throwable e
       {:message message :error e})))
 
-(mu/defn- missing-required-filter? :- :boolean
-  "Whether a message failed with `error` because its query lacks a Table's required filter."
-  [error :- (ms/InstanceOfClass Throwable)]
-  (= :metabase.lib.required-filter/missing-required-filter (:type (ex-data error))))
-
 (defn- deliver-batch!
   "Runs `handle!` on every message of a batch. Returns the distinct non-nil thread-ids it touched.
 
@@ -74,7 +67,7 @@
   (let [results (mapv #(attempt-message! handle! %) messages)]
     (if-let [{e :error} (and (next results)
                              (every? :error results)
-                             (m/find-first #(not (missing-required-filter? (:error %))) results))]
+                             (m/find-first #(not (runner/missing-required-filter? (:error %))) results))]
       ;; No single message can be blamed when they all failed, so read it as an outage and let mq's
       ;; backoff ladder run instead of burning a transient blip into terminal, user-visible state.
       ;; A lone failure gets no such benefit of the doubt: with no batch-mates to compare against,
@@ -98,7 +91,7 @@
   and return its thread id. Deliberately does NOT run the completion check — that is run by the
   listener, outside [[deliver-batch!]]'s swallow, so its failures reach mq."
   [{:keys [query-id]} error]
-  (runner/fail-query! query-id (ex-message error) (missing-required-filter? error)))
+  (runner/fail-query! query-id error))
 
 (defn- try-complete-thread!
   "Best-effort completion check for the `:on-error` give-up path: mq swallows an `:on-error` throw

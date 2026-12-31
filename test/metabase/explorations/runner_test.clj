@@ -73,7 +73,7 @@
   (try
     (runner/run-query! row-id)
     (catch Throwable e
-      (runner/fail-query! row-id (ex-message e))))
+      (runner/fail-query! row-id e)))
   (t2/select-one :model/ExplorationQuery :id row-id))
 
 (defn- stored-result-for
@@ -671,7 +671,7 @@
       (let [thread (temp-thread! (:id u))
             row    (pending-query! (:id thread) (:id card)
                                    (venues-count-query))]
-        (runner/fail-query! (:id row) "boom")
+        (runner/fail-query! (:id row) (ex-info "boom" {}))
         (is (= "error" (:status (t2/select-one :model/ExplorationQuery :id (:id row)))))
         (is (= (:id thread) (runner/run-query! (:id row)))
             "run-query! returns the thread id for an already-terminal (error) query so completion re-runs")))))
@@ -905,3 +905,61 @@
                     {:created_at (.minusSeconds (OffsetDateTime/now) 100)})
         (is (>= (oldest-pending-age-seconds) 100)
             "oldest-pending-age is at least the age of our backdated pending row")))))
+
+(defn- top-products!
+  "Run a new `top-n-other` row that breaks the metric `card-id` on orders out by Product ID, as an exploration of
+  `user-id`. Returns the rows of its chart."
+  [user-id card-id k]
+  (let [thread-id (:id (temp-thread! user-id))
+        block-id  (t2/insert-returning-pk! :model/ExplorationBlock
+                                           {:exploration_thread_id thread-id
+                                            :metrics    [{:card_id card-id
+                                                          :dimension_mappings
+                                                          [{:dimension-id "d1"
+                                                            :table-id     (mt/id :orders)
+                                                            :target       ["field" {} (mt/id :orders :product_id)]}]}]
+                                            :dimensions [{:dimension-id   "d1"
+                                                          :display-name   "Product ID"
+                                                          :effective-type "type/Integer"
+                                                          :semantic-type  "type/FK"}]})
+        page-id   (t2/insert-returning-pk! :model/ExplorationPage
+                                           {:exploration_block_id block-id
+                                            :card_id              card-id
+                                            :dimension_id         "d1"
+                                            :query_type           "top-n-other"})
+        row       (drain-until-terminal!
+                   (t2/insert-returning-pk! :model/ExplorationQuery
+                                            {:exploration_thread_id thread-id
+                                             :card_id               card-id
+                                             :database_id           (mt/id)
+                                             :page_id               page-id
+                                             :dimension_id          "d1"
+                                             :query_type            "top-n-other"
+                                             :params                {:k k}
+                                             :dataset_query         nil
+                                             :status                "pending"
+                                             :position              0}))]
+    (is (=? {:status "done", :error_message nil} row))
+    (-> (#'eqr/deserialize-stored-result (:result_data (stored-result-for (:id row)))) :data :rows)))
+
+(deftest exploration-top-values-follow-the-required-filter-test
+  (testing "a required filter set after a metric was explored also applies to the top values of its next exploration"
+    (mt/with-temp [:model/User {user-id :id} {:is_superuser true}
+                   :model/Card {explored-id :id} {:type :metric, :dataset_query (orders-count-query)}
+                   :model/Card {new-id :id}      {:type :metric, :dataset_query (orders-count-query)}]
+      ;; Over all years, product 165 has the most orders.
+      (is (=? [["165" 120] ["(Other)" int?]]
+              (top-products! user-id explored-id 1)))
+      ;; The default covers 2020 to last year. The orders end in 2020, when product 59 has the most.
+      (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                               {:required_filter_field_id (mt/id :orders :created_at)
+                                :required_filter_default  {:type  "relative-date"
+                                                           :value (- 2020 (t/as (t/local-date) :year))
+                                                           :unit  "year"}
+                                :required_filter_set_at   (t/offset-date-time)}
+        (testing "a metric that was not explored before the rule"
+          (is (=? [["59" 20] ["(Other)" int?]]
+                  (top-products! user-id new-id 1))))
+        (testing "a metric that was explored before the rule"
+          (is (=? [["59" 20] ["(Other)" int?]]
+                  (top-products! user-id explored-id 1))))))))

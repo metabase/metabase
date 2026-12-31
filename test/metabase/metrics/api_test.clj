@@ -564,3 +564,16 @@
           (let [after (t2/select-one :model/Card :id metric-id)]
             (is (= (dec (count (:dimensions before))) (count (:curated_dimensions after))))
             (is (not= (:updated_at before) (:updated_at after)))))))))
+
+(deftest dataset-endpoint-saved-metric-required-filter-test
+  (testing "POST /api/metric/dataset runs a saved metric with no filter on its Table's required field"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card metric {:type          :metric
+                                         :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                            (lib/aggregate (lib/count)))}]
+        (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                                 {:required_filter_field_id (mt/id :orders :created_at)
+                                  :required_filter_set_at   (t/offset-date-time)}
+          (is (=? {:status "completed", :row_count 1}
+                  (mt/user-http-request :crowberto :post 202 "metric/dataset"
+                                        {:definition {:expression [:metric {:lib/uuid "a"} (:id metric)]}}))))))))
