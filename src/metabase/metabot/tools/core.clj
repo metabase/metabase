@@ -26,6 +26,8 @@
     [[handle-each]]. A declared recoverable error then becomes that item's contribution instead of
     ending the turn.
   - *give up on the user's behalf*: `unrecoverable!`, with a `:user-message`.
+  - *keep what it made before it failed*, such as a query that was built but did not run: rethrow the
+    exception from `tools.error/with-kept-output`.
 
   Note what is deliberately absent: the runtime knows only [[Tool]]. It calls [[handle]] and that is
   all. [[BatchedTool]] is a contract between a tool and [[handle-each]], not something the runtime

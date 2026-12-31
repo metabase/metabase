@@ -290,7 +290,7 @@
        "combine data from these two databases, and say what you can do instead."))
 
 (def ^:private query-per-database-recovery
-  (str "Build one query for each database, run each one with `run_query` at its largest `row_limit`, and match the "
+  (str "Use one query for each database, read each one with `run_query` at its largest `row_limit`, and match the "
        "rows on a column that both results have. If a result is truncated, make that query coarser or filter it on "
        "the keys of the other result and run it again. A result that is still truncated, or filtered on the keys of a "
        "truncated result, is partial. Combine partial rows only when they answer the question, and say that the "

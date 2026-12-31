@@ -28,11 +28,11 @@
    [metabase.metabot.tools.charts.create :as create-chart-tools]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
-   [metabase.metabot.tools.run-query :as tools.run-query]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.instructions :as instructions]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
+   [metabase.metabot.tools.shared.readable :as readable]
    [metabase.metabot.tools.util :as tools.u]
    [metabase.models.interface :as mi]
    [metabase.query-processor.core :as qp]
@@ -124,6 +124,17 @@
   override only changes what the LLM sees. See [[construct-notebook-query-json-schema]]."
   (mu/with LLMExternalQuery {:json-schema construct-notebook-query-json-schema}))
 
+(def ^:private show-chart-arg
+  "[[shared/show-chart-arg]] with the builder's own description: a value read goes to run_query as a new `query`, so
+   a hidden build is only for a query that must be built here."
+  (let [[k props schema] shared/show-chart-arg]
+    [k (assoc props :description (str "Call this tool only for a query whose values your answer does not state, such as"
+                                      " a chart that the user asked you to plot. For a question that asks how many,"
+                                      " how much or which, pass it to `run_query` as `query` instead, with `chart` if"
+                                      " the user should see it too. Pass false to hide a query that you must build"
+                                      " here, for example a chart to put on a dashboard. Default true."))
+     schema]))
+
 (def ^:private construct-notebook-query-args-schema
   "Args schema for `construct_notebook_query`.
 
@@ -145,7 +156,7 @@
    [:reasoning {:optional true :metabot/unpublished true} :string]
    [:query LLMQueryArgument]
    shared/visualization-arg
-   shared/show-chart-arg
+   show-chart-arg
    [:title :string]
    [:description :string]])
 
@@ -1519,7 +1530,7 @@
   "What the model is told `construct_notebook_query` is."
   (str
    "Construct and visualize a notebook query from a metric, model, or table. "
-   "Prefer it whenever a notebook query can answer the question; it takes an MBQL 5 query as a JSON object.\n"
+   "Prefer a notebook query to SQL whenever it can answer the question. Takes an MBQL 5 query as a JSON object.\n"
    "\n"
    "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
    "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
@@ -1561,7 +1572,7 @@
           ;; A query built only to be read needs run_query to read it, so without that the chart is the one way
           ;; the user sees anything and is always shown. Readability reads the app DB, so it is checked only when
           ;; it can change the delivery.
-          show-chart? (not (and (false? show_chart) (tools.run-query/results-readable?)))
+          show-chart? (not (and (false? show_chart) (readable/results-readable?)))
           ;; A hidden query gets a chart too, which the user isn't shown, so its `chart_id` can go on a dashboard.
           chart       (create-chart-tools/create-chart
                        {:query-id      (:query-id structured)
