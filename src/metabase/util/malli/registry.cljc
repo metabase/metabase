@@ -289,8 +289,9 @@
   []
   (cached ::definitions-state ::definitions-state #?(:clj #(Object.) :cljs #(js-obj))))
 
-(defn register!
-  "Register a spec with our Malli spec registry."
+(defn redefine!
+  "Like [[register!]], but `schema` may already have another definition. Use this only for a schema that is built up
+  while namespaces load: whatever compiled the earlier definition keeps it."
   [schema definition]
   (let [definition #?(:clj definition
                       ;; Ignore descriptions for CLJS.
@@ -301,6 +302,16 @@
       (swap! cache select-keys [::definitions-state])
       (reset! cache {})))
   nil)
+
+(defn register!
+  "Register a spec with our Malli spec registry. In tests, throws if `schema` already has another definition."
+  [schema definition]
+  #?(:clj (when config/is-test?
+            (let [previous (get @registry* schema definition)]
+              (when (not= previous definition)
+                (throw (ex-info (str schema " is already registered with another definition")
+                                {:schema schema, :previous previous, :definition definition}))))))
+  (redefine! schema definition))
 
 (defn registered-schema
   "Get the schema registered for `k`, if any."

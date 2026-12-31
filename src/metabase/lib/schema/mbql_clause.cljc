@@ -29,9 +29,6 @@
   []
   @tag-registry)
 
-(def ^:private invalid-clause-schema
-  (mu/never {:error/message "not a known MBQL clause"}))
-
 (mr/def ::schema-form
   "A Malli schema, in its unparsed (vector/keyword/registry-name) form."
   [:fn
@@ -44,6 +41,17 @@
   (when (and (sequential? x)
              ((some-fn keyword? string?) (first x)))
     (keyword (first x))))
+
+(defn- valid-namespaced-clause?
+  "Whether `x` is a valid clause with a registered namespaced tag, such as one that a driver defines for its own use."
+  [x]
+  (let [tag (mbql-clause-tag x)]
+    (and (qualified-keyword? tag)
+         (contains? @tag-registry tag)
+         (mr/validate (tag->registered-schema-name tag) x))))
+
+(def ^:private namespaced-clause-schema
+  [:fn {:error/message "not a known MBQL clause", :json-schema {:not {}}} valid-namespaced-clause?])
 
 (defn- clause-schema
   "Build the schema for `::clause`, a `:multi` schema that maps MBQL clause tag -> the schema
@@ -58,28 +66,41 @@
           :decode/normalize (fn [x]
                               (when-let [tag (mbql-clause-tag x)]
                                 (into [tag] (rest x))))}
-         [::mc/default invalid-clause-schema]]
+         ;; looked up when a clause is checked, so that a driver that is loaded later doesn't change this schema
+         [::mc/default namespaced-clause-schema]]
         (map (fn [tag]
                [tag [:ref (tag->registered-schema-name tag)]]))
-        @tag-registry))
+        (remove qualified-keyword? @tag-registry)))
+
+(defonce ^:private ^{:doc "Whether all clauses with a tag without a namespace are defined."} complete?
+  (atom false))
 
 (defn- update-clause-schema! []
-  (mr/def ::clause
-    (clause-schema)))
+  (let [register! (if @complete? mr/register! mr/redefine!)]
+    (register! ::clause (clause-schema))))
+
+(defn complete-clause-schema!
+  "Call this when all namespaces that define the clauses of MBQL are loaded. After that, only a clause with a namespaced
+  tag can be added, since a new tag without a namespace would redefine `::clause`."
+  []
+  (reset! complete? true))
 
 ;;; create an initial empty definition of `::clause`
 (update-clause-schema!)
 
-;;; whenever [[tag-registry]] is updated, update the `::tag` and `::clause` schemas.
+;;; whenever a tag without a namespace is added to [[tag-registry]], update the `::clause` schema.
 (add-watch tag-registry
            ::update-schemas
-           (fn [_key _ref _old-state _new-state]
-             (update-clause-schema!)))
+           (fn [_key _ref old-tags new-tags]
+             (when (not= (remove qualified-keyword? old-tags) (remove qualified-keyword? new-tags))
+               (update-clause-schema!))))
 
 (mu/defn define-mbql-clause
   "Register the `schema` for an MBQL clause with `tag` keyword, and update the `:metabase.lib.schema.mbql-clause/clause`
-  so it knows about this clause. Optionally specify the [[expression/type-of]] that this clause returns, inline, if
-  the clause always returns a certain type; otherwise you can implement [[expression/type-of]] separately.
+  so it knows about this clause. Code that is loaded after [[metabase.lib.schema]], such as a driver, must use a
+  namespaced `tag`: see [[complete-clause-schema!]]. Optionally specify the [[expression/type-of]] that this clause
+  returns, inline, if the clause always returns a certain type; otherwise you can implement [[expression/type-of]]
+  separately.
 
   (define-mbql-clause :is-null :- :type/Boolean
     [:tuple

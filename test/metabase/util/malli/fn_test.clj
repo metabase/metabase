@@ -156,8 +156,8 @@
          #"Invalid output:.*should be an integer"
          (f nil)))))
 
-(deftest ^:parallel registry-test
-  (mr/def ::number :int)
+(deftest registry-test
+  (mr/redefine! ::number :int)
   (let [f (mu.fn/fn :- ::number [y] y)]
     (is (= 1
            (f 1)))
@@ -165,7 +165,7 @@
          clojure.lang.ExceptionInfo
          #"Invalid output:.*should be an integer"
          (f 1.0)))
-    (mr/def ::number double?)
+    (mr/redefine! ::number double?)
     (is (= 1.0
            (f 1.0)))
     (is (thrown-with-msg?
