@@ -90,16 +90,16 @@
 
 (def ^:private buckets (system/mutable-component-handle ::signature-buckets signature-buckets))
 
-(mu/defn- signature-mismatch? :- :boolean
-  [token :- :string e :- (ms/InstanceOfClass Throwable)]
-  ;; Buddy also reports missing segments and malformed signatures as :signature.
-  (and (= :signature (:cause (ex-data e)))
-       (nil? (ex-cause e))
-       (try
-         (let [[_ payload signature] (str/split token #"\." 3)]
-           (and (= 32 (count (codecs/b64->bytes signature true)))
-                (map? (json/decode (codecs/b64->bytes payload true)))))
-         (catch Exception _ false))))
+(mu/defn- well-formed-jwt? :- :boolean
+  [token :- :string]
+  ;; Buddy checks the signature before parsing claims. Only use the claims returned by jwt/unsign.
+  (try
+    (let [[header payload signature] (str/split token #"\." 3)]
+      (and (some? signature)
+           (= 32 (count (codecs/b64->bytes signature true))) ; HS256
+           (map? (json/decode (codecs/b64->bytes header true)))
+           (map? (json/decode (codecs/b64->bytes payload true)))))
+    (catch Exception _ false)))
 
 (def ^:private refill-ms (u/minutes->ms 1))
 
@@ -125,10 +125,13 @@
         (when (> full-at limit-at)
           (throw (ex-info (tru "Too many requests.")
                           {:status-code 429 :jwt/retry-after (quot (+ (- full-at limit-at) 999) 1000)})))
+        (when-not (well-formed-jwt? token)
+          (throw (ex-info (tru "Message seems corrupt or manipulated")
+                          {:status-code 401 :error :invalid-jwt})))
         (try
           (decode-and-verify-jwt token)
           (catch ExceptionInfo e
-            (when (signature-mismatch? token (ex-cause e))
+            (when (= :signature (-> e ex-cause ex-data :cause))
               (when (> (vreset! bucket (+ full-at refill-ms)) limit-at)
                 (log/warn "Throttling JWT sign-in after repeated signature failures from the same IP.")))
             (throw e)))))))

@@ -144,15 +144,25 @@
                           (is (= {:message "Too many requests."} (:body resp)))
                           (get-in resp [:headers "Retry-After"])))]
           (mt/with-dynamic-fn-redefs [u.throttle/now-ms (fn [] @now)]
-            (testing "Malformed, expired and correctly signed but incomplete tokens do not spend attempts"
-              (doseq [bad ["invalid" "a.b.c" (str token ".extra") (str/replace token #"\.[^.]+$" ".AA")
-                           (str/replace token #"\.[^.]+\." ".bm90LWpzb24.")
-                           (create-valid-jwt-token {:exp 1}) (jwt/sign {} default-jwt-secret)]]
+            (testing "Malformed tokens are rejected before signature verification and do not spend attempts"
+              (let [calls      (atom 0)
+                    non-object (u/encode-base64 "[]")]
+                (mt/with-dynamic-fn-redefs [jwt/unsign (fn [& _] (swap! calls inc) {})]
+                  (doseq [bad ["invalid" "a.b.c" (str token ".extra") (str/replace token #"\.[^.]+$" ".AA")
+                               (str/replace token #"^[^.]+" non-object)
+                               (str/replace token #"\.[^.]+\." (str "." non-object "."))
+                               (str/replace token #"\.[^.]+\." ".bm90LWpzb24.")]]
+                    (client/client :get 401 "/auth/sso" ip :jwt bad)
+                    (client/client :post 401 "/auth/sso" ip {:jwt bad})
+                    (client/client :post 401 "/auth/sso/to_session" ip {:jwt bad})))
+                (is (zero? @calls))))
+            (testing "Correctly signed expired or incomplete tokens do not spend attempts"
+              (doseq [bad [(create-valid-jwt-token {:exp 1}) (jwt/sign {} default-jwt-secret)]]
                 (client/client :post 401 "/auth/sso/to_session" ip {:jwt bad})))
-            (testing "GET, POST and session exchange share three signature failures per source IP"
+            (testing "All three routes count signature failures per IP regardless of unverified claims"
               (client/client :get 401 "/auth/sso" ip :jwt wrong)
-              (client/client :post 401 "/auth/sso" ip {:jwt wrong})
-              (client/client :post 401 "/auth/sso/to_session" ip {:jwt wrong})
+              (client/client :post 401 "/auth/sso" ip {:jwt (jwt/sign {:exp 1} "wrong-secret")})
+              (client/client :post 401 "/auth/sso/to_session" ip {:jwt (jwt/sign {} "wrong-secret")})
               (mt/with-dynamic-fn-redefs [jwt/unsign (fn [& _] (is false "Blocked JWTs must not be verified"))]
                 (is (= "60" (blocked :get "/auth/sso"))))
               (is (= "60" (blocked :post "/auth/sso")))
