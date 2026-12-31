@@ -181,6 +181,7 @@ expect:
     severity: nit
     what: The status icons in the list rows sit above the centre line of the item name.
   - id: revert-loses-commit-message
+    principle: An action does not throw away what the user typed
     severity: should fix
     what: A revert reloads the modal and throws away the commit message the user has typed.
   - id: editor-line-repeats-edit
