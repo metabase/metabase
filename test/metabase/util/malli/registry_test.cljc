@@ -1,7 +1,8 @@
 (ns metabase.util.malli.registry-test
   (:require
    #?@(:clj
-       ([metabase.util.i18n :as i18n]))
+       ([metabase.config.core :as config]
+        [metabase.util.i18n :as i18n]))
    [clojure.test :refer [are deftest is testing]]
    [malli.core :as mc]
    [malli.error :as me]
@@ -98,14 +99,30 @@
         (is (= 0 (with-returning-cache-miss-count
                    (mr/validator schema))))))))
 
+#?(:clj
+   (deftest register-another-definition-test
+     (let [k (keyword (str `registered) (str (gensym)))]
+       (mr/register! k :int)
+       (with-redefs [config/is-test? true]
+         (testing "in tests, registering another definition throws and keeps the first one"
+           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"is already registered with another definition"
+                                 (mr/register! k :string)))
+           (is (= :int (mr/registered-schema k))))
+         (testing "the same definition is fine"
+           (is (nil? (mr/register! k :int)))))
+       (with-redefs [config/is-test? false]
+         (testing "outside tests, such as when a namespace is loaded again at the REPL, it replaces the first one"
+           (mr/register! k :string)
+           (is (= :string (mr/registered-schema k))))))))
+
 (deftest validator-redefined-schema-test
   (testing "a schema that was compiled before a definition changed is validated by the new definition"
     (doseq [compile-schema [#(mc/schema [:maybe ::redefined])
                             #(compiled-id-schema {::id [:ref ::redefined]})]]
-      (mr/register! ::redefined :int)
+      (mr/redefine! ::redefined :int)
       (let [schema (compile-schema)]
         (is (= [true false] (map (mr/validator schema) [1 "a"])))
-        (mr/register! ::redefined :string)
+        (mr/redefine! ::redefined :string)
         (is (= [false true] (map (mr/validator schema) [1 "a"])))
         (is (= [false true] (map (mr/validator [:maybe ::redefined]) [1 "a"])))))))
 

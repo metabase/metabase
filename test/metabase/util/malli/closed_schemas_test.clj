@@ -44,10 +44,10 @@
   (testing "a schema whose child is registered again"
     (is (= [] (kinds ::redefined.parent)))
     (try
-      (mr/def ::redefined.child [:map [:a :any]])
+      (mr/redefine! ::redefined.child [:map [:a :any]])
       (is (= [:any] (kinds ::redefined.parent)))
       (finally
-        (mr/def ::redefined.child [:map [:a :int]])))))
+        (mr/redefine! ::redefined.child [:map [:a :int]])))))
 
 (deftest check-args-test
   (binding [mu.closed-schemas/*enabled* true]
