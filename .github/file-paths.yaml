@@ -20,7 +20,7 @@ shared_specs: &shared_specs
 
 shared_ci: &shared_ci
   - ".github/actions/prepare-frontend/**"
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/workflows/run-tests.yml"
   # Every suite's gate calls it, so a change here can turn any suite off.
   - ".github/workflows/test.gate.yml"
@@ -187,9 +187,47 @@ backend_specs: &backend_specs
 
 backend_all: &backend_all
   - *default
+  - ".github/crac/**"
+  - ".github/scripts/crac-*.sh"
+  - ".github/scripts/run-backend-test-copies.sh"
   - *backend_ci
   - *backend_sources
   - *backend_specs
+
+# What the `CRaC tests` job tests: the tooling, and what suspending and resuming must handle.
+# `metabase.core.core-test` fails if a component of the global system is missing.
+crac_tests:
+  - ".github/crac/**"
+  - ".github/scripts/crac-*.sh"
+  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-jdk/**"
+  - ".github/workflows/backend.yml"
+  - "deps.edn"
+  - "enterprise/backend/src/metabase_enterprise/advanced_config/api/logs.clj"
+  - "enterprise/backend/src/metabase_enterprise/metabot/doctor/docs.clj"
+  - "enterprise/backend/src/metabase_enterprise/remote_sync/protocol/folder.clj"
+  - "enterprise/backend/src/metabase_enterprise/security_center/health_check/task.clj"
+  - "src/metabase/analytics/{metaplow,prometheus}.clj"
+  - "src/metabase/app_db/*.clj"
+  - "src/metabase/batch_processing/**"
+  - "src/metabase/change_log/numbering.clj"
+  - "src/metabase/core/*.clj"
+  - "src/metabase/driver/sql_jdbc/connection.clj"
+  - "src/metabase/global_system/**"
+  - "src/metabase/logger/core.clj"
+  - "src/metabase/metabot/tools/search.clj"
+  - "src/metabase/mq/**"
+  - "src/metabase/notification/send.clj"
+  - "src/metabase/premium_features/token_check.clj"
+  - "src/metabase/queue_listener/core.clj"
+  - "src/metabase/search/appdb/{core,index}.clj"
+  - "src/metabase/search/{core,deadline,ingestion,lease,worktree}.clj"
+  - "src/metabase/server/*.clj"
+  - "src/metabase/task/**"
+  - "src/metabase/tracing/core.clj"
+  - "src/metabase/transforms/core.clj"
+  - "src/metabase/util/{connection,files,quick_task}.clj"
+  - "test/metabase/core/{crac,process,random,suspend}_test*.clj"
 
 # Shared backend dependency manifests: bumps here may change JDBC or DB client packages, so PRs
 # touching them run all DB versions across app-db, semantic-search, and driver suites.
@@ -225,7 +263,7 @@ cljfmt_config:
 # Changes to their shared CI entry points exercise every suite; otherwise each
 # suite follows only the files that can affect its result.
 project_tests_infra: &project_tests_infra
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/backend.yml"
   - ".github/workflows/run-tests.yml"
@@ -460,7 +498,7 @@ i18n:
   - *default
   - "locales/**"
   - ".github/actions/prepare-frontend/**"
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/workflows/lint.yml"
   - *sources
 
@@ -472,14 +510,14 @@ cljs:
 
 build_scripts:
   - "bin/app-db-snapshots/**"
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/build-scripts.yml"
   - "bin/**"
   - "deps.edn"
 
 embedder_plugin:
-  - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-{backend,jdk}/**"
   - ".github/file-paths.yaml"
   - ".github/workflows/build-scripts.yml"
   - "bin/build-embedder-plugin.sh"

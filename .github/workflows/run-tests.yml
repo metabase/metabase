@@ -5,8 +5,7 @@ on:
     branches:
       - "master"
       - "release-**"
-  pull_request:
-    types: [opened, synchronize, reopened]
+  # Temporary: no pull_request trigger, so that this branch runs only the comparison in crac-compare.yml.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}

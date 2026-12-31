@@ -2,8 +2,10 @@
   (:require
    [clojure.test :refer :all]
    [metabase.app-db.connection :as mdb.connection]
+   [metabase.app-db.connection-pool-setup :as mdb.connection-pool-setup]
    [metabase.app-db.data-source :as mdb.data-source]
    [metabase.config.core :as config]
+   [metabase.search.lease :as search.lease]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.connection :as t2.connection]
@@ -943,6 +945,34 @@
         (finally
           (DataSources/destroy ^javax.sql.DataSource (:data-source app-db))
           (DataSources/destroy ^javax.sql.DataSource (:quartz-data-source app-db)))))))
+
+(defn- slow-closing-data-source
+  "A data source of H2 connections that each take 200 ms to close, and count themselves in the atom `open`."
+  ^javax.sql.DataSource [open]
+  (reify javax.sql.DataSource
+    (getConnection [_]
+      (swap! open inc)
+      (proxy [org.h2.jdbc.JdbcConnection] ["jdbc:h2:mem:slow-closing" (java.util.Properties.) nil nil false]
+        (close []
+          (let [^org.h2.jdbc.JdbcConnection this this]
+            (when-not (.isClosed this)
+              (Thread/sleep 200)
+              (proxy-super close)
+              (swap! open dec))))))))
+
+(deftest close-waits-for-connections-test
+  (testing "closing the app DB, or the search lease pool made from it, returns once their connections are closed"
+    (let [open   (atom 0)
+          app-db (mdb.connection/application-db :h2 (slow-closing-data-source open) :create-pool? true)]
+      (is (pos? @open))
+      (#'mdb.connection/close-application-db! app-db)
+      (is (= 0 @open)))
+    (let [open (atom 0)
+          pool (mdb.connection-pool-setup/single-connection-pool-data-source :h2 (slow-closing-data-source open))]
+      (with-open [_ (.getConnection pool)])
+      (is (= 1 @open))
+      (#'search.lease/close-coordination-pool! {:pool pool})
+      (is (= 0 @open)))))
 
 (deftest quartz-data-source-rejects-pre-pooled-test
   (testing ":create-pool? true with an already-pooled data-source throws instead of silently sharing one pool"

@@ -74,7 +74,9 @@
 (defn files-seq
   "Get a sequence of all files in `path`, presumably a directory or an archive of some sort (like a JAR)."
   [^Path path]
-  (iterator-seq (.iterator (Files/list path))))
+  ;; the stream holds the directory open until it is closed
+  (with-open [files (Files/list path)]
+    (vec (.toArray files))))
 
 ;;; ------------------------------------------------- Copying Stuff --------------------------------------------------
 

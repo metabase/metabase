@@ -32,7 +32,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
+      filters: backend_all crac_tests cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
 
   # Generated static-viz output can shift without any backend source changing, so the suite follows
   # it too. Only worth probing when nothing else has already decided the suite.
@@ -244,6 +244,8 @@ jobs:
               :only '["test" ".clj-kondo/test"]'
               :partition/total 2
               :partition/index 0
+            # In the CRaC mode, run this many copies of one JVM.
+            crac-copies: 2
           - name: EE App DB Tests (Part 2)
             edition: ee
             test-group-name: ee-app-db-2
@@ -272,21 +274,6 @@ jobs:
       __ADDITIONAL_EXCLUDED_TAG__: ':mb/old-migrations-test'
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-        with:
-          java-version: "${{ matrix.java-version }}"
-          restore-app-db-snapshots: "true"
-      - name: Download static-viz bundle
-        uses: ./.github/actions/download-static-viz
-        with:
-          edition: ${{ matrix.job.edition }}
-
-      - name: Resolve current job id
-        # Resolve JOB_ID before the long test step so the ci-conductor reporter
-        # below can link failures to this exact job. Best-effort.
-        uses: ./.github/actions/resolve-job-id
-
       # Granular rerun: on a re-run of a failed job, restore the list of tests
       # that failed on the previous attempt (uploaded below) so the test step
       # can target only those instead of the whole partition. Best-effort: a
@@ -317,6 +304,33 @@ jobs:
           pattern: failed-tests-be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}-attempt-${{ env.RERUN_PREV_ATTEMPT }}
           path: target
 
+      # Before the JDK is installed, because only a job that makes an image needs the one with CRaC.
+      - name: Decide how many copies of the JVM to run
+        id: copies
+        run: |
+          if [ -n "$CRAC_COPIES" ] && [ -z "$ONLY_TESTS" ] && [ ! -s target/failed-tests ]; then
+            echo "count=$CRAC_COPIES" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          CRAC_COPIES: ${{ needs.gate.outputs.crac == 'true' && matrix.job.crac-copies || '' }}
+          ONLY_TESTS: ${{ github.event.inputs.tests }}
+
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          java-version: "${{ matrix.java-version }}"
+          crac-jdk: ${{ steps.copies.outputs.count != '' }}
+          restore-app-db-snapshots: "true"
+      - name: Download static-viz bundle
+        uses: ./.github/actions/download-static-viz
+        with:
+          edition: ${{ matrix.job.edition }}
+
+      - name: Resolve current job id
+        # Resolve JOB_ID before the long test step so the ci-conductor reporter
+        # below can link failures to this exact job. Best-effort.
+        uses: ./.github/actions/resolve-job-id
+
       - name: "Test Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
         id: run-java-tests
         # The stored failures already reflect this job's tags and partition.
@@ -343,6 +357,11 @@ jobs:
             failed_tests=$(cat target/failed-tests)
             echo "Granular rerun of previously-failed tests: $failed_tests"
             test_args=(:only "$failed_tests")
+          elif [ -n "$TEST_COPIES" ]; then
+            # `exec`, because a cancelled job signals only this process, and the script must then delete its image.
+            # It sets the `incomplete` output itself.
+            export CLOJURE_ALIASES="$aliases"
+            exec .github/scripts/run-backend-test-copies.sh "${test_args[@]}"
           fi
           clojure "-X:$aliases" "${test_args[@]}" || rc=$?
           if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
@@ -360,6 +379,8 @@ jobs:
           # nothing.
           PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
           ONLY_TESTS: ${{ github.event.inputs.tests }}
+          # Empty for one ordinary JVM.
+          TEST_COPIES: ${{ steps.copies.outputs.count }}
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
 
@@ -427,7 +448,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: test-logs-${{ matrix.java-version }}-${{ matrix.job.edition }}-${{ github.job }}-${{ matrix.job.test-group-name }}
-          path: logs/test-log.json
+          # Glob: copies restored from a CRaC image write `logs/test-log-copy-<number>.json` each.
+          path: logs/test-log*.json
           retention-days: 1
 
   # checks that all the namespaces we actually ship can be compiled, without any dependencies that we don't ship (such
@@ -448,6 +470,28 @@ jobs:
       # TODO -- we should probably also check WITHOUT ee -- do a check with only OSS namespaces on the classpath
       - name: Check namespaces
         run: clojure -M:ee:drivers:load-namespaces
+
+  # Runs only for changes to what it tests, so that the CRaC mode adds no job to other pull requests.
+  # Uploads and caches nothing: an image holds the memory of a process, and artifacts are public.
+  crac-tests:
+    needs: [gate, runners]
+    if: >-
+      ${{ needs.gate.outputs.run == 'true' && needs.gate.outputs.crac == 'true'
+      && contains(fromJSON(needs.gate.outputs.matched), 'crac_tests') }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - crac-tests'] }}
+    timeout-minutes: 40
+    name: CRaC tests
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          crac-jdk: ${{ needs.gate.outputs.crac }}
+      - name: Make an image of Metabase and restore copies of it
+        run: exec .github/scripts/crac-tests.sh
+      - name: Show what the kernel said about memory
+        if: failure()
+        run: sudo dmesg | grep -iE 'out of memory|oom|killed process' || echo "Nothing"
 
   be-cljfmt:
     needs: *backend-gate-needs
@@ -492,6 +536,7 @@ jobs:
       - be-cljfmt
       - be-check
       - be-tests
+      - crac-tests
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5

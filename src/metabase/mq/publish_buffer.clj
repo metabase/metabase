@@ -133,6 +133,15 @@
           true)
       (do (.shutdown exec) false))))
 
+(defn flush-now!
+  "Drain every entry, and return once nothing taken from the buffer is still on its way to the backend.
+  It runs on the flush thread, if there is one, since a flush in progress there has taken messages that the buffer no
+  longer shows."
+  []
+  (if-let [^ScheduledExecutorService exec @publish-buffer-executor]
+    (.get (.submit exec ^Runnable #(flush-publish-buffer! true)))
+    (flush-publish-buffer! true)))
+
 (defn stop-publish-buffer-flush!
   "Stops the publish buffer flush thread and force-drains all remaining entries
    (graceful shutdown — buffered messages are flushed regardless of deadline)."

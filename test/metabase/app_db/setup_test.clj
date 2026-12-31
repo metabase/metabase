@@ -89,7 +89,7 @@
                                              (mdb.test-util/format-sql {:select   [:name]
                                                                         :from     [(t2/table-name :model/PermissionsGroup)]
                                                                         :order-by [[:name :asc]]}))))))]
-      (let [subname (fn [] (format "mem:%s;DB_CLOSE_DELAY=10" (mt/random-name)))]
+      (let [subname (fn [] (format "mem:%s;DB_CLOSE_DELAY=120" (mt/random-name)))]
         (testing "from a jdbc-spec map"
           (test* (mdb.data-source/broken-out-details->DataSource
                   :h2

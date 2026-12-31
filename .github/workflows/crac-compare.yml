@@ -1,0 +1,84 @@
+name: Compare CRaC copies
+
+# Temporary: runs `EE App DB Tests (Part 1)` as today, as 2 copies and as 3 copies of one JVM, 3 times each, and
+# measures each in the same way. Remove it, with crac-compare.py, once the run is read.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static-viz:
+    if: ${{ github.head_ref == 'crac-5-h2-job' }}
+    uses: ./.github/workflows/static-viz.yml
+    with:
+      runner: ubuntu-latest
+      editions: '["ee"]'
+
+  compare:
+    name: ${{ matrix.mode }} (${{ matrix.run }})
+    needs: static-viz
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [today, copies-2, copies-3]
+        run: [1, 2, 3]
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+        with:
+          java-version: "25"
+          crac-jdk: ${{ matrix.mode != 'today' }}
+          restore-app-db-snapshots: "true"
+      - name: Download static-viz bundle
+        uses: ./.github/actions/download-static-viz
+        with:
+          edition: ee
+      - name: Run and measure the tests
+        # `exec`, because a cancelled job signals only this process, and the image must then be deleted.
+        run: |
+          exec .github/scripts/crac-compare.py "$MODE" "$RUN" \
+            :exclude-tags '[:mb/driver-tests :mb/old-migrations-test]' \
+            :only '["test" ".clj-kondo/test"]' :partition/total 2 :partition/index 0
+        env:
+          MODE: ${{ matrix.mode }}
+          RUN: ${{ matrix.run }}
+      # The image is in RUNNER_TEMP, and never in these directories.
+      - name: Upload the measurements and test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: crac-compare-${{ matrix.mode }}-${{ matrix.run }}
+          path: |
+            target/compare
+            target/junit
+          retention-days: 7
+
+  table:
+    name: Table of all measurements
+    needs: compare
+    if: ${{ !cancelled() && needs.compare.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: crac-compare-*
+          path: compare
+      - name: Print the table
+        run: |
+          set -o pipefail
+          python3 .github/scripts/crac-compare.py --table compare/*/compare/measurements.txt | tee -a "$GITHUB_STEP_SUMMARY"

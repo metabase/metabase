@@ -190,7 +190,9 @@
 
 ;; runs once at runner startup before any tests execute, so the thread-safety naming rule is moot
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
-(defn- initialize-all-fixtures []
+(defn initialize-all-fixtures
+  "Start the web server and everything else that tests use."
+  []
   (let [steps (initialize/all-components)]
     (analytics.core/setup!)
     (log/info "Initialized prometheus collector")
