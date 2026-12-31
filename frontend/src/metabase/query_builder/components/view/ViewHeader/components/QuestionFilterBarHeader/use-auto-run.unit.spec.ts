@@ -15,7 +15,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { QUERY_COMPLETED } from "../../../../../store/actions";
+import { QUERY_COMPLETED, RUN_QUERY } from "../../../../../store/actions";
 
 import { useAutoRun } from "./use-auto-run";
 
@@ -45,6 +45,11 @@ const createQueryCompletedAction = (runningTime: number) => ({
     card: createMockCard(),
     queryResults: [createMockDataset({ running_time: runningTime })],
   },
+});
+
+const createRunQueryAction = () => ({
+  type: RUN_QUERY,
+  payload: { cancelQueryController: new AbortController() },
 });
 
 const setup = ({
@@ -137,4 +142,77 @@ describe("useAutoRun", () => {
       run: true,
     });
   });
+
+  describe("while a run is in progress", () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("should keep running changes during the first 2 seconds", () => {
+      const { result, store, updateQuestion } = setup();
+
+      act(() => {
+        store.dispatch(createRunQueryAction());
+      });
+      act(() => jest.advanceTimersByTime(1900));
+      act(() => result.current.handleChange(QUERY_1));
+
+      expect(result.current.isSlowRun).toBe(false);
+      expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
+        run: true,
+      });
+    });
+
+    it("should count the run as slow once it has been going for 2 seconds", () => {
+      const { result, store, updateQuestion } = setup();
+
+      act(() => {
+        store.dispatch(createRunQueryAction());
+      });
+      act(() => jest.advanceTimersByTime(2000));
+      act(() => result.current.handleChange(QUERY_1));
+
+      expect(result.current.isSlowRun).toBe(true);
+      expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
+        run: false,
+      });
+    });
+
+    it("should count a new run from its own start", () => {
+      const { result, store } = setup();
+
+      act(() => {
+        store.dispatch(createRunQueryAction());
+      });
+      act(() => jest.advanceTimersByTime(2000));
+      expect(result.current.isSlowRun).toBe(true);
+
+      act(() => {
+        store.dispatch(createQueryCompletedAction(500));
+        store.dispatch(createRunQueryAction());
+      });
+      expect(result.current.isSlowRun).toBe(false);
+
+      act(() => jest.advanceTimersByTime(2000));
+      expect(result.current.isSlowRun).toBe(true);
+    });
+  });
+
+  it.each([
+    { runningTime: 500, isSlowRun: false },
+    { runningTime: 2000, isSlowRun: true },
+  ])(
+    "should report isSlowRun=$isSlowRun after a run of $runningTime ms",
+    ({ runningTime, isSlowRun }) => {
+      const { result } = setup({
+        result: createMockDataset({ running_time: runningTime }),
+      });
+
+      expect(result.current.isSlowRun).toBe(isSlowRun);
+    },
+  );
 });

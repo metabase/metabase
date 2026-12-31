@@ -87,6 +87,7 @@ type SetupOpts = {
   query?: Lib.Query;
   database?: Database;
   state?: State;
+  isSlowRun?: boolean;
 };
 
 type HostHandle = {
@@ -97,6 +98,7 @@ const setup = async ({
   query = createQuery(),
   database = createSampleDatabase(),
   state = storeInitialState,
+  isSlowRun,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Lib.Query]>();
 
@@ -116,6 +118,7 @@ const setup = async ({
       <QueryFilterBar
         query={filterQuery}
         location="question_header"
+        isSlowRun={isSlowRun}
         onChange={handleChange}
       />
     );
@@ -1101,6 +1104,16 @@ describe("QueryFilterBar", () => {
         await userEvent.keyboard("{Enter}");
 
         expect(getFilterValues(getNewQuery())).toEqual([["Gadget"]]);
+      });
+
+      it("does not ask for stats when the last run was slow", async () => {
+        setupStats();
+        await setup({ query: createAutoRunQuery(), isSlowRun: true });
+        await goToValues("category", "is");
+
+        expect(await getValueOption("Gadget")).toBeInTheDocument();
+        expect(screen.queryByText("53")).not.toBeInTheDocument();
+        expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
       });
 
       it("does not ask for stats of a column with search", async () => {

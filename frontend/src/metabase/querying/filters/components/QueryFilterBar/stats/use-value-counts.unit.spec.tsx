@@ -12,7 +12,7 @@ import {
   storeInitialState,
 } from "../../FilterPicker/test-utils";
 
-import { StatsContextProvider } from "./StatsContext";
+import { SlowRunContext, StatsContextProvider } from "./StatsContext";
 import { createAutoRunQuery } from "./test-utils";
 import { STATS_TIMEOUT_MS } from "./use-stats-data";
 import { useValueCounts } from "./use-value-counts";
@@ -22,6 +22,7 @@ const STATS_PATH = "path:/api/dataset/stats";
 type SetupOpts = {
   query?: Lib.Query;
   hasColumn?: boolean;
+  isSlowRun?: boolean;
 };
 
 const findCategoryColumn = (query: Lib.Query) =>
@@ -30,6 +31,7 @@ const findCategoryColumn = (query: Lib.Query) =>
 const setup = ({
   query = createAutoRunQuery(),
   hasColumn = true,
+  isSlowRun = false,
 }: SetupOpts = {}) => {
   const result: { current: ReadonlyMap<string, number> | null } = {
     current: null,
@@ -42,16 +44,21 @@ const setup = ({
     });
     return null;
   };
-  const renderCounts = (query: Lib.Query) => (
-    <StatsContextProvider>
-      <Counts query={query} />
-    </StatsContextProvider>
+  const renderCounts = (query: Lib.Query, isSlowRun: boolean) => (
+    <SlowRunContext value={isSlowRun}>
+      <StatsContextProvider>
+        <Counts query={query} />
+      </StatsContextProvider>
+    </SlowRunContext>
   );
-  const { rerender } = renderWithProviders(renderCounts(query), {
+  const { rerender } = renderWithProviders(renderCounts(query, isSlowRun), {
     storeInitialState,
   });
 
-  const sendQuery = (nextQuery: Lib.Query) => rerender(renderCounts(nextQuery));
+  const sendQuery = (
+    nextQuery: Lib.Query,
+    { isSlowRun: nextIsSlowRun = isSlowRun }: { isSlowRun?: boolean } = {},
+  ) => rerender(renderCounts(nextQuery, nextIsSlowRun));
 
   return { result, sendQuery };
 };
@@ -97,6 +104,66 @@ describe("useValueCounts", () => {
 
     expect(result.current).toBeNull();
     expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+  });
+
+  it("does not ask for stats when the last run of the query was slow", async () => {
+    setupAdhocStatsQueryEndpoint(createMockDataset());
+
+    const { result } = setup({ isSlowRun: true });
+    await waitForPendingRequests();
+
+    expect(result.current).toBeNull();
+    expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+  });
+
+  it("keeps the stats it has when the run gets slow, and asks for no new ones", async () => {
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({ data: { rows: [["Gadget", 53]] } }),
+    );
+    const query = createAutoRunQuery();
+    const { result, sendQuery } = setup({ query });
+    await waitFor(() =>
+      expect(result.current).toEqual(new Map([["Gadget", 53]])),
+    );
+
+    sendQuery(query, { isSlowRun: true });
+    await waitForPendingRequests();
+    expect(result.current).toEqual(new Map([["Gadget", 53]]));
+
+    sendQuery(
+      Lib.filter(
+        query,
+        0,
+        Lib.stringFilterClause({
+          operator: "=",
+          column: findCategoryColumn(query),
+          values: ["Gadget"],
+          options: {},
+        }),
+      ),
+      { isSlowRun: true },
+    );
+    await waitForPendingRequests();
+
+    expect(result.current).toBeNull();
+    expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1);
+  });
+
+  it("asks for stats once the run is fast again", async () => {
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({ data: { rows: [["Gadget", 53]] } }),
+    );
+    const query = createAutoRunQuery();
+    const { result, sendQuery } = setup({ query, isSlowRun: true });
+    await waitForPendingRequests();
+    expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+
+    sendQuery(query, { isSlowRun: false });
+
+    await waitFor(() =>
+      expect(result.current).toEqual(new Map([["Gadget", 53]])),
+    );
+    expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1);
   });
 
   it("returns nothing when the stats fail", async () => {

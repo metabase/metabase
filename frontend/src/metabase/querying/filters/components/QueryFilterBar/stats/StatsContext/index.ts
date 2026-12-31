@@ -1,1 +1,6 @@
-export { StatsContextProvider, useRetainStats } from "./StatsContext";
+export {
+  SlowRunContext,
+  StatsContextProvider,
+  useIsSlowRun,
+  useRetainStats,
+} from "./StatsContext";

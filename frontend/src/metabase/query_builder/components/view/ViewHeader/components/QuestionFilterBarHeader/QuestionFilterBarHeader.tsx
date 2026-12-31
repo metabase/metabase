@@ -25,7 +25,7 @@ export const QuestionFilterBarHeader = ({
   filterBarRef,
   updateQuestion,
 }: QuestionFilterBarHeaderProps) => {
-  const { handleChange } = useAutoRun({ question, updateQuestion });
+  const { isSlowRun, handleChange } = useAutoRun({ question, updateQuestion });
   const query = useMemo(() => {
     const query = question.query();
     return question.display() === "pivot"
@@ -48,6 +48,7 @@ export const QuestionFilterBarHeader = ({
         query={query}
         location="question_header"
         focusHotkey="F"
+        isSlowRun={isSlowRun}
         onChange={handleChange}
       />
     </Box>
