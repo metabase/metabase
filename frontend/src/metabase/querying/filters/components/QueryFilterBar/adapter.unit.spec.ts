@@ -23,6 +23,7 @@ import {
 } from "../FilterPicker/test-utils";
 
 import { createQueryAdapter } from "./adapter";
+import { toFilterColumn } from "./columns";
 import { queryToTrees, toFilterClause } from "./query-to-trees";
 import { treesToQuery } from "./trees-to-query";
 
@@ -122,6 +123,24 @@ describe("QueryFilterBar adapter", () => {
     expect(createQueryAdapter(query, [0]).tree(0).toPill(filter)).toMatchObject(
       { type: "opaque", icon: "function", editor: "custom-expression" },
     );
+  });
+
+  it.each([
+    [["Hope, Bob", "Widget"], '"Hope, Bob", Widget'],
+    [["Hope", "Bob", "Widget"], "Hope, Bob, Widget"],
+    [["Hope, Bob"], '"Hope, Bob"'],
+  ])("shows list values %j as %s", (values, text) => {
+    const query = createQuery();
+    const adapter = createQueryAdapter(query, [0]).tree(0);
+    const column = toFilterColumn(query, 0, findStringColumn(query), "Column");
+    const operator = checkNotNull(
+      adapter
+        .operators(column)
+        .flat()
+        .find((item) => item.operator === "="),
+    );
+
+    expect(adapter.formatValues({ column, operator, values })).toBe(text);
   });
 
   it("keeps integers outside the JS number range next to regular ones", () => {

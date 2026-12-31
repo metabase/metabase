@@ -11,6 +11,7 @@ import {
   getDateFilterValueLabel,
   isDatePickerValue,
 } from "metabase/querying/filters/utils/dates";
+import { QUOTE_CHAR } from "metabase/utils/csv";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DateFormattingSettings } from "metabase-types/api";
@@ -61,14 +62,27 @@ const toFilter = (
   return clause ? toFilterClause(query, stageIndex, clause) : null;
 };
 
+const formatTextValues = ({ operator, values }: FilterParts) => {
+  // only lists are split by commas, in a single value quotes would read as part of the text
+  const isList = operator.valueKind === "multi";
+  return values
+    .map(String)
+    .map((value) =>
+      isList && value.includes(",")
+        ? `${QUOTE_CHAR}${value}${QUOTE_CHAR}`
+        : value,
+    )
+    .join(", ");
+};
+
 const formatValues = (
-  { values }: FilterParts,
+  parts: FilterParts,
   dateFormatting: DateFormattingSettings | undefined,
 ) => {
-  const [value] = values;
+  const [value] = parts.values;
   return isDatePickerValue(value)
     ? getDateFilterValueLabel(value, { formattingSettings: dateFormatting })
-    : values.map(String).join(", ");
+    : formatTextValues(parts);
 };
 
 const hasValueCount = (valueKind: ValueKind, valueCount: number) =>
