@@ -1,5 +1,6 @@
 (ns metabase-enterprise.security-center.models.security-advisory
   (:require
+   [metabase-enterprise.security-center.version :as version]
    [metabase.analytics.core :as analytics]
    [metabase.audit-app.core :as audit-app]
    [metabase.events.core :as events]
@@ -52,12 +53,12 @@
                 {:acknowledged_by user-id
                  :acknowledged_at now})
     (events/publish-event! :event/security-advisory-acknowledge
-                           {:object  advisory
+                           {:object  (first (version/assoc-effective-match-statuses [advisory]))
                             :user-id user-id})
     (analytics/track-event! :snowplow/simple_event
                             {:event        "security_advisory_acknowledged"
                              :event_detail (name (:severity advisory))})
-    (-> (t2/select-one :model/SecurityAdvisory :id (:id advisory))
+    (-> (first (version/assoc-effective-match-statuses [(t2/select-one :model/SecurityAdvisory :id (:id advisory))]))
         (t2/hydrate :acknowledged_by_user))))
 
 (defn acknowledge-many!
