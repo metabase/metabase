@@ -8,6 +8,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.cli-usage.db :as cli-usage.db]
    [metabase.cli-usage.schema :as cli-usage.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -38,3 +39,6 @@
 
 (defmethod app-db-copy/spec :model/AgentApiCallLog [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/AgentApiCallLog [_model]
+  nil)

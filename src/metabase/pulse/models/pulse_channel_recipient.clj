@@ -2,6 +2,7 @@
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.change-log.core :as change-log]
+   [metabase.serialization.spec :as serialization.spec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -16,6 +17,9 @@
 
 (defmethod app-db-copy/spec :model/PulseChannelRecipient [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/PulseChannelRecipient [_model]
+  nil)
 
 (defmethod change-log/spec :model/PulseChannelRecipient [_model]
   {:track [:pulse_channel_id :user_id]

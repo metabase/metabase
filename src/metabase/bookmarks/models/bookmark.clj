@@ -8,6 +8,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.queries.schema :as queries.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -126,17 +127,35 @@
 (defmethod app-db-copy/spec :model/CardBookmark [_model]
   {:skip? false})
 
+(defmethod serialization.spec/spec :model/CardBookmark [_model]
+  nil)
+
 (defmethod app-db-copy/spec :model/DashboardBookmark [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/DashboardBookmark [_model]
+  nil)
 
 (defmethod app-db-copy/spec :model/CollectionBookmark [_model]
   {:skip? false})
 
+(defmethod serialization.spec/spec :model/CollectionBookmark [_model]
+  nil)
+
 (defmethod app-db-copy/spec :model/BookmarkOrdering [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/BookmarkOrdering [_model]
+  nil)
 
 (defmethod app-db-copy/spec :model/DocumentBookmark [_model]
   {:skip? false})
 
+(defmethod serialization.spec/spec :model/DocumentBookmark [_model]
+  nil)
+
 (defmethod app-db-copy/spec :model/ExplorationBookmark [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/ExplorationBookmark [_model]
+  nil)

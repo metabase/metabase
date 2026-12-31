@@ -5,6 +5,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -165,3 +166,6 @@
 
 (defmethod app-db-copy/spec :model/Workspace [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/Workspace [_model]
+  nil)

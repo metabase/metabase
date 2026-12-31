@@ -4,6 +4,7 @@
    [metabase-enterprise.metabot.schema :as metabot-ee.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -46,3 +47,6 @@
 
 (defmethod app-db-copy/spec :model/MetabotInstanceLimit [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/MetabotInstanceLimit [_model]
+  nil)

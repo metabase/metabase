@@ -6,6 +6,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.premium-features.db :as premium-features.db]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -29,3 +30,6 @@
 
 (defmethod app-db-copy/spec :model/PremiumFeaturesCache [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/PremiumFeaturesCache [_model]
+  nil)

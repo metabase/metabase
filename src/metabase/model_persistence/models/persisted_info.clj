@@ -11,6 +11,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.util :as qp.util]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -264,3 +265,6 @@
 
 (defmethod app-db-copy/spec :model/PersistedInfo [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/PersistedInfo [_model]
+  nil)

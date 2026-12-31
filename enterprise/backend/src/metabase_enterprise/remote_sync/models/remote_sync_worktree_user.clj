@@ -2,6 +2,7 @@
   "The remote sync worktree other than the default one a user has checked out, at most one per user."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.serialization.spec :as serialization.spec]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -13,3 +14,6 @@
 
 (defmethod app-db-copy/spec :model/RemoteSyncWorktreeUser [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/RemoteSyncWorktreeUser [_model]
+  nil)

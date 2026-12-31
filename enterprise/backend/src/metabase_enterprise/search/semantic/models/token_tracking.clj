@@ -4,6 +4,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -48,3 +49,6 @@
 
 (defmethod app-db-copy/spec :model/SemanticSearchTokenTracking [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/SemanticSearchTokenTracking [_model]
+  nil)

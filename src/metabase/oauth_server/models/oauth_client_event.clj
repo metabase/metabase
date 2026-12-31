@@ -12,6 +12,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.oauth-server.db :as oauth-server.db]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
@@ -68,3 +69,6 @@
 
 (defmethod app-db-copy/spec :model/OAuthClientEvent [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/OAuthClientEvent [_model]
+  nil)

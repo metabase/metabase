@@ -12,6 +12,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -222,6 +223,9 @@
 
 (defmethod app-db-copy/spec :model/Tenant [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/Tenant [_model]
+  nil)
 
 (defmethod change-log/spec :model/Tenant [_model]
   {:track [:name :slug :is_active :attributes :tenant_collection_id]

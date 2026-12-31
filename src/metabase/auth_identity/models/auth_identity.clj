@@ -10,6 +10,7 @@
    [metabase.auth-identity.validation :as validation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.session.models.session :as models.session]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -220,3 +221,6 @@
 
 (defmethod app-db-copy/spec :model/AuthIdentity [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/AuthIdentity [_model]
+  nil)

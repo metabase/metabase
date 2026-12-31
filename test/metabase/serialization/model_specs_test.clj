@@ -1,4 +1,4 @@
-(ns metabase.serialization.spec-test
+(ns metabase.serialization.model-specs-test
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
@@ -8,7 +8,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.models.resolution :as models.resolution]
-   [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
@@ -41,9 +40,11 @@
   (set (map first (schema-entries schema))))
 
 (defn- model-specs []
-  (for [model (keys (dissoc (methods serialization/spec) :default))
-        :when (isa? model :metabase/model)]
-    [(name model) model (serialization/spec model)]))
+  (for [model (keys (dissoc (methods serialization.spec/spec) :default))
+        :when (isa? model :metabase/model)
+        :let  [spec (serialization.spec/spec model)]
+        :when spec]
+    [(name model) model spec]))
 
 (deftest specs-describe-every-column-test
   (mt/with-empty-h2-app-db!
@@ -56,7 +57,7 @@
                                         (:as t k))
                                       (keys (:children spec))))]
           (testing "selects only its own columns"
-            (is (empty? (set/difference (set (serialization/columns model))
+            (is (empty? (set/difference (set (serialization.spec/columns model))
                                         (set (map (comp keyword u/lower-case-en) (keys columns)))))))
           (testing "transforms with fns"
             (doseq [[k transform] (:transform spec)]

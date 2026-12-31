@@ -10,6 +10,7 @@
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -342,6 +343,9 @@
 
 (defmethod app-db-copy/spec :model/PulseChannel [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/PulseChannel [_model]
+  nil)
 
 (defmethod change-log/spec :model/PulseChannel [_model]
   {:track [:pulse_id :channel_type :details :schedule_type :schedule_hour :schedule_day :schedule_frame :enabled

@@ -22,6 +22,7 @@
    [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.queries.schema :as queries.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
@@ -1377,12 +1378,18 @@
 (defmethod app-db-copy/spec :model/Notification [_model]
   {:skip? false})
 
+(defmethod serialization.spec/spec :model/Notification [_model]
+  nil)
+
 (defmethod change-log/spec :model/Notification [_model]
   {:track [:payload_type :active :internal_id :payload_id :creator_id]
    :skip  []})
 
 (defmethod app-db-copy/spec :model/NotificationSubscription [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/NotificationSubscription [_model]
+  nil)
 
 (defmethod change-log/spec :model/NotificationSubscription [_model]
   {:track [:notification_id :type :event_name :cron_schedule :ui_display_type]
@@ -1391,6 +1398,9 @@
 (defmethod app-db-copy/spec :model/NotificationHandler [_model]
   {:skip? false})
 
+(defmethod serialization.spec/spec :model/NotificationHandler [_model]
+  nil)
+
 (defmethod change-log/spec :model/NotificationHandler [_model]
   {:track [:channel_type :notification_id :channel_id :template_id :active]
    :skip  []})
@@ -1398,12 +1408,18 @@
 (defmethod app-db-copy/spec :model/NotificationRecipient [_model]
   {:skip? false})
 
+(defmethod serialization.spec/spec :model/NotificationRecipient [_model]
+  nil)
+
 (defmethod change-log/spec :model/NotificationRecipient [_model]
   {:track [:notification_handler_id :type :user_id :permissions_group_id :details]
    :skip  []})
 
 (defmethod app-db-copy/spec :model/NotificationCard [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/NotificationCard [_model]
+  nil)
 
 (defmethod change-log/spec :model/NotificationCard [_model]
   {:track [:card_id :send_once :send_condition :disable_links]

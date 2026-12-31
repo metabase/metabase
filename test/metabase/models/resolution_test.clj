@@ -5,6 +5,7 @@
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.models.resolution :as models.resolution]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -22,10 +23,14 @@
     ;; classloader/require for thread safety
     (classloader/require nspace)))
 
-(deftest all-models-are-accounted-for-test
+(defn- all-models
+  "Every `:model/` keyword, with all Metabase namespaces loaded."
+  []
   (load-every-metabase-namespace)
-  (doseq [model (descendants :metabase/model)
-          :when (= (namespace model) "model")]
+  (filter #(= (namespace %) "model") (descendants :metabase/model)))
+
+(deftest all-models-are-accounted-for-test
+  (doseq [model (all-models)]
     (testing model
       (is (models.resolution/model->namespace model)
           (format "%s should have a mapping for %s" `models.resolution/model->namespace model)))))
@@ -65,3 +70,10 @@
         (t2/resolve-model :model/DefinitelyNotARealModel))
       (is (empty? @required)
           "should not call classloader/require (which would blow up on a nil namespace) for unknown models"))))
+
+(deftest every-model-has-a-serialization-spec-test
+  (testing "every model says whether it is exported"
+    (doseq [model (all-models)]
+      (testing model
+        (is (contains? (methods serialization.spec/spec) model)
+            (format "%s should define %s, returning nil if it is not exported" model `serialization.spec/spec))))))

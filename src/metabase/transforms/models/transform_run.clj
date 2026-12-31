@@ -9,6 +9,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.run-tracking.core :as rt]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms-base.util :as transforms-base.u]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.transform-run-cancelation :as cancel]
@@ -367,3 +368,6 @@
 
 (defmethod app-db-copy/spec :model/TransformRun [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/TransformRun [_model]
+  nil)

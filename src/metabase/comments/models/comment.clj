@@ -12,6 +12,7 @@
    [metabase.comments.schema :as comments.schema]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -289,6 +290,9 @@
 
 (defmethod app-db-copy/spec :model/Comment [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/Comment [_model]
+  nil)
 
 (defmethod audit/spec :model/Comment [_model]
   {:track          [:target_type :target_id :child_target_id :parent_comment_id]

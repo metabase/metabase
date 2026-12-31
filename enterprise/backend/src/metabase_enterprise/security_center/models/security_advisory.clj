@@ -10,6 +10,7 @@
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.security-center.schema :as security-center.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -132,3 +133,6 @@
 
 (defmethod app-db-copy/spec :model/SecurityAdvisory [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/SecurityAdvisory [_model]
+  nil)

@@ -355,7 +355,7 @@ literal map such as `{:track [...] :skip [...] :schema ::segments.schema/segment
 |---|---|---|
 | `app-db-copy/spec` | always: every model | `:skip?` (always given, `true` or `false`), `:select`, `:transform`, `:sequence` |
 | `change-log/spec` | the change log tracks it | `:track`, `:skip` |
-| `serialization/spec` | it is exported | `:schema`, `:copy`, `:skip`, `:transform`, `:defaults`, `:identity`, `:children`, `:parent`, and the fns `:storage-paths`, `:resource-paths`, `:export-dependencies`, `:import-dependencies`, `:loaded-entities`, `:before-load`, `:after-load`, `:entity-ref`, `:rows-by-refs`, `:rows-by-parent-pks`, and the write functions `:insert!`, `:update!`, `:delete!` |
+| `serialization/spec` | always: every model, nil when it is not exported | `:schema`, `:copy`, `:skip`, `:transform`, `:defaults`, `:identity`, `:children`, `:parent`, and the fns `:storage-paths`, `:resource-paths`, `:export-dependencies`, `:import-dependencies`, `:loaded-entities`, `:before-load`, `:after-load`, `:entity-ref`, `:rows-by-refs`, `:rows-by-parent-pks`, and the write functions `:insert!`, `:update!`, `:delete!` |
 | `remote-sync/spec` | remote sync syncs it | `:synced-items` (unless it is a SerDes child), `:name`, `:synced-filter-clause`, `:built-in-filter-clause` |
 | `revisions/spec` | it has revisions; a child has none, its parent's `:schema` nests it | `:track`, `:skip`, `:schema`, `:same?`, `:snapshot`, `:defaults`, `:before-revert`, `:revert!`, `:describe`, `:diff-columns`, `:authorize` |
 | `audit/spec` | a user's write of it records an audit row | `:track`, `:track-redacted`, `:skip`, `:hydrate`, `:details`, `:state`, `:same?`, `:topics`, `:parent`, `:moments`, `:subject`, `:context-details?`, `:touch` |
@@ -391,9 +391,11 @@ What the shared keys mean, wherever they appear:
 
 ### Adding or changing a model
 
-- **A new model.** Give it `app-db-copy/spec`, then each spec whose feature it takes part in, a `Writes` section,
-  and a require of its model file in its module's `init.clj`. Failing until then: `all-models-accounted-for-test` in
-  `metabase.cmd.copy-test`, `tracked-models-test` in `metabase.change-log.events-test`, `spec-models-test` in
+- **A new model.** Give it `app-db-copy/spec` and `serialization/spec` (nil when it is not exported; require
+  `metabase.serialization.spec` for that, not `.core`), then each spec whose feature it takes part in, a `Writes`
+  section, and a require of its model file in its module's `init.clj`. Failing until then:
+  `all-models-accounted-for-test` in `metabase.cmd.copy-test`, `every-model-has-a-serialization-spec-test` in
+  `metabase.models.resolution-test`, `tracked-models-test` in `metabase.change-log.events-test`, `spec-models-test` in
   `metabase.eid-translation.util-test` (entity ids need `:names` or a place in its not-translated list).
 - **A new name.** `search-models-match-declared-spec-names-test` (`metabase.search.spec-test`),
   `model-param-values-match-item-names-test` (`metabase.collection-items.core-test`), `names-of-recent-views-test`
@@ -402,7 +404,7 @@ What the shared keys mean, wherever they appear:
 - **A new column.** Put it in every spec of its model that lists columns: `:track` or `:skip` of the change log and of
   revisions, `:track`, `:track-redacted` or `:skip` of the audit log, `:copy`, `:skip` or `:transform` of SerDes;
   `spec-columns-test` in `metabase.change-log.events-test`, `metabase.revisions.spec-test` and
-  `metabase.audit-app.spec-test`, and `specs-declare-exactly-table-columns-test` in `metabase.serialization.spec-test`
+  `metabase.audit-app.spec-test`, and `specs-declare-exactly-table-columns-test` in `metabase.serialization.model-specs-test`
   fail until you do. Add it to the model's map of properties too, and to the lists of keys of `::model`, `.create`,
   `.update`, `::external-model` if copied, and `.revision` if tracked. Exported data that changes in any way (a
   column, its format, the contents of its JSON) follows the `backend-serialization-rules` skill.

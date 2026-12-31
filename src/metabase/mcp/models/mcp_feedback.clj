@@ -6,6 +6,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.schema :as mcp.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -26,3 +27,6 @@
 
 (defmethod app-db-copy/spec :model/McpFeedback [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/McpFeedback [_model]
+  nil)

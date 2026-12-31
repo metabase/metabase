@@ -11,6 +11,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -127,3 +128,6 @@
 
 (defmethod app-db-copy/spec :model/ModerationReview [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/ModerationReview [_model]
+  nil)

@@ -5,6 +5,7 @@
    [metabase.embedding.db :as embedding.db]
    [metabase.embedding.schema :as embedding.schema]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -36,3 +37,6 @@
 
 (defmethod app-db-copy/spec :model/EmbeddingSdkReact18Host [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/EmbeddingSdkReact18Host [_model]
+  nil)

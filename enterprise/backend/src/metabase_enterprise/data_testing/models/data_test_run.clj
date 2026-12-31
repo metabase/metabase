@@ -5,6 +5,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -160,3 +161,6 @@
 
 (defmethod app-db-copy/spec :model/DataTestRun [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/DataTestRun [_model]
+  nil)

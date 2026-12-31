@@ -7,6 +7,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.config.core :as config]
    [metabase.remote-sync.schema :as remote-sync.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -80,3 +81,6 @@
 
 (defmethod app-db-copy/spec :model/RemoteSyncObject [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/RemoteSyncObject [_model]
+  nil)

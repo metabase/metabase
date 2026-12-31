@@ -12,6 +12,7 @@
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -345,6 +346,9 @@
 
 (defmethod app-db-copy/spec :model/CacheConfig [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/CacheConfig [_model]
+  nil)
 
 (defmethod audit/spec :model/CacheConfig [_model]
   {:track            []

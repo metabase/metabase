@@ -9,6 +9,7 @@
    [metabase.audit-app.core :as audit]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -134,3 +135,6 @@
 
 (defmethod app-db-copy/spec :model/ConnectionImpersonation [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/ConnectionImpersonation [_model]
+  nil)

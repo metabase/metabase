@@ -2,6 +2,7 @@
   (:require
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms.db :as transforms.db]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -73,3 +74,6 @@
 (defmethod app-db-copy/spec :model/TransformRunCancelation [_model]
   {:skip?    false
    :sequence false})
+
+(defmethod serialization.spec/spec :model/TransformRunCancelation [_model]
+  nil)

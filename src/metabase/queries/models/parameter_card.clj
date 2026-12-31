@@ -5,6 +5,7 @@
    [metabase.models.interface :as mi]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.queries.db :as queries.db]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [methodical.core :as methodical]
@@ -127,3 +128,6 @@
 
 (defmethod app-db-copy/spec :model/ParameterCard [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/ParameterCard [_model]
+  nil)

@@ -8,6 +8,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.models.util :as transforms.models.u]
    [metabase.transforms.schema :as transforms.schema]
@@ -70,3 +71,6 @@
 
 (defmethod app-db-copy/spec :model/TransformDagRun [_model]
   {:skip? false})
+
+(defmethod serialization.spec/spec :model/TransformDagRun [_model]
+  nil)

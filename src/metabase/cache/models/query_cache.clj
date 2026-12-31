@@ -5,6 +5,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.cache.db :as cache.db]
    [metabase.cache.schema :as cache.schema]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -49,3 +50,6 @@
 
 (defmethod app-db-copy/spec :model/QueryCache [_model]
   {:skip? true})
+
+(defmethod serialization.spec/spec :model/QueryCache [_model]
+  nil)
