@@ -407,6 +407,17 @@ revoke) says why.
 - **Not a finding:** A disabled button with no tooltip, when the screen makes the reason plain: "Download" while
   the filters match no logs. A tooltip there over-explains.
 
+#### An action does not throw away what the user typed
+
+Text the user has typed and not yet submitted survives every other action on the screen. Reverting one item in a
+modal does not clear the commit message typed in that modal; a refetch, a tab switch or a failed submit does not
+empty a form.
+
+- **From the diff:** For each text input or form, find what resets its state: a remount on refetch or on a changed
+  `key`, a loading branch that replaces the form, a reset in another action's success handler. Follow each action on
+  the screen and check whether the typed value is still there afterwards.
+- **Not a finding:** Input cleared by the action that submits it, or by the user's own cancel or discard.
+
 ### Forms and settings
 
 #### A settings page follows the shared settings patterns (Generic)
