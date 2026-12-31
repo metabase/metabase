@@ -18,7 +18,9 @@
    [clojure.test :refer :all]
    [malli.json-schema :as mjs]
    [metabase.metabot.agent.streaming :as streaming]
+   [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.test-util :as test-util]
+   [metabase.metabot.tools :as agent-tools]
    [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
@@ -88,6 +90,19 @@
         (is (not (contains? props :program))))
       (testing "`:query` is a JSON object (the portable representations external-query)"
         (is (= "object" (get-in json-schema [:properties :query :type])))))))
+
+(deftest ^:parallel published-query-schema-names-its-keys-test
+  (let [entries (agent-tools/->entries [#'agent-tools/slackbot-construct-notebook-query-tool] (atom {}) nil :slackbot)
+        query   (get-in (self.schema/tool-function (val (first entries))) [:parameters :properties :query])]
+    (testing "the model sees the keys of `query`, since some models answer an object without declared keys with `{}`"
+      (is (=? {:type       "object"
+               :required   ["lib/type" "stages"]
+               :properties {"lib/type" {:const "mbql/query"}
+                            "stages"   {:type "array", :minItems 1}}}
+              query)))
+    (testing "every array in it declares its items, which the providers require"
+      (is (every? #(contains? % :items)
+                  (filter #(and (map? %) (= "array" (:type %))) (tree-seq coll? seq query)))))))
 
 ;;; ---------------------------------------- integration tests ------------------------------------------------------
 
