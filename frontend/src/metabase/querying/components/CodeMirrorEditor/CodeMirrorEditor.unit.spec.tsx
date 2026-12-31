@@ -26,8 +26,8 @@ import type {
 import {
   createMockCard,
   createMockCardQueryMetadata,
-  createMockDatabase,
   createMockColumn,
+  createMockDatabase,
 } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
