@@ -7,6 +7,7 @@ import type {
   RemoteSyncDirtyItem,
   RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
+  RemoteSyncTableRemapping,
   RemoteSyncTask,
   RemoteSyncUnsyncedDependenciesErrorData,
   RemoteSyncWorktree,
@@ -156,6 +157,22 @@ export function setupRemoteSyncWorktreesEndpoint(
   fetchMock.get("path:/api/ee/remote-sync/worktree", worktrees);
 }
 
+export function setupCheckoutRemoteSyncWorktreeEndpoint() {
+  fetchMock.put("path:/api/ee/remote-sync/checkout", 204);
+}
+
 export function setupRemoteSyncWorktreesEndpointError() {
   fetchMock.get("path:/api/ee/remote-sync/worktree", 500);
+}
+
+export function setupRemoteSyncTableRemappingsEndpoint(
+  remappings: RemoteSyncTableRemapping[],
+) {
+  fetchMock.get("path:/api/ee/remote-sync/table-remapping", remappings, {
+    name: "remote-sync-table-remappings",
+  });
+}
+
+export function setupRemoteSyncTableRemappingsEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/table-remapping", 500);
 }

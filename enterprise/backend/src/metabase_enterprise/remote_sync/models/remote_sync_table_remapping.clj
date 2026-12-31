@@ -3,6 +3,7 @@
   for another one of the same Database, the original. A row holds the schemas and names of both tables, not Table ids,
   so neither table needs a Table. The content of the worktree keeps referring to the original."
   (:require
+   [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
@@ -48,6 +49,21 @@
               (keys (t2/changes remapping)))
     (throw (ex-info (tru "The worktree and the tables of a table remapping can''t be changed.") {:status-code 400})))
   remapping)
+
+;;; ----------------------------------------------------- Hydration ----------------------------------------------------
+
+(methodical/defmethod t2/model-for-automagic-hydration [:model/RemoteSyncTableRemapping :database]
+  "The method below hydrates the key, without the connection details that a whole Database has."
+  [_original-model _k]
+  nil)
+
+(methodical/defmethod t2/batched-hydrate [:model/RemoteSyncTableRemapping :database]
+  "The id and name of the Database of each remapping."
+  [_model k remappings]
+  (mi/instances-with-hydrated-data
+   remappings k
+   #(remote-sync.db/table-remapping-databases (into [] (comp (keep :database_id) (distinct)) remappings))
+   :database_id))
 
 ;;; ------------------------------------------------------ Writes ------------------------------------------------------
 

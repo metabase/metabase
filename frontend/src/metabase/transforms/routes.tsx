@@ -1,6 +1,7 @@
 import {
   PLUGIN_DATA_TESTING,
   PLUGIN_DEPENDENCIES,
+  PLUGIN_REMOTE_SYNC,
   PLUGIN_REPLACEMENT,
   PLUGIN_TRANSFORMS_PYTHON,
 } from "metabase/plugins";
@@ -167,6 +168,7 @@ export function getDataStudioTransformRoutes() {
       )}
       {PLUGIN_TRANSFORMS_PYTHON.getPythonTransformsRoutes()}
       {PLUGIN_REPLACEMENT.getTransformToolsRoutes()}
+      {PLUGIN_REMOTE_SYNC.getTransformRoutes()}
     </Route>
   );
 }

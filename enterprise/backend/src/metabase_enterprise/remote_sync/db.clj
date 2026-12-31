@@ -252,6 +252,18 @@
    worktree-id :- ms/PositiveInt]
   (t2/insert! :model/RemoteSyncWorktreeUser {:user_id user-id :worktree_id worktree-id}))
 
+(mu/defn table-remappings :- [:sequential ::remote-sync.schema/table-remapping]
+  "The RemoteSyncTableRemappings of the current worktree, by id."
+  []
+  (t2/select :model/RemoteSyncTableRemapping {:order-by [[:id :asc]]}))
+
+(mu/defn table-remapping-databases :- [:map-of ::lib.schema.id/database ::remote-sync.schema/table-remapping.database]
+  "The id and name of each Database with an id in `database-ids`, by id."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/select-batched-map #(t2/select-pk->fn (fn [database] (select-keys database [:id :name]))
+                                             [:model/Database :id :name] :id [:in %])
+                          database-ids))
+
 (mr/def ::table-ref
   "The Database, schema and name of a warehouse table."
   [:map {:closed true}

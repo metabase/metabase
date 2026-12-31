@@ -244,8 +244,29 @@
    [:branch     {:optional true} ms/NonBlankString]
    [:creator_id {:optional true} [:maybe ms/PositiveInt]]])
 
+(mr/def ::table-remapping.creator
+  "The user who created a RemoteSyncTableRemapping, as hydrated: the default columns of a User and its `:common_name`."
+  [:map {:closed true}
+   [:id              ms/PositiveInt]
+   [:email           :string]
+   [:first_name      [:maybe :string]]
+   [:last_name       [:maybe :string]]
+   [:common_name     [:maybe :string]]
+   [:date_joined     ms/TemporalInstant]
+   [:last_login      [:maybe ms/TemporalInstant]]
+   [:is_superuser    :boolean]
+   [:is_data_analyst :boolean]
+   [:is_qbnewb       :boolean]
+   [:tenant_id       [:maybe ms/PositiveInt]]])
+
+(mr/def ::table-remapping.database
+  "The Database of a RemoteSyncTableRemapping, as hydrated."
+  [:map {:closed true}
+   [:id   ::lib.schema.id/database]
+   [:name :string]])
+
 (def ^:private table-remapping-properties
-  "The schema of each property of a RemoteSyncTableRemapping."
+  "The schema of each property of a RemoteSyncTableRemapping: its columns, and the keys some callers hydrate."
   {:id              ms/PositiveInt
    :database_id     ::lib.schema.id/database
    :from_schema     :string
@@ -253,6 +274,8 @@
    :to_schema       :string
    :to_table_name   :string
    :creator_id      ::lib.schema.id/user
+   :creator         ::table-remapping.creator
+   :database        ::table-remapping.database
    :created_at      ms/TemporalInstant
    :updated_at      ms/TemporalInstant})
 
@@ -265,8 +288,10 @@
 
 (mr/def ::table-remapping
   "A RemoteSyncTableRemapping of the current worktree, which has the table `:to_schema`.`:to_table_name` in place of the
-  table `:from_schema`.`:from_table_name` of the Database `:database_id`."
+  table `:from_schema`.`:from_table_name` of the Database `:database_id`. Some callers hydrate the user who created it
+  as `:creator` and the Database as `:database`."
   (mu/map-of
    table-remapping-properties
    {:required [:id :database_id :from_schema :from_table_name :to_schema :to_table_name :created_at :updated_at]
-    :optional [:creator_id]}))
+    :optional [:creator_id :creator]
+    :optional-not-nil [:database]}))

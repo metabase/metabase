@@ -459,6 +459,15 @@
   (analytics/track-event! :snowplow/simple_event {:event "remote_sync_worktree_deleted" :target_id id})
   api/generic-204-no-content)
 
+(api.macros/defendpoint :get "/table-remapping" :- [:sequential ::remote-sync.schema/table-remapping]
+  "The table remappings of the worktree the request works in, each with its database and the user who created it, and
+  an empty list in the main app. A remapping names an original table and its replacement: in the worktree, runs of
+  transforms write to the replacement, and queries on the original read the replacement. The content of the worktree
+  keeps referring to the original."
+  []
+  (api/check-superuser)
+  (t2/hydrate (remote-sync.db/table-remappings) :creator :database))
+
 (api.macros/defendpoint :put "/checkout" :- ::api/generic-204-no-content
   "Make the current user work in the worktree with `worktree_id`, the default one when it is nil."
   [_route

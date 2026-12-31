@@ -26,6 +26,7 @@ const TRANSFORMS_ROOT_URL = `/data-studio/transforms`;
 const JOBS_ROOT_URL = `${TRANSFORMS_ROOT_URL}/jobs`;
 const RUNS_ROOT_URL = `${TRANSFORMS_ROOT_URL}/runs`;
 const INDIVIDUAL_RUNS_ROOT_URL = `${RUNS_ROOT_URL}/individual`;
+const TRANSFORM_TABLE_REMAPPINGS_ROOT_URL = `${TRANSFORMS_ROOT_URL}/worktree-tables`;
 const LIBRARY_ROOT_URL = `${TRANSFORMS_ROOT_URL}/library`;
 
 export type TransformPythonLibraryParams = {
@@ -46,6 +47,10 @@ export function transformList({ collectionId }: TransformListParams = {}) {
   return queryString.length > 0
     ? `${TRANSFORMS_ROOT_URL}?${queryString}`
     : TRANSFORMS_ROOT_URL;
+}
+
+export function transformTableRemappingList() {
+  return TRANSFORM_TABLE_REMAPPINGS_ROOT_URL;
 }
 
 export function newQueryTransform() {

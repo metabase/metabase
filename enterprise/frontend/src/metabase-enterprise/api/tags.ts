@@ -28,6 +28,7 @@ import {
   type MeasureTest,
   type MeasureTestDependencyNode,
   type PythonLibrary,
+  type RemoteSyncTableRemapping,
   type SandboxDependencyNode,
   type SegmentDependencyNode,
   type SegmentTest,
@@ -124,6 +125,25 @@ export function providePythonLibraryTags(
   library: PythonLibrary,
 ): TagDescription<EnterpriseTagType>[] {
   return [idTag("python-transform-library", library.path)];
+}
+
+function provideRemoteSyncTableRemappingTags(
+  remapping: RemoteSyncTableRemapping,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("remote-sync-table-remapping", remapping.id),
+    idTag("database", remapping.database_id),
+    ...(remapping.creator != null ? provideUserTags(remapping.creator) : []),
+  ];
+}
+
+export function provideRemoteSyncTableRemappingListTags(
+  remappings: RemoteSyncTableRemapping[],
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    listTag("remote-sync-table-remapping"),
+    ...remappings.flatMap(provideRemoteSyncTableRemappingTags),
+  ];
 }
 
 function provideCardDependencyNodeTags(
