@@ -24,8 +24,9 @@
   entity again.
 
   Version history:
-  - 1: Initial version"
-  1)
+  - 1: Initial version
+  - 2: A changed coercion changes the effective type"
+  2)
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
