@@ -1,12 +1,15 @@
-import { within } from "@testing-library/react";
+import { act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { screen, waitFor } from "__support__/ui";
+import { Api } from "metabase/api";
 import type { Metric } from "metabase-types/api";
 
 import {
   DEFAULT_METRICS,
   ORDERS_METRIC,
+  PRODUCTS_METRIC,
+  QUERY_ERROR_MESSAGE,
   cleanupPage,
   click,
   enterFormula,
@@ -125,6 +128,60 @@ describe("MetricsViewerPage > formula", () => {
     expect(
       await screen.findByRole("heading", { name: "No results" }),
     ).toBeInTheDocument();
+  });
+
+  describe("when a query fails", () => {
+    it("shows the error with the chart of a metric beside a failed expression", async () => {
+      setup({ failingMetricIds: [ORDERS_METRIC.id] });
+
+      await enterFormula([
+        { name: "Count of products" },
+        { name: "Count of orders" },
+        "+",
+        { name: TEST_MEASURE_NAME },
+      ]);
+
+      await waitFor(() =>
+        expect(getChartSeriesNames()).toEqual(["Count of products"]),
+      );
+      expect(screen.getByText(QUERY_ERROR_MESSAGE)).toBeInTheDocument();
+    });
+
+    it("shows only the error when the other metric returns no rows", async () => {
+      setup({
+        emptyMetricIds: [PRODUCTS_METRIC.id],
+        failingMetricIds: [ORDERS_METRIC.id],
+      });
+
+      await enterFormula([
+        { name: "Count of products" },
+        { name: "Count of orders" },
+      ]);
+
+      expect(await screen.findByText(QUERY_ERROR_MESSAGE)).toBeInTheDocument();
+      expect(screen.queryByTestId("chart-series-name")).not.toBeInTheDocument();
+      expect(screen.queryByText("No results")).not.toBeInTheDocument();
+    });
+
+    it("removes the chart of a metric whose refetch fails", async () => {
+      const failingMetricIds: number[] = [];
+      const { store } = setup({ failingMetricIds });
+      await enterFormula([
+        { name: "Count of products" },
+        { name: "Count of orders" },
+      ]);
+      await waitFor(() => expect(getChartSeriesNames()).toHaveLength(2));
+
+      failingMetricIds.push(ORDERS_METRIC.id);
+      act(() => {
+        store.dispatch(Api.util.invalidateTags(["metric-dimension"]));
+      });
+
+      expect(await screen.findByText(QUERY_ERROR_MESSAGE)).toBeInTheDocument();
+      await waitFor(() =>
+        expect(getChartSeriesNames()).toEqual(["Count of products"]),
+      );
+    });
   });
 
   it("adds multiple metrics one by one from the search picker", async () => {

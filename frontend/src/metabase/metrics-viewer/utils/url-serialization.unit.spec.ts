@@ -1,11 +1,26 @@
+import { createMockMetadata } from "__support__/metadata";
+import { checkNotNull } from "metabase/utils/types";
+import type { MetricDefinition } from "metabase-lib/metric";
+import * as LibMetric from "metabase-lib/metric";
+import { createMockMeasure, createMockSegment } from "metabase-types/api/mocks";
+import {
+  ORDERS_ID,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
+
 import type {
   MetricsViewerDimensionBreakoutState,
   MetricsViewerPageState,
 } from "../types";
 
-import type { DimensionFilterValue } from "./dimension-filters";
+import { REVENUE_METRIC, setupDefinition } from "./__tests__/test-helpers";
+import {
+  type DimensionFilterValue,
+  buildDimensionFilterClause,
+} from "./dimension-filters";
 import {
   type SerializedMetricsViewerPageState,
+  applySerializedDefinitionInfo,
   decodeState,
   deserializeFormulaEntities,
   encodeState,
@@ -1264,5 +1279,123 @@ describe("url-serialization", () => {
         definition: null,
       });
     });
+  });
+});
+
+describe("url-serialization > filters that a definition starts with", () => {
+  const metadata = createMockMetadata({
+    databases: [createSampleDatabase()],
+    metrics: [REVENUE_METRIC],
+    measures: [createMockMeasure({ id: 5, table_id: ORDERS_ID })],
+    segments: [createMockSegment({ id: 7, table_id: ORDERS_ID })],
+  });
+  const unfiltered = setupDefinition(metadata, REVENUE_METRIC.id);
+  const category = (value: string): DimensionFilterValue => ({
+    type: "string",
+    operator: "=",
+    values: [value],
+    options: {},
+  });
+  const filtered = LibMetric.filter(
+    unfiltered,
+    buildDimensionFilterClause(
+      checkNotNull(LibMetric.filterableDimensions(unfiltered)[1]),
+      category("Gadget"),
+    ),
+  );
+  const serializedFilter = (value: string) => ({
+    dimensionId: "dim-category",
+    value: category(value),
+  });
+
+  const serialize = (starting: MetricDefinition, current: MetricDefinition) =>
+    stateToSerializedState(
+      createPageState({
+        definitions: {
+          "metric:1": { id: "metric:1", definition: starting },
+        },
+        formulaEntities: [
+          { id: "metric:1", type: "metric", definition: current },
+          {
+            id: "expression:1",
+            type: "expression",
+            name: "Revenue",
+            tokens: [
+              {
+                type: "metric",
+                sourceId: "metric:1",
+                occurrenceCount: 1,
+                definition: current,
+              },
+            ],
+          },
+        ],
+      }),
+    ).formulaEntities;
+
+  const applied = (
+    definition: MetricDefinition,
+    info: Parameters<typeof applySerializedDefinitionInfo>[1],
+  ) =>
+    LibMetric.toJsMetricDefinition(
+      applySerializedDefinitionInfo(definition, info),
+    ).filters?.map(({ filter }) => filter);
+
+  const clause = (value: string) => [
+    "=",
+    expect.anything(),
+    ["dimension", expect.anything(), "dim-category"],
+    value,
+  ];
+
+  it("round-trips an explicit empty filter list only when starting filters were removed", () => {
+    expect(serialize(unfiltered, unfiltered)).toEqual([
+      { type: "metric", id: 1 },
+      expect.objectContaining({
+        tokens: [{ type: "metric", sourceId: "metric:1" }],
+      }),
+    ]);
+
+    const removedEntities = serialize(filtered, unfiltered);
+    expect(removedEntities).toEqual([
+      { type: "metric", id: 1, filters: [] },
+      expect.objectContaining({
+        tokens: [{ type: "metric", sourceId: "metric:1", filters: [] }],
+      }),
+    ]);
+
+    const serialized: SerializedMetricsViewerPageState = {
+      ...stateToSerializedState(createPageState()),
+      formulaEntities: removedEntities,
+    };
+    const decoded = decodeState(encodeStateOrThrow(serialized));
+    expect(deserializeFormulaEntities(decoded)).toMatchObject([
+      { serializedDefinitionInfo: { filters: [] } },
+      { tokens: [{ serializedDefinitionInfo: { filters: [] } }] },
+    ]);
+    expect(applied(filtered, { filters: [] })).toBeUndefined();
+  });
+
+  it("replaces starting filters when serialized filters exist and keeps them when omitted", () => {
+    expect(
+      applied(filtered, { filters: [serializedFilter("Widget")] }),
+    ).toEqual([clause("Widget")]);
+    expect(applied(filtered, {})).toEqual([clause("Gadget")]);
+  });
+
+  it("preserves segment filters when replacing non-segment filters", () => {
+    const provider = LibMetric.metadataProvider(metadata);
+    const measure = LibMetric.fromMeasureMetadata(
+      provider,
+      checkNotNull(LibMetric.measureMetadata(provider, 5)),
+    );
+    const withSegment = LibMetric.addSegmentFilter(
+      measure,
+      checkNotNull(LibMetric.availableSegments(measure)[0]),
+    );
+
+    expect(applied(withSegment, { filters: [] })).toEqual([
+      ["segment", expect.anything(), 7],
+    ]);
   });
 });

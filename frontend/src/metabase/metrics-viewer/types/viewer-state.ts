@@ -228,6 +228,8 @@ export interface UseViewerStateResult {
   isSidebarOpen: boolean;
   closeSidebar: () => void;
   openSidebar: () => void;
+  openRequiredFilterSourceIndex: number | null;
+  setOpenRequiredFilterSourceIndex: (sourceIndex: number | null) => void;
 
   addMetric: (metric: SelectedMetric) => void;
   swapMetric: (oldMetric: SelectedMetric, newMetric: SelectedMetric) => void;

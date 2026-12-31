@@ -3,7 +3,7 @@
 
 import * as LibMetric from "cljs/metabase.lib_metric.js";
 import { type Dayjs, dayjs } from "metabase/dayjs";
-import type { JsMetadata } from "metabase-lib";
+import type { ColumnMetadata, JsMetadata, Query } from "metabase-lib";
 import type {
   JsMetricDefinition,
   MeasureId,
@@ -130,6 +130,35 @@ export function sourceMeasureTableId(
   definition: MetricDefinition,
 ): TableId | null {
   return LibMetric.sourceMeasureTableId(definition) as TableId | null;
+}
+
+export function sourceMeasureHasRequiredFilter(
+  definition: MetricDefinition,
+): boolean {
+  return LibMetric.sourceMeasureHasRequiredFilter(definition) as boolean;
+}
+
+export function sourceMeasureCreatedAt(
+  definition: MetricDefinition,
+): string | null {
+  return LibMetric.sourceMeasureCreatedAt(definition) as string | null;
+}
+
+/** The Lib query that a single-source Measure definition runs. */
+export function toQuery(definition: MetricDefinition): Query {
+  return LibMetric.toQuery(definition) as Query;
+}
+
+/**
+ * The filterable dimension mapped to `column` itself, not to the same field
+ * reached over a foreign key.
+ */
+export function dimensionForColumn(
+  definition: MetricDefinition,
+  column: ColumnMetadata,
+): DimensionMetadata | null {
+  return (LibMetric.dimensionForColumn(definition, column) ??
+    null) as DimensionMetadata | null;
 }
 
 export function sourceMeasureMetadata(

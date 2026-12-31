@@ -1,21 +1,14 @@
 import cx from "classnames";
-import { useMemo, useState } from "react";
-import { c } from "ttag";
+import { useMemo } from "react";
 
-import { FilterPickerBody } from "metabase/querying/filters/components/FilterPicker";
 import {
   type RequiredFilterState,
-  getRequiredColumnName,
   isLockedRequiredFilter,
 } from "metabase/querying/required-filter";
-import {
-  Flex,
-  Icon,
-  Popover,
-  UnstyledButton,
-  useStablePopoverPosition,
-} from "metabase/ui";
+import { Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
+
+import { MissingRequiredFilterPopover } from "../MissingRequiredFilterPopover";
 
 import S from "./FilterPanel.module.css";
 import { FilterPanelPopover } from "./FilterPanelPopover";
@@ -88,62 +81,5 @@ export function FilterPanel({
         );
       })}
     </Flex>
-  );
-}
-
-interface MissingRequiredFilterPopoverProps {
-  query: Lib.Query;
-  violation: Lib.RequiredFilterViolation;
-  opened?: boolean;
-  onOpenChange?: (opened: boolean) => void;
-  onAddFilter: (filter: Lib.Filterable) => void;
-}
-
-function MissingRequiredFilterPopover({
-  query,
-  violation,
-  opened: controlledOpened,
-  onOpenChange,
-  onAddFilter,
-}: MissingRequiredFilterPopoverProps) {
-  const [uncontrolledOpened, setUncontrolledOpened] = useState(false);
-  const stablePositionProps = useStablePopoverPosition("bottom-start");
-  const isOpened = controlledOpened ?? uncontrolledOpened;
-  const setOpened = onOpenChange ?? setUncontrolledOpened;
-  const columnName = getRequiredColumnName(query, violation);
-
-  return (
-    <Popover
-      position={stablePositionProps.position}
-      middlewares={stablePositionProps.middlewares}
-      onClose={stablePositionProps.onClose}
-      opened={isOpened}
-      transitionProps={{ duration: 0 }}
-      onChange={setOpened}
-    >
-      <Popover.Target>
-        <UnstyledButton
-          type="button"
-          className={S.MissingRequiredFilterPill}
-          data-testid="required-filter-pill"
-          onClick={() => setOpened(!isOpened)}
-        >
-          <Icon name="filter" size={12} aria-hidden />
-          {c("{0} is a column name").t`${columnName} (required)`}
-        </UnstyledButton>
-      </Popover.Target>
-      <Popover.Dropdown p={0} data-testid="filter-picker-dropdown">
-        <FilterPickerBody
-          query={query}
-          stageIndex={0}
-          column={violation.column}
-          isNew
-          onChange={(filter) => {
-            onAddFilter(filter);
-            setOpened(false);
-          }}
-        />
-      </Popover.Dropdown>
-    </Popover>
   );
 }

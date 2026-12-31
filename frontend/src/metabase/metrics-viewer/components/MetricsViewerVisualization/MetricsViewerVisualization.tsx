@@ -13,15 +13,26 @@ import type { MetricsViewerDimensionBreakoutState } from "metabase/metrics-viewe
 import { DISPLAY_TYPE_REGISTRY } from "metabase/metrics-viewer/utils";
 import { MetricsViewerClickActionsMode } from "metabase/metrics-viewer/utils/MetricsViewerClickActionsMode";
 import { getGridColumns } from "metabase/metrics-viewer/utils/grid-columns";
-import { Center, Flex, SimpleGrid, Stack, useElementSize } from "metabase/ui";
+import {
+  Alert,
+  Center,
+  Flex,
+  Icon,
+  SimpleGrid,
+  Stack,
+  useElementSize,
+} from "metabase/ui";
 import Visualization from "metabase/visualizations/components/Visualization";
 import type { OnBrush } from "metabase/visualizations/types";
 import { datasetContainsNoResults } from "metabase-lib/v1/queries/utils/dataset";
 import type { CardId } from "metabase-types/api";
 
 import { useMetricsViewerContext } from "../../context";
+import { getDefinitionSources } from "../../utils/definition-sources";
+import { getMissingRequiredFilters } from "../../utils/required-filter";
 
 import S from "./MetricsViewerVisualization.module.css";
+import { RequiredFilterPrompts } from "./RequiredFilterPrompts";
 
 type MetricsViewerVisualizationProps = {
   onBrush?: OnBrush;
@@ -39,10 +50,21 @@ export function MetricsViewerVisualization({
     queriesAreLoading,
     queriesError,
     metricSlots,
+    modifiedDefinitionsBySlotIndex,
     series: rawSeries,
     cardIdToEntityIndex,
     updateActiveDimensionBreakout,
   } = useMetricsViewerContext();
+
+  const missingRequiredFilters = useMemo(
+    () =>
+      getMissingRequiredFilters(
+        getDefinitionSources(formulaEntities, definitions),
+        metricSlots,
+        modifiedDefinitionsBySlotIndex,
+      ),
+    [formulaEntities, definitions, metricSlots, modifiedDefinitionsBySlotIndex],
+  );
 
   const { ref, width } = useElementSize();
   const cols = getGridColumns(width, rawSeries.length);
@@ -76,7 +98,11 @@ export function MetricsViewerVisualization({
     ],
   );
 
-  if (queriesAreLoading || queriesError) {
+  const hasNoResults = rawSeries.every((series) =>
+    datasetContainsNoResults(series.data),
+  );
+
+  if (queriesAreLoading || (queriesError && hasNoResults)) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper
@@ -88,23 +114,30 @@ export function MetricsViewerVisualization({
   }
 
   if (rawSeries.length === 0) {
-    return null;
+    if (missingRequiredFilters.length === 0) {
+      return null;
+    }
+    return (
+      <Stack align="center" justify="center" gap="sm" h="100%">
+        <Icon name="filter" size={32} c="text-secondary" />
+        <RequiredFilterPrompts prompts={missingRequiredFilters} />
+      </Stack>
+    );
   }
-
-  const hasNoResults = rawSeries.every((series) =>
-    datasetContainsNoResults(series.data),
-  );
 
   if (hasNoResults) {
     return (
-      <Center h="100%">
-        <ErrorMessage
-          type="noRows"
-          title={t`No results`}
-          message={t`This may be the answer you're looking for. If not, try removing or changing your filters to make them less specific.`}
-          action={null}
-        />
-      </Center>
+      <>
+        <RequiredFilterPrompts prompts={missingRequiredFilters} />
+        <Center h="100%">
+          <ErrorMessage
+            type="noRows"
+            title={t`No results`}
+            message={t`This may be the answer you're looking for. If not, try removing or changing your filters to make them less specific.`}
+            action={null}
+          />
+        </Center>
+      </>
     );
   }
 
@@ -114,6 +147,12 @@ export function MetricsViewerVisualization({
 
   return (
     <Flex ref={ref} direction="column" flex="1 0 auto" gap="sm">
+      {queriesError && (
+        <Alert color="error" icon={<Icon name="warning" />}>
+          {queriesError}
+        </Alert>
+      )}
+      <RequiredFilterPrompts prompts={missingRequiredFilters} />
       {rawSeries.length > 1 &&
       !DISPLAY_TYPE_REGISTRY[dimensionBreakout.display]
         .supportsMultipleSeries ? (

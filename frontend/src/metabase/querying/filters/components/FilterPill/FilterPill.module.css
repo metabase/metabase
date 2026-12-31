@@ -1,0 +1,37 @@
+.root {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  padding: 0 var(--mantine-spacing-sm);
+  line-height: 1.5rem;
+  font-weight: 700;
+  cursor: pointer;
+  color: var(--mb-color-core-filter);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-core-filter) 20%,
+    transparent
+  );
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+
+  &.readOnly {
+    cursor: default;
+    pointer-events: none;
+  }
+
+  &.dashed {
+    gap: var(--mantine-spacing-xs);
+    line-height: calc(1.5rem - 2px);
+    background-color: var(--mb-color-button-light-filter-default);
+    border: 1px dashed var(--mb-color-core-filter);
+
+    &:hover {
+      background-color: var(--mb-color-button-light-filter-hover);
+    }
+  }
+}
+
+.icon {
+  flex-shrink: 0;
+}
