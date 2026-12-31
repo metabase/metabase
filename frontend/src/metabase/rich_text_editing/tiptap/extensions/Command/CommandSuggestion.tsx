@@ -33,6 +33,7 @@ import {
   Text,
   UnstyledButton,
 } from "metabase/ui";
+import { usePreventPopoverExit } from "metabase/ui/components/utils/PreventPopoverExit";
 import type { SearchResult } from "metabase-types/api";
 
 import { EntitySearchSection } from "../shared/EntitySearchSection";
@@ -49,7 +50,11 @@ import type {
   NewQuestionModals,
   NewQuestionOption,
 } from "./types";
-import { type MetabotCommandConfig, getAllCommandSections } from "./utils";
+import {
+  type MetabotCommandConfig,
+  getAllCommandSections,
+  isCommandOptionMatch,
+} from "./utils";
 
 export interface CommandSuggestionProps {
   items: SearchResult[];
@@ -60,6 +65,7 @@ export interface CommandSuggestionProps {
   metabotCommand?: MetabotCommandConfig | null;
   newQuestionOptions: NewQuestionOption[];
   newQuestionModals: NewQuestionModals;
+  insertsNewBlock?: boolean;
 }
 
 export interface CommandSuggestionRef {
@@ -115,6 +121,7 @@ export const CommandSuggestion = forwardRef<
     metabotCommand,
     newQuestionOptions,
     newQuestionModals,
+    insertsNewBlock = false,
   },
   ref,
 ) {
@@ -141,10 +148,13 @@ export const CommandSuggestion = forwardRef<
     [allCommandSections],
   );
   const allowedCommandOptions = useMemo(() => {
+    if (insertsNewBlock) {
+      return allCommandOptions;
+    }
     return allCommandOptions.filter(
       (item) => item.isAllowedAtPosition?.(editor) ?? true,
     );
-  }, [allCommandOptions, editor]);
+  }, [allCommandOptions, editor, insertsNewBlock]);
 
   // Filter command options based on query when not in link search mode
   const commandOptions = useMemo(() => {
@@ -156,9 +166,8 @@ export const CommandSuggestion = forwardRef<
       return allowedCommandOptions;
     }
 
-    const lowerQuery = query.toLowerCase();
     return allowedCommandOptions.filter((option) =>
-      option.label.toLowerCase().includes(lowerQuery),
+      isCommandOptionMatch(option, query),
     );
   }, [viewMode, query, allowedCommandOptions]);
 
@@ -172,7 +181,8 @@ export const CommandSuggestion = forwardRef<
   );
 
   const areChartsAllowed =
-    !editor.isActive("supportingText") && capabilities.canEmbedCharts;
+    (insertsNewBlock || !editor.isActive("supportingText")) &&
+    capabilities.canEmbedCharts;
   const canBrowseAll = areChartsAllowed || viewMode === "linkTo";
 
   const canCreateNewQuestion =
@@ -231,6 +241,11 @@ export const CommandSuggestion = forwardRef<
     modal: entityModal,
     handlers: entityHandlers,
   } = entitySuggestions;
+
+  // A click in a modal of the menu is a click outside of the popover that can contain the menu
+  usePreventPopoverExit({
+    popoverIsExitable: entityModal === null && newQuestionType === null,
+  });
 
   const executeCommand = (commandName: string) => {
     if (commandName === "linkTo") {
