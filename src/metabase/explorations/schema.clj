@@ -3,6 +3,7 @@
   (:require
    [metabase.interestingness.chart.types :as chart.types]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.metrics.core :as metrics]
@@ -151,11 +152,13 @@
   ::lib.schema/query)
 
 (mr/def ::exploration-query.params
-  "The `:params` column of an ExplorationQuery, decoded."
+  "The `:params` column of an ExplorationQuery, decoded. `:default_filter` is the default of the starting Table's
+  required filter, when it was added to the `:dataset_query`."
   [:map {:closed true}
-   [:segment_id  {:optional true} [:maybe ms/PositiveInt]]
-   [:k           {:optional true} [:maybe :int]]
-   [:value_index {:optional true} [:maybe nat-int?]]])
+   [:segment_id     {:optional true} [:maybe ms/PositiveInt]]
+   [:k              {:optional true} [:maybe :int]]
+   [:value_index    {:optional true} [:maybe nat-int?]]
+   [:default_filter {:optional true} ::lib.schema.expression/boolean]])
 
 (mr/def ::exploration-query.data-access-token
   "The `:data_access_token` column of an ExplorationQuery, decoded."

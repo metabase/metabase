@@ -498,6 +498,8 @@
             (is (=? {:status "done", :error_message nil} row))
             (is (=? [[:time-interval {} [:field {} (mt/id :orders :created_at)] -30 :year]]
                     (first-stage-filters row)))
+            (testing "and keeps its own params"
+              (is (= params (dissoc (:params row) :default_filter))))
             (is (pos? (:row_count (stored-result-for (:id row)))))
             (testing "and so does every other query it runs"
               (is (seq @warehouse-queries))
@@ -528,6 +530,42 @@
             (is (=? {:status "done"} row))
             (is (=? [[:> {} [:field {} (mt/id :orders :created_at)] "2019-01-01"]]
                     (first-stage-filters row)))))))))
+
+;; sequential because it changes the rule of the shared orders Table while it runs
+(deftest ^:synchronized exploration-api-names-the-added-default-filter-test
+  (let [query        (orders-count-query)
+        created-at   (lib.metadata/field query (mt/id :orders :created_at))
+        own-filter   (lib/filter query (lib/> created-at "2019-01-01"))
+        rule         {:required_filter_field_id (mt/id :orders :created_at)
+                      :required_filter_default  {:type "filter", :operator "time-interval", :args [-30 "day"]}
+                      :required_filter_set_at   (t/offset-date-time)}
+        filter-names (fn [user-id row]
+                       (let [exploration-id (t2/select-one-fn :exploration_id :model/ExplorationThread
+                                                              :id (:exploration_thread_id row))]
+                         (->> (mt/user-http-request user-id :get 200 (format "exploration/%d" exploration-id))
+                              :threads
+                              (mapcat :queries)
+                              (map :default_filter_name))))]
+    (mt/with-temp [:model/User {user-id :id} {:is_superuser true}
+                   :model/Card {card-id :id} {:type :metric, :dataset_query query}
+                   :model/Card {own-id :id}  {:type :metric, :dataset_query own-filter}]
+      (testing "a query of a Table with no rule has no default filter name"
+        (is (= [nil] (filter-names user-id (run-orders-by-quantity! user-id card-id "default" {})))))
+      (testing "a query that already filters on the required field has no default filter name"
+        (mt/with-temp-vals-in-db :model/Table (mt/id :orders) rule
+          (is (= [nil] (filter-names user-id (run-orders-by-quantity! user-id own-id "default" {}))))))
+      (testing "a query that got the default names it, also after the rule is removed"
+        (let [row (mt/with-temp-vals-in-db :model/Table (mt/id :orders) rule
+                    (run-orders-by-quantity! user-id card-id "default" {}))]
+          (is (= ["Created At is in the previous 30 days"]
+                 (filter-names user-id row)))))
+      (testing "a default on a field that is not a date is named"
+        (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                                 (assoc rule
+                                        :required_filter_field_id (mt/id :orders :total)
+                                        :required_filter_default  {:type "filter", :operator "between", :args [20 100]})
+          (is (= ["Total is between 20 and 100"]
+                 (filter-names user-id (run-orders-by-quantity! user-id card-id "default" {})))))))))
 
 (deftest finalize-row-stores-the-resolved-source-ids-test
   (testing "finalizing a deferred row stores the resolved source ids its lens stamp was computed over beside the stamp"

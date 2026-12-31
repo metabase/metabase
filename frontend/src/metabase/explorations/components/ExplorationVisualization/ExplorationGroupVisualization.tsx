@@ -313,11 +313,14 @@ function ExplorationGroupVisualizationChart({
   }
 
   const { series, stackCount, legendItems } = seriesGroup;
+  // The queries of a page chart one metric, so they all got the same default filter or none did.
+  const defaultFilterName = queries[0].default_filter_name;
 
   if (series.length === 0) {
     return (
       <Message
         groupName={groupName}
+        defaultFilterName={defaultFilterName}
         message={t`We couldn't find any data to display.`}
         iconProps={{ name: "warning", c: "feedback-negative" }}
       />
@@ -330,6 +333,7 @@ function ExplorationGroupVisualizationChart({
         <ExplorationVisualizationHeader
           name={groupName}
           exploreFilters={exploreFilters}
+          defaultFilterName={defaultFilterName}
           explorationId={explorationId}
           pageId={String(page.id)}
           isCommentsSidebarOpen={isCommentsSidebarOpen}
@@ -582,13 +586,22 @@ export function ExplorationVisualization({
 interface MessageProps {
   groupName: string;
   message: string;
+  defaultFilterName?: string | null;
   iconProps?: IconProps;
 }
 
-function Message({ groupName, message, iconProps }: MessageProps) {
+function Message({
+  groupName,
+  message,
+  defaultFilterName,
+  iconProps,
+}: MessageProps) {
   return (
     <Stack p="xl" h="100%">
-      <ExplorationVisualizationHeader name={groupName} />
+      <ExplorationVisualizationHeader
+        name={groupName}
+        defaultFilterName={defaultFilterName}
+      />
       <Stack
         align="center"
         justify="center"

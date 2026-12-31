@@ -94,6 +94,12 @@
     (group-by :exploration_thread_id
               (explorations.db/blocks-for-threads thread-ids))))
 
+(defn- attach-default-filter-names
+  "Attach to each query on `thread` the `:default_filter_name` of the default filter that was added to it, or nil."
+  [thread]
+  (let [with-name (fn [q] (assoc q :default_filter_name (qp.context/default-filter-name q)))]
+    (update thread :queries #(some->> % (mapv with-name)))))
+
 (defn- attach-query-dimension-labels
   "Attach `:dimension_name` to each query on `thread`. Dimension snapshots come from the
   thread's `blocks` (deduped by id via [[u/index-by]]); each query gets the dim's curated
@@ -113,11 +119,11 @@
 
 (defn- attach-thread-read-data
   "Compute the read-side nested `:blocks` (each with its `:pages`) and per-query
-  `:dimension_name` labels for `thread` from its pre-fetched `blocks`, `pages`, and
+  `:dimension_name` and `:default_filter_name` labels for `thread` from its pre-fetched `blocks`, `pages`, and
   `card-name-by-id` (metric Card id → name, for page/heading names)."
   [thread blocks pages card-name-by-id]
   ;; Label queries first so blocks-tree can name pages after their dimension.
-  (let [labeled (attach-query-dimension-labels thread blocks)]
+  (let [labeled (attach-default-filter-names (attach-query-dimension-labels thread blocks))]
     (assoc labeled :blocks (explorations.blocks/blocks-tree
                             blocks pages card-name-by-id (:queries labeled)))))
 
@@ -383,6 +389,7 @@
    [:segment_name                     {:optional true} [:maybe :string]]
    [:dimension_id                     [:maybe :string]]
    [:dimension_name                   {:optional true} :string]
+   [:default_filter_name              {:optional true} [:maybe :string]]
    [:query_type                       :string]
    [:display                          {:optional true} [:maybe :string]]
    [:name                             {:optional true} [:maybe :string]]

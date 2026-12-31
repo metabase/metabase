@@ -97,8 +97,8 @@
 (defn- finalize-row!
   "If `row` carries a nil `:dataset_query` (planner deferred the MBQL build),
   resolve the per-row context, invoke `qp.variants/dataset-query` and
-  `qp.variants/query-name` for the row's variant, persist both back onto the
-  row, and return the row with both fields populated. Throws when the
+  `qp.variants/query-name` for the row's variant, persist both and the context's
+  `:params` back onto the row, and return the updated row. Throws when the
   context can't be built or when the variant's `dataset-query` returns nil
   (e.g. top-K discovery returned no rows) — the caller's catch handler
   records it as a row-level error."
@@ -118,6 +118,7 @@
         (let [resolved-source-ids (query-perms/query->resolved-source-ids dq)
               stamp               {:dataset_query       dq
                                    :name                nm
+                                   :params              (:params ctx)
                                    :data_access_token   (compute-data-access-token (:database_id row)
                                                                                    resolved-source-ids)
                                    :resolved_source_ids (query-perms/stamped-resolved-source-ids dq

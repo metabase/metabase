@@ -68,9 +68,9 @@
 (defn- with-done-exploration!
   "Create a shared-collection exploration whose single query is `done`, backed by a StoredResult
   carrying `creator-id` and `data-access-token`. The query is `dataset-query` (default: the
-  venues-count query). The query's `:name` embeds [[discovered-value]], as the top-N variants'
+  venues-count query) and its params `params`. The query's `:name` embeds [[discovered-value]], as the top-N variants'
   names do. Calls `f` with the created rows."
-  [{:keys [creator-id data-access-token dataset-query]} f]
+  [{:keys [creator-id data-access-token dataset-query params]} f]
   (let [dataset-query (or dataset-query (venues-count-query))]
     (mt/with-temp [:model/Collection coll {}
                    :model/Card        metric {:name          "metric"
@@ -91,6 +91,7 @@
                                               :name                  (str "Count for " discovered-value)
                                               :status                "done"
                                               :dataset_query         dataset-query
+                                              :params                params
                                               :data_access_token     data-access-token}
                    :model/StoredResult sr {:result_data       (fake-result-bytes)
                                            :creator_id        creator-id
@@ -163,6 +164,29 @@
                 (is (not leaks?)
                     (str "the discovered value " (pr-str discovered-value)
                          " must not appear anywhere in the response"))))))))))
+
+(deftest default-filter-name-does-not-leak-a-hidden-column-test
+  (met/with-gtaps-for-user! :rasta
+    {:gtaps {:venues {:query (let [mp (mt/metadata-provider)]
+                               (lib/with-fields (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                 [(lib.metadata/field mp (mt/id :venues :name))]))}}}
+    (let [query          (venues-count-query)
+          default-filter (lib/> (lib.metadata/field query (mt/id :venues :price)) 1)]
+      (with-done-exploration!
+        {:creator-id        (mt/user->id :lucky)
+         :data-access-token {}
+         :dataset-query     (lib/filter query default-filter)
+         :params            {:default_filter default-filter}}
+        (fn [{:keys [exploration]}]
+          (let [get-as (fn [user]
+                         (mt/user-http-request user :get 200 (format "exploration/%d" (:id exploration))))]
+            (testing "a reader with no sandbox gets the name of the default filter"
+              (is (= ["Price is greater than 1"]
+                     (->> (get-as :crowberto) :threads (mapcat :queries) (map :default_filter_name)))))
+            (testing "a reader whose column sandbox hides the required field gets nothing that names it"
+              (let [body (get-as :rasta)]
+                (is (= "forbidden" (-> body :threads first :status)))
+                (is (not (str/includes? (pr-str body) "Price")))))))))))
 
 (deftest same-sandbox-viewer-sees-derived-metadata-test
   (testing "a viewer whose lens matches the creator's still gets the full derived metadata —
