@@ -1,7 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
 import { screen } from "__support__/ui";
-import type { SSEEvent } from "metabase/api/ai-streaming/sse-types";
 
 import {
   assertConversation,
@@ -9,6 +8,7 @@ import {
   createMockSSEStream,
   createPauses,
   enterChatMessage,
+  incompleteResponse,
   input,
   lastReqBody,
   mockAgentEndpoint,
@@ -109,16 +109,6 @@ describe("metabot > message", () => {
     ]);
   });
 });
-
-const incompleteResponse = (
-  finishReason: "length" | "tool-calls",
-): SSEEvent[] => [
-  { type: "start", messageId: "msg_incomplete" },
-  { type: "text-start", id: "t1" },
-  { type: "text-delta", id: "t1", delta: "Here is the start of a long answer" },
-  { type: "text-end", id: "t1" },
-  { type: "finish", finishReason },
-];
 
 describe("metabot > finish reason", () => {
   describe.each([
