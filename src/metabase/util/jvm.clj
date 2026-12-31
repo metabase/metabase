@@ -324,6 +324,21 @@
                 (Thread/sleep (long interval-ms))
                 (recur)))))))))
 
+(defn- strip-thousands-and-normalize-decimal
+  [^String s]
+  (let [comma-idx (str/last-index-of s ",")
+        dot-idx   (str/last-index-of s ".")]
+    (if (and comma-idx dot-idx)
+      ;; When both `,` and `.` appear, the rightmost one is the decimal separator and the other is thousands grouping.
+      (if (> ^long comma-idx ^long dot-idx)
+        (-> s (str/replace "." "") (str/replace "," "."))
+        (str/replace s "," ""))
+      (-> s
+          ;; strip out any thousands separators
+          (str/replace #"(?<=\d)[,.](\d{3})" "$1")
+          ;; replace a comma or Arabic decimal separator (U+066B) with a period
+          (str/replace #"[,\u066b]" ".")))))
+
 ;; Following function is not compatible with Safari 16.3 and older because it uses lookbehind regex.
 (defn parse-currency
   "Parse a currency String to a BigDecimal. Handles a variety of different formats, such as:
@@ -333,21 +348,29 @@
     -127,54 €
     kr-127,54
     € 127,54-
-    ¥200"
+    ¥200
+    29,46 kr.
+    −1 234,50 kr"
   ^java.math.BigDecimal [^String s]
   (when-not (str/blank? s)
-    (bigdec
-     (reduce
-      (partial apply str/replace)
-      s
-      [;; strip out any current symbols
-       [#"[^\d,.-]+"          ""]
-       ;; now strip out any thousands separators
-       [#"(?<=\d)[,.](\d{3})" "$1"]
-       ;; now replace a comma decimal separator with a period
-       [#","                  "."]
-       ;; move minus sign at end to front
-       [#"(^[^-]+)-$"         "-$1"]]))))
+    (let [cleaned (reduce
+                   (partial apply str/replace)
+                   s
+                   [;; normalize Unicode minus sign (U+2212) to ASCII hyphen-minus
+                    [#"−"                                   "-"]
+                    ;; strip currency letters/abbreviations together with attached dots/slashes
+                    ;; (e.g. "kr.", "лв.", "د.إ.", "B/.")
+                    [#"[\p{L}\p{M}]+(?:[./][\p{L}\p{M}]*)*" ""]
+                    ;; strip any remaining dots or commas not adjacent to a digit (e.g. "$. 29.46")
+                    [#"(?<!\d)[,.](?!\d)"                   ""]
+                    ;; strip out any remaining currency symbols, whitespace, thousands spaces/apostrophes, and bidi marks;
+                    ;; keep Arabic decimal separator (U+066B) until decimal normalization
+                    [#"[^\d,.\u066b-]+"                     ""]])]
+      (bigdec
+       (-> cleaned
+           strip-thousands-and-normalize-decimal
+           ;; move minus sign at end to front
+           (str/replace #"(^[^-]+)-$" "-$1"))))))
 
 (defn run-in-virtual-thread
   "Run `thunk` in a virtual thread. Returns the j.u.concurrent.Future immediately. The Future will contain the return value."
