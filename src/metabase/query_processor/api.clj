@@ -42,6 +42,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    ;; defendpoint param schemas (ms/PositiveInt etc.); lib.schema has no API-param coercion schemas
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.util.malli.schema :as ms]
    [metabase.util.performance :refer [get-in select-keys]]
@@ -118,7 +119,7 @@
                                         rff))
             (qp/process-query (assoc query :info info) rff)))))))
 
-(def ^:private EditedQuestionParams
+(mr/def ::edited-question-params
   "The query parameters of the dataset endpoints that run a query: the id of the question being edited."
   [:map {:closed true}
    [:question-id {:optional true} [:maybe ms/PositiveInt]]])
@@ -138,7 +139,7 @@
   "Execute a query and retrieve the results in the usual format. The query will not use the cache."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [question-id]} :- EditedQuestionParams
+   {:keys [question-id]} :- ::edited-question-params
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
   (binding [qp.i/*edited-question-id* question-id]
@@ -151,12 +152,13 @@
   view of its source table or card."
   {:scope api-scope/data-app}
   [_route-params
-   _query-params
+   {:keys [question-id]} :- ::edited-question-params
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
-  (run-userland-query query request {:context             :filter-stats
-                                     :publish-table-read? false
-                                     :record-source-card? false}))
+  (binding [qp.i/*edited-question-id* question-id]
+    (run-userland-query query request {:context             :filter-stats
+                                       :publish-table-read? false
+                                       :record-source-card? false})))
 
 ;;; ----------------------------------- Downloading Query Results in Other Formats -----------------------------------
 
@@ -184,7 +186,7 @@
   {:scope api-scope/data-app}
   [{:keys [export-format]} :- [:map {:closed true}
                                [:export-format ::qp.schema/export-format]]
-   {:keys [question-id]} :- EditedQuestionParams
+   {:keys [question-id]} :- ::edited-question-params
    {{:keys [was-pivot] :as query} :query
     format-rows                   :format_rows
     pivot-results                 :pivot_results
@@ -309,7 +311,7 @@
   "Generate a pivoted dataset for an ad-hoc query"
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [question-id]} :- EditedQuestionParams
+   {:keys [question-id]} :- ::edited-question-params
    {:keys [database] :as query} :- ::lib-be.schema/maybe-legacy-query
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))

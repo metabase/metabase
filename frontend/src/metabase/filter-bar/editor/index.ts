@@ -1,4 +1,6 @@
 export {
+  getDocumentFiltersByTree,
+  getDocumentTreeFilters,
   getExternalEditorRange,
   getNodeViewTreeIndex,
   getTreeIndexAt,

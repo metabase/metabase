@@ -1,0 +1,18 @@
+.root {
+  --filter-bar-pill-height: 1.625rem;
+  --filter-bar-pill-radius: var(--mantine-radius-lg);
+  --filter-bar-font-size: 0.875rem;
+}
+
+.withLeadingPill {
+  --filter-bar-editor-padding: calc((3rem - 2.125rem) / 2) 0
+    calc((3rem - 2.125rem) / 2) var(--mantine-spacing-xs);
+}
+
+.leadingPill {
+  display: flex;
+  align-self: flex-start;
+  flex-shrink: 0;
+  padding: calc((3rem - var(--filter-bar-pill-height)) / 2) 0
+    calc((3rem - var(--filter-bar-pill-height)) / 2) var(--mantine-spacing-xxl);
+}

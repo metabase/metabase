@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { FilterBarHandle, FilterTrees } from "metabase/filter-bar";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { useSetting } from "metabase/settings";
 import * as Lib from "metabase-lib";
 
@@ -18,6 +19,7 @@ type UseQueryFilterBarProps = {
   query: Lib.Query;
   stageIndex?: number;
   location: FilterBarLocation;
+  requiredFilter?: RequiredFilterState;
   onChange: (query: Lib.Query) => void;
 };
 
@@ -25,6 +27,7 @@ export const useQueryFilterBar = ({
   query,
   stageIndex,
   location,
+  requiredFilter,
   onChange,
 }: UseQueryFilterBarProps) => {
   const stageIndexes = useMemo(
@@ -41,8 +44,9 @@ export const useQueryFilterBar = ({
       createQueryAdapter(query, stageIndexes, dateFormatting, {
         onCustomExpressionCreate: () =>
           trackFilterBarCustomExpressionCreated(location),
+        requiredFilter,
       }),
-    [query, stageIndexes, dateFormatting, location],
+    [query, stageIndexes, dateFormatting, location, requiredFilter],
   );
 
   useEffect(() => {

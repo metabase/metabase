@@ -16,6 +16,7 @@ import { createDeleteSelection } from "./plugins/delete-selection";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
+import { createLockedPills } from "./plugins/locked-pills";
 import { createNoUndo } from "./plugins/no-undo";
 import { createParens } from "./plugins/parens";
 import { createPrompt } from "./plugins/prompt";
@@ -42,6 +43,7 @@ export const createEditorExtensions = <F>({
     createEditorContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
     createNoUndo(),
+    createLockedPills<F>(),
     createDeleteSelection(),
     createFilterBarKeys(),
     createParens(),

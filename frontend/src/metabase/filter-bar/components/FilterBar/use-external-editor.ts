@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import {
   type ExternalEditorRequest,
+  getDocumentTreeFilters,
   getExternalEditorRange,
   placePill,
 } from "../../editor";
@@ -31,14 +32,25 @@ export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
     }
     const { targetTree } = request;
     const range = getExternalEditorRange(editor, request);
+    const treeAdapter = adapter.tree(targetTree);
+    const isLocked =
+      request.filter !== undefined &&
+      treeAdapter.isLockedFilter(
+        request.filter,
+        getDocumentTreeFilters<F>(editor.state.doc, targetTree),
+      );
     return {
       range,
-      content: adapter.tree(targetTree).renderExternalEditor?.({
+      content: treeAdapter.renderExternalEditor?.({
         ...request,
+        isLocked,
         onChange: (filter) => {
-          const content = adapter.tree(targetTree).toPill(filter);
-          placePill(editor, range, pillToken(filter, content), targetTree);
-          close(editor);
+          const content = treeAdapter.toPill(filter);
+          if (
+            placePill(editor, range, pillToken(filter, content), targetTree)
+          ) {
+            close(editor);
+          }
         },
         onClose: () => close(editor),
       }),

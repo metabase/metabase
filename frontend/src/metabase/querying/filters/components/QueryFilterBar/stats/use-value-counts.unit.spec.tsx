@@ -1,10 +1,15 @@
 import fetchMock from "fetch-mock";
 
+import { createMockMetadata } from "__support__/metadata";
 import { setupAdhocStatsQueryEndpoint } from "__support__/server-mocks";
 import { act, renderWithProviders, waitFor } from "__support__/ui";
+import { createRequiredFilterFixture } from "metabase/querying/required-filter/test-utils";
 import { delay } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
+import { createMetadataProvider } from "metabase-lib/test-helpers";
+import type { CardId } from "metabase-types/api";
 import { createMockDataset } from "metabase-types/api/mocks";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import {
   createQuery,
@@ -13,6 +18,7 @@ import {
 } from "../../FilterPicker/test-utils";
 
 import { StatsContextProvider } from "./StatsContext";
+import { StatsRequiredFilterContext } from "./required-filter-context";
 import { createAutoRunQuery } from "./test-utils";
 import { STATS_TIMEOUT_MS } from "./use-stats-data";
 import { useValueCounts } from "./use-value-counts";
@@ -22,6 +28,8 @@ const STATS_PATH = "path:/api/dataset/stats";
 type SetupOpts = {
   query?: Lib.Query;
   hasColumn?: boolean;
+  isEnforced?: boolean;
+  editedQuestionId?: CardId;
 };
 
 const findCategoryColumn = (query: Lib.Query) =>
@@ -30,6 +38,8 @@ const findCategoryColumn = (query: Lib.Query) =>
 const setup = ({
   query = createAutoRunQuery(),
   hasColumn = true,
+  isEnforced = true,
+  editedQuestionId,
 }: SetupOpts = {}) => {
   const result: { current: ReadonlyMap<string, number> | null } = {
     current: null,
@@ -43,9 +53,11 @@ const setup = ({
     return null;
   };
   const renderCounts = (query: Lib.Query) => (
-    <StatsContextProvider>
-      <Counts query={query} />
-    </StatsContextProvider>
+    <StatsRequiredFilterContext value={{ isEnforced, editedQuestionId }}>
+      <StatsContextProvider>
+        <Counts query={query} />
+      </StatsContextProvider>
+    </StatsRequiredFilterContext>
   );
   const { rerender } = renderWithProviders(renderCounts(query), {
     storeInitialState,
@@ -160,5 +172,52 @@ describe("useValueCounts", () => {
 
     expect(result.current).toBeNull();
     expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1);
+  });
+
+  const createAutoRunRequiredFilterQuery = () => {
+    const { database } = createRequiredFilterFixture({
+      required_filter_default: null,
+    });
+    const autoRunMetadata = createMockMetadata({
+      databases: [{ ...database, auto_run_queries: true }],
+    });
+    return Lib.createTestQuery(
+      createMetadataProvider({ metadata: autoRunMetadata }),
+      { stages: [{ source: { type: "table", id: ORDERS_ID } }] },
+    );
+  };
+
+  it("does not ask for stats when the stats query violates an enforced required filter", async () => {
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({ data: { rows: [["Gadget", 53]] } }),
+    );
+    const tableQuery = createAutoRunRequiredFilterQuery();
+
+    const { result } = setup({ query: tableQuery, isEnforced: true });
+    await waitForPendingRequests();
+
+    expect(result.current).toBeNull();
+    expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+  });
+
+  it("sends question-id for stats on an exempt pre-existing unfiltered question", async () => {
+    setupAdhocStatsQueryEndpoint(
+      createMockDataset({ data: { rows: [["Gadget", 53]] } }),
+    );
+    const tableQuery = createAutoRunRequiredFilterQuery();
+
+    const { result } = setup({
+      query: tableQuery,
+      isEnforced: false,
+      editedQuestionId: 42,
+    });
+
+    await waitFor(() =>
+      expect(result.current).toEqual(new Map([["Gadget", 53]])),
+    );
+    const call = fetchMock.callHistory.lastCall(STATS_PATH);
+    expect(
+      new URL(call?.request?.url ?? "").searchParams.get("question-id"),
+    ).toBe("42");
   });
 });

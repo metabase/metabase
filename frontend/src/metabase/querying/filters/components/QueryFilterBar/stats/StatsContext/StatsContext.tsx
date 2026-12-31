@@ -9,11 +9,16 @@ import {
 
 import { datasetApi } from "metabase/api";
 import { useDispatch } from "metabase/redux";
-import type { JsonQuery } from "metabase-types/api";
 
 type Subscription = { unsubscribe: () => void };
 
-const StatsContext = createContext<((query: JsonQuery) => void) | null>(null);
+type StatsQueryRequest = Parameters<
+  typeof datasetApi.endpoints.getAdhocStatsQuery.initiate
+>[0];
+
+const StatsContext = createContext<((query: StatsQueryRequest) => void) | null>(
+  null,
+);
 
 export const useRetainStats = () => {
   const retainStats = useContext(StatsContext);
@@ -28,7 +33,7 @@ export const StatsContextProvider = ({ children }: PropsWithChildren) => {
   const subscriptionsRef = useRef<Subscription[]>([]);
 
   const retainStats = useCallback(
-    (query: JsonQuery) => {
+    (query: StatsQueryRequest) => {
       subscriptionsRef.current.push(
         dispatch(datasetApi.endpoints.getAdhocStatsQuery.initiate(query)),
       );

@@ -4,6 +4,7 @@ import {
   createMockState,
 } from "__support__/state";
 import { act, renderHookWithProviders } from "__support__/ui";
+import { createRequiredFilterFixture } from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
@@ -24,6 +25,7 @@ type UpdateQuestion = (question: Question, opts?: { run?: boolean }) => void;
 type SetupOpts = {
   isAutoRunEnabled?: boolean;
   result?: Dataset | null;
+  question?: Question;
 };
 
 const createMetadata = (isAutoRunEnabled: boolean) =>
@@ -50,11 +52,11 @@ const createQueryCompletedAction = (runningTime: number) => ({
 const setup = ({
   isAutoRunEnabled = true,
   result = createMockDataset({ running_time: 500 }),
-}: SetupOpts = {}) => {
-  const question = Question.create({
+  question = Question.create({
     metadata: createMetadata(isAutoRunEnabled),
     dataset_query: Lib.toJsQuery(QUERY),
-  });
+  }),
+}: SetupOpts = {}) => {
   const updateQuestion = jest.fn<
     ReturnType<UpdateQuestion>,
     Parameters<UpdateQuestion>
@@ -135,6 +137,54 @@ describe("useAutoRun", () => {
     act(() => result.current.handleChange(QUERY_3));
     expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
       run: true,
+    });
+  });
+
+  it("should auto-run when a change clears a required-filter violation with no prior result", () => {
+    const { database, tableQuery, defaultedQuery } =
+      createRequiredFilterFixture();
+    const autoRunMetadata = createMockMetadata({
+      databases: [{ ...database, auto_run_queries: true }],
+    });
+    const blockedQuestion = Question.create({
+      metadata: autoRunMetadata,
+      dataset_query: Lib.toJsQuery(tableQuery),
+    });
+
+    const { result, updateQuestion } = setup({
+      question: blockedQuestion,
+      result: null,
+    });
+
+    act(() => result.current.handleChange(defaultedQuery));
+
+    expect(updateQuestion).toHaveBeenCalledTimes(1);
+    expect(updateQuestion).toHaveBeenCalledWith(expect.any(Question), {
+      run: true,
+    });
+  });
+
+  it("should not auto-run when clearing a required-filter violation if auto-run is off", () => {
+    const { database, tableQuery, defaultedQuery } =
+      createRequiredFilterFixture();
+    const manualMetadata = createMockMetadata({
+      databases: [{ ...database, auto_run_queries: false }],
+    });
+    const blockedQuestion = Question.create({
+      metadata: manualMetadata,
+      dataset_query: Lib.toJsQuery(tableQuery),
+    });
+
+    const { result, updateQuestion } = setup({
+      question: blockedQuestion,
+      result: null,
+    });
+
+    act(() => result.current.handleChange(defaultedQuery));
+
+    expect(updateQuestion).toHaveBeenCalledTimes(1);
+    expect(updateQuestion).toHaveBeenCalledWith(expect.any(Question), {
+      run: false,
     });
   });
 });

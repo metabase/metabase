@@ -63,3 +63,16 @@
     --mb-color-button_label-light-filter-default
   );
 }
+
+.withLeadingPill {
+  --filter-bar-editor-padding: calc(var(--cell-padding) - var(--row-gap) / 2)
+    calc(var(--cell-padding) - var(--mantine-spacing-xxs))
+    calc(var(--cell-padding) - var(--row-gap) / 2) var(--mantine-spacing-xs);
+}
+
+.leadingPill {
+  display: flex;
+  align-self: flex-start;
+  flex-shrink: 0;
+  padding: var(--cell-padding) 0 var(--cell-padding) var(--cell-padding);
+}

@@ -1,9 +1,12 @@
-import { type Ref, useImperativeHandle } from "react";
+import { type Ref, useImperativeHandle, useMemo } from "react";
 
 import { FilterBar } from "metabase/filter-bar";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import type * as Lib from "metabase-lib";
+import type { CardId } from "metabase-types/api";
 
 import type { FilterBarLocation } from "./analytics";
+import { StatsRequiredFilterContext } from "./stats/required-filter-context";
 import { useQueryFilterBar } from "./use-query-filter-bar";
 
 export type QueryFilterBarHandle = {
@@ -16,6 +19,8 @@ type QueryFilterBarProps = {
   location: FilterBarLocation;
   autoFocus?: boolean;
   focusHotkey?: string;
+  requiredFilter?: RequiredFilterState;
+  editedQuestionId?: CardId;
   ref?: Ref<QueryFilterBarHandle>;
   onChange: (query: Lib.Query) => void;
 };
@@ -26,6 +31,8 @@ export const QueryFilterBar = ({
   location,
   autoFocus,
   focusHotkey,
+  requiredFilter,
+  editedQuestionId,
   ref,
   onChange,
 }: QueryFilterBarProps) => {
@@ -38,6 +45,7 @@ export const QueryFilterBar = ({
     query,
     stageIndex,
     location,
+    requiredFilter,
     onChange,
   });
 
@@ -45,14 +53,22 @@ export const QueryFilterBar = ({
     barRef,
   ]);
 
+  const isEnforced = requiredFilter?.isEnforced ?? false;
+  const statsRequiredFilter = useMemo(
+    () => ({ isEnforced, editedQuestionId }),
+    [isEnforced, editedQuestionId],
+  );
+
   return (
-    <FilterBar
-      ref={barRef}
-      defaultValue={defaultValue}
-      adapter={adapter}
-      autoFocus={autoFocus}
-      focusHotkey={focusHotkey}
-      onChange={handleChange}
-    />
+    <StatsRequiredFilterContext value={statsRequiredFilter}>
+      <FilterBar
+        ref={barRef}
+        defaultValue={defaultValue}
+        adapter={adapter}
+        autoFocus={autoFocus}
+        focusHotkey={focusHotkey}
+        onChange={handleChange}
+      />
+    </StatsRequiredFilterContext>
   );
 };

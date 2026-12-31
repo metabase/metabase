@@ -4,6 +4,7 @@ import type {
   ExternalEditorProps,
   FilterBarAdapter,
   FilterParts,
+  IsFilterLocked,
   PillContent,
   ValueKind,
 } from "metabase/filter-bar";
@@ -11,6 +12,7 @@ import {
   getDateFilterValueLabel,
   isDatePickerValue,
 } from "metabase/querying/filters/utils/dates";
+import type { RequiredFilterState } from "metabase/querying/required-filter";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { DateFormattingSettings } from "metabase-types/api";
@@ -18,6 +20,7 @@ import type { DateFormattingSettings } from "metabase-types/api";
 import {
   ExpressionWidget,
   ExpressionWidgetHeader,
+  type ExpressionWidgetProps,
 } from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
@@ -37,6 +40,10 @@ import {
   readValue,
 } from "./operators";
 import { toFilterClause } from "./query-to-trees";
+import {
+  type StageRequiredFilterChecker,
+  createStageRequiredFilterChecker,
+} from "./required-filter";
 import { StatsContextProvider } from "./stats/StatsContext";
 import { renderValuePicker } from "./value-pickers/value-pickers";
 
@@ -177,12 +184,9 @@ const toPill = (
       };
 };
 
-type QueryAdapterCallbacks = {
-  onCustomExpressionCreate?: () => void;
-};
-
 type QueryExternalEditorProps = ExternalEditorProps<Lib.FilterClause> &
-  QueryAdapterCallbacks;
+  Pick<QueryAdapterOptions, "onCustomExpressionCreate"> &
+  Pick<ExpressionWidgetProps, "validateClause">;
 
 const renderExternalEditor = (
   query: Lib.Query,
@@ -190,10 +194,12 @@ const renderExternalEditor = (
   {
     editor,
     filter,
+    isLocked,
     column: filterColumn,
     onChange,
     onClose,
     onCustomExpressionCreate,
+    validateClause,
   }: QueryExternalEditorProps,
 ) => {
   const handleChange = (filter: Lib.Filterable) =>
@@ -207,6 +213,7 @@ const renderExternalEditor = (
         clause={filter}
         expressionMode="filter"
         header={<ExpressionWidgetHeader onBack={onClose} />}
+        validateClause={isLocked ? validateClause : undefined}
         onChangeClause={(_name, clause) => {
           handleChange(clause);
           if (!filter) {
@@ -234,28 +241,55 @@ const renderExternalEditor = (
     .otherwise(() => null);
 };
 
+type QueryAdapterOptions = {
+  onCustomExpressionCreate?: () => void;
+  requiredFilter?: RequiredFilterState;
+};
+
+const NO_LOCKED_FILTER: IsFilterLocked<Lib.FilterClause> = () => false;
+
 export const createQueryAdapter = (
   query: Lib.Query,
   stageIndexes: number[],
   dateFormatting?: DateFormattingSettings,
-  { onCustomExpressionCreate }: QueryAdapterCallbacks = {},
-): FilterBarAdapter<Lib.FilterClause> => ({
-  PopoverContext: StatsContextProvider,
-  tree: (treeIndex) => {
-    const stageIndex = stageIndexes[treeIndex];
-    return {
-      columnGroups: () => getColumnGroups(query, stageIndexes, stageIndex),
-      operators: ({ value: column }) =>
-        Lib.isColumnMetadata(column) ? getOperators(column) : [],
-      toFilter: (parts) => toFilter(query, stageIndex, parts),
-      toPill: (filter) => toPill(query, stageIndex, filter),
-      formatValues: (parts) => formatValues(parts, dateFormatting),
-      renderExternalEditor: (props) =>
-        renderExternalEditor(query, stageIndex, {
-          ...props,
-          onCustomExpressionCreate,
-        }),
-      renderValuePicker: (props) => renderValuePicker(query, stageIndex, props),
-    };
-  },
-});
+  { onCustomExpressionCreate, requiredFilter }: QueryAdapterOptions = {},
+): FilterBarAdapter<Lib.FilterClause> => {
+  const checkerByStage = new Map<number, StageRequiredFilterChecker | null>();
+  const getChecker = (
+    stageIndex: number,
+  ): StageRequiredFilterChecker | null => {
+    if (!checkerByStage.has(stageIndex)) {
+      checkerByStage.set(
+        stageIndex,
+        createStageRequiredFilterChecker(query, stageIndex, requiredFilter),
+      );
+    }
+    return checkerByStage.get(stageIndex) ?? null;
+  };
+  return {
+    PopoverContext: StatsContextProvider,
+    tree: (treeIndex) => {
+      const stageIndex = stageIndexes[treeIndex];
+      const requiredFilterChecker =
+        stageIndex === undefined ? null : getChecker(stageIndex);
+      return {
+        columnGroups: () => getColumnGroups(query, stageIndexes, stageIndex),
+        operators: ({ value: column }) =>
+          Lib.isColumnMetadata(column) ? getOperators(column) : [],
+        toFilter: (parts) => toFilter(query, stageIndex, parts),
+        toPill: (filter) => toPill(query, stageIndex, filter),
+        formatValues: (parts) => formatValues(parts, dateFormatting),
+        isLockedFilter:
+          requiredFilterChecker?.isLockedFilter ?? NO_LOCKED_FILTER,
+        renderExternalEditor: (props) =>
+          renderExternalEditor(query, stageIndex, {
+            ...props,
+            onCustomExpressionCreate,
+            validateClause: requiredFilterChecker?.validateClause,
+          }),
+        renderValuePicker: (props) =>
+          renderValuePicker(query, stageIndex, props),
+      };
+    },
+  };
+};

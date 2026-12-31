@@ -1,6 +1,8 @@
 import { type Editor, Extension } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 
+import { isLockedPill } from "../../document";
+import { getEditedPill } from "../../nodes/nodes";
 import { exitDraft } from "../actions";
 import { placeDraftInput } from "../layout";
 import {
@@ -49,6 +51,9 @@ const goToAdjacentStep = (
   return input ? editor.commands.setTextSelection(input.to) : true;
 };
 
+const isLockedDraft = (editor: Editor, draft: DraftPos) =>
+  isLockedPill(editor, getEditedPill(draft.node), draft.pos);
+
 const tabToPart = (editor: Editor, isBackward: boolean) => {
   const caret = getCaretInput(editor);
   if (!caret) {
@@ -58,7 +63,12 @@ const tabToPart = (editor: Editor, isBackward: boolean) => {
   if (field) {
     return editor.commands.setTextSelection(field.to);
   }
-  const step = getNextStep(readDraft(caret.draft), isBackward);
+  const step = getNextStep(
+    readDraft(caret.draft, {
+      isColumnLocked: isLockedDraft(editor, caret.draft),
+    }),
+    isBackward,
+  );
   if (!step) {
     return false;
   }
@@ -98,7 +108,8 @@ const removeLastPart = (editor: Editor) => {
   if (removeEditedPart(editor, draft)) {
     return true;
   }
-  const { step, column } = readDraft(draft);
+  const isColumnLocked = isLockedDraft(editor, draft);
+  const { step, column } = readDraft(draft, { isColumnLocked });
   if (step === "value") {
     return placeDraftInput(
       editor,
@@ -106,6 +117,9 @@ const removeLastPart = (editor: Editor) => {
       { column, operator: null, values: [] },
       "operator",
     );
+  }
+  if (isColumnLocked) {
+    return true;
   }
   const input = getInputRange(draft);
   const part = draft.node.child(0);
@@ -151,7 +165,10 @@ const moveByArrow = (editor: Editor, isBackward: boolean) => {
       editor.commands.setTextSelection(isBackward ? target.to : target.from)
     );
   }
-  const step = getNextStep(readDraft(draft), isBackward);
+  const step = getNextStep(
+    readDraft(draft, { isColumnLocked: isLockedDraft(editor, draft) }),
+    isBackward,
+  );
   return step !== null && goToAdjacentStep(editor, draft, step, isBackward);
 };
 

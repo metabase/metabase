@@ -1,8 +1,9 @@
 import { trackSimpleEvent } from "metabase/analytics";
-import type {
-  FilterBarAdapter,
-  FilterTree,
-  FilterTrees,
+import {
+  type FilterBarAdapter,
+  type FilterTree,
+  type FilterTrees,
+  getTreeFilters,
 } from "metabase/filter-bar";
 
 import { CUSTOM_EXPRESSION_EDITOR_KEY } from "./columns";
@@ -31,9 +32,6 @@ type FilterChanges<F> = {
   removed: FilterItem<F>[];
   isOrAdded: boolean;
 };
-
-const getTreeFilters = <F>(tree: FilterTree<F>): F[] =>
-  tree.type === "leaf" ? [tree.filter] : tree.children.flatMap(getTreeFilters);
 
 const getFilterItems = <F>(trees: FilterTrees<F>): FilterItem<F>[] =>
   trees.flatMap((tree, treeIndex) =>

@@ -22,7 +22,12 @@
 
   &.dashed {
     gap: var(--mantine-spacing-xs);
-    line-height: calc(1.5rem - 2px);
+    height: var(--filter-bar-pill-height, 1.5rem);
+    padding: var(--filter-bar-pill-padding, 0 var(--mantine-spacing-sm));
+    border-radius: var(--filter-bar-pill-radius, 0.75rem);
+    font-size: var(--filter-bar-font-size, inherit);
+    line-height: 1;
+    white-space: nowrap;
     background-color: var(--mb-color-button-light-filter-default);
     border: 1px dashed var(--mb-color-core-filter);
 
