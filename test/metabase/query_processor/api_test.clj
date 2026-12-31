@@ -657,6 +657,26 @@
                            :visibility_type "normal"}
                           column)))))))))))
 
+(deftest edited-model-properties-test
+  (testing "POST /api/dataset on a model returns every property that people can edit in the columns of the model"
+    (let [edits {:display_name       "Amount"
+                 :description        "How many"
+                 :semantic_type      "type/FK"
+                 :fk_target_field_id (mt/id :people :id)
+                 :settings           {:show_mini_bar true}
+                 :visibility_type    "details-only"}]
+      (is (= (set (map u/->snake_case_en (lib/model-preserved-keys false)))
+             (set (keys edits))))
+      (mt/with-temp [:model/Card {model-id :id} (update (orders-model (mt/mbql-query orders)) :result_metadata
+                                                        (partial mapv #(cond-> % (= "QUANTITY" (:name %)) (merge edits))))]
+        (let [mp    (mt/metadata-provider)
+              query (lib/query mp (lib.metadata/card mp model-id))]
+          (doseq [query [query (lib/append-stage query)]]
+            (is (=? edits
+                    (m/find-first #(= "QUANTITY" (:name %))
+                                  (get-in (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))
+                                          [:data :cols]))))))))))
+
 (deftest api-card-join-permissions-test
   (testing "POST /api/dataset should error for card join permission violations"
     (mt/with-non-admin-groups-no-root-collection-perms

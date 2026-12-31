@@ -8,6 +8,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.lib.card :as lib.card]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.join :as lib.join]
@@ -221,20 +222,15 @@
 
 (def ^:private model-keys
   "Keys that a column of a source model has the final values for."
-  [:active
-   :base-type
-   :converted-timezone
-   :description
-   :display-name
-   :fingerprint
-   :id
-   :lib/original-display-name
-   :lib/original-name
-   :lib/type
-   :semantic-type
-   :settings
-   :table-id
-   :visibility-type])
+  (into [:active
+         :base-type
+         :converted-timezone
+         :fingerprint
+         :lib/original-display-name
+         :lib/original-name
+         :lib/type
+         :table-id]
+        (lib.card/model-preserved-keys true)))
 
 (def ^:private model-join-keys
   "Keys that say which join inside a source model a column is from. The model leaves them out when the display name of
