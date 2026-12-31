@@ -72,28 +72,27 @@
                [tag [:ref (tag->registered-schema-name tag)]]))
         (remove qualified-keyword? @tag-registry)))
 
-(defonce ^:private ^{:doc "Whether all clauses with a tag without a namespace are defined."} complete?
-  (atom false))
+(defn- on-new-tag!
+  "Call `f` whenever a tag without a namespace is added to [[tag-registry]], instead of the function given before."
+  [f]
+  (add-watch tag-registry
+             ::update-schemas
+             (fn [_key _ref old-tags new-tags]
+               (when (not= (remove qualified-keyword? old-tags) (remove qualified-keyword? new-tags))
+                 (f)))))
 
-(defn- update-clause-schema! []
-  (let [register! (if @complete? mr/register! mr/redefine!)]
-    (register! ::clause (clause-schema))))
+(defn- redefine-clause-schema! []
+  (mr/redefine! ::clause (clause-schema)))
 
 (defn complete-clause-schema!
   "Call this when all namespaces that define the clauses of MBQL are loaded. After that, only a clause with a namespaced
   tag can be added, since a new tag without a namespace would redefine `::clause`."
   []
-  (reset! complete? true))
+  (on-new-tag! (fn [] (mr/register! ::clause (clause-schema)))))
 
-;;; create an initial empty definition of `::clause`
-(update-clause-schema!)
-
-;;; whenever a tag without a namespace is added to [[tag-registry]], update the `::clause` schema.
-(add-watch tag-registry
-           ::update-schemas
-           (fn [_key _ref old-tags new-tags]
-             (when (not= (remove qualified-keyword? old-tags) (remove qualified-keyword? new-tags))
-               (update-clause-schema!))))
+;;; create an initial empty definition of `::clause`, and update it while the clauses are being defined
+(redefine-clause-schema!)
+(on-new-tag! redefine-clause-schema!)
 
 (mu/defn define-mbql-clause
   "Register the `schema` for an MBQL clause with `tag` keyword, and update the `:metabase.lib.schema.mbql-clause/clause`
