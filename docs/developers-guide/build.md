@@ -46,12 +46,6 @@ sudo update-alternatives --config java
 
 Then select Java 25 in the menu.
 
-### Supported platforms for ClojureScript (`cljs_ts`)
-
-Frontend builds compile ClojureScript using `cljs_ts`, which ships prebuilt native binaries for macOS (`arm64` and `x86_64`), Linux (`x86_64` and `arm64`), and Windows via WSL (Ubuntu).
-
-On other platforms, build inside a Linux container (see [VS Code remote containers](#developing-with-vs-code-in-a-remote-container)), or point at a locally built executable with `CLJS_TS_BIN=/path/to/cljs_ts` and skip the `mise` download with `MISE_DISABLE_TOOLS=github:stasgavrylov/cljs-ts`.
-
 ### Running on M1 Apple computers
 
 If you are developing on newer Apple M1 computers, please note that the current NodeJS LTS has native support for arm architecture. However, make sure you have Rosetta 2 installed before you attempt to build the frontend:
