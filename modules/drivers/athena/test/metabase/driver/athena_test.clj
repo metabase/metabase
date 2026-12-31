@@ -1024,7 +1024,18 @@
                             {:name "t", :schema "db_routed_data", :description nil}
                             {:name "t", :schema "db_router_data", :description nil}
                             {:name "times", :schema "diff_time_zones_athena_cases", :description nil}}}
-                 filtered-tables)))))))
+                 filtered-tables)))))
+    (testing "without a dbname, describe-database only returns tables from the databases in the schema filter"
+      (doseq [patterns ["db_routed_data,db_router_data" "db_routed_dat*,db_router_dat*"]]
+        (testing (pr-str patterns)
+          (mt/with-temp [:model/Database db {:engine  :athena
+                                             :details (-> (:details (mt/db))
+                                                          (dissoc :dbname)
+                                                          (assoc :schema-filters-type     "inclusion"
+                                                                 :schema-filters-patterns patterns))}]
+            (is (= {:tables #{{:name "t", :schema "db_routed_data", :description nil}
+                              {:name "t", :schema "db_router_data", :description nil}}}
+                   (driver/describe-database driver/*driver* (driver.u/ensure-lib-database db))))))))))
 
 (deftest ^:parallel regex-text-parameters-in-native-template-tags-test
   (testing "Text parameters should be compiled inline (#33878)"

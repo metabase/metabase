@@ -292,8 +292,15 @@
 
 (lib.hierarchy/derive :aggregation ::ref)
 
-(mbql-clause/define-tuple-mbql-clause :segment :- :type/Boolean
-  #_segment-id [:schema [:ref ::id/segment]])
+;; segments are guaranteed to return valid filter clauses and thus booleans, right?
+(mbql-clause/define-mbql-clause :segment :- :type/Boolean
+  [:tuple
+   [:= {:decode/normalize common/normalize-keyword} :segment]
+   ::common/options
+   [:multi
+    {:dispatch string?}
+    [true  ::common/non-blank-string]
+    [false ::id/segment]]])
 
 (lib.hierarchy/derive :segment ::ref)
 

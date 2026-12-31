@@ -44,10 +44,10 @@
   (testing "a schema whose child is registered again"
     (is (= [] (kinds ::redefined.parent)))
     (try
-      (mr/def ::redefined.child [:map [:a :any]])
+      (mr/redefine! ::redefined.child [:map [:a :any]])
       (is (= [:any] (kinds ::redefined.parent)))
       (finally
-        (mr/def ::redefined.child [:map [:a :int]])))))
+        (mr/redefine! ::redefined.child [:map [:a :int]])))))
 
 (deftest check-args-test
   (binding [mu.closed-schemas/*enabled* true]
@@ -69,10 +69,10 @@
         (mr/register! child [:map [:a :any]])
         (is (thrown-with-msg? clojure.lang.ExceptionInfo error (mu.closed-schemas/check-args `f args))))
       (testing "an argument schema that passed is walked again after a schema gets a different definition"
-        (mr/register! child [:map [:a :int]])
+        (mr/redefine! child [:map [:a :int]])
         (is (nil? (mu.closed-schemas/check-args `f args)))
         (is (nil? (mu.closed-schemas/check-args `f args)))
-        (mr/register! child [:map [:a :any]])
+        (mr/redefine! child [:map [:a :any]])
         (is (thrown-with-msg? clojure.lang.ExceptionInfo error (mu.closed-schemas/check-args `f args)))))))
 
 (mr/def ::cycle.typed.head

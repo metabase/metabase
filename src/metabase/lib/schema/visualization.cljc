@@ -19,11 +19,7 @@
 (defn- drop-invalid-settings
   "The interceptor of the settings map `schema` that drops the values that don't match the schemas of its entries."
   [schema _options]
-  ;; Look the validators up by schema form: each compilation makes new schema objects, which aren't `=` to the ones
-  ;; before, so keying the registry cache by them added entries on every compilation and never freed their keys.
-  (let [validators (into {}
-                         (map (fn [[k _props value-schema]] [k (mr/validator (mc/form value-schema))]))
-                         (mc/children schema))]
+  (let [validators (into {} (map (fn [[k _props value-schema]] [k (mr/validator value-schema)])) (mc/children schema))]
     {:leave (fn [m]
               (if (map? m)
                 (reduce-kv (fn [m k valid?]
@@ -176,7 +172,7 @@
      legacy MBQL reference normalized by `key-schema`; nil for one that isn't valid."
      [key-schema]
      (let [decode (mc/decoder key-schema (mtx/transformer {:name :normalize}))
-           valid? (mr/validator (mc/form key-schema))]
+           valid? (mr/validator key-schema)]
        (u.memo/fast-bounded
         (fn [k]
           (let [decoded (json/decode k)]
