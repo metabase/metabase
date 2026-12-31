@@ -243,8 +243,8 @@
   "Translate our `::table-spec` (`{:db :schema :table}` with our AST-position vocab,
    where `:db` ↔ `Table.catalog` and `:schema` ↔ `Table.db`) into the slot vocabulary
    [[metabase.sql-tools.core/replace-names]] (SQLGlot) expects: `:schema` for SQLGlot's `db`
-   position (the leftmost in `db.tbl`). The catalog position is left out of the key, so a
-   key matches a reference in any catalog and the replacement leaves the catalog as written.
+   position (the leftmost in `db.tbl`). The catalog position is left out of the key, and
+   the replacement leaves the catalog as written: [[table-replacements]] says which catalogs a key matches.
 
    The translation:
      - Our `:schema` -> SQLGlot's `:schema` (same name, same slot — unchanged).
@@ -322,6 +322,13 @@
       {:named      (filter default? (apply concat named))
        :unresolved (concat (apply concat ambiguous) (remove known-other? others))})))
 
+(defn- connection-catalog
+  "The catalog of the tables of `database`, for a driver whose SQL can name a table of another catalog. Nil for any
+  other driver."
+  [driver database]
+  (when (= :table-qualification-style/db-schema-table (driver.sql/table-qualification-style driver))
+    (not-empty (driver.sql/db-slot-value driver database))))
+
 (mr/def ::replacements
   "What [[rewrite-sql]] replaces in the SQL of one Database: see [[table-replacements]]."
   [:map {:closed true}
@@ -332,7 +339,9 @@
   "What [[rewrite-sql]] needs to point the SQL that runs on `database` at the copies in `remappings`, a
   `{from-spec to-spec}` map of `::table-spec`s (typically of [[ws.remapping/remappings-for-db]]):
 
-    - `:tables`, the replacement of each table reference, as [[sql-tools/replace-names]] takes it.
+    - `:tables`, the replacement of each table reference, as [[sql-tools/replace-names]] takes it. For a driver with a
+      [[connection-catalog]], a key matches a reference in that catalog or without a catalog, and no reference in
+      another catalog: that names another table.
     - `:unresolved`, a map of placeholder to from-specs. SQL that holds the placeholder after the replacement names a
       table without its schema, and it is not known whether that is one of the from-specs.
 
@@ -348,14 +357,23 @@
         placeholder->from-specs    (into {}
                                          (map-indexed (fn [i [_ from-specs]]
                                                         [(format "__mb_unresolved_%d__" i) from-specs]))
-                                         (group-by (comp u/lower-case-en :table) unresolved))]
-    {:tables     (into (update-vals (build-table-replacements remappings) quoted)
-                       (concat
-                        (for [from-spec named]
-                          [(unqualified-key from-spec) (quoted (table-spec->sqlglot-key (get remappings from-spec)))])
-                        (for [[placeholder from-specs] placeholder->from-specs
-                              from-spec                from-specs]
-                          [(unqualified-key from-spec) {:table placeholder}])))
+                                         (group-by (comp u/lower-case-en :table) unresolved))
+        catalog                    (connection-catalog driver database)
+        in-catalog                 (fn [table-key]
+                                     (if catalog
+                                       [(assoc table-key :db "") (assoc table-key :db catalog)]
+                                       [table-key]))]
+    {:tables     (into {}
+                       (for [[table-key replacement] (concat
+                                                      (update-vals (build-table-replacements remappings) quoted)
+                                                      (for [from-spec named]
+                                                        [(unqualified-key from-spec)
+                                                         (quoted (table-spec->sqlglot-key (get remappings from-spec)))])
+                                                      (for [[placeholder from-specs] placeholder->from-specs
+                                                            from-spec                from-specs]
+                                                        [(unqualified-key from-spec) {:table placeholder}]))
+                             catalog-key             (in-catalog table-key)]
+                         [catalog-key replacement]))
      :unresolved placeholder->from-specs}))
 
 (defn- check-resolved
@@ -378,7 +396,7 @@
 
 (mu/defn rewrite-sql :- :string
   "Parse `sql` and replace every reference to a table that has a copy with the copy, as `replacements` of
-  [[table-replacements]] say: a reference whose `(schema, table)`, in any catalog, is that of the table, and one without
+  [[table-replacements]] say: a reference whose `(schema, table)` is that of the table, and one without
   a schema that resolves to the table. An unquoted name is compared as the warehouse reads it, see
   [[driver->unquoted-case]]. Returns the rewritten SQL.
 
