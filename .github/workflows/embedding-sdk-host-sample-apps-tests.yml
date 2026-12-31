@@ -425,18 +425,10 @@ jobs:
 
       # esbuild resolves every import in the spec bundle's graph, even the ones tree shaking then drops.
       # The cljs imports resolve into target/cljs_dev, so the compiled CLJS has to exist before Cypress runs.
-      # run-tests.yml compiles it in parallel with the uberjar build, so downloading is ~10x faster than compiling here.
-      - name: Download pre-built CLJS
-        id: prebuilt-cljs
-        uses: actions/download-artifact@v8
-        continue-on-error: true
+      - name: Prepare CLJS
+        uses: ./.github/actions/prepare-cljs
         with:
-          name: e2e-cljs-${{ github.event.pull_request.head.sha || github.sha }}
-          path: target/cljs_dev
-
-      - name: Compile CLJS
-        if: steps.prebuilt-cljs.outcome != 'success'
-        run: bun run build-pure:cljs
+          prepare-backend-on-miss: "false"
 
       # The data-app suite publishes copies of real actions, and Metabase only permits
       # those against a writable warehouse, which comes from the `qa-db`

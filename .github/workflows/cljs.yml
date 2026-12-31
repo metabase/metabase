@@ -39,5 +39,11 @@ jobs:
       uses: ./.github/actions/prepare-frontend
     - name: Prepare back-end environment
       uses: ./.github/actions/prepare-backend
+    - name: Run shadow-cljs hook tests
+      run: >-
+        clojure -M:cljs -e
+        '(require (quote [clojure.test :as t]) (quote metabase.shadow.hooks-test))
+        (let [{:keys [fail error]} (t/run-tests (quote metabase.shadow.hooks-test))]
+        (when (pos? (+ fail error)) (System/exit 1)))'
     - name: Run Cljs tests
       run: bun run test-cljs

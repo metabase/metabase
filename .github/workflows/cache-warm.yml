@@ -89,6 +89,10 @@ jobs:
         id: cache-spec
         run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
 
+      - name: CLJS and static-viz cache spec
+        id: cljs-spec
+        run: .github/scripts/cache-keys.sh --static-viz | tee -a "$GITHUB_OUTPUT"
+
       # `lookup-only` with no restore-keys asks whether this exact dependency set is already cached.
       # Paths come from the spec, the same ones the save below declares - a lookup that named different
       # paths would compute a different cache identity and report a miss every time.
@@ -120,11 +124,35 @@ jobs:
           path: ${{ steps.cache-spec.outputs.cypress-path }}
           key: ${{ steps.cache-spec.outputs.cypress-key }}
           lookup-only: true
+      - name: Look up CLJS release
+        id: cljs-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cljs-spec.outputs.cljs-release-path }}
+          key: ${{ steps.cljs-spec.outputs.cljs-release-key }}
+          lookup-only: true
+      - name: Look up static-viz (ee)
+        id: sv-ee-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cljs-spec.outputs.static-viz-path }}
+          key: ${{ steps.cljs-spec.outputs.static-viz-ee-key }}
+          lookup-only: true
+      - name: Look up static-viz (oss)
+        id: sv-oss-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cljs-spec.outputs.static-viz-path }}
+          key: ${{ steps.cljs-spec.outputs.static-viz-oss-key }}
+          lookup-only: true
 
-      # Also runs when only the Clojure CLI entry is missing: installing it is what there is to save,
-      # and the pre-resolve below needs it either way.
+      # Also runs when only the Clojure CLI or CLJS release entry is missing: installing the backend
+      # toolchain is needed to save the CLI, pre-resolve M2, or run shadow-cljs.
       - name: Prepare backend
-        if: steps.m2-lookup.outputs.cache-hit != 'true' || steps.clojure-lookup.outputs.cache-hit != 'true'
+        if: >-
+          steps.m2-lookup.outputs.cache-hit != 'true'
+          || steps.clojure-lookup.outputs.cache-hit != 'true'
+          || steps.cljs-lookup.outputs.cache-hit != 'true'
         uses: ./.github/actions/prepare-backend
 
       - name: Save Clojure CLI
@@ -208,11 +236,16 @@ jobs:
       # which is what fills the store. Patches are deliberately not applied: a store cached with patches
       # already in place breaks any pull request that changes or upgrades a patched dependency.
       #
-      # This also runs when only the Cypress cache is missing, because `bun run cypress install` below
-      # needs the node_modules this step creates. Narrowing the condition to the bun store alone would
-      # leave that step with no Cypress binary to run.
+      # This also runs when the Cypress, CLJS release, or static-viz cache is missing, because those
+      # builds need node_modules from this install. Patches stay off until after `Save bun store` so
+      # the cached store stays unpatched, then get applied below before building static-viz.
       - name: Install front-end dependencies
-        if: steps.bun-lookup.outputs.cache-hit != 'true' || steps.cypress-lookup.outputs.cache-hit != 'true'
+        if: >-
+          steps.bun-lookup.outputs.cache-hit != 'true'
+          || steps.cypress-lookup.outputs.cache-hit != 'true'
+          || steps.cljs-lookup.outputs.cache-hit != 'true'
+          || steps.sv-ee-lookup.outputs.cache-hit != 'true'
+          || steps.sv-oss-lookup.outputs.cache-hit != 'true'
         uses: ./.github/actions/prepare-frontend
         with:
           apply-patches: "false"
@@ -264,3 +297,105 @@ jobs:
         with:
           path: ${{ steps.cache-spec.outputs.cypress-path }}
           key: ${{ steps.cache-spec.outputs.cypress-key }}
+
+      - name: Compile CLJS release
+        if: steps.cljs-lookup.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          env -u MB_RUN_MODE bun run build-release:cljs
+          .github/scripts/cache-keys.sh --verify-cljs-ana .shadow-cljs/builds/app/release/ana
+          test -s target/cljs_release/cljs.core.js
+          test -s target/cljs_release/metabase.lib.js.d.ts
+
+      - name: Save CLJS release
+        if: steps.cljs-lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.cljs-spec.outputs.cljs-release-path }}
+          key: ${{ steps.cljs-spec.outputs.cljs-release-key }}
+
+      - name: Restore CLJS release for static-viz
+        if: >-
+          steps.cljs-lookup.outputs.cache-hit == 'true'
+          && (steps.sv-ee-lookup.outputs.cache-hit != 'true' || steps.sv-oss-lookup.outputs.cache-hit != 'true')
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cljs-spec.outputs.cljs-release-path }}
+          key: ${{ steps.cljs-spec.outputs.cljs-release-key }}
+
+      # Apply patch-package edits (such as echarts) after Save bun store so static-viz matches normal CI builds.
+      - name: Patch frontend dependencies for static-viz
+        if: steps.sv-ee-lookup.outputs.cache-hit != 'true' || steps.sv-oss-lookup.outputs.cache-hit != 'true'
+        shell: bash
+        run: bun run patch-package
+
+      - name: Build static-viz (ee)
+        if: steps.sv-ee-lookup.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          MB_EDITION: ee
+        run: |
+          set -euo pipefail
+          test -s target/cljs_release/cljs.core.js
+          rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
+          bun run build-release:static-viz
+          .github/scripts/cache-keys.sh --verify-static-viz-manifest .github/static-viz-sources.yaml
+          test -s resources/frontend_client/app/dist/lib-static-viz.bundle.js
+
+      - name: Save static-viz (ee)
+        if: steps.sv-ee-lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.cljs-spec.outputs.static-viz-path }}
+          key: ${{ steps.cljs-spec.outputs.static-viz-ee-key }}
+
+      - name: Build static-viz (oss)
+        if: steps.sv-oss-lookup.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          MB_EDITION: oss
+        run: |
+          set -euo pipefail
+          test -s target/cljs_release/cljs.core.js
+          rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
+          bun run build-release:static-viz
+          .github/scripts/cache-keys.sh --verify-static-viz-manifest .github/static-viz-sources.yaml
+          test -s resources/frontend_client/app/dist/lib-static-viz.bundle.js
+
+      - name: Save static-viz (oss)
+        if: steps.sv-oss-lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.cljs-spec.outputs.static-viz-path }}
+          key: ${{ steps.cljs-spec.outputs.static-viz-oss-key }}
+
+      # Exact-key build outputs (CLJS release and static-viz) are not cumulative supersets like M2
+      # or bun-store, and failed-job reruns do not re-run a skipped static-viz job. Keep enough
+      # recent entries (~30 CLJS at ~6.4 MB, ~75 per static-viz edition at ~0.7 MB) and a 24h access
+      # grace window so next-day reruns and open PRs stay warm.
+      - name: Prune older build caches
+        if: matrix.name == 'github'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLJS_PREFIX: ${{ steps.cljs-spec.outputs.cljs-release-prefix }}
+          SV_EE_PREFIX: ${{ steps.cljs-spec.outputs.static-viz-ee-prefix }}
+          SV_OSS_PREFIX: ${{ steps.cljs-spec.outputs.static-viz-oss-prefix }}
+        run: |
+          set -euo pipefail
+          prune_prefix() {
+            local prefix=$1
+            local keep=$2
+            gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "$prefix" \
+              --sort created_at --order desc --limit 100 --json id,key,lastAccessedAt \
+              --jq ".[${keep}:][] | select(now - (.lastAccessedAt | sub(\"\\\\.[0-9]+Z$\"; \"Z\") | fromdate) > 86400) | \"\\(.id) \\(.key)\"" |
+              while read -r id key; do
+                echo "Deleting $key ($id)"
+                gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+              done
+          }
+          prune_prefix "$CLJS_PREFIX" 30
+          prune_prefix "$SV_EE_PREFIX" 75
+          prune_prefix "$SV_OSS_PREFIX" 75

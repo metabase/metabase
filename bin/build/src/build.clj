@@ -29,15 +29,19 @@
       (when-not (env/env :ci)
         (u/step "Run 'bun install' to download JavaScript dependencies"
           (u/sh {:dir u/project-root-directory} "bun" "install")))
-      (u/step "Build frontend"
-        (u/sh {:dir u/project-root-directory
-               :env {"PATH"       (env/env :path)
-                     "HOME"       (env/env :user-home)
-                     "WEBPACK_BUNDLE"   "production"
-                     "MB_EDITION" mb-edition
-                     "EMIT_BUNDLE_STATS" (or (env/env :emit-bundle-stats) "false")
-                     "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}}
-              "bun" "run" "build-release"))
+      (let [skip-cljs? (= (env/env :skip-cljs-build) "true")
+            fe-script  (if skip-cljs? "build-release:js" "build-release")]
+        (when skip-cljs?
+          (u/assert-file-exists (u/filename u/project-root-directory "target" "cljs_release" "cljs.core.js")))
+        (u/step (if skip-cljs? "Build frontend (using prebuilt CLJS)" "Build frontend")
+          (u/sh {:dir u/project-root-directory
+                 :env {"PATH"                (env/env :path)
+                       "HOME"                (env/env :user-home)
+                       "WEBPACK_BUNDLE"      "production"
+                       "MB_EDITION"          mb-edition
+                       "EMIT_BUNDLE_STATS"   (or (env/env :emit-bundle-stats) "false")
+                       "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}}
+                "bun" "run" fe-script)))
       (u/step "Build static viz"
         (u/sh {:dir u/project-root-directory
                :env {"PATH"       (env/env :path)

@@ -32,7 +32,8 @@
    :build-hooks [(metabase.shadow.hooks/define-shadow-keyword-helpers)
                  (metabase.shadow.hooks/compact-vector-literals)
                  (metabase.shadow.hooks/trim-var-meta)
-                 (metabase.shadow.hooks/share-literals)]
+                 (metabase.shadow.hooks/share-literals)
+                 (metabase.shadow.hooks/emit-entry-dts)]
    :compiler-options {:reader-features #{:cljs-release}
                       :source-map      true
                       :warnings        {:fn-deprecated false}}

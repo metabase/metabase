@@ -21,6 +21,9 @@ shared_specs: &shared_specs
 shared_ci: &shared_ci
   - ".github/actions/prepare-frontend/**"
   - ".github/actions/prepare-backend/**"
+  - ".github/actions/prepare-cljs/**"
+  - ".github/actions/download-static-viz/**"
+  - ".github/scripts/cache-keys.sh"
   - ".github/workflows/run-tests.yml"
   # Every suite's gate calls it, so a change here can turn any suite off.
   - ".github/workflows/test.gate.yml"
@@ -48,6 +51,8 @@ frontend_configs: &frontend_configs
   - "rspack.embedding-sdk-package.config.js"
   - "rspack.embedding-sdk-bundle.config.js"
   - "rspack.static-viz.config.js"
+  - "shadow-cljs.edn"
+  - "dev/shadow/**"
   - ".nvmrc"
 
 frontend_sources: &frontend_sources
@@ -469,6 +474,7 @@ cljs:
   - *shared_specs
   - ".github/workflows/cljs.yml"
   - "shadow-cljs.edn"
+  - "dev/shadow/**"
 
 build_scripts:
   - "bin/app-db-snapshots/**"

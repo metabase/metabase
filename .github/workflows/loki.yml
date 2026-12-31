@@ -91,11 +91,8 @@ jobs:
       - name: Prepare frontend environment
         uses: ./.github/actions/prepare-frontend
 
-      - name: Prepare back-end environment
-        uses: ./.github/actions/prepare-backend
-
-      - name: Compile CLJS
-        run: NODE_ENV=development bun run build-pure:cljs
+      - name: Prepare CLJS
+        uses: ./.github/actions/prepare-cljs
 
       - name: Prepare Loki story selection
         id: loki-selection

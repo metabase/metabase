@@ -129,7 +129,16 @@ jobs:
         uses: ./.github/actions/prepare-backend
         with:
           java-version: "${{ needs.setup.outputs.java_version || 25 }}"
+      - name: Prepare CLJS release
+        uses: ./.github/actions/prepare-cljs
+        with:
+          link-dev: "false"
+          prepare-backend-on-miss: "false"
+          java-version: "${{ needs.setup.outputs.java_version || 25 }}"
+          artifact-name: cljs-release-${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
       - name: Build
+        env:
+          SKIP_CLJS_BUILD: "true"
         run: ./bin/build.sh
       - name: Upload bundle stats
         if: ${{ matrix.edition == 'ee' && env.EMIT_BUNDLE_STATS == 'true' }}

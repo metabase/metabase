@@ -1,8 +1,8 @@
 name: Download static-viz bundle
 description: >-
-  Put the static-viz bundle built by .github/workflows/static-viz.yml into the workspace: the bundle in
-  resources/frontend_client/app/dist and the generated .github/static-viz-sources.yaml. The calling job
-  must (transitively) `needs` that workflow, in the same run.
+  Put the static-viz bundle into the workspace: resources/frontend_client/app/dist and
+  .github/static-viz-sources.yaml. Restores from actions/cache first, falling back to the
+  run artifact built by .github/workflows/static-viz.yml.
 inputs:
   edition:
     required: true
@@ -11,14 +11,32 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Compute static-viz cache spec (${{ inputs.edition }})
+      id: spec
+      shell: bash
+      run: |
+        set -euo pipefail
+        rm -rf resources/frontend_client/app/dist .github/static-viz-sources.yaml
+        .github/scripts/cache-keys.sh --static-viz --edition "${{ inputs.edition }}" | tee -a "$GITHUB_OUTPUT"
+
+    - name: Restore static-viz bundle from cache (${{ inputs.edition }})
+      id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.spec.outputs.static-viz-path }}
+        key: ${{ steps.spec.outputs.static-viz-key }}
+
     - name: Download static-viz bundle (${{ inputs.edition }})
+      if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/download-artifact@v8
       with:
         name: static-viz-${{ inputs.edition }}
         path: .
+
     - name: Check static-viz bundle
       shell: bash
       run: |
         set -euo pipefail
         ls -la resources/frontend_client/app/dist
         test -s resources/frontend_client/app/dist/lib-static-viz.bundle.js
+        test -s .github/static-viz-sources.yaml
