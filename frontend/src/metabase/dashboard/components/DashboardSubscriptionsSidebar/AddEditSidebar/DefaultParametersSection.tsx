@@ -2,6 +2,7 @@ import cx from "classnames";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
+import { getStaticListLabel } from "metabase/notifications/pulse/subscription-formatting";
 import { formatDateValue } from "metabase/parameters/utils/date-formatting";
 import { Ellipsified, Icon, Title } from "metabase/ui";
 import { conjunct } from "metabase/utils/formatting";
@@ -37,7 +38,12 @@ function formatDefaultParamValues(parameters: Parameter[]): FormattedParam[] {
           formattedValue = conjunct(formattedValues, t`and`);
         }
       } else {
-        formattedValue = conjunct(toStringArray(defaultValue), t`and`);
+        formattedValue = conjunct(
+          toStringArray(defaultValue).map((value) =>
+            getStaticListLabel(parameter, value),
+          ),
+          t`and`,
+        );
       }
 
       if (formattedValue) {
