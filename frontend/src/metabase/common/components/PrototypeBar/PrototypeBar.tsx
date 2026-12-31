@@ -46,25 +46,6 @@ export function PrototypeBar() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const { target } = event;
-      const isTyping =
-        target instanceof HTMLElement &&
-        (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) ||
-          target.isContentEditable);
-      if (isTyping || event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-      const page = PAGES[parseInt(event.key, 10) - 1];
-      if (page) {
-        navigate(page.path);
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [navigate]);
-
   return (
     <nav
       className={S.picker}
