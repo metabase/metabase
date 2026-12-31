@@ -1,5 +1,5 @@
 (ns metabase.driver.athena
-  (:refer-clojure :exclude [some select-keys mapv empty? not-empty])
+  (:refer-clojure :exclude [every? some select-keys mapv empty? not-empty])
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
@@ -16,6 +16,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sync :as driver.s]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.util :as u]
@@ -23,7 +24,7 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [some select-keys mapv empty? not-empty]])
+   [metabase.util.performance :refer [every? some select-keys mapv empty? not-empty]])
   (:import
    (java.sql Connection DatabaseMetaData Date ResultSet Time Types)
    (java.time OffsetDateTime ZonedDateTime)
@@ -128,7 +129,9 @@
        (dissoc details
                ;; Remove 2.x jdbc driver version options from details.
                ;; They are mapped to appropriate 3.x keys on preceding lines
-               :db :dbname :sync_database :catalog :region :access_key :secret_key :s3_staging_dir :workgroup :hostname))
+               :db :dbname :catalog :region :access_key :secret_key :s3_staging_dir :workgroup :hostname
+               ;; These only filter what sync reads.
+               :schema-filters-type :schema-filters-patterns))
       (sql-jdbc.common/handle-additional-options details, :seperator-style :semicolon)))
 
 (defmethod sql-jdbc.conn/data-source-name :athena
@@ -764,38 +767,46 @@
     (set (cond->> (jdbc/metadata-result rs)
            catalog (filter #(= (:table_catalog %) catalog))))))
 
-(defn- tables-for-configured-schema
-  "Tables in one Glue database. Throws if that database has no tables and schema listing fails."
-  [metadata schema catalog dbname]
-  (let [tables (tables-in-schema metadata schema catalog dbname)]
+(defn- exactly-named-schemas
+  "The schemas that the inclusion filter `inclusion-patterns` names outright, or nil if the filter needs a schema
+  listing. Glue database names are lower case and the filter is case-sensitive, so a name with an upper case letter needs
+  the listing too."
+  [inclusion-patterns]
+  (let [names (map str/trim (str/split (str inclusion-patterns) #","))]
+    (when (every? #(re-matches #"[a-z0-9_-]+" %) names)
+      (distinct names))))
+
+(defn- configured-schemas
+  "The schemas to sync if the connection details name them, or nil if sync has to list the schemas of the catalog.
+  `dbname` takes precedence over the schema filter."
+  [dbname inclusion-patterns]
+  (if (seq dbname)
+    [dbname]
+    (exactly-named-schemas inclusion-patterns)))
+
+(defn- tables-in-configured-schemas
+  "The tables of `schemas`. Throws if one of them has no tables and schema listing fails."
+  [metadata schemas catalog dbname]
+  (let [tables-by-schema (mapv #(tables-in-schema metadata % catalog dbname) schemas)]
     ;; For some metastore failures, `.getTables` returns no rows but `.getSchemas` throws. Without the exception,
     ;; sync would deactivate every table.
-    (when (empty? tables)
+    (when (some empty? tables-by-schema)
       (list-schemas metadata catalog))
-    tables))
+    (into #{} cat tables-by-schema)))
 
 (defn- fast-active-tables
   "Required because we're calling our own custom private get-tables method to support Athena."
-  [driver ^DatabaseMetaData metadata {:keys [catalog dbname sync_database]}]
+  [driver ^DatabaseMetaData metadata {:keys [catalog dbname]} [inclusion-patterns exclusion-patterns]]
   ;; TODO: Catch errors here so a single exception doesn't fail the entire schema
   ;; Also we're creating a set here, so even if we set "ProxyAPI", we'll miss dupe database names
-  (cond
-    ;; Specific database wins: it scopes the connection and stores tables with no schema.
-    (seq dbname)
-    (if (contains? (sql-jdbc.sync/excluded-schemas driver) dbname)
-      #{}
-      (tables-for-configured-schema metadata dbname catalog dbname))
-
-    ;; Sync only this database: skip catalog listing, and keep schema names so saved questions keep working.
-    (seq sync_database)
-    (if (contains? (sql-jdbc.sync/excluded-schemas driver) sync_database)
-      #{}
-      (tables-for-configured-schema metadata sync_database catalog nil))
-
-    :else
-    (into #{}
-          (mapcat #(tables-in-schema metadata (:table_schem %) (:table_catalog %) dbname))
-          (set/difference (list-schemas metadata catalog) (sql-jdbc.sync/excluded-schemas driver)))))
+  (let [excluded (sql-jdbc.sync/excluded-schemas driver)]
+    (if-let [schemas (configured-schemas dbname inclusion-patterns)]
+      ;; The connection already names the Glue databases. Listing schemas would scan the whole catalog.
+      (tables-in-configured-schemas metadata (remove (set excluded) schemas) catalog dbname)
+      (into #{}
+            (comp (filter #(driver.s/include-schema? inclusion-patterns exclusion-patterns (:table_schem %)))
+                  (mapcat #(tables-in-schema metadata (:table_schem %) (:table_catalog %) dbname)))
+            (set/difference (list-schemas metadata catalog) excluded)))))
 
 (defmethod driver/describe-database* :athena
   [driver database]
@@ -804,14 +815,14 @@
    database
    nil
    (fn [^Connection conn]
-     (let [metadata (.getMetaData conn)
-           details  (driver.conn/effective-details database)
-           details  (cond-> details
-                      (and (or (seq (:dbname details))
-                               (seq (:sync_database details)))
-                           (str/blank? (:catalog details)))
-                      (assoc :catalog (.getCatalog conn)))]
-       {:tables (fast-active-tables driver metadata details)}))))
+     (let [metadata        (.getMetaData conn)
+           details         (driver.conn/effective-details database)
+           filter-patterns (driver.s/db-details->schema-filter-patterns "schema-filters" database)
+           details         (cond-> details
+                             (and (configured-schemas (:dbname details) (first filter-patterns))
+                                  (str/blank? (:catalog details)))
+                             (assoc :catalog (.getCatalog conn)))]
+       {:tables (fast-active-tables driver metadata details filter-patterns)}))))
 
 (defmethod sql.qp/format-honeysql :athena
   [driver honeysql-form]
