@@ -34942,13 +34942,44 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.user-invited"
+                "type" : "object",
+                "properties" : {
+                  "action" : {
+                    "type" : "string",
+                    "enum" : [ "created", "regenerated" ]
+                  },
+                  "actor" : {
+                    "type" : "string"
+                  },
+                  "group-name" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "ip-address" : {
+                    "anyOf" : [ {
+                      "type" : "string"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "key-name" : {
+                    "type" : "string"
+                  },
+                  "timestamp" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "action", "actor", "ip-address", "timestamp", "key-name", "group-name" ],
+                "additionalProperties" : false
               }, {
                 "type" : "null"
               } ]
             },
             "event_topic" : {
-              "const" : "event/user-invited"
+              "const" : "event/api-key-generated"
             }
           },
           "required" : [ "event_topic" ],
@@ -34965,13 +34996,36 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.notification-create"
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.transform-failed"
               }, {
                 "type" : "null"
               } ]
             },
             "event_topic" : {
-              "const" : "event/notification-create"
+              "const" : "event/transform-failed"
+            }
+          },
+          "required" : [ "event_topic" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "disable_links" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_info" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.user-invited"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_topic" : {
+              "const" : "event/user-invited"
             }
           },
           "required" : [ "event_topic" ],
@@ -35013,29 +35067,6 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.comment-created"
-              }, {
-                "type" : "null"
-              } ]
-            },
-            "event_topic" : {
-              "const" : "event/comment-created"
-            }
-          },
-          "required" : [ "event_topic" ],
-          "additionalProperties" : false
-        }, {
-          "type" : "object",
-          "properties" : {
-            "disable_links" : {
-              "anyOf" : [ {
-                "type" : "boolean"
-              }, {
-                "type" : "null"
-              } ]
-            },
-            "event_info" : {
-              "anyOf" : [ {
                 "$ref" : "#/components/schemas/metabase.notification.models..event-info.support-access-grant-created"
               }, {
                 "type" : "null"
@@ -35059,13 +35090,36 @@
             },
             "event_info" : {
               "anyOf" : [ {
-                "$ref" : "#/components/schemas/metabase.notification.models..event-info.transform-failed"
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.notification-create"
               }, {
                 "type" : "null"
               } ]
             },
             "event_topic" : {
-              "const" : "event/transform-failed"
+              "const" : "event/notification-create"
+            }
+          },
+          "required" : [ "event_topic" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "disable_links" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_info" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.notification.models..event-info.comment-created"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "event_topic" : {
+              "const" : "event/comment-created"
             }
           },
           "required" : [ "event_topic" ],
@@ -35354,6 +35408,18 @@
           }
         },
         "required" : [ "channel_type" ],
+        "additionalProperties" : false
+      },
+      "metabase.oauth-server.grants.revocation" : {
+        "description" : "What revoking a grant did: `:revoked` is 1 when this call revoked the grant and 0 when there was none to revoke.",
+        "type" : "object",
+        "properties" : {
+          "revoked" : {
+            "type" : "integer",
+            "enum" : [ 0, 1 ]
+          }
+        },
+        "required" : [ "revoked" ],
         "additionalProperties" : false
       },
       "metabase.osi.schema..osi-ai-context.ai-context" : {
@@ -51830,7 +51896,7 @@
       "put" : {
         "operationId" : "put-api-database-by-name",
         "summary" : "PUT /api/database/by-name",
-        "description" : "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a\n  name that several Databases the user can read share.",
+        "description" : "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 also refuses\n  a name that several Databases the user can read share.",
         "parameters" : [ {
           "in" : "query",
           "name" : "db",
@@ -52210,7 +52276,7 @@
       "put" : {
         "operationId" : "put-api-database-id",
         "summary" : "PUT /api/database/{id}",
-        "description" : "Update a `Database`.",
+        "description" : "Update a `Database`.\n\n  A 409 with the `error-code` `connection-changed` means that another request changed the connection settings or the\n  engine after this request read them. Nothing in this request was saved.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -62930,7 +62996,7 @@
                           },
                           "tool" : {
                             "type" : "string",
-                            "enum" : [ "construct_notebook_query", "create_sql_query", "edit_sql_query", "replace_sql_query" ]
+                            "enum" : [ "construct_notebook_query", "create_sql_query", "edit_sql_query", "replace_sql_query", "run_query" ]
                           },
                           "call_id" : {
                             "anyOf" : [ {
@@ -80844,7 +80910,7 @@
       "get" : {
         "operationId" : "get-api-oauth-authorizations",
         "summary" : "GET /api/oauth/authorizations",
-        "description" : "List OAuth dynamic client registration events (registered, approved, or denied), newest first.\n   Joins client info and, for decision events, the deciding user. Superuser only.",
+        "description" : "List OAuth dynamic client registration events (registered, approved, denied, or grant_revoked), newest first.\n   Joins client info and, for decision and revocation events, the acting user. Superuser only.",
         "parameters" : [ {
           "in" : "query",
           "name" : "client-id",
@@ -80865,7 +80931,7 @@
           "schema" : {
             "anyOf" : [ {
               "type" : "string",
-              "enum" : [ "registered", "approved", "denied" ]
+              "enum" : [ "registered", "approved", "denied", "grant_revoked" ]
             }, {
               "type" : "null"
             } ]
@@ -80926,6 +80992,148 @@
                   },
                   "required" : [ "total", "limit", "offset", "data" ]
                 }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/oauth" ]
+      }
+    },
+    "/api/oauth/grants" : {
+      "get" : {
+        "operationId" : "get-api-oauth-grants",
+        "summary" : "GET /api/oauth/grants",
+        "description" : "List the OAuth clients the current user has granted access to, most recently connected first. Login session only.",
+        "parameters" : [ ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "type" : "array",
+                  "items" : {
+                    "type" : "object",
+                    "properties" : {
+                      "client_id" : {
+                        "type" : "string"
+                      },
+                      "client_name" : {
+                        "anyOf" : [ {
+                          "type" : "string"
+                        }, {
+                          "type" : "null"
+                        } ]
+                      },
+                      "connected_at" : {
+                        "description" : "value must be a valid date/time/datetime",
+                        "type" : "string",
+                        "format" : "date-time"
+                      },
+                      "redirects_to" : {
+                        "type" : "object",
+                        "properties" : {
+                          "local_app" : {
+                            "type" : "boolean"
+                          },
+                          "web_hosts" : {
+                            "type" : "array",
+                            "items" : {
+                              "type" : "string"
+                            }
+                          }
+                        },
+                        "required" : [ "local_app", "web_hosts" ],
+                        "additionalProperties" : false
+                      },
+                      "scopes" : {
+                        "type" : "array",
+                        "items" : {
+                          "type" : "object",
+                          "properties" : {
+                            "description" : {
+                              "type" : "string"
+                            },
+                            "full_access" : {
+                              "type" : "boolean"
+                            },
+                            "scope" : {
+                              "type" : "string"
+                            }
+                          },
+                          "required" : [ "scope", "description", "full_access" ],
+                          "additionalProperties" : false
+                        }
+                      }
+                    },
+                    "required" : [ "client_id", "client_name", "redirects_to", "scopes", "connected_at" ],
+                    "additionalProperties" : false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : { },
+                "additionalProperties" : false
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/oauth" ]
+      }
+    },
+    "/api/oauth/grants/{client-id}" : {
+      "delete" : {
+        "operationId" : "delete-api-oauth-grants-client-id",
+        "summary" : "DELETE /api/oauth/grants/{client-id}",
+        "description" : "Revoke the current user's grant to the OAuth client `client-id`. The client's tokens for the user stop working\n  until the user approves the client again. Revokes nothing when the user has no grant to the client. Login session\n  only.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "client-id",
+          "required" : true,
+          "schema" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "description" : "value must be a non-blank string."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.oauth-server.grants.revocation"
+                }
+              }
+            }
+          }
+        },
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : { },
+                "additionalProperties" : false
               }
             }
           }
