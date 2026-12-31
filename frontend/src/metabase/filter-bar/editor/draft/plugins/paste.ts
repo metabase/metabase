@@ -48,16 +48,14 @@ const pasteJoinedCells = (editor: Editor, cells: readonly string[]) => {
 
 const handlePaste = (editor: Editor, event: ClipboardEvent) => {
   const text = event.clipboardData?.getData("text/plain") ?? "";
+  const cells = splitCells(text);
   const { selection } = editor.state;
   const draft = findDraftAt(selection.$from);
   const isListPaste =
-    draft !== undefined &&
-    isInDraftInput(selection) &&
-    CELL_SEPARATOR.test(text);
+    draft !== undefined && isInDraftInput(selection) && cells.length > 1;
   if (!isListPaste) {
     return false;
   }
-  const cells = splitCells(text);
   return isListValueStep(draft)
     ? pasteListValues(editor, draft, cells)
     : pasteJoinedCells(editor, cells);
