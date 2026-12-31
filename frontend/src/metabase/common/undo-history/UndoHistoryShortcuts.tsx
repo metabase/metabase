@@ -5,7 +5,10 @@ import { useUndoHistory } from "./UndoHistoryContext";
 
 const PASSTHROUGH_ATTRIBUTE = "data-undo-history-passthrough";
 
-/** Spread on a text input that sends the keys to the page undo while the input is empty. */
+/**
+ * Spread on a text input that sends the keys to the page undo while the input is empty, or on a
+ * rich-text editor that sends them for as long as it has the attributes.
+ */
 export const UNDO_HISTORY_PASSTHROUGH_PROPS = {
   [PASSTHROUGH_ATTRIBUTE]: "true",
 };
