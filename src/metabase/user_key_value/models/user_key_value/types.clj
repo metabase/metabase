@@ -130,24 +130,19 @@
 
 (defn- update-user-key-value-schema! []
   (log/debug "Updating user-key-value schema")
-  (mr/register! ::user-key-value (user-key-value-schema)))
+  (mr/redefine! ::user-key-value (user-key-value-schema)))
 
 (update-user-key-value-schema!)
 
 (def ^:private types-dir "user_key_value_types")
-
-(defn- load-schema!
-  "Loads a schema with the provided namespace"
-  [schema namespace]
-  (defnamespace namespace schema)
-  (update-user-key-value-schema!))
 
 (defn- load-schema-from-file!
   "Load a schema from an EDN file, using its filename as the namespace."
   [^File file]
   (let [namespace (file->namespace file)
         schema  (-> file slurp edn/read-string)]
-    (load-schema! schema namespace)))
+    (defnamespace namespace schema)
+    (update-user-key-value-schema!)))
 
 (defn watch-directory!
   "Only used in dev. Watch a directory for changes and call the callback with the affected file."
@@ -210,7 +205,7 @@
                      []
                      ds)]
         (doseq [[schema namespace] schemas]
-          (load-schema! schema namespace))
+          (defnamespace namespace schema))
         (update-user-key-value-schema!)))))
 
 (defn load-and-watch-schemas!

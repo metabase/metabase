@@ -5,6 +5,7 @@
    [clojure.test :refer [are deftest is testing]]
    [malli.core :as mc]
    [malli.error :as me]
+   [malli.util :as mut]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.registry-test-macro :refer [with-returning-cache-miss-count]]))
 
@@ -50,8 +51,110 @@
                (mr/validate [:and {:id unique-id} [:re #"\d{3}"] :string] "1234")))
           "Calling validate multiple times with the 'same' schema does not miss cache"))))
 
+(defn- regex-schema-cache-key-entry [schema]
+  #?(:clj  (.getIfPresent ^com.google.common.cache.Cache @#'mr/regex-schema-cache-keys schema)
+     :cljs (.get @#'mr/regex-schema-cache-keys schema)))
+
+(deftest ^:parallel regex-schema-cache-key-is-walked-once-test
+  (testing "a schema with a regex gets its cache key from the weak map after the first lookup, not from a new walk"
+    (let [schema [:re {:id (rand)} #"\d{4}"]
+          k      (#'mr/memoized-schema-cache-key schema)]
+      (is (= (#'mr/schema-cache-key schema) k))
+      (is (identical? k (#'mr/memoized-schema-cache-key schema)))
+      (is (identical? k (regex-schema-cache-key-entry schema)))))
+  (testing "a schema without a regex is its own cache key and gets no weak-map entry, which would hold its own key"
+    (let [schema [:map {:id (rand)} [:x :int]]]
+      (is (= schema (#'mr/memoized-schema-cache-key schema)))
+      (is (nil? (regex-schema-cache-key-entry schema))))))
+
 (mr/def ::int
   :int)
+
+(mr/def ::id
+  :int)
+
+(mr/def ::exported-id
+  :string)
+
+(defn- compiled-id-schema
+  "`[:maybe ::id]`, compiled anew with `definitions` as its local registry."
+  [definitions]
+  (first (mc/children (mc/schema [:schema {:registry definitions} [:maybe ::id]]))))
+
+(deftest ^:parallel validator-compiled-schema-test
+  (testing "a compiled schema is validated by the definitions of the registry it was compiled with"
+    (are [expected schema] (= expected (map (mr/validator schema) [1 "a" :a nil]))
+      [true  false false true] (mc/schema [:maybe ::id])
+      [false true  false true] (compiled-id-schema {::id ::exported-id})
+      [false false true  true] (compiled-id-schema {::id :keyword})
+      [false true  false true] (mc/schema [:maybe ::id] {:registry (assoc (mc/default-schemas) ::id :string)})
+      [true  false false true] [:maybe ::id])))
+
+(deftest ^:parallel validator-compiled-schema-cache-test
+  (testing "compiling the same schema again adds nothing to the validator cache (#91531)"
+    (doseq [compile-schema [#(mc/schema [:maybe ::id])
+                            #(compiled-id-schema {::id ::exported-id})
+                            #(mc/schema [:map [:type [:= "a"]] [:id [:>= 1]]])]]
+      (mr/validator (compile-schema))
+      (let [schema (compile-schema)]
+        (is (= 0 (with-returning-cache-miss-count
+                   (mr/validator schema))))))))
+
+(deftest validator-redefined-schema-test
+  (testing "a schema that was compiled before a definition changed is validated by the new definition"
+    (doseq [compile-schema [#(mc/schema [:maybe ::redefined])
+                            #(compiled-id-schema {::id [:ref ::redefined]})]]
+      (mr/redefine! ::redefined :int)
+      (let [schema (compile-schema)]
+        (is (= [true false] (map (mr/validator schema) [1 "a"])))
+        (mr/redefine! ::redefined :string)
+        (is (= [false true] (map (mr/validator schema) [1 "a"])))
+        (is (= [false true] (map (mr/validator [:maybe ::redefined]) [1 "a"])))))))
+
+(deftest validator-redefined-default-definition-test
+  (testing "a local definition that the default registry had too, until that one changed"
+    (letfn [(compile-schema [definition]
+              (first (mc/children (mc/schema [:schema {:registry {::repeated definition, ::other :boolean}}
+                                              [:maybe ::repeated]]))))]
+      (mr/redefine! ::repeated :int)
+      (let [old-schema (compile-schema :int)]
+        (mr/validator old-schema)
+        (mr/redefine! ::repeated :string)
+        (is (= [true false] (map (mr/validator old-schema) [1 "a"])))
+        (is (= [false true] (map (mr/validator (compile-schema :string)) [1 "a"])))))))
+
+(deftest ^:parallel validator-unregistered-type-test
+  (testing "a schema of a type that the registry doesn't have"
+    (testing "the value of a map entry"
+      (let [schema (val (first (mc/entries (mc/schema [:map [:id ::id]]))))]
+        (is (= [true false] (map (mr/validator schema) [1 "a"])))))
+    (testing "two types with one name"
+      (are [pred expected] (= expected (map (mr/validator (mc/schema (mc/-simple-schema {:type ::custom, :pred pred})))
+                                            [1 "a"]))
+        int?    [true false]
+        string? [false true]))))
+
+(deftest ^:parallel validator-mixed-registries-test
+  (let [part (compiled-id-schema {::id ::exported-id})]
+    (testing "a schema with a part that was compiled with another registry"
+      (are [form valid invalid] (let [schema (mc/schema form)]
+                                  (and (= [true false] (map (mr/validator schema) [valid invalid]))
+                                       (identical? (mr/validator schema) (mr/validator schema))))
+        [:vector part]                              ["a"]    [1]
+        [:map [:id part]]                           {:id "a"} {:id 1}
+        [:schema {:registry {::part part}} ::part]  "a"      1
+        (mut/optional-keys
+         (mc/schema [:map {:registry {::id ::exported-id}} [:id ::id]]))
+        {:id "a"}
+        {:id 1}))
+    (testing "doesn't change the validator of its form"
+      (is (= [true false] (map (mr/validator [:vector [:maybe ::id]]) [[1] ["a"]]))))
+    (testing "a part whose form gives its registry"
+      (is (= [false true]
+             (map (mr/validator (mc/schema [:vector [:schema {:registry {::id ::exported-id}} [:maybe ::id]]]))
+                  [[1] ["a"]]))))
+    (testing "a nil registry is the default one"
+      (is (= [true false] (map (mr/validator (mc/schema [:maybe ::id] {:registry nil})) [1 "a"]))))))
 
 (deftest ^:parallel explainer-test
   (is (= ["should be an integer"]
