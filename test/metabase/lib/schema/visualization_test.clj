@@ -5,7 +5,8 @@
    [malli.transform :as mtx]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.registry-test-macro :refer [with-returning-cache-miss-count]]))
 
 (deftest ^:parallel normalize-mbql-clause-impostor-in-visualization-settings-test
   (let [viz-settings
@@ -254,3 +255,11 @@
              (get-in (lib/normalize ::lib.schema.visualization/visualization-settings
                                     {"click_behavior" {"type" "link" "parameterMapping" {"k" mapping}}})
                      [:click_behavior :parameterMapping "k"]))))))
+
+(deftest ^:parallel recompiled-normalizer-reuses-cached-validators-test
+  (testing "compiling the normalizer again adds nothing to the validator cache (#91531)"
+    (let [compile-normalizer #(mc/decoder ::lib.schema.visualization/visualization-settings
+                                          (mtx/transformer {:name :normalize}))]
+      (compile-normalizer)
+      (is (= 0 (with-returning-cache-miss-count
+                 (compile-normalizer)))))))
