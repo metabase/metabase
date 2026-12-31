@@ -304,12 +304,24 @@
   {:can_read    (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
-   :can_run     (fn [transform models-cache _db-perms]
-                  (and (not (mdb/non-default-worktree?))
-                       (transform-readable? transform models-cache)))})
+   :can_run     (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))})
 
 (mr/def ::permission-key
   (into [:enum] (keys permission-preds)))
+
+(mu/defn- permission-pred :- ifn?
+  "The predicate of [[permission-preds]] for `k`. For `:can_run` in a remote sync worktree other than the default one,
+  the settings of the target Database of a transform, one of `transforms`, must also allow replacement tables."
+  [k          :- ::permission-key
+   transforms :- [:sequential [:maybe ::instance]]]
+  (let [pred (permission-preds k)]
+    (if-not (and (= k :can_run) (mdb/non-default-worktree?))
+      pred
+      (let [database-ids (remote-sync/replaceable-database-ids
+                          (into [] (comp (remove nil?) (keep transforms-base.i/target-db-id) (distinct)) transforms))]
+        (fn [transform models-cache db-perms]
+          (and (contains? database-ids (transforms-base.i/target-db-id transform))
+               (pred transform models-cache db-perms)))))))
 
 (mu/defn assoc-permissions :- [:sequential [:maybe :map]]
   "Attach each of the permissions `ks` (`:can_read`, `:can_write`, `:can_query`, `:can_run`) to each of `transforms`.
@@ -322,7 +334,7 @@
                    {:transforms {} :create-queries {}}
                    (prefetch-database-permissions (into [] (remove nil?) transforms)))]
     (reduce (fn [acc k]
-              (cond->> (hydrate-permission k acc models-cache db-perms (permission-preds k))
+              (cond->> (hydrate-permission k acc models-cache db-perms (permission-pred k transforms))
                 (= k :can_read) (mapv #(when % (vary-meta % assoc k (boolean (get % k)))))))
             (vec transforms)
             ks)))
@@ -349,8 +361,8 @@
   (hydrate-permissions transforms [:can_query]))
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
-  "Whether the current user may run each of `transforms`: they can query it, and the request is in the default remote
-  sync worktree, the only one where transforms run."
+  "Whether the current user may run each of `transforms`: they can query it, and in a remote sync worktree other than
+  the default one, the settings of its target Database allow replacement tables."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 

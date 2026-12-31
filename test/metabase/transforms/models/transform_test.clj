@@ -824,28 +824,29 @@
         (hydrate (transforms 1))
         (is (= (hydrate (transforms 2)) (hydrate (transforms 6))))))))
 
-(deftest transforms-run-only-in-default-worktree-test
+(deftest transforms-need-table-remapping-in-worktree-test
   (when config/ee-available?
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
-                     :model/Transform          transform         {}]
+                     :model/Transform          main-transform    {}]
         (mt/with-current-user (mt/user->id :crowberto)
           (testing "default worktree"
-            (is (:can_run (t2/hydrate transform :can_run))))
+            (is (:can_run (t2/hydrate main-transform :can_run))))
           (mdb/with-worktree-scope worktree-id
-            (testing "transform is queried and not run"
-              (is (mi/can-query? (t2/hydrate transform :can_query)))
-              (is (false? (:can_run (t2/hydrate transform :can_run)))))
-            (testing "a run is refused before it reaches an executor"
-              (let [start-promise (promise)]
-                (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                      #"Transforms can only run in the default worktree"
-                                      (transforms.core/execute! transform {:run-method    :manual
-                                                                           :start-promise start-promise})))
-                (testing "and a caller that waits for the start gets the error"
-                  (is (=? {:status-code 400} (ex-data (deref start-promise 0 nil)))))
-                (testing "and no run is recorded"
-                  (is (not (t2/exists? :model/TransformRun :transform_id (:id transform)))))))))))))
+            (mt/with-temp [:model/Transform transform {}]
+              (testing "transform is queried and not run"
+                (is (mi/can-query? (t2/hydrate transform :can_query)))
+                (is (false? (:can_run (t2/hydrate transform :can_run)))))
+              (testing "a run is refused before it reaches an executor"
+                (let [start-promise (promise)]
+                  (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                        #"Transforms can't run in this worktree"
+                                        (transforms.core/execute! transform {:run-method    :manual
+                                                                             :start-promise start-promise})))
+                  (testing "and a caller that waits for the start gets the error"
+                    (is (=? {:status-code 400} (ex-data (deref start-promise 0 nil)))))
+                  (testing "and no run is recorded"
+                    (is (not (t2/exists? :model/TransformRun :transform_id (:id transform))))))))))))))
 
 (mt/when-ee-evailable
  (deftest can-run-hydration-skips-database-permission-prefetch-test

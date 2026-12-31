@@ -3,6 +3,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [flatland.ordered.set :as ordered-set]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.urls :as urls]
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -672,7 +673,8 @@
 
   `:start-promise`, if provided, is delivered `[:started run-id]` once the run row is created, `nil`
   if nothing was run (already running / no transforms), or a Throwable on a pre-start failure.
-  Returns the run id, or nil if nothing was executed."
+  Returns the run id, or nil if nothing was executed. Throws a 400 in a remote sync worktree other than the default one,
+  where jobs don't run."
   [job-id :- ms/PositiveInt
    {:keys [run-method start-promise] :as opts} :- [:map {:closed true}
                                                    [:run-method    ::run-method]
@@ -680,6 +682,7 @@
                                                    [:skip-fresh-deps? {:optional true} :boolean]
                                                    [:start-promise {:optional true} [:maybe ::transforms.schema/promise]]]]
   (try
+    (mdb/check-default-worktree (i18n/tru "Transform jobs can only run in the default worktree."))
     (if (transforms.job-run/running-run-for-job-id job-id)
       (do (log/info "Not executing transform job" (pr-str job-id) "because it is already running")
           (some-> start-promise (deliver nil))

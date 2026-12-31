@@ -74,6 +74,13 @@
   [transform-id :- ::lib.schema.id/transform]
   (t2/select-one :model/Transform :id transform-id))
 
+(mu/defn transform-in-other-worktree? :- :boolean
+  "Whether the Transform with `id` belongs to a remote sync worktree other than the one with `worktree-id`."
+  [id          :- ::lib.schema.id/transform
+   worktree-id :- ms/PositiveInt]
+  (mdb/with-all-worktrees-scope
+    (t2/exists? :model/Transform :id id :worktree_id [:not= worktree-id])))
+
 (mu/defn transforms-by-ids
   "A map from id to the Transform for each of `ids` that exists."
   [ids :- [:sequential ::lib.schema.id/transform]]

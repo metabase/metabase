@@ -1,6 +1,8 @@
 import { useState } from "react";
 
 import { skipToken, useGetTransformQuery } from "metabase/api";
+import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
+import { useSelector } from "metabase/redux";
 import type { Transform } from "metabase-types/api";
 
 import { POLLING_INTERVAL } from "../constants";
@@ -10,13 +12,18 @@ import {
   isTransformSyncing,
 } from "../utils";
 
-const isPollingNeeded = (transform?: Transform) =>
+// A run in a non-default worktree writes to a replacement table, which is never synced.
+const isPollingNeeded = (
+  transform: Transform | undefined,
+  isDefaultWorktree: boolean,
+) =>
   transform != null &&
   (isTransformRunning(transform) ||
     isTransformCanceling(transform) ||
-    isTransformSyncing(transform));
+    (isDefaultWorktree && isTransformSyncing(transform)));
 
 export const useTransformWithPolling = (transformId: number | undefined) => {
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
   const [isPolling, setIsPolling] = useState(false);
 
   const {
@@ -27,8 +34,9 @@ export const useTransformWithPolling = (transformId: number | undefined) => {
     pollingInterval: isPolling ? POLLING_INTERVAL : undefined,
   });
 
-  if (isPolling !== isPollingNeeded(transform)) {
-    setIsPolling(isPollingNeeded(transform));
+  const shouldPoll = isPollingNeeded(transform, isDefaultWorktree);
+  if (isPolling !== shouldPoll) {
+    setIsPolling(shouldPoll);
   }
 
   return { transform, isLoading, error };

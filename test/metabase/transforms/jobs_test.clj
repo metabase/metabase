@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql.util :as sql.u]
@@ -88,6 +89,18 @@
       (let [result (jobs/run-job! (:id job) {:run-method :cron})]
         (is (nil? result))
         (is (= 0 (t2/count :model/TransformJobRun :job_id (:id job))))))))
+
+(deftest run-job-in-worktree-test
+  (when config/ee-available?
+    (testing "run-job! is refused in a worktree, and its caller gets the failure through the promise"
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {}
+                     :model/TransformJob       {job-id :id}      {:name "worktree-job" :schedule "0 0 * * * ? *"}]
+        (let [start-promise (promise)]
+          (mdb/with-worktree-scope worktree-id
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Transform jobs can only run in the default worktree"
+                                  (jobs/run-job! job-id {:run-method :manual :start-promise start-promise}))))
+          (is (instance? Throwable (deref start-promise 0 nil)))
+          (is (= 0 (mdb/with-all-worktrees-scope (t2/count :model/TransformJobRun :job_id job-id)))))))))
 
 (deftest next-transform-test
   (let [ordering {1 #{2 3}
