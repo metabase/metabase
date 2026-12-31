@@ -1,6 +1,7 @@
 (ns metabase.app-db.worktree
   "The remote sync worktree a thread works in, whose id the app DB rows it inserts through a model carry in
   `worktree_id`."
+  (:refer-clojure :exclude [reduce])
   (:require
    [metabase.app-db.connection :as mdb.connection]
    [metabase.config.core :as config]
@@ -9,6 +10,8 @@
    [metabase.models.resolution :as models.resolution]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.memoize :as memo]
+   [metabase.util.performance :refer [reduce]]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -104,12 +107,17 @@
   "A filter on `worktree_id` keeping the rows of the worktree with `worktree-id` for each of `tables`."
   [tables      :- [:sequential :keyword]
    worktree-id :- pos-int?]
-  (into {} (map (fn [table] [table {:column :worktree_id :value worktree-id}])) tables))
+  (persistent!
+   (reduce (fn [acc table] (assoc! acc table {:column :worktree_id :value worktree-id})) (transient {}) tables)))
+
+(def ^:private main-options-memoized
+  (memo/one-key-identical-memo (fn [worktree-tbls]
+                                 {:row-filters (row-filters (vec worktree-tbls) default-worktree-id)})))
 
 (mu/defn- main-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the default worktree, which reads the stored Table and Field rows."
   []
-  {:row-filters (row-filters (vec @worktree-tables) default-worktree-id)})
+  (main-options-memoized @worktree-tables))
 
 (mu/defn- worktree-options :- ::funnysql.schema/sandbox.options
   "The options that keep a query to the rows of the worktree with `worktree-id`, reading Tables and Fields through the

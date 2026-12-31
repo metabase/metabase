@@ -1,12 +1,15 @@
 (ns metabase.funnysql.sandbox
   "Rewrites Funny SQL queries to read some tables in place of others and to read, update, delete and insert only the rows
   of some tables whose column holds one value, throwing for a query it cannot rewrite that way."
+  (:refer-clojure :exclude [first second])
   (:require
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.util :as u]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.memoize :as memo]
+   [metabase.util.performance :refer [first second]]))
 
 (set! *warn-on-reflection* true)
 
@@ -14,7 +17,10 @@
   "The name of the table or column `x`, without a schema or table part, or nil when `x` is no keyword."
   [x]
   (when (keyword? x)
-    (peek (str/split (name x) #"\."))))
+    (let [n (name x)]
+      (if (str/includes? n ".")
+        (peek (str/split n #"\."))
+        n))))
 
 (defn- identifier-key
   "The lower-cased [[identifier-name]] of `x`, by which the sandbox compares tables and columns."
@@ -53,12 +59,14 @@
       1 (first cs)
       (into [:and] cs))))
 
-(defn- item-parts
-  "`[source alias]` of a table reference or target table `item`, with a nil alias when it has none."
-  [item]
+(defn- item-source [item]
   (if (vector? item)
-    [(first item) (second item)]
-    [item nil]))
+    (first item)
+    item))
+
+(defn- item-alias [item]
+  (when (vector? item)
+    (second item)))
 
 (defn- relation-name
   "The name by which the rest of a query refers to the table `table` aliased `alias`."
@@ -86,7 +94,7 @@
   (case op
     (:lift :inline :literal) x
     :param                   (throw (ex-info "sandbox-query doesn't support [:param ...] values" {:form x}))
-    (with-meta (into [op] (map #(expr ctx %)) args) (meta x))))
+    (with-meta (reduce #(conj %1 (expr ctx %2)) [op] args) (meta x))))
 
 (defn- expr-list
   "The list `x` with every expression in it sandboxed by `ctx`."
@@ -115,7 +123,8 @@
   "The table reference `item` with its subquery sandboxed and its table read through the substitution of `ctx`, under
   the name the rest of the query uses."
   [ctx item]
-  (let [[source alias] (item-parts item)]
+  (let [source (item-source item)
+        alias (item-alias item)]
     (cond
       (map? source)     (cond-> [(expr-subquery ctx source)] alias (conj alias))
       (vector? source)  (cond-> [(expr ctx source)] alias (conj alias))
@@ -126,7 +135,8 @@
   "The condition that a row of the table reference `item`, as [[read-item]] reads it, passes the row filter of `ctx`, or
   nil when it has none."
   [ctx item]
-  (let [[source alias] (item-parts item)]
+  (let [source (item-source item)
+        alias (item-alias item)]
     (when (keyword? source)
       (when-let [f (row-filter ctx (or (substitute ctx source) source))]
         (in-filter ctx f (relation-name source alias))))))
@@ -135,7 +145,8 @@
   "The condition that a row of the write target `item`, which no substitution applies to, passes the row filter of
   `ctx`, or nil when it has none."
   [ctx item]
-  (let [[table alias] (item-parts item)]
+  (let [table (item-source item)
+        alias (item-alias item)]
     (check-table table)
     (some-> (row-filter ctx table) (as-> f (in-filter ctx f (relation-name table alias))))))
 
@@ -189,7 +200,7 @@
   "The `:using` source `x` of a MERGE, a subquery or `[subquery alias]`, sandboxed by `ctx`, throwing for a table source,
   whose rows it would read unfiltered."
   [ctx x]
-  (let [[source] (item-parts x)]
+  (let [source (item-source x)]
     (when-not (map? source)
       (throw (ex-info "sandbox-query doesn't support a USING source other than a subquery" {:using x})))
     (if (vector? x)
@@ -273,7 +284,7 @@
   "`[joins pending]` with the item `item` of the join clause `k` added to `joins`, its ON condition `condition` extended
   by the item's [[read-condition]], or for a RIGHT JOIN by the `pending` WHERE conditions, which the item's own
   condition then replaces."
-  [ctx [joins pending] [k item condition]]
+  [ctx [joins pending] k [item condition]]
   (let [own (read-condition ctx item)]
     (if (= k :right-join)
       [(update joins k (fnil conj []) item (and-conditions condition pending)) [own]]
@@ -286,12 +297,18 @@
   [ctx {:keys [from] :as q}]
   (run! #(check-joins q %) join-clauses)
   (let [from-conditions (mapv #(read-condition ctx %) (if (keyword? from) [from] from))
-        [joins pending] (reduce #(add-join-condition ctx %1 %2)
+        [joins pending] (reduce (fn [acc k]
+                                  (reduce (fn [acc item-and-condition]
+                                            (add-join-condition ctx acc k item-and-condition))
+                                          acc
+                                          (partition 2 (get q k))))
                                 [{} [(peek from-conditions)]]
-                                (for [k join-clauses, [item condition] (partition 2 (get q k))]
-                                  [k item condition]))]
+                                join-clauses)
+        conditions (if (<= (count from-conditions) 1)
+                     pending
+                     (into (pop from-conditions) pending))]
     (m/assoc-some (merge q joins)
-                  :where (and-conditions (:where q) (concat (butlast from-conditions) pending)))))
+                  :where (and-conditions (:where q) conditions))))
 
 (defn- filter-column?
   "Whether the column `x` is the column of the row filter `f`."
@@ -434,7 +451,7 @@
   "The update or delete `q` of the target in the clause `k` touching only the rows its row filter keeps."
   [ctx q k]
   (if-let [condition (target-condition ctx (get q k))]
-    (do (some->> (:set q) (check-assignments (row-filter ctx (first (item-parts (get q k))))))
+    (do (some->> (:set q) (check-assignments (row-filter ctx (item-source (get q k)))))
         (assoc q :where (and-conditions (:where q) [condition])))
     q))
 
@@ -443,7 +460,7 @@
   `:using` source and through its `:key` columns otherwise."
   [ctx q]
   (let [condition (target-condition ctx (:merge-into q))
-        f         (row-filter ctx (first (item-parts (:merge-into q))))]
+        f         (row-filter ctx (item-source (:merge-into q)))]
     (cond
       (nil? condition)
       q
@@ -484,12 +501,16 @@
       (:merge-into q)  (query-merge ctx q)
       :else            q)))
 
+(def ^:private context-memoized
+  (memo/one-key-identical-memo (fn [engine {:keys [table-substitutions row-filters]}]
+                                 {:engine              engine
+                                  :table-substitutions (update-keys (or table-substitutions {}) identifier-key)
+                                  :row-filters         (update-keys (or row-filters {}) identifier-key)})))
+
 (defn- context
   "The sandbox context of the options `opts` for the app DB `engine`, keyed by lower-cased table names."
-  [engine {:keys [table-substitutions row-filters]}]
-  {:engine              engine
-   :table-substitutions (update-keys (or table-substitutions {}) identifier-key)
-   :row-filters         (update-keys (or row-filters {}) identifier-key)})
+  [engine opts]
+  (context-memoized engine opts))
 
 (mu/defn sandbox-query :- ::funnysql.schema/query
   "`query` reading each table of `:table-substitutions` in place of its key, under the name the rest of the query uses,

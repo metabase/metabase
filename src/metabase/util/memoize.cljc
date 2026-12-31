@@ -131,3 +131,29 @@
   This doesn't support the `clojure.core.memoize` API like `memo-clear!`, `memoized?` etc."
   [f]
   (fast-bounded f :bounded/threshold nil))
+
+(defn one-key-identical-memo
+  "Memoize a function for precisely a single last seen key. One, two, and three-arg functions are supported. If the
+  memoized function is called with identical key again, the cached value gets returned, otherwise the cache is
+  updated.
+
+  This doesn't support the `clojure.core.memoize` API like `memo-clear!`, `memoized?` etc."
+  [f]
+  (let [cache (atom nil)]
+    (fn
+      ([a]
+       (let [*cache @cache]
+         (when-not (and *cache (= (count *cache) 2) (identical? (nth *cache 1) a))
+           (reset! cache [(f a) a])))
+       (nth @cache 0))
+      ([a b]
+       (let [*cache @cache]
+         (when-not (and *cache (= (count *cache) 3) (identical? (nth *cache 1) a) (identical? (nth *cache 2) b))
+           (reset! cache [(f a b) a b])))
+       (nth @cache 0))
+      ([a b c]
+       (let [*cache @cache]
+         (when-not (and *cache (= (count *cache) 4) (identical? (nth *cache 1) a) (identical? (nth *cache 2) b)
+                        (identical? (nth *cache 3) c))
+           (reset! cache [(f a b c) a b c])))
+       (nth @cache 0)))))
