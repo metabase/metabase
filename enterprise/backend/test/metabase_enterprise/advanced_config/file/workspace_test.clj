@@ -79,6 +79,40 @@
         (is (s/valid? spec v)
             (str "must accept " (pr-str v)))))))
 
+(deftest section-spec-refuses-a-blank-output-test
+  (testing "the section spec refuses an :output whose schema or db is blank"
+    (let [spec    :metabase-enterprise.advanced-config.file.workspace/config-file-spec
+          section (fn [output] {:name "W" :databases {:db-1 {:input_schemas ["public"] :output output}}})]
+      (doseq [output [{:schema ""} {:schema "   "} {:db ""} {:db " "} {:db "ws_a" :schema ""}]]
+        (is (not (s/valid? spec (section output)))
+            (str "must refuse " (pr-str output))))
+      (doseq [output [{:schema "ws_a"} {:db "ws_a"} {:db nil :schema "ws_a"}]]
+        (is (s/valid? spec (section output))
+            (str "must accept " (pr-str output)))))))
+
+(deftest database-name-with-a-slash-test
+  (testing "a workspace section entry whose database name holds a slash names that Database, not the one named by
+            the part after the slash"
+    (mt/with-empty-h2-app-db!
+      (mt/with-temp [:model/Database {slash-id :id} {:name "sales/eu" :engine :postgres}
+                     :model/Database {short-id :id} {:name "eu" :engine :postgres}]
+        ;; `yaml/parse-string` reads the key `sales/eu:` as this keyword
+        (let [db-key (keyword "sales" "eu")]
+          (is (= db-key (-> "workspace:\n  databases:\n    sales/eu: {}\n" yaml/parse-string :workspace :databases
+                            keys first))
+              "premise: the YAML key is a keyword with a namespace")
+          (advanced-config.file.workspace/apply-workspace-section!
+           {:name "W" :databases {db-key {:input_schemas ["public"] :output {:schema "ws_a"}}}})
+          (is (= {:databases {slash-id "ws_a"}} (ws/instance-workspace)))
+          (is (nil? (ws/db-workspace-namespace short-id)))
+          (testing "and the check that the two forms of config.yml agree compares that Database"
+            (is (thrown-with-msg? ExceptionInfo #"two workspace schemas"
+                                  (advanced-config.file.workspace/check-schemas-agree!
+                                   {:databases [{:name "sales/eu" :settings {:database-workspace-schema "ws_b"}}]
+                                    :workspace {:name      "W"
+                                                :databases {db-key {:input_schemas ["public"]
+                                                                    :output        {:schema "ws_a"}}}}})))))))))
+
 (deftest apply-workspace-section-sets-the-settings-test
   (testing "applying the :workspace section turns workspaces-enabled on and sets the database's database-workspace-schema"
     (mt/with-empty-h2-app-db!
