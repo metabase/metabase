@@ -4,6 +4,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.malli :as mu]
@@ -64,7 +65,7 @@
 (defmethod app-db-copy/spec :model/TransformTransformTag [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/TransformTransformTag [_]
+(defmethod serialization.spec/spec :model/TransformTransformTag [_]
   {:schema    ::transforms.schema/external-transform-transform-tag
    :copy      [:entity_id :position]
    :parent    {:model :model/Transform :key :transform_id :order (juxt :position :entity_id)}

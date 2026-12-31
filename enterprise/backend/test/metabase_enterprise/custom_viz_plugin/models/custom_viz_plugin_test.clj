@@ -11,6 +11,7 @@
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
@@ -34,7 +35,7 @@
 (defn- bundle-transform
   "The `:export` or `:import` fn of the bundle, called on one value."
   [k]
-  (let [f (get-in (serialization/spec-of :model/CustomVizPlugin) [:transform :bundle k])]
+  (let [f (get-in (serialization.spec/spec-of :model/CustomVizPlugin) [:transform :bundle k])]
     (fn [batch-entry value] (first (f nil [batch-entry] [value] {})))))
 
 (defn- load-plugin!
@@ -175,7 +176,7 @@
 
 (deftest spec-test
   (testing "the YAML holds the plugin's identity and declares the unpacked bundle files"
-    (let [spec (serialization/spec-of :model/CustomVizPlugin)]
+    (let [spec (serialization.spec/spec-of :model/CustomVizPlugin)]
       (is (= [:identifier] (:copy spec) (:identity spec)) "the identifier is all of a plugin the YAML holds")
       (is (contains? (set (:skip spec)) :enabled) "enabled is an admin's choice on each instance, as for data apps")
       (is (= :serdes/resources (get-in spec [:transform :bundle :as])))))

@@ -16,6 +16,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -263,7 +264,7 @@
    :skip           []
    :parent         {:model :model/TestSuite :key :suite_id}})
 
-(defmethod serialization/spec :model/TestSuite [_]
+(defmethod serialization.spec/spec :model/TestSuite [_]
   {:schema        ::data-testing.schema/external-test-suite
    :copy          [:entity_id :name :description]
    :transform     {:creator_id serialization/user-transform}
@@ -273,7 +274,7 @@
    :delete!       delete-test-suites!
    :storage-paths data-testing.serialization/test-suite-storage-paths})
 
-(defmethod serialization/spec :model/TestSuiteMember [_]
+(defmethod serialization.spec/spec :model/TestSuiteMember [_]
   ;; A member is found by its test, not its position, so that an import that reorders members never puts two rows of
   ;; one suite on the same test, which the unique constraint refuses.
   {:schema    ::data-testing.schema/external-test-suite-member

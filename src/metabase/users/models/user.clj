@@ -17,6 +17,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.core :as setting]
    [metabase.settings.models.setting :as settings.models]
    [metabase.setup.core :as setup]
@@ -734,7 +735,7 @@
 (defmethod app-db-copy/spec :model/User [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/User [_model]
+(defmethod serialization.spec/spec :model/User [_model]
   nil)
 
 (defmethod change-log/spec :model/User [_model]

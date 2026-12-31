@@ -3,6 +3,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms.db :as transforms.db]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util.malli :as mu]
@@ -63,7 +64,7 @@
 (defmethod app-db-copy/spec :model/TransformJobTransformTag [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/TransformJobTransformTag [_]
+(defmethod serialization.spec/spec :model/TransformJobTransformTag [_]
   {:schema    ::transforms.schema/external-transform-job-transform-tag
    :copy      [:entity_id :position]
    :parent    {:model :model/TransformJob :key :job_id :order (juxt :position :entity_id)}

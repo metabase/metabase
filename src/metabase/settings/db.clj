@@ -13,6 +13,11 @@
   ;; convert it.
   (t2/select-one-fn :value :model/Setting :key (name setting-key)))
 
+(mu/defn settings-by-keys :- [:sequential :map]
+  "The Settings whose key is one of `setting-keys`."
+  [setting-keys :- [:sequential :string]]
+  (mdb/select-batched #(t2/select :model/Setting :key [:in %]) setting-keys))
+
 (mu/defn setting-exists? :- :boolean
   "Whether a Setting row with `setting-key` is stored."
   [setting-key :- [:or :keyword :string]]

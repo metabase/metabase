@@ -9,6 +9,7 @@
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -78,7 +79,7 @@
   [rows]
   rows)
 
-(defmethod serialization/spec :model/DataAppAction [_]
+(defmethod serialization.spec/spec :model/DataAppAction [_]
   {:schema              ::data-apps.schema/external-data-app-action
    :identity            [:data_app_id :action_id]
    :parent              {:model :model/DataApp :key :data_app_id :order :action_entity_id}

@@ -40,6 +40,7 @@
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-processor.reducible :as qp.reducible]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
@@ -969,7 +970,7 @@
   [entities]
   (filterv #(not (advanced-field-values-types (keyword (:type %)))) entities))
 
-(defmethod serialization/spec :model/FieldValues [_]
+(defmethod serialization.spec/spec :model/FieldValues [_]
   {:schema              ::warehouse-schema.schema/external-field-values
    :identity            [:field_id :type]
    :entity-ref          warehouse-schema.serialization/field-values-entity-ref

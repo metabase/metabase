@@ -92,12 +92,6 @@
                                                   field-names))
                          parent-ids))
 
-(mu/defn settings-by-keys :- [:sequential ::row]
-  "The Settings whose key is one of `setting-keys`, with only `columns` unless nil."
-  [setting-keys :- [:sequential {:min 1} :string]
-   columns      :- ::columns]
-  (t2/select (selected :model/Setting columns) :key [:in (vec setting-keys)]))
-
 (mu/defn channels-by-names :- [:sequential ::row]
   "The Channels whose name is one of `channel-names`, with only `columns` unless nil."
   [channel-names :- [:sequential {:min 1} :string]

@@ -3,7 +3,7 @@
   whatever rows it is given."
   (:require
    [metabase-enterprise.serialization.db :as serialization.db]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [toucan2.core :as t2]
@@ -31,7 +31,7 @@
   "The columns the rows of `model` export in order of: its `entity_id`, which every app DB compares byte by byte so that
   entities sharing a name get the same file name suffixes on every instance, else its primary key."
   [model]
-  (if (some #{:entity_id} (concat (serialization/copy-columns model) (keys (serialization/transforms model))))
+  (if (some #{:entity_id} (concat (serialization.spec/copy-columns model) (keys (serialization.spec/transforms model))))
     [:entity_id]
     [(first (t2/primary-keys model))]))
 
@@ -42,7 +42,7 @@
   (fn [model _opts] model))
 
 (defmethod where :default [model {:keys [collection-set]}]
-  (when (and (seq collection-set) (contains? (serialization/transforms model) :collection_id))
+  (when (and (seq collection-set) (contains? (serialization.spec/transforms model) :collection_id))
     (in-collections collection-set)))
 
 (defn- not-in-exploration-document
@@ -127,7 +127,7 @@
 (defn- archived-column?
   "Whether the rows of `model` export an `archived` column."
   [model]
-  (boolean (some #{:archived} (serialization/copy-columns model))))
+  (boolean (some #{:archived} (serialization.spec/copy-columns model))))
 
 (defn- where-clause
   "The honey SQL clause of the rows of `model` an export of `opts` takes (see [[select-rows]])."
@@ -158,7 +158,9 @@
   (if (= model :model/Setting)
     (setting/exportable-settings)
     (eduction (map t2.realize/realize)
-              (serialization.db/rows-for-export (into [model] (serialization/columns model)) (where-clause model opts) (order-columns model)))))
+              (serialization.db/rows-for-export (into [model] (serialization.spec/columns model))
+                                                (where-clause model opts)
+                                                (order-columns model)))))
 
 (defn select-ids
   "The primary keys of the rows of `model` an export of `opts` takes (see [[select-rows]])."

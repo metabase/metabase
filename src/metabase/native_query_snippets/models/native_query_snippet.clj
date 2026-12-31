@@ -21,6 +21,7 @@
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -342,7 +343,7 @@
            :archived_directly]
    :skip  []})
 
-(defmethod serialization/spec :model/NativeQuerySnippet [_]
+(defmethod serialization.spec/spec :model/NativeQuerySnippet [_]
   {:schema              ::native-query-snippets.schema/external-native-query-snippet
    :copy                [:archived :archived_directly :description :entity_id :name]
    :transform           {:collection_id (serialization/fk-transform :model/Collection)

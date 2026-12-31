@@ -5,6 +5,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.yaml :as yaml]
@@ -102,7 +103,7 @@
   requires, like a Collection with no entity id or a Table with no Database. Otherwise nil."
   [root-dir model file]
   (let [entity  (read-entity file)
-        missing (remove #(some? (get entity %)) (serialization/identity-columns model))]
+        missing (remove #(some? (get entity %)) (serialization.spec/identity-columns model))]
     (when (seq missing)
       (try
         (run! #(serialization/check-entity model (serialization/external-entity model %))

@@ -23,6 +23,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -237,7 +238,7 @@
 (defmethod app-db-copy/spec :model/ActionTest [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/ActionTest [_]
+(defmethod serialization.spec/spec :model/ActionTest [_]
   {:schema              ::data-testing.schema/external-action-test
    :insert!             #(create-action-tests! % {:writer :import})
    :update!             #(do (update-action-tests! % {:writer :import}) %)

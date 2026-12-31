@@ -28,6 +28,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms.core :as transforms]
    [metabase.util :as u]
@@ -620,7 +621,7 @@
 (defmethod app-db-copy/spec :model/TransformTest [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/TransformTest [_]
+(defmethod serialization.spec/spec :model/TransformTest [_]
   {:schema              ::data-testing.schema/external-transform-test
    :insert!             #(create-transform-tests! % {:writer :import})
    :update!             #(do (update-transform-tests! % {:writer :import}) %)

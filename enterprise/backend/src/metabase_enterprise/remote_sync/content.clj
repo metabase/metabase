@@ -14,6 +14,7 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -66,7 +67,7 @@
   blob ids [[deps.remote-sync-object/remote-sync-objects]] gives them."
   [model opts]
   (let [pk   (first (t2/primary-keys model))
-        rows (deps.remote-sync-object/remote-sync-objects model (serialization/identity-columns model) opts)]
+        rows (deps.remote-sync-object/remote-sync-objects model (serialization.spec/identity-columns model) opts)]
     (mapv (fn [k {:keys [row] :as doc}]
             [k (assoc doc :row [model (get row pk)])])
           (serialization/row-keys model (mapv :row rows))

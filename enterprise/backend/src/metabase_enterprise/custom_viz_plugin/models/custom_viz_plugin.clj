@@ -11,7 +11,7 @@
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -181,7 +181,7 @@
 (defmethod app-db-copy/spec :model/CustomVizPlugin [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/CustomVizPlugin [_]
+(defmethod serialization.spec/spec :model/CustomVizPlugin [_]
   {:schema            ::custom-viz-plugin.schema/external-custom-viz-plugin
    :identity          [:identifier]
    :copy              [:identifier]

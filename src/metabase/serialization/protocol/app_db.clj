@@ -92,11 +92,6 @@
   [refs columns]
   (select-fields-by-refs refs columns))
 
-(defn setting-rows-by-refs
-  "The `:rows-by-refs` of Settings, whose refs are their keys."
-  [refs columns]
-  (select-by-column-refs :model/Setting refs columns serialization.db/settings-by-keys))
-
 (defn channel-rows-by-refs
   "The `:rows-by-refs` of Channels, whose refs are their names."
   [refs columns]

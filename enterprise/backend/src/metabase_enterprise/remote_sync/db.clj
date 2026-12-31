@@ -7,7 +7,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.oss-schema]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -28,7 +28,7 @@
   [model :- :keyword
    opts  :- ::remote-sync.oss-schema/synced-filter-opts]
   (let [pk (first (t2/primary-keys model))]
-    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/columns model))
+    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization.spec/columns model))
                {:from     [[(t2/table-name model) :entity]]
                 :where    (remote-sync/synced-filter-clause model :entity opts)
                 :order-by [[(u/qualified-key :entity pk) :asc]]})))

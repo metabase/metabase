@@ -27,6 +27,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -1127,7 +1128,7 @@
 (defmethod app-db-copy/spec :model/Action [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Action [_]
+(defmethod serialization.spec/spec :model/Action [_]
   {:schema              ::actions.schema/external-action
    :copy                [:archived :archived_directly :description :entity_id :name :public_uuid :type]
    :skip                [:public_uuid_prefix]
@@ -1195,7 +1196,7 @@
   {:skip?    false
    :sequence false})
 
-(defmethod serialization/spec :model/QueryAction [_]
+(defmethod serialization.spec/spec :model/QueryAction [_]
   {:schema    ::actions.schema/external-query-action
    :identity  [:action_id]
    :skip      [:legacy_query]
@@ -1215,7 +1216,7 @@
   {:skip?    false
    :sequence false})
 
-(defmethod serialization/spec :model/ImplicitAction [_]
+(defmethod serialization.spec/spec :model/ImplicitAction [_]
   {:schema    ::actions.schema/external-implicit-action
    :identity  [:action_id]
    :copy      [:kind]

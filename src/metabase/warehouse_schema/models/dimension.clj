@@ -12,6 +12,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.db :as warehouse-schema.db]
@@ -143,7 +144,7 @@
 (defmethod app-db-copy/spec :model/Dimension [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Dimension [_]
+(defmethod serialization.spec/spec :model/Dimension [_]
   {:schema              ::warehouse-schema.schema/external-dimension
    :identity            [:field_id]
    :copy                [:name :type :entity_id]

@@ -13,6 +13,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -334,7 +335,7 @@
 (defmethod app-db-copy/spec :model/Channel [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Channel [_]
+(defmethod serialization.spec/spec :model/Channel [_]
   {:schema        ::channel.schema/external-channel
    :identity      [:name]
    :copy          [:name :description :type :details :active]
@@ -355,7 +356,7 @@
 (defmethod app-db-copy/spec :model/ChannelTemplate [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/ChannelTemplate [_model]
+(defmethod serialization.spec/spec :model/ChannelTemplate [_model]
   nil)
 
 (mu/defn webhook-details :- [:sequential :map]

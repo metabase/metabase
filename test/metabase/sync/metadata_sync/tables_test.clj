@@ -4,7 +4,7 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.query :as mdb.query]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
@@ -162,7 +162,7 @@
                                       [:model/Table tables/table-columns tables/left-out-table-columns]]]
       (testing model
         (is (= #{}
-               (set/difference (set (:copy (serialization/spec model)))
+               (set/difference (set (:copy (serialization.spec/spec model)))
                                (set carried)
                                (set (keys left-out))))))))
   (testing "no column is both carried and left out"

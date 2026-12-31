@@ -5,9 +5,10 @@
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.error :as serialization.error]
    [metabase.serialization.extract :as serialization.extract]
-   [metabase.serialization.protocol.stub :as protocol.stub]))
+   [metabase.serialization.protocol.stub :as protocol.stub]
+   [metabase.serialization.spec :as serialization.spec]))
 
-(defmethod serialization/spec :model/SerdesTestEntity [_]
+(defmethod serialization.spec/spec :model/SerdesTestEntity [_]
   {:schema    [:map {:closed true}
                [:serdes/meta {:optional true} :any]
                [:entity_id :string]

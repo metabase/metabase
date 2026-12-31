@@ -5,7 +5,7 @@
    [metabase.app-db.core :as app-db]
    [metabase.embedding.schema :as embedding.schema]
    [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -56,7 +56,7 @@
 (defmethod app-db-copy/spec :model/EmbeddingTheme [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/EmbeddingTheme [_]
+(defmethod serialization.spec/spec :model/EmbeddingTheme [_]
   {:schema        ::embedding.schema/external-embedding-theme
    :copy          [:entity_id :name :settings]
    :skip          [:is_default]

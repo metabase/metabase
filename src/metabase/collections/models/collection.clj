@@ -28,6 +28,7 @@
    ;; Trying to use metabase.search would cause a circular reference ;_;
    [metabase.search.spec :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [trs tru deferred-tru]]
    [metabase.util.malli :as mu]
@@ -3244,7 +3245,7 @@
 (defmethod app-db-copy/spec :model/Collection [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Collection [_]
+(defmethod serialization.spec/spec :model/Collection [_]
   {:schema              ::collections.schema/external-collection
    :copy                [:archive_operation_id :archived :archived_directly :authority_level :description :entity_id
                          :is_remote_synced :is_sample :namespace :slug :type]

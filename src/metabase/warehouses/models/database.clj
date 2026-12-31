@@ -23,6 +23,7 @@
    [metabase.secrets.core :as secret]
    [metabase.secrets.models.secret :as models.secret]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.settings.core :as setting]
    [metabase.sync.schedules :as sync.schedules]
    [metabase.sync.task.sync-databases-trigger :as sync-databases-trigger]
@@ -1254,7 +1255,7 @@
            :provider_name :write_data_details :is_stub :default_schema :initial_sync_error :admin_details]
    :skip  []})
 
-(defmethod serialization/spec :model/Database [_]
+(defmethod serialization.spec/spec :model/Database [_]
   {:schema              ::warehouses.schema/external-database
    :identity            [:name]
    :copy                [:auto_run_queries :caveats

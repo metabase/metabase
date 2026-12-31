@@ -142,6 +142,7 @@
            remote-sync
            search
            serialization
+           serialization.spec
            settings
            users.schema
            util
@@ -628,6 +629,7 @@
            query-processor.pivot
            request
            serialization
+           serialization.spec
            settings
            startup
            system
@@ -750,6 +752,7 @@
            remote-sync
            search
            serialization
+           serialization.spec
            transforms.feature-gating
            util
            util.config}
@@ -1079,6 +1082,7 @@
            revisions
            search
            serialization
+           serialization.spec
            settings
            staleness
            util
@@ -1179,7 +1183,6 @@
            models
            parameters.schema
            premium-features
-           serialization
            serialization.spec
            server
            settings
@@ -1386,6 +1389,7 @@
            models
            remote-sync
            serialization
+           serialization.spec
            util
            util.config}
    :model-exports #{:model/Glossary}
@@ -1741,6 +1745,7 @@
            revisions
            search
            serialization
+           serialization.spec
            util
            warehouses
            warehouses.schema}
@@ -2059,6 +2064,7 @@
            premium-features
            remote-sync
            serialization
+           serialization.spec
            users.schema
            util}
    :model-exports #{:model/NativeQuerySnippet}
@@ -2128,6 +2134,7 @@
            request
            search.entity-retrieval
            serialization
+           serialization.spec
            util}
    :model-exports #{:model/OsiAiContext}
    :model-imports #{:model/Card
@@ -2680,7 +2687,7 @@
    :api  #{metabase.remote-sync.core metabase.remote-sync.schema}
    :uses #{app-db
            premium-features
-           serialization
+           serialization.spec
            util}
    :model-imports #{:model/User}}
 
@@ -2902,6 +2909,7 @@
            search
            segments.schema
            serialization
+           serialization.spec
            util
            warehouses
            warehouses.schema
@@ -2964,7 +2972,6 @@
                     :model/NativeQuerySnippet
                     :model/OsiAiContext
                     :model/Segment
-                    :model/Setting
                     :model/Table
                     :model/TableUserSettings
                     :model/Timeline
@@ -3072,7 +3079,7 @@
            events
            models
            premium-features
-           serialization
+           serialization.spec
            util
            util.config}
    :model-exports #{:model/Setting}
@@ -3384,6 +3391,7 @@
            permissions
            remote-sync
            serialization
+           serialization.spec
            util}
    :model-exports #{:model/Timeline :model/TimelineEvent}
    :model-imports #{:model/Collection}}
@@ -3518,6 +3526,7 @@
            models
            remote-sync
            serialization
+           serialization.spec
            util
            warehouses}
    :model-exports #{:model/TableIndex}
@@ -3781,6 +3790,7 @@
            premium-features
            search
            serialization
+           serialization.spec
            settings
            sync
            util
@@ -3880,6 +3890,7 @@
            replacement
            search
            serialization
+           serialization.spec
            settings
            sync.analyze
            util
@@ -4329,7 +4340,7 @@
            models
            premium-features
            remote-sync
-           serialization
+           serialization.spec
            server
            settings
            util
@@ -4359,6 +4370,7 @@
            remote-sync
            search
            serialization
+           serialization.spec
            server
            settings
            util
@@ -5128,6 +5140,7 @@
            premium-features
            search
            serialization
+           serialization.spec
            server
            settings
            setup
@@ -5310,7 +5323,7 @@
            permissions
            query-processor
            remote-sync
-           serialization
+           serialization.spec
            settings
            tracing
            transforms

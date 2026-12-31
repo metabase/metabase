@@ -19,6 +19,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
@@ -127,7 +128,7 @@
 (defmethod app-db-copy/spec :model/CardTest [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/CardTest [_]
+(defmethod serialization.spec/spec :model/CardTest [_]
   {:schema              ::data-testing.schema/external-card-test
    :insert!             #(create-card-tests! % {:writer :import})
    :update!             #(do (update-card-tests! % {:writer :import}) %)

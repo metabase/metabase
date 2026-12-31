@@ -21,6 +21,7 @@
    [metabase.replacement.spec :as replacement]
    [metabase.search.spec :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -678,7 +679,7 @@
             (some? (:visibility_type entity)) (assoc :data_layer "hidden")))
         entities))
 
-(defmethod serialization/spec :model/Table [_]
+(defmethod serialization.spec/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
    :identity            [:db_id :schema :name]
    :copy                [:name :description :entity_type :active :display_name :schema

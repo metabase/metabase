@@ -45,4 +45,8 @@
   (testing "of Settings, by key"
     (mt/with-temporary-raw-setting-values [site-name "SerDes test"]
       (is (= #{"site-name"}
-             (set (keys (protocol/select-by-refs store :model/Setting #{"site-name" "no-such-setting"} nil))))))))
+             (set (keys (protocol/select-by-refs store :model/Setting #{"site-name" "no-such-setting"} nil)))))
+      (testing "with their value, even when it is the only column asked for"
+        (is (= "SerDes test"
+               (get-in (protocol/select-by-refs store :model/Setting #{"site-name"} [:value])
+                       ["site-name" :value])))))))

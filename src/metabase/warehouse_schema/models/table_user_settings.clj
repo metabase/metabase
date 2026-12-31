@@ -12,6 +12,7 @@
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -377,7 +378,7 @@
   [_store _entities values _opts]
   (mapv #(when-not (table/retired-data-authority? %) (some-> % keyword)) values))
 
-(defmethod serialization/spec :model/TableUserSettings [_]
+(defmethod serialization.spec/spec :model/TableUserSettings [_]
   {:schema              ::warehouse-schema.schema/external-table-user-settings
    :identity            [:table_id]
    :copy                [:display_name :description :entity_type :field_order :caveats

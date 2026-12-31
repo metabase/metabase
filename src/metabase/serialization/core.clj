@@ -36,7 +36,6 @@
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.resolve :as resolve]
-   [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.storage :as serialization.storage]
    [metabase.serialization.transform :as serialization.transform]
    [metabase.serialization.util :as serialization.util]
@@ -164,7 +163,6 @@
   field-values-rows-by-refs
   osi-ai-context-rows-by-refs
   rows-by-refs
-  setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]
  [serialization.normalize
@@ -183,15 +181,6 @@
   import-visualizer-settings
   link-card-model->toucan-model
   visualization-settings-transform]
- [serialization.spec
-  children
-  columns
-  copy-columns
-  identity-columns
-  parent
-  spec
-  spec-of
-  transforms]
  [serialization.transform
   date-transform
   export-dates

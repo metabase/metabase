@@ -11,6 +11,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -211,9 +212,9 @@
   []
   (loop [pending (remote-sync/exported-models) model-parents {}]
     (if-let [model (first pending)]
-      (let [children (remove model-parents (vals (serialization/children model)))]
+      (let [children (remove model-parents (vals (serialization.spec/children model)))]
         (recur (into (rest pending) children)
-               (into model-parents (map (juxt identity serialization/parent)) children)))
+               (into model-parents (map (juxt identity serialization.spec/parent)) children)))
       model-parents)))
 
 (defn- fk-columns
@@ -222,7 +223,7 @@
   [model-parents]
   (u/group-by (comp :fk peek) pop conj []
               (for [model               (concat (remote-sync/exported-models) (keys model-parents))
-                    [column transform] (serialization/transforms model)
+                    [column transform] (serialization.spec/transforms model)
                     :when               (:fk transform)]
                 [model column transform])))
 

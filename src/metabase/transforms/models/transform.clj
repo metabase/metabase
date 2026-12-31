@@ -23,6 +23,7 @@
    [metabase.revisions.core :as revisions]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.spec :as serialization.spec]
    [metabase.staleness.core :as staleness]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms-base.ordering :as transforms-base.ordering]
@@ -794,7 +795,7 @@
 (defmethod app-db-copy/spec :model/Transform [_model]
   {:skip? false})
 
-(defmethod serialization/spec :model/Transform [_]
+(defmethod serialization.spec/spec :model/Transform [_]
   {:schema              ::transforms.schema/external-transform
    :copy                [:name :description :entity_id :owner_email]
    :skip                [:source_type :target_db_id :target_table_id :last_checkpoint_value :table_dependencies]
