@@ -433,9 +433,9 @@
                      :actual   (mapcat (fn [row]
                                          (:content (nth row tax-rate-col)))
                                        (map :content (rest rows)))}))]
-          (testing "the custom metadata of a model applies to its own query if that query has the metadata"
+          (testing "To apply the custom metadata to a model, you must explicitly pass the result metadata"
             (let [query-results (qp/process-query
-                                 (assoc model-query :info {:metadata/model-metadata model-metadata}))
+                                 (assoc-in model-query [:info :metadata/model-metadata] model-metadata))
                   {:keys [expected actual]} (create-comparison-results query-results model-card)]
               (is (= expected actual))))
           (testing "A question based on a model will use the underlying model's metadata"
