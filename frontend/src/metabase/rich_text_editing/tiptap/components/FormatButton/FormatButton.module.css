@@ -2,8 +2,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 0.375rem;
   border: none;
   cursor: pointer;
   transition: all 0.15s ease;
   border-radius: var(--mantine-radius-xs);
+  white-space: nowrap;
 }

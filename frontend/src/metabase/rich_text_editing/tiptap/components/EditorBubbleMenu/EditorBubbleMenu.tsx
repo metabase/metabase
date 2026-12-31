@@ -7,7 +7,8 @@ import type React from "react";
 import { useEffect, useState } from "react";
 import { t } from "ttag";
 
-import { Flex } from "metabase/ui";
+import { Divider, Flex } from "metabase/ui";
+import { isMac } from "metabase/utils/browser";
 import { useForceUpdate } from "metabase/utils/use-force-update";
 
 import { FormatButton } from "../FormatButton/FormatButton";
@@ -44,6 +45,8 @@ interface EditorBubbleMenuProps {
   allowedFormatting?: FormattingOptions;
   options?: BubbleMenuOptions["options"];
   className?: string;
+  /** Shows a Comment button that starts a comment on the selection. */
+  onComment?: () => void;
 }
 
 export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
@@ -53,6 +56,7 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
   allowedFormatting = DEFAULT_ALLOWED_FORMATTING,
   options,
   className,
+  onComment,
 }) => {
   const forceUpdate = useForceUpdate();
   const [initialLinkUrl, setInitialLinkUrl] = useState<string | null>(null);
@@ -159,6 +163,18 @@ export const EditorBubbleMenu: React.FC<EditorBubbleMenuProps> = ({
           />
         ) : (
           <>
+            {onComment && (
+              <>
+                <FormatButton
+                  isActive={false}
+                  onClick={onComment}
+                  tooltip={`${t`Comment`} (${isMac() ? "⌘⇧M" : "Ctrl+Shift+M"})`}
+                  icon="comment"
+                  text={t`Comment`}
+                />
+                <Divider orientation="vertical" my="xs" />
+              </>
+            )}
             {allowedFormatting.bold && (
               <FormatButton
                 isActive={editor.isActive("bold")}

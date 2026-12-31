@@ -4,20 +4,31 @@ interface UseDocumentCommentUrlOptions {
   childTargetId?: string | null;
 }
 
-/** Document comments deep-link: `/comments/:childTargetId` path segment. */
-export function useDocumentCommentUrl({
-  childTargetId,
-}: UseDocumentCommentUrlOptions) {
-  const location = useMaybeLocation();
-  const pathname = location?.pathname;
-  const search = location?.search ?? "";
-  if (!pathname) {
+type CommentUrlLocation = { pathname: string; search: string };
+
+/**
+ * Document comments deep-link: `/comments/:childTargetId` path segment.
+ * Empty outside a router.
+ */
+export function getDocumentCommentUrl(
+  location: CommentUrlLocation | null,
+  childTargetId: string | null | undefined,
+) {
+  if (!location?.pathname) {
     return "";
   }
+  const { pathname, search } = location;
   const existingCommentIndex = pathname.lastIndexOf("/comments");
   const nextPathname =
     existingCommentIndex !== -1
       ? pathname.slice(0, existingCommentIndex)
       : pathname;
   return `${nextPathname}/comments${childTargetId ? `/${childTargetId}` : ""}${search}`;
+}
+
+/** {@link getDocumentCommentUrl} for the current location. */
+export function useDocumentCommentUrl({
+  childTargetId,
+}: UseDocumentCommentUrlOptions) {
+  return getDocumentCommentUrl(useMaybeLocation(), childTargetId);
 }

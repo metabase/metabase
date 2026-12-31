@@ -1,0 +1,19 @@
+.highlight {
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-feedback-warning) 25%,
+    transparent
+  );
+  border-bottom: 2px solid
+    color-mix(in srgb, var(--mb-color-feedback-warning) 70%, transparent);
+  cursor: pointer;
+}
+
+.active {
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-feedback-warning) 55%,
+    transparent
+  );
+  border-bottom-color: var(--mb-color-feedback-warning);
+}

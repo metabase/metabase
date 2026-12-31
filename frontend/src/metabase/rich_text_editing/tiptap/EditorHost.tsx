@@ -68,6 +68,11 @@ export interface EditorCapabilities {
   canEmbedCharts: boolean;
   canUseMetabot: boolean;
   canOpenCardInQueryBuilder: boolean;
+  /**
+   * Comments can be anchored to a text selection, instead of to a whole block.
+   * Off unless the host opts in.
+   */
+  canCommentOnText?: boolean;
 }
 
 /** Capabilities for an unrestricted surface (standalone documents, comments, …). */

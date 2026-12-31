@@ -20,10 +20,13 @@ export const FormatButton: React.FC<FormatButtonProps> = ({
   icon,
   text,
 }) => {
+  const hasLabel = icon != null && text != null;
+
   return (
     <Tooltip label={tooltip} position="top">
       <UnstyledButton
-        w="32px"
+        w={hasLabel ? undefined : "32px"}
+        px={hasLabel ? "sm" : undefined}
         h="32px"
         display="flex"
         c={isActive ? "core-brand" : "text-primary"}
@@ -33,7 +36,8 @@ export const FormatButton: React.FC<FormatButtonProps> = ({
         className={S.button}
         onClick={onClick}
       >
-        {icon ? <Icon name={icon} size={16} /> : text}
+        {icon && <Icon name={icon} size={16} />}
+        {(hasLabel || !icon) && text}
       </UnstyledButton>
     </Tooltip>
   );

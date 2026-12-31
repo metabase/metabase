@@ -75,7 +75,7 @@ export type DocumentEditorHost = EditorHost & {
  * stable.
  */
 export const documentEditorHost: DocumentEditorHost = {
-  capabilities: DEFAULT_EDITOR_CAPABILITIES,
+  capabilities: { ...DEFAULT_EDITOR_CAPABILITIES, canCommentOnText: true },
   selectors: {
     getCurrentDocument,
     getChildTargetId,

@@ -1,6 +1,7 @@
 import { NodeViewWrapper } from "@tiptap/react";
 import cx from "classnames";
 
+import { useEditorHost } from "metabase/rich_text_editing/tiptap/EditorHost";
 import S from "metabase/rich_text_editing/tiptap/extensions/extensions.module.css";
 import type { BlockShellProps } from "metabase/rich_text_editing/tiptap/extensions/shared/BlockShell";
 
@@ -39,6 +40,10 @@ export const DocumentBlockShell = ({
   } = useBlockMenus({ node, editor, getPos, shouldHideMenus: hideMenus });
 
   const isHeading = node.type.name === "heading";
+  // Where comments are anchored to text, a block only keeps its button to give
+  // access to threads that were started on the whole block.
+  const { canCommentOnText } = useEditorHost().capabilities;
+  const hasCommentsMenu = !canCommentOnText || unresolvedCommentsCount > 0;
 
   return (
     <>
@@ -65,14 +70,16 @@ export const DocumentBlockShell = ({
               url={anchorUrl}
             />
           )}
-          <CommentsMenu
-            active={isOpen}
-            childTargetId={_id}
-            ref={commentsRefs.setFloating}
-            show={isOpen || hovered}
-            style={commentsFloatingStyles}
-            unresolvedCommentsCount={unresolvedCommentsCount}
-          />
+          {hasCommentsMenu && (
+            <CommentsMenu
+              active={isOpen}
+              childTargetId={_id}
+              ref={commentsRefs.setFloating}
+              show={isOpen || hovered}
+              style={commentsFloatingStyles}
+              unresolvedCommentsCount={unresolvedCommentsCount}
+            />
+          )}
         </>
       )}
     </>
