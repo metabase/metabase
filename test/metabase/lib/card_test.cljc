@@ -478,8 +478,8 @@
                                      (lib/expression query "ID" 1)
                                      (lib/with-fields query [(lib/expression-ref query "ID")]))))))))))))))))))
 
-(deftest ^:parallel source-model-card-test
-  (testing "source-model-card should not fail in FE usage where Card metadata may not have a query"
+(deftest ^:parallel question-on-model-returned-columns-test
+  (testing "in the browser, the metadata of a Card may not have a query"
     (let [mp (lib.tu/mock-metadata-provider
               meta/metadata-provider
               {:cards [{:id 1, :name "Card 1", :database-id (meta/id)}]})]

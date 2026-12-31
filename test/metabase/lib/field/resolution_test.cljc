@@ -16,7 +16,6 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as id]
-   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
@@ -1911,17 +1910,10 @@
                :visibility-type           :normal
                :lib/card-id               1
                :lib/original-display-name "[RENAMED]"
-               :lib/original-join-alias   (symbol "nil #_\"key is not present.\"")
-               :lib/original-name         "ID_2"
+               :lib/original-join-alias   "Products"
+               :lib/original-name         "ID"
                :lib/type                  :metadata/column}
-              (#'lib.field.resolution/add-metadata-from-source-card
+              (lib.field.resolution/resolve-field-ref
                query
                -1
-               (lib/normalize
-                ::lib.schema.metadata/column
-                {:lib/type                :metadata/column
-                 :lib/source              :source/previous-stage
-                 :id                      (meta/id :products :id)
-                 :name                    "Products__ID"
-                 :lib/source-column-alias "Products__ID"
-                 :base-type               :type/Integer})))))))
+               [:field {:lib/uuid (str (random-uuid)), :base-type :type/BigInteger} "Products__ID"]))))))
