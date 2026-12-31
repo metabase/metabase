@@ -85,10 +85,15 @@ function getRtkStore() {
   return getMainStore(createMockState());
 }
 
-async function setupRunQuestionQuery(
-  question: Question,
-  { editedQuestionId }: { editedQuestionId?: CardId } = {},
-) {
+type SetupOpts = {
+  question: Question;
+  editedQuestionId?: CardId;
+};
+
+async function setupRunQuestionQuery({
+  question,
+  editedQuestionId,
+}: SetupOpts) {
   const mockResult = createMockDataset();
   fetchMock.post(getQueryEndpointPath(question), mockResult);
   const result = await runQuestionQuery(question, {
@@ -104,7 +109,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
     it("should use the card query endpoint", async () => {
       const question = createMockSavedQuestion();
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       const call = fetchMock.callHistory.lastCall(
         `path:/api/card/${question.id()}/query`,
@@ -117,13 +122,13 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
 
     it("should return query results", async () => {
       const question = createMockSavedQuestion();
-      const { result, mockResult } = await setupRunQuestionQuery(question);
+      const { result, mockResult } = await setupRunQuestionQuery({ question });
       expect(result).toEqual([mockResult]);
     });
 
     it("should use the pivot endpoint for pivot tables", async () => {
       const question = createMockSavedQuestion({ display: "pivot" });
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
       const call = fetchMock.callHistory.lastCall(
         `path:/api/card/pivot/${question.id()}/query`,
       );
@@ -138,7 +143,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
       const dashcardId = 3;
       const question = createMockSavedQuestion({ dashboardId, dashcardId });
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       const call = fetchMock.callHistory.lastCall(
         `path:/api/dashboard/${dashboardId}/dashcard/${dashcardId}/card/${question.id()}/query`,
@@ -158,7 +163,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
         display: "pivot",
       });
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       const call = fetchMock.callHistory.lastCall(
         `path:/api/dashboard/pivot/${dashboardId}/dashcard/${dashcardId}/card/${question.id()}/query`,
@@ -174,7 +179,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
     it("should use the dataset endpoint", async () => {
       const question = createMockAdHocQuestion();
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       const call = fetchMock.callHistory.lastCall("path:/api/dataset");
       expect(await call?.request?.json()).toEqual({
@@ -186,7 +191,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
     it("should use the pivot dataset endpoint", async () => {
       const question = createMockAdHocQuestion({ display: "pivot" });
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       const call = fetchMock.callHistory.lastCall("path:/api/dataset/pivot");
       expect(await call?.request?.json()).toEqual({
@@ -206,7 +211,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
           display: display === "pivot" ? "pivot" : "table",
         });
 
-        await setupRunQuestionQuery(question, { editedQuestionId: 12 });
+        await setupRunQuestionQuery({ question, editedQuestionId: 12 });
 
         const call = fetchMock.callHistory.lastCall(
           getQueryEndpointPath(question),
@@ -220,7 +225,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
     it("sends no question-id for a new question", async () => {
       const question = createMockAdHocQuestion();
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       const call = fetchMock.callHistory.lastCall("path:/api/dataset");
       expect(new URL(call?.request?.url ?? "").search).toBe("");
@@ -228,7 +233,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
 
     it("should return query results", async () => {
       const question = createMockAdHocQuestion();
-      const { result, mockResult } = await setupRunQuestionQuery(question);
+      const { result, mockResult } = await setupRunQuestionQuery({ question });
       expect(result).toEqual([mockResult]);
     });
 
@@ -246,7 +251,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
         } as unknown as UnsavedCard["dataset_query"],
       });
 
-      const { result, mockResult } = await setupRunQuestionQuery(question);
+      const { result, mockResult } = await setupRunQuestionQuery({ question });
 
       expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(1);
       expect(result).toEqual([mockResult]);
@@ -271,7 +276,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
         visualization_settings: GAUGE_SETTINGS,
       });
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       const call = fetchMock.callHistory.lastCall("path:/api/dataset");
       expect(await call?.request?.json()).toEqual({
@@ -290,7 +295,7 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
         visualization_settings: GAUGE_SETTINGS,
       });
 
-      await setupRunQuestionQuery(question);
+      await setupRunQuestionQuery({ question });
 
       expect(getGoalSourceCalls()).toHaveLength(0);
     });

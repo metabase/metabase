@@ -16,7 +16,10 @@ import {
   isQuestionDirty,
   isQuestionRunnable,
 } from "metabase/querying/common/utils/question";
-import { getRequiredFilterState as getRequiredFilterStateForQuestion } from "metabase/querying/required-filter";
+import {
+  getPreExistingQuestionId as getPreExistingQuestionIdForQuestion,
+  getRequiredFilterState as getRequiredFilterStateForQuestion,
+} from "metabase/querying/required-filter";
 import type {
   MetabotCardBaseline,
   QuestionHistorySnapshot,
@@ -682,6 +685,12 @@ export const getRequiredFilterState = createSelector(
     question
       ? getRequiredFilterStateForQuestion(question, originalQuestion)
       : undefined,
+);
+
+export const getPreExistingQuestionId = createSelector(
+  [getOriginalQuestion, getQuestion],
+  (originalQuestion, question) =>
+    getPreExistingQuestionIdForQuestion(originalQuestion, question),
 );
 
 export const getIsRunnable = createSelector(

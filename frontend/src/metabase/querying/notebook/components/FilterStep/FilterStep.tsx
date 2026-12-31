@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { useLocale } from "metabase/common/hooks";
@@ -95,19 +95,23 @@ export function FilterStep({
           !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
         }
         leadingContent={
+          missingRequiredFilter &&
           requiredColumnName && (
             <ClausePopover
               renderItem={(onOpen) => (
                 <NotebookCellItem color={color} inactive onClick={onOpen}>
-                  {t`Add a filter on ${requiredColumnName} (required)`}
+                  {c("{0} is a column name")
+                    .t`Add a filter on ${requiredColumnName} (required)`}
                 </NotebookCellItem>
               )}
               renderPopover={(onClose) => (
                 <FilterPopover
                   query={query}
                   stageIndex={stageIndex}
+                  initialColumn={missingRequiredFilter.column}
                   onAddFilter={handleAddFilter}
                   onUpdateFilter={handleUpdateFilter}
+                  onBack={onClose}
                   onClose={onClose}
                 />
               )}
@@ -127,6 +131,10 @@ export function FilterStep({
             stageIndex={stageIndex}
             filter={filter}
             filterIndex={index}
+            allowColumnChange={
+              !filter ||
+              !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
+            }
             onAddFilter={handleAddFilter}
             onUpdateFilter={handleUpdateFilter}
             onClose={onClose}
@@ -145,11 +153,14 @@ interface FilterPopoverProps {
   stageIndex: number;
   filter?: Lib.FilterClause;
   filterIndex?: number;
+  initialColumn?: Lib.ColumnMetadata;
+  allowColumnChange?: boolean;
   onAddFilter: (filter: Lib.Filterable) => void;
   onUpdateFilter: (
     targetFilter: Lib.FilterClause,
     nextFilter: Lib.Filterable,
   ) => void;
+  onBack?: () => void;
   onClose?: () => void;
   readOnly?: boolean;
 }
@@ -159,8 +170,11 @@ function FilterPopover({
   stageIndex,
   filter,
   filterIndex,
+  initialColumn,
+  allowColumnChange,
   onAddFilter,
   onUpdateFilter,
+  onBack,
   onClose,
   readOnly,
 }: FilterPopoverProps) {
@@ -170,6 +184,8 @@ function FilterPopover({
       stageIndex={stageIndex}
       filter={filter}
       filterIndex={filterIndex}
+      initialColumn={initialColumn}
+      allowColumnChange={allowColumnChange}
       onSelect={(newFilter) => {
         if (filter) {
           onUpdateFilter(filter, newFilter);
@@ -177,6 +193,7 @@ function FilterPopover({
           onAddFilter(newFilter);
         }
       }}
+      onBack={onBack}
       onClose={onClose}
       readOnly={readOnly}
     />

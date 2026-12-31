@@ -1,8 +1,26 @@
-import { renderWithProviders, screen } from "__support__/ui";
-import { HEADER_HEIGHT, ROW_HEIGHT } from "metabase/data-grid/constants";
-import { createMockDataset } from "metabase-types/api/mocks";
+import fetchMock from "fetch-mock";
 
-import { VisualizationPreview } from "./NotebookStepPreview";
+import { setupAdhocQueryEndpoint } from "__support__/server-mocks";
+import { createMockEntitiesState } from "__support__/store";
+import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { HEADER_HEIGHT, ROW_HEIGHT } from "metabase/data-grid/constants";
+import { getQuestionSteps } from "metabase/querying/notebook/utils/steps";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
+import {
+  BEFORE_RULE,
+  createRequiredFilterFixture,
+} from "metabase/querying/required-filter/test-utils";
+import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
+import Question from "metabase-lib/v1/Question";
+import { createMockCard, createMockDataset } from "metabase-types/api/mocks";
+
+import { NotebookProvider } from "../../Notebook/context";
+
+import {
+  NotebookStepPreview,
+  VisualizationPreview,
+} from "./NotebookStepPreview";
 
 const PREVIEW_BORDERS_HEIGHT = 2;
 
@@ -58,5 +76,45 @@ describe("VisualizationPreview", () => {
       />,
     );
     expect(screen.getByText(message)).toBeInTheDocument();
+  });
+});
+
+describe("NotebookStepPreview required filters", () => {
+  it("preserves exemptions for pre-existing saved questions when previewing the Data step", async () => {
+    const { database, metadata, tableQuery } = createRequiredFilterFixture();
+    const savedQuestion = new Question(
+      createMockCard({
+        id: 42,
+        created_at: BEFORE_RULE,
+        dataset_query: Lib.toJsQuery(tableQuery),
+      }),
+      metadata,
+    );
+    const dataStep = checkNotNull(
+      getQuestionSteps(savedQuestion, undefined, {}).find(
+        (step) => step.type === "data",
+      ),
+    );
+    setupAdhocQueryEndpoint(createMockDataset());
+
+    renderWithProviders(
+      <NotebookProvider
+        requiredFilter={getRequiredFilterState(savedQuestion, savedQuestion)}
+        editedQuestionId={42}
+      >
+        <NotebookStepPreview step={dataStep} onClose={jest.fn<void, []>()} />
+      </NotebookProvider>,
+      {
+        storeInitialState: {
+          entities: createMockEntitiesState({ databases: [database] }),
+        },
+      },
+    );
+
+    await waitFor(() => {
+      expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(1);
+    });
+    const [call] = fetchMock.callHistory.calls("path:/api/dataset");
+    expect(new URL(call.url).searchParams.get("question-id")).toBe("42");
   });
 });

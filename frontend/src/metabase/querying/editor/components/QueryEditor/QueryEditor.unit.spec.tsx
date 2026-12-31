@@ -51,7 +51,9 @@ const TEST_CARD_WITH_AGGREGATION = createMockCard({
 function TestableQueryEditor({
   query,
   uiOptions,
-}: Pick<QueryEditorProps, "query" | "uiOptions">) {
+  onChangeQuery = () => {},
+}: Pick<QueryEditorProps, "query" | "uiOptions"> &
+  Partial<Pick<QueryEditorProps, "onChangeQuery">>) {
   const [uiState, setUiState] = useState<QueryEditorUiState>({
     lastRunResult: null,
     lastRunQuery: null,
@@ -66,7 +68,7 @@ function TestableQueryEditor({
       query={query}
       uiState={uiState}
       uiOptions={uiOptions}
-      onChangeQuery={() => {}}
+      onChangeQuery={onChangeQuery}
       onChangeUiState={setUiState}
       parametersList={null}
       templateTagsSidebar={() => null}
@@ -114,19 +116,35 @@ const setup = ({
   setupAdhocQueryMetadataEndpoint(createMockCardQueryMetadata({}));
   setupCardDataset({});
 
+  const onChangeQuery = jest.fn<void, [Lib.Query]>((nextQuery) => {
+    rerender(
+      <TestableQueryEditor
+        query={nextQuery}
+        uiOptions={uiOptions}
+        onChangeQuery={onChangeQuery}
+      />,
+    );
+  });
+
   const { rerender } = renderWithProviders(
-    <TestableQueryEditor query={queryForCard(card)} uiOptions={uiOptions} />,
+    <TestableQueryEditor
+      query={queryForCard(card)}
+      uiOptions={uiOptions}
+      onChangeQuery={onChangeQuery}
+    />,
     {
       storeInitialState,
     },
   );
 
   return {
+    onChangeQuery,
     rerenderWithCard(card: Card) {
       rerender(
         <TestableQueryEditor
           query={queryForCard(card)}
           uiOptions={uiOptions}
+          onChangeQuery={onChangeQuery}
         />,
       );
     },
@@ -188,16 +206,27 @@ describe("QueryEditor", () => {
       expect(
         await screen.findByText("Add a filter on Created At (required)"),
       ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Created At" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/to run this query/)).toHaveTextContent(
+        "Add a filter on Created At to run this query",
+      );
       await userEvent.click(screen.getByTestId("run-button"));
       expect(
         fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" }),
       ).toHaveLength(0);
     });
 
-    it("runs an edit of a question that predates the rule with no prompt, and sends its id", async () => {
+    it("runs a dirty edit of a question that predates the rule with no prompt, and sends its id", async () => {
       const savedCard = { ...TEST_CARD, id: 42, created_at: BEFORE_RULE };
+      const editedCard = {
+        ...TEST_CARD_WITH_AGGREGATION,
+        id: 42,
+        created_at: BEFORE_RULE,
+      };
       setup({
-        card: savedCard,
+        card: editedCard,
         db: createRequiredFilterDatabase(),
         requiredFilterOriginalCard: savedCard,
       });
@@ -232,6 +261,46 @@ describe("QueryEditor", () => {
       expect(await screen.findByText("Orders")).toBeInTheDocument();
       expect(
         screen.queryByText("Add a filter on Created At (required)"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("adds the required filter from the empty state column trigger without auto-running", async () => {
+      const { onChangeQuery } = setup({
+        db: createRequiredFilterDatabase(),
+        requiredFilterOriginalCard: null,
+      });
+
+      const trigger = await screen.findByRole("button", { name: "Created At" });
+      await userEvent.click(trigger);
+      await userEvent.click(await screen.findByText("Today"));
+
+      expect(onChangeQuery).toHaveBeenCalledTimes(1);
+      const [nextQuery] = onChangeQuery.mock.calls[0];
+      expect(Lib.requiredFilterViolation(nextQuery)).toBeNull();
+      const [stageFilter] = Lib.filters(nextQuery, 0);
+      expect(Lib.displayInfo(nextQuery, 0, stageFilter).displayName).toBe(
+        "Created At is today",
+      );
+      expect(
+        screen.queryByRole("button", { name: "Created At" }),
+      ).not.toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" }),
+      ).toHaveLength(0);
+    });
+
+    it("renders plain text with no trigger in read-only mode", async () => {
+      setup({
+        db: createRequiredFilterDatabase(),
+        requiredFilterOriginalCard: null,
+        uiOptions: { readOnly: true },
+      });
+
+      expect(
+        await screen.findByText("Add a filter on Created At to run this query"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Created At" }),
       ).not.toBeInTheDocument();
     });
   });
