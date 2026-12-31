@@ -433,7 +433,7 @@
                      :actual   (mapcat (fn [row]
                                          (:content (nth row tax-rate-col)))
                                        (map :content (rest rows)))}))]
-          (testing "To apply the custom metadata to a model, you must explicitly pass the result metadata"
+          (testing "the custom metadata of a model applies to its own query if that query has the metadata and the own-query flag"
             (let [query-results (qp/process-query
                                  (assoc model-query :info {:metadata/model-metadata   model-metadata
                                                            :metadata/own-model-query? true}))

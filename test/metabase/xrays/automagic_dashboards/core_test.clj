@@ -414,7 +414,7 @@
                   (:name card)))))))))
 
 (deftest internal-remap-column-of-model-generates-runnable-cards-test
-  (testing "X-ray of a model makes no card from an internal remap column, which a query on the model can't reference"
+  (testing "every card of an X-ray of a model with an internal remap column runs"
     (mt/with-column-remappings [venues.price {1 "US", 2 "FR", 3 "DE", 4 "CA"}]
       (let [mp    (mt/metadata-provider)
             query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
@@ -434,7 +434,7 @@
                     (:name card))))))))))
 
 (deftest external-remap-column-of-model-is-not-a-dimension-test
-  (testing "X-ray of a model makes no card from an external remap column, which a query on the model doesn't return"
+  (testing "X-ray of a model makes no card from an external remap column"
     (mt/with-column-remappings [orders.product_id products.category]
       (let [mp    (mt/metadata-provider)
             query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]

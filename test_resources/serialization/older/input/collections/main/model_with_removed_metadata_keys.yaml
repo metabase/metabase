@@ -1,4 +1,4 @@
-# Columns of a model with `lib/from-model?`, `lib/model-display-name` and `lib/source-display-name`, which are gone.
+# The column keys `lib/from-model?`, `lib/model-display-name` and `lib/source-display-name`, which an import drops.
 name: Removed metadata keys
 entity_id: older_model_removed_k
 creator_id: user@example.com

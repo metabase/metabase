@@ -2,6 +2,7 @@
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [medley.core :as m]
    [metabase.lib.breakout-test]
@@ -858,14 +859,40 @@
               (is (= joined-name
                      (:display-name (m/find-first #(= (:id %) category) (long-returned-columns joined))))))))))))
 
+(deftest ^:parallel renamed-bucketed-column-of-model-test
+  (testing "the name that a model gives a bucketed or binned column is the name before the bucket"
+    (let [orders (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          total  (meta/field-metadata :orders :total)]
+      (doseq [[column bucket-name] [[(lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :month) "Month"]
+                                    [(lib/with-binning total (m/find-first #(= (:display-name %) "10 bins")
+                                                                           (lib/available-binning-strategies orders total)))
+                                     "10 bins"]]
+              :let                 [original-name (:display-name (meta/field-metadata :orders (if (= bucket-name "Month") :created-at :total)))
+                                    query         (lib/breakout orders column)]
+              model-name           [(str original-name ": " bucket-name)
+                                    (str original-name ": final")
+                                    original-name
+                                    "Amount"]]
+        (testing model-name
+          (let [mp    (mock-card-provider meta/metadata-provider 1 :model query
+                                          (edit-column (long-returned-columns query) (:id column) {:display-name model-name}))
+                query (lib/query mp (lib.metadata/card mp 1))]
+            (is (= [(if (str/ends-with? model-name bucket-name)
+                      model-name
+                      (str model-name ": " bucket-name))]
+                   (map #(:display-name (lib/display-info query %)) (lib/breakoutable-columns query))))))))))
+
 (deftest ^:parallel model-column-visibility-test
-  (testing "a model can hide a column, but can't show one that is hidden everywhere"
+  (testing "the visibility that a model gives a column is final, unless queries must not offer the column"
     (let [orders (lib/query meta/metadata-provider (meta/table-metadata :orders))
           total  (meta/id :orders :total)]
       (doseq [[field-visibility model-visibility expected] [[:normal :details-only :details-only]
                                                             [:normal :normal :normal]
+                                                            [:details-only :normal :normal]
+                                                            [:hidden :details-only :details-only]
                                                             [:sensitive :normal :sensitive]
-                                                            [:details-only :normal :details-only]]]
+                                                            [:sensitive :details-only :sensitive]
+                                                            [:retired :normal :retired]]]
         (testing [field-visibility model-visibility]
           (let [mp (-> (lib.tu/merged-mock-metadata-provider
                         meta/metadata-provider

@@ -75,8 +75,8 @@
 
 (mu/defn- measured-by-a-run? :- [:maybe :boolean]
   "Whether the stored column `stored-col` holds what a run measured for the inferred column `col`: a run stored its
-  source type, they have types of the same root, the column's source type is unchanged or unknown, and so is its
-  coercion, which decides the effective type."
+  source type, they have types of the same root and the same coercion, which decides the effective type, and the source
+  type of `col` is that of `stored-col` or unknown."
   [stored-col :- Column
    col        :- Column]
   (and (some? (:database_type stored-col))

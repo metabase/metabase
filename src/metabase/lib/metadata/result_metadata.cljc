@@ -394,17 +394,16 @@
   (for [col (lib.field.util/add-deduplicated-names cols)]
     (assoc col :name (:lib/deduplicated-name col))))
 
-;;; TODO (Cam 6/13/25) -- duplicated/overlapping responsibility with [[metabase.lib.card/merge-model-metadata]] as
-;;; well as [[metabase.lib.field/previous-stage-metadata]] -- find a way to deduplicate these
 (mu/defn- merge-model-metadata :- [:sequential ::kebab-cased-map]
-  "Merge in snake-cased `:metadata/model-metadata`."
+  "Merge the edits in the snake-cased `:metadata/model-metadata` into `cols` if `query` is the model's own query, as
+  `:metadata/own-model-query?` says."
   [query :- ::lib.schema/query
    cols  :- [:sequential ::kebab-cased-map]]
   (let [model-metadata (when (get-in query [:info :metadata/own-model-query?])
                          (some->> (get-in query [:info :metadata/model-metadata])
                                   (lib.card/->card-metadata-columns query)))]
     (if-not (seq model-metadata)
-      cols ; If not a model, nothing to change
+      cols
       (let [last-stage (lib.util/query-stage query -1)
             ;; Assumption: we're in a call path in which fetch-source-query has added this field.
             ;; Fallback: for direct model queries (e.g. viewing a native model), fetch-source-query

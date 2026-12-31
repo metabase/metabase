@@ -252,7 +252,8 @@
        :lib/source                :source/joins
        :lib/join-alias               join-alias
        :lib/original-name         ((some-fn :lib/original-name :name) col)
-       ;; the name of a column of a model can include a join inside the model, which is not visible outside of this join
+       ;; the display name of a column of a joined model can start with the name of a join inside the model; only the
+       ;; name of the join that is made here is shown
        :lib/original-display-name (lib.display-name/strip-join-display-name
                                    (or (:lib/original-display-name col)
                                        (lib.metadata.calculation/display-name

@@ -232,9 +232,9 @@
          :table-id]
         (lib.card/model-preserved-keys true)))
 
-(def ^:private model-join-keys
-  "Keys that say which join inside a source model a column is from. The model leaves them out when the display name of
-  the column doesn't have the name of the join, so these are never merged with what the column had."
+(def ^:private model-origin-keys
+  "Keys that say which join or expression inside a source model a column is from. A model has no join keys for a column
+  whose display name lacks the name of the join, so a column must not keep the ones that it had."
   [:lib/original-expression-name
    :lib/original-fk-field-id
    :lib/original-fk-field-name
@@ -276,11 +276,10 @@
         source-card-col      (when source-card
                                (resolve-in-source-card query source-card col))]
     (cond
-      ;; the metadata of a model can be edited, so it replaces what the query of the model gives the column. This is the
-      ;; only place where that happens: nothing after this has to know that the column is from a model.
+      ;; the metadata of a model can be edited, so it replaces what the query of the model gives the column
       (and source-card-col (= (:type source-card) :model))
-      (merge-metadata [(apply dissoc col model-join-keys)
-                       (select-keys source-card-col (concat model-keys model-join-keys))
+      (merge-metadata [(apply dissoc col model-origin-keys)
+                       (select-keys source-card-col (concat model-keys model-origin-keys))
                        {:lib/card-id had-source-card-id}])
 
       ;; other Cards have no edits, so the query that was spliced in already gives the right metadata. Only the

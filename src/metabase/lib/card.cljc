@@ -139,7 +139,8 @@
   #{})
 
 (defn- updated-result-metadata
-  "Get `:result-metadata` from Card, but merge in updated values of `:active` and `:visibility-type`."
+  "The `:result-metadata` of `card` with the current `:active` and `:visibility-type` of each Field. A model keeps its
+  own `:visibility-type`, which people can edit, except for a column that must not be offered in queries at all."
   [metadata-providerable card]
   (when-let [saved-metadata-cols (not-empty (:result-metadata card))]
     (let [ids                       (into #{} (keep :id) saved-metadata-cols)
@@ -150,9 +151,8 @@
                (when-let [metadata-provider-col (id->metadata-provider-col (:id saved-metadata-col))]
                  (let [visibility-key   (if (contains? saved-metadata-col :base_type) :visibility_type :visibility-type)
                        visibility-type  (:visibility-type metadata-provider-col)
-                       ;; people can hide a column in a model, but can't show one that is hidden everywhere
                        keep-visibility? (and (= (:type card) :model)
-                                             (contains? #{nil :normal} visibility-type)
+                                             (not (contains? #{:sensitive :retired} visibility-type))
                                              (some? (get saved-metadata-col visibility-key)))]
                    (cond-> (select-keys metadata-provider-col [:active])
                      (and (contains? metadata-provider-col :visibility-type)
@@ -188,9 +188,9 @@
     native-model? (conj :id)))
 
 (mu/defn merge-model-metadata :- [:sequential ::lib.schema.metadata/column]
-  "Merge the saved metadata of a model, which people can edit, into the result columns of the model's own query.
-
-  Queries that use the model as their source don't need this: [[card-returned-columns]] already has the edits."
+  "Merge the edits of a model into `result-cols`, the result columns of the model's own query: the values of the
+  [[model-preserved-keys]] that the column of `model-cols` with the same name has. `native-model?` says whether the
+  query of the model is native."
   [result-cols   :- [:maybe [:sequential ::lib.schema.metadata/column]]
    model-cols    :- [:maybe [:sequential ::lib.schema.metadata/column]]
    native-model? :- :boolean]
@@ -216,9 +216,17 @@
    :lib/original-fk-join-alias
    :lib/original-join-alias])
 
+(defn- add-bucket-names
+  "Add the names of the temporal unit and the binning that `col` has from inside a Card to `display-name`."
+  [display-name {:keys [semantic-type inherited-temporal-unit], :lib/keys [original-binning]}]
+  (cond-> display-name
+    inherited-temporal-unit (lib.temporal-bucket/ensure-ends-with-temporal-unit inherited-temporal-unit)
+    original-binning        (lib.binning/ensure-ends-with-binning original-binning semantic-type)))
+
 (defn- keep-display-name
   "Update what the display name of `model-col` is calculated from, so that everything calculated later starts from the
-  display name that the model gives the column, which people can edit."
+  display name that the model gives the column, which people can edit. The names of a join, a temporal unit and a
+  binning that Lib added to the display name are not part of it: Lib adds them again."
   [{:keys [display-name], :lib/keys [original-display-name original-join-alias original-fk-field-id], :as model-col}]
   (let [joined-name? (cond
                        (nil? display-name)  false
@@ -226,11 +234,8 @@
                        original-join-alias  (str/starts-with? display-name (str original-join-alias lib.display-name/join-display-name-separator)))
         own-name     (cond-> display-name
                        joined-name? lib.display-name/strip-join-display-name)
-        ;; e.g. `Created At: Month`; the unit is added again
         calculated?  (and original-display-name
-                          own-name
-                          (or (:inherited-temporal-unit model-col) (:lib/original-binning model-col))
-                          (str/starts-with? own-name (str original-display-name lib.display-name/column-display-name-separator)))]
+                          (= own-name (add-bucket-names original-display-name model-col)))]
     (cond-> model-col
       ;; without these the name of the join is not added
       (not joined-name?)               (as-> $col (apply dissoc $col join-keys))
@@ -260,8 +265,9 @@
             source-card))))))
 
 (defn- same-column?
-  "Whether `col`, a column of a question on a model, is the column `model-col` of that model. The two have the same name,
-  but the question can also have joined columns and expressions with that name."
+  "Whether `col`, a column of a question on a model, can be the column `model-col` of that model, which has the same
+  name. It can't if it is from another join or expression. Metadata without the Lib keys doesn't say where a column is
+  from, so then it can."
   [col model-col]
   ;; IDs can't tell: metadata saved by 55 has wrong ones (#65532), and the ID of a column of a native model can be edited.
   (perf/every? (fn [k]
@@ -284,21 +290,18 @@
     (mapv (fn [col]
             (let [model-col (get name->model-col (:name col))]
               (if (and model-col (same-column? col model-col))
-                (let [temporal-unit (:inherited-temporal-unit col)
-                      binning       (:lib/original-binning col)
-                      model-col     (u/select-non-nil-keys model-col (conj (model-preserved-keys native-model?) :lib/original-display-name))]
-                  (merge col
-                         (cond-> model-col
-                           temporal-unit (m/update-existing :display-name lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit)
-                           binning       (m/update-existing :display-name lib.binning/ensure-ends-with-binning binning (:semantic-type model-col)))))
+                (let [model-col (u/select-non-nil-keys model-col (conj (model-preserved-keys native-model?) :lib/original-display-name))
+                      col       (merge col model-col)]
+                  (m/update-existing col :display-name add-bucket-names col))
                 col)))
           cols)))
 
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
-  "The columns that a query that uses `card` as its source gets, from the saved metadata of `card`. They are final: a
-  query doesn't have to know whether they are from a model, or merge anything else into them.
+  "The columns that Lib gives a query that uses `card` as its source, with the edits of a model applied, so that the
+  query doesn't have to know whether they are from a model. They come from the saved metadata of `card`, or from its
+  query if it has none. If the saved metadata of a question is old, its results can have newer values.
 
-  The saved metadata can also have the columns that remappings add to the Card's own results; those are left out."
+  The columns that remappings add to the Card's own results are left out."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card                  :- ::lib.schema.metadata/card]
   (when-not (contains? *card-metadata-columns-card-ids* (:id card))

@@ -39,7 +39,8 @@
         query-results (qp/process-query
                        (cond-> dataset_query
                          (= card-type :model)
-                         (assoc-in [:info :metadata/model-metadata] result_metadata)))
+                         (update :info merge {:metadata/model-metadata   result_metadata
+                                              :metadata/own-model-query? true})))
         png-bytes     (channel.render/render-pulse-card-to-png (channel.render/defaulted-timezone card)
                                                                card
                                                                query-results
