@@ -43,6 +43,7 @@ const BaseQuestionDownloadPopover = ({
   dashcardId,
   visualizationSettings,
   editedQuestionId,
+  storedCardId,
   variant = "subtle",
   floating,
   formatPreference,
@@ -59,6 +60,7 @@ const BaseQuestionDownloadPopover = ({
     token,
     visualizationSettings,
     editedQuestionId,
+    storedCardId,
   });
 
   return (

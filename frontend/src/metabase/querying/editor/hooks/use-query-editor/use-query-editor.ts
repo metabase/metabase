@@ -54,6 +54,7 @@ export function useQueryEditor({
   );
   const {
     result,
+    lastRunQuestion,
     rawSeries,
     isRunnable: isQueryRunnable,
     isRunning,
@@ -66,6 +67,20 @@ export function useQueryEditor({
     onChangeUiState,
     onRunQueryStart,
     editedQuestionId,
+  );
+  const renderedEditedQuestionId = useMemo(
+    () =>
+      lastRunQuestion
+        ? getPreExistingQuestionId(
+            requiredFilterOptions?.originalQuestion,
+            lastRunQuestion,
+          )
+        : editedQuestionId,
+    [
+      requiredFilterOptions?.originalQuestion,
+      lastRunQuestion,
+      editedQuestionId,
+    ],
   );
   const isRunnable = isQueryRunnable && !requiredFilter?.violation;
   const runQuery = useCallback(async () => {
@@ -94,6 +109,7 @@ export function useQueryEditor({
     question,
     requiredFilter,
     editedQuestionId,
+    renderedEditedQuestionId,
     error,
     result,
     rawSeries,

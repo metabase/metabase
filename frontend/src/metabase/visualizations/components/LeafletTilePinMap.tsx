@@ -9,7 +9,7 @@ import {
 } from "metabase/embedding-sdk/config";
 import { EmbeddingEntityContext } from "metabase/embedding/context";
 import { isWithinIframe } from "metabase/utils/iframe";
-import type { DashboardId } from "metabase-types/api";
+import type { CardId, DashboardId } from "metabase-types/api";
 
 import { getTileUrl } from "../lib/map";
 
@@ -65,6 +65,8 @@ interface LeafletTilePinMapProps extends LeafletMapProps {
   dashcard?: {
     id?: number | null;
   } | null;
+  editedQuestionId?: CardId;
+  storedCardId?: CardId;
 }
 
 // Narrow `this.context` to the EmbeddingEntityContext value type via
@@ -129,7 +131,8 @@ export class LeafletTilePinMap extends LeafletMap<LeafletTilePinMapProps> {
     }
 
     const { card, data } = datasetResult;
-    const cardId = card.id;
+    const { dashboard, dashcard, editedQuestionId, storedCardId } = this.props;
+    const cardId = card.id ?? storedCardId;
 
     const { latitudeIndex, longitudeIndex } = this._getLatLonIndexes();
     const latitudeField = data.cols[latitudeIndex];
@@ -142,7 +145,6 @@ export class LeafletTilePinMap extends LeafletMap<LeafletTilePinMapProps> {
     const latFieldParam = JSON.stringify(latitudeField.field_ref);
     const lonFieldParam = JSON.stringify(longitudeField.field_ref);
 
-    const { dashboard, dashcard } = this.props;
     // EmbeddingEntityContext is only available under embedding environment
     const { uuid, token } = this.context ?? {};
 
@@ -155,6 +157,7 @@ export class LeafletTilePinMap extends LeafletMap<LeafletTilePinMapProps> {
       latField: latFieldParam,
       lonField: lonFieldParam,
       datasetQuery: card?.dataset_query,
+      editedQuestionId,
       uuid: uuid ?? undefined,
       token: token ?? undefined,
       parameters: datasetResult.json_query?.parameters ?? [],

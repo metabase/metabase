@@ -1,4 +1,5 @@
-import { useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -26,11 +27,13 @@ import {
   Select,
   Stack,
   Text,
+  Title,
   rem,
 } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type {
   Field,
+  FieldId,
   Segment,
   SegmentId,
   Table,
@@ -41,6 +44,7 @@ import { useRequiredFilterUpdateHandlers } from "./use-required-filter-update-ha
 import {
   type RequiredFieldState,
   type TableFieldQueryContext,
+  canKeepRelativeDateDefault,
   getDefaultValueDisplayName,
   getPickerValue,
   getRequiredFieldState,
@@ -66,7 +70,7 @@ interface TableRequiredFilterSettingsProps {
 }
 
 /**
- * Controls that set a table's required field, optional default value, and
+ * Controls that set a table's required field, optional default filter, and
  * default segment. Each change saves at once.
  */
 export function TableRequiredFilterSettings({
@@ -76,6 +80,8 @@ export function TableRequiredFilterSettings({
   onCreateSegmentClick,
   onUpdate,
 }: TableRequiredFilterSettingsProps) {
+  const [pendingAutoOpenFieldId, setPendingAutoOpenFieldId] =
+    useState<FieldId | null>(null);
   const fieldId = table.required_filter_field_id;
   const isFieldInTable = table.fields?.some((field) => field.id === fieldId);
   const {
@@ -97,45 +103,78 @@ export function TableRequiredFilterSettings({
     handleDefaultSegmentChange,
   } = useRequiredFilterUpdateHandlers({ table, onUpdate });
 
+  useEffect(() => {
+    setPendingAutoOpenFieldId(null);
+  }, [table.id]);
+
+  const handleSelectField = (field: Field | null) => {
+    const currentField =
+      fieldState.type === "on" || fieldState.type === "off"
+        ? fieldState.field
+        : undefined;
+    const willKeepDefault = canKeepRelativeDateDefault(
+      currentField,
+      field,
+      table.required_filter_default,
+    );
+    const isDifferentField = field?.id !== table.required_filter_field_id;
+
+    setPendingAutoOpenFieldId(
+      field !== null && isDifferentField && !willKeepDefault ? field.id : null,
+    );
+    void handleFieldChange(field);
+  };
+
   const hasDefaultValueRow =
     fieldState.type === "on" || fieldState.type === "off";
   const segments = useMemo(() => table.segments ?? [], [table.segments]);
 
   return (
     <Stack gap="xl">
-      <Stack gap={0}>
-        <RequiredFieldSelect
-          table={table}
-          fieldState={fieldState}
+      <Stack gap="md">
+        <SectionHeader
+          title={t`Required filter`}
+          description={t`New questions on this table must filter on this field.`}
           disabled={disabled}
-          isUpdating={isUpdating}
-          onChange={handleFieldChange}
-          onRetry={refetchMissingField}
         />
-        {hasDefaultValueRow && (
-          <>
-            <Flex ml={rem(12)}>
-              <Icon
-                name="sub_input"
-                width={2}
-                height={16}
-                color="border-neutral"
-                aria-hidden
-              />
-            </Flex>
-            <Box pl="lg">
-              <DefaultValueInput
-                key={fieldState.field.id}
-                table={table}
-                field={fieldState.field}
-                disabled={disabled}
-                isUpdating={isUpdating}
-                value={table.required_filter_default ?? null}
-                onChange={handleDefaultValueChange}
-              />
-            </Box>
-          </>
-        )}
+
+        <Stack gap={0}>
+          <RequiredFieldSelect
+            table={table}
+            fieldState={fieldState}
+            disabled={disabled}
+            isUpdating={isUpdating}
+            onChange={handleSelectField}
+            onRetry={refetchMissingField}
+          />
+
+          {hasDefaultValueRow && (
+            <>
+              <Flex ml={rem(12)}>
+                <Icon
+                  name="sub_input"
+                  width={2}
+                  height={16}
+                  color="border-neutral"
+                  aria-hidden
+                />
+              </Flex>
+              <Box pl="lg">
+                <DefaultValueInput
+                  key={fieldState.field.id}
+                  table={table}
+                  field={fieldState.field}
+                  disabled={disabled}
+                  isUpdating={isUpdating}
+                  autoOpen={pendingAutoOpenFieldId === fieldState.field.id}
+                  value={table.required_filter_default ?? null}
+                  onChange={handleDefaultValueChange}
+                  onAutoOpenHandled={() => setPendingAutoOpenFieldId(null)}
+                />
+              </Box>
+            </>
+          )}
+        </Stack>
       </Stack>
 
       <DefaultSegmentSelect
@@ -147,6 +186,35 @@ export function TableRequiredFilterSettings({
         onCreateSegmentClick={onCreateSegmentClick}
         onChange={handleDefaultSegmentChange}
       />
+    </Stack>
+  );
+}
+
+function SectionHeader({
+  id,
+  title,
+  description,
+  disabled,
+}: {
+  id?: string;
+  title: string;
+  description: ReactNode;
+  disabled: boolean;
+}) {
+  return (
+    <Stack gap={4}>
+      <Title
+        id={id}
+        order={5}
+        fz="md"
+        fw={700}
+        c={disabled ? "text-disabled" : undefined}
+      >
+        {title}
+      </Title>
+      <Text size="sm" c="text-secondary">
+        {description}
+      </Text>
     </Stack>
   );
 }
@@ -188,8 +256,8 @@ function RequiredFieldSelect({
         disabled={disabled || isLoading}
         readOnly={isUpdating}
         aria-busy={isUpdating || undefined}
-        label={t`Required field`}
-        description={t`New questions on this table must filter on this field. Existing questions are not changed.`}
+        label={t`Field that must be filtered on`}
+        labelProps={{ fz: "sm", fw: 600 }}
         data={selectData}
         value={value}
         placeholder={placeholder}
@@ -286,8 +354,10 @@ interface DefaultValueInputProps {
   field: Field;
   disabled: boolean;
   isUpdating: boolean;
+  autoOpen: boolean;
   value: TableRequiredFilterDefault | null;
   onChange: (value: TableRequiredFilterDefault | null) => void;
+  onAutoOpenHandled: () => void;
 }
 
 function DefaultValueInput({
@@ -295,8 +365,10 @@ function DefaultValueInput({
   field,
   disabled,
   isUpdating,
+  autoOpen,
   value,
   onChange,
+  onAutoOpenHandled,
 }: DefaultValueInputProps) {
   const [isOpen, setIsOpen] = useState(false);
   const labelId = useId();
@@ -317,6 +389,14 @@ function DefaultValueInput({
   const leftIcon = isRelativeDate
     ? "calendar"
     : (getFieldIcon(field) ?? "filter");
+  const latestOnAutoOpenHandled = useLatest(onAutoOpenHandled);
+
+  useEffect(() => {
+    if (autoOpen && canOpen) {
+      setIsOpen(true);
+      latestOnAutoOpenHandled.current();
+    }
+  }, [autoOpen, canOpen, latestOnAutoOpenHandled]);
 
   const handleSelectDefault = (nextDefault: TableRequiredFilterDefault) => {
     setIsOpen(false);
@@ -325,10 +405,13 @@ function DefaultValueInput({
 
   return (
     <Input.Wrapper
-      label={t`Default value (optional)`}
-      description={t`People can change this value, but they can't remove the filter. Without a default, they'll need to choose a value before running a question.`}
+      label={t`Default filter (Recommended)`}
+      description={t`Without a default, people will need to pick a filter on this field before querying this table.`}
+      descriptionProps={{ c: "text-secondary" }}
       labelProps={{
         id: labelId,
+        fz: "sm",
+        fw: 600,
         c: disabled ? "text-disabled" : undefined,
       }}
     >
@@ -354,7 +437,7 @@ function DefaultValueInput({
               canClear ? (
                 <Input.ClearButton
                   c="text-secondary"
-                  aria-label={t`Clear default value`}
+                  aria-label={t`Clear default filter`}
                   onClick={(event) => {
                     event.stopPropagation();
                     setIsOpen(false);
@@ -374,7 +457,7 @@ function DefaultValueInput({
               {displayName !== undefined ? (
                 displayName
               ) : (
-                <Input.Placeholder>{t`No default value`}</Input.Placeholder>
+                <Input.Placeholder>{t`No default filter`}</Input.Placeholder>
               )}
             </span>
           </Input>
@@ -522,6 +605,7 @@ function DefaultSegmentSelect({
   onCreateSegmentClick,
   onChange,
 }: DefaultSegmentSelectProps) {
+  const titleId = useId();
   const hasSelectedSegment =
     selectedSegmentId !== null &&
     segments.some((segment) => segment.id === selectedSegmentId);
@@ -550,6 +634,15 @@ function DefaultSegmentSelect({
     t`New questions start with this segment. People can remove it.`
   );
 
+  const header = (
+    <SectionHeader
+      id={titleId}
+      title={t`Default segment`}
+      description={description}
+      disabled={disabled}
+    />
+  );
+
   const createSegmentLink =
     hasNoSegments && createSegmentHref !== undefined ? (
       <Anchor
@@ -564,16 +657,10 @@ function DefaultSegmentSelect({
 
   if (hasNoSegments && selectedSegmentId === null) {
     return (
-      <Input.Wrapper
-        labelElement="div"
-        label={t`Default segment`}
-        description={description}
-        labelProps={{
-          c: disabled ? "text-disabled" : undefined,
-        }}
-      >
+      <Stack gap="xs">
+        {header}
         {createSegmentLink}
-      </Input.Wrapper>
+      </Stack>
     );
   }
 
@@ -582,29 +669,33 @@ function DefaultSegmentSelect({
     : (selectedSegmentId?.toString() ?? NONE);
 
   return (
-    <Box>
-      <Select
-        disabled={disabled}
-        readOnly={isUpdating}
-        aria-busy={isUpdating || undefined}
-        label={t`Default segment`}
-        description={description}
-        searchable
-        allowDeselect={false}
-        nothingFoundMessage={t`No matching segments`}
-        data={selectData}
-        value={selectValue}
-        placeholder={
-          hasUnavailableSelectedSegment ? t`Unavailable segment` : undefined
-        }
-        leftSection={hasSelectedSegment ? <Icon name="segment" /> : undefined}
-        onChange={(nextValue) => {
-          onChange(
-            nextValue === null || nextValue === NONE ? null : Number(nextValue),
-          );
-        }}
-      />
-      {createSegmentLink !== null && <Box mt="xs">{createSegmentLink}</Box>}
-    </Box>
+    <Stack gap="md">
+      {header}
+      <Box>
+        <Select
+          disabled={disabled}
+          readOnly={isUpdating}
+          aria-busy={isUpdating || undefined}
+          aria-labelledby={titleId}
+          searchable
+          allowDeselect={false}
+          nothingFoundMessage={t`No matching segments`}
+          data={selectData}
+          value={selectValue}
+          placeholder={
+            hasUnavailableSelectedSegment ? t`Unavailable segment` : undefined
+          }
+          leftSection={hasSelectedSegment ? <Icon name="segment" /> : undefined}
+          onChange={(nextValue) => {
+            onChange(
+              nextValue === null || nextValue === NONE
+                ? null
+                : Number(nextValue),
+            );
+          }}
+        />
+        {createSegmentLink !== null && <Box mt="xs">{createSegmentLink}</Box>}
+      </Box>
+    </Stack>
   );
 }

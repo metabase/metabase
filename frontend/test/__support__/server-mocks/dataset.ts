@@ -8,6 +8,7 @@ import type {
   NativeDatasetResponse,
   ParameterId,
   ParameterValues,
+  TableExportFormat,
 } from "metabase-types/api";
 import type { MockDatasetOpts } from "metabase-types/api/mocks";
 import { createMockDataset } from "metabase-types/api/mocks";
@@ -36,6 +37,13 @@ export function setupAdhocPivotQueryEndpoint(
   fetchMock.post("path:/api/dataset/pivot", response, {
     name: "dataset-pivot-post",
   });
+}
+
+export function setupAdhocQueryDownloadEndpoint(
+  type: TableExportFormat,
+  response: MockResponse<Record<string, never> | Response | number> = {},
+) {
+  fetchMock.post(`path:/api/dataset/${type}`, response);
 }
 
 export function setupAdhocQueryMetadataEndpoint(

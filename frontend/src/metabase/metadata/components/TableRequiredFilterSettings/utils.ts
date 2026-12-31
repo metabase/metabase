@@ -105,6 +105,25 @@ export function isRelativeDateDefault(
 }
 
 /**
+ * Whether changing the required field from `currentField` to `nextField` can
+ * keep `currentDefault` (both are date fields and the default is relative).
+ */
+export function canKeepRelativeDateDefault(
+  currentField: Field | undefined,
+  nextField: Field | null,
+  currentDefault: TableRequiredFilterDefault | null | undefined,
+): boolean {
+  return (
+    nextField !== null &&
+    currentField !== undefined &&
+    isRelativeDateField(currentField) &&
+    isRelativeDateField(nextField) &&
+    currentDefault != null &&
+    isRelativeDateDefault(currentDefault)
+  );
+}
+
+/**
  * Builds the `metabase-lib` query and column metadata for a table field, or
  * `undefined` when the metadata provider has not hydrated them yet.
  */

@@ -7,6 +7,7 @@ import {
   getFirstQueryResult,
   getPreExistingQuestionId,
   getQuestion,
+  getRequiredFilterStoredCardId,
   getVisualizationSettings,
 } from "../../../store/selectors";
 import { QuestionDownloadPopover } from "../../QuestionDownloadPopover";
@@ -16,6 +17,7 @@ export const ViewFooterDownloadWidget = () => {
   const result = useSelector(getFirstQueryResult);
   const visualizationSettings = useSelector(getVisualizationSettings);
   const editedQuestionId = useSelector(getPreExistingQuestionId);
+  const storedCardId = useSelector(getRequiredFilterStoredCardId);
 
   return (
     question &&
@@ -29,6 +31,7 @@ export const ViewFooterDownloadWidget = () => {
         dashcardId={question.card().dashcardId}
         dashboardId={question.card().dashboardId}
         editedQuestionId={editedQuestionId}
+        storedCardId={storedCardId}
       />
     )
   );

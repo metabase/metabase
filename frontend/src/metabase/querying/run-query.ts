@@ -34,9 +34,12 @@ type RunQuestionQueryOptions = {
   queryParamsOverride?: Record<string, unknown>;
   /** The saved question that `question` is an unsaved edit of. */
   editedQuestionId?: CardId;
+  /** The saved card id to query when `question` lost its id on a visual-only edit. */
+  storedCardId?: CardId;
 };
 
 type SavedCardQueryOptions = {
+  cardId: CardId;
   parameters: unknown[];
   ignoreCache?: boolean;
   token?: string | null;
@@ -120,6 +123,7 @@ function runSavedCardQuery(
   dispatch: Dispatch,
   question: Question,
   {
+    cardId,
     parameters,
     ignoreCache,
     token,
@@ -148,7 +152,7 @@ function runSavedCardQuery(
     // The casts below are needed because the shared request types require
     // `cardId`; we keep that contract strict for every other (authenticated)
     // caller and override it only here, on the guest-embed path.
-    ...(token ? { token } : { cardId: question.id() }),
+    ...(token ? { token } : { cardId }),
     ...queryParamsOverride,
   };
 
@@ -173,6 +177,19 @@ function runSavedCardQuery(
   );
 }
 
+export function getSavedCardId(
+  question: Question,
+  storedCardId: CardId | undefined,
+): CardId | undefined {
+  if (question.isSaved()) {
+    return question.id();
+  }
+  if (!shouldUsePivotEndpoint(question)) {
+    return storedCardId;
+  }
+  return undefined;
+}
+
 export async function runQuestionQuery(
   question: Question,
   {
@@ -183,6 +200,7 @@ export async function runQuestionQuery(
     ignoreCache = false,
     queryParamsOverride = {},
     editedQuestionId,
+    storedCardId,
   }: RunQuestionQueryOptions,
 ): Promise<[Dataset]> {
   fetchGoalSourceResults(
@@ -192,7 +210,8 @@ export async function runQuestionQuery(
     { ignoreCache },
   );
 
-  const canUseCardApiEndpoint = !isDirty && question.isSaved();
+  const savedCardId = getSavedCardId(question, storedCardId);
+  const canUseCardApiEndpoint = !isDirty && savedCardId !== undefined;
   const parameters = normalizeParameters(question.parameters());
 
   if (canUseCardApiEndpoint) {
@@ -202,6 +221,7 @@ export async function runQuestionQuery(
           dispatch,
           question,
           {
+            cardId: savedCardId,
             parameters,
             ignoreCache,
             token,

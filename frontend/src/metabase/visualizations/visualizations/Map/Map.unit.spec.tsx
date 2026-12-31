@@ -15,6 +15,7 @@ import Visualization from "metabase/visualizations/components/Visualization";
 import { registerVisualizations } from "metabase/visualizations/register";
 import { loadVisualizationComponents } from "metabase/viz-core";
 import type {
+  CardId,
   DatasetColumn,
   RawSeries,
   RowValue,
@@ -37,18 +38,46 @@ const MAP_HEIGHT = 800;
 type SetupOpts = {
   rawSeries: RawSeries;
   isDashboard?: boolean;
+  editedQuestionId?: CardId;
+  storedCardId?: CardId;
 };
 
-function setup({ rawSeries, isDashboard = false }: SetupOpts) {
+function setup({
+  rawSeries,
+  isDashboard = false,
+  editedQuestionId,
+  storedCardId,
+}: SetupOpts) {
   const { rerender } = renderWithProviders(
-    <Visualization rawSeries={rawSeries} isDashboard={isDashboard} />,
+    <Visualization
+      rawSeries={rawSeries}
+      isDashboard={isDashboard}
+      editedQuestionId={editedQuestionId}
+      storedCardId={storedCardId}
+    />,
     { storeInitialState: createMockState({ settings: mockSettings() }) },
   );
 
   return {
-    rerender: (nextRawSeries: RawSeries) =>
+    rerender: (
+      nextRawSeries: RawSeries,
+      nextIds?: Pick<SetupOpts, "editedQuestionId" | "storedCardId">,
+    ) =>
       rerender(
-        <Visualization rawSeries={nextRawSeries} isDashboard={isDashboard} />,
+        <Visualization
+          rawSeries={nextRawSeries}
+          isDashboard={isDashboard}
+          editedQuestionId={
+            nextIds && "editedQuestionId" in nextIds
+              ? nextIds.editedQuestionId
+              : editedQuestionId
+          }
+          storedCardId={
+            nextIds && "storedCardId" in nextIds
+              ? nextIds.storedCardId
+              : storedCardId
+          }
+        />,
       ),
   };
 }
@@ -406,6 +435,79 @@ describe("Map", () => {
             PEOPLE.LONGITUDE,
             { "base-type": "type/Float" },
           ]),
+        );
+      });
+
+      it("passes editedQuestionId as question-id on ad-hoc pin tile URLs and updates on rerender", async () => {
+        const rawSeries = getMapSeries({ cols, rows, settings });
+        rawSeries[0].card = { ...rawSeries[0].card, id: undefined };
+
+        const { rerender } = setup({ rawSeries, editedQuestionId: 42 });
+
+        await waitFor(() =>
+          expect(
+            screen
+              .getAllByRole("presentation")
+              .some(
+                (tile) =>
+                  tile.getAttribute("src")?.startsWith("/api/tiles/") &&
+                  new URL(
+                    String(tile.getAttribute("src")),
+                    "http://localhost",
+                  ).searchParams.get("question-id") === "42",
+              ),
+          ).toBe(true),
+        );
+
+        rerender(rawSeries, { editedQuestionId: 99 });
+
+        await waitFor(() =>
+          expect(
+            screen
+              .getAllByRole("presentation")
+              .some(
+                (tile) =>
+                  tile.getAttribute("src")?.startsWith("/api/tiles/") &&
+                  new URL(
+                    String(tile.getAttribute("src")),
+                    "http://localhost",
+                  ).searchParams.get("question-id") === "99",
+              ),
+          ).toBe(true),
+        );
+      });
+
+      it("uses storedCardId to request saved-card pin tiles when an unsaved visual edit has no card id", async () => {
+        const rawSeries = getMapSeries({ cols, rows, settings });
+        rawSeries[0].card = { ...rawSeries[0].card, id: undefined };
+
+        const { rerender } = setup({ rawSeries, storedCardId: 77 });
+
+        await waitFor(() =>
+          expect(
+            screen
+              .getAllByRole("presentation")
+              .some((tile) =>
+                tile.getAttribute("src")?.startsWith("/api/tiles/77/"),
+              ),
+          ).toBe(true),
+        );
+
+        rerender(rawSeries, { storedCardId: undefined });
+
+        await waitFor(() =>
+          expect(
+            screen.getAllByRole("presentation").some((tile) => {
+              const src = tile.getAttribute("src");
+              return (
+                Boolean(src?.startsWith("/api/tiles/")) &&
+                !src?.startsWith("/api/tiles/77/") &&
+                new URL(String(src), "http://localhost").searchParams.has(
+                  "query",
+                )
+              );
+            }),
+          ).toBe(true),
         );
       });
 

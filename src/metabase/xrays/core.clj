@@ -13,8 +13,7 @@
 (comment
   metabase.xrays.api.automagic-dashboards/keep-me
   metabase.xrays.automagic-dashboards.populate/keep-me
-  metabase.xrays.automagic-dashboards.util/keep-me
-  metabase.xrays.related/keep-me)
+  metabase.xrays.automagic-dashboards.util/keep-me)
 
 (p/import-vars
  [metabase.xrays.api.automagic-dashboards

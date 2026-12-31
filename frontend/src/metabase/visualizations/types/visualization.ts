@@ -12,6 +12,7 @@ import type {
 import type { BrushClickObject } from "metabase-lib/query/types";
 import type Question from "metabase-lib/v1/Question";
 import type {
+  CardId,
   Dashboard,
   DashboardCard,
   DatasetColumn,
@@ -68,6 +69,8 @@ export interface VisualizationProps {
   dashboard?: Dashboard;
   dashcard?: DashboardCard;
   card: SeriesCard;
+  editedQuestionId?: CardId;
+  storedCardId?: CardId;
   getHref?: () => string | undefined;
   getCardHref?: (nextCard: SeriesCard) => string | undefined;
   data: DatasetData;
@@ -153,6 +156,8 @@ export interface VisualizationProps {
 export type VisualizationPassThroughProps = {
   // frontend/src/metabase/query_builder/components/VisualizationResult.jsx
   canToggleSeriesVisibility?: boolean;
+  editedQuestionId?: CardId;
+  storedCardId?: CardId;
   isObjectDetail?: boolean;
   isQueryBuilder?: boolean;
   isStandaloneQuestion?: boolean;

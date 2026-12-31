@@ -24,34 +24,36 @@ export function useQueryResults(
   const abortRef = useRef<() => void>(undefined);
   const uiStateRef = useLatest(uiState);
 
-  const { rawSeries, isRunnable, isResultDirty } = useMemo(() => {
-    const lastRunQuestion = lastRunQuery
-      ? Question.create({
-          metadata: question.metadata(),
-          dataset_query: lastRunQuery,
-          cardType: question.type(),
-          display: question.display(),
-          visualization_settings: question.settings(),
-        })
-      : null;
-    const rawSeries =
-      lastRunQuestion && lastRunResult
-        ? [{ card: lastRunQuestion.card(), data: lastRunResult.data }]
+  const { lastRunQuestion, rawSeries, isRunnable, isResultDirty } =
+    useMemo(() => {
+      const lastRunQuestion = lastRunQuery
+        ? Question.create({
+            metadata: question.metadata(),
+            dataset_query: lastRunQuery,
+            cardType: question.type(),
+            display: question.display(),
+            visualization_settings: question.settings(),
+          })
         : null;
-    const isRunnable = Lib.canRun(question.query(), question.type());
-    const isResultDirty =
-      lastRunQuestion == null ||
-      !Lib.areQueriesEqual(
-        question.datasetQuery(),
-        lastRunQuestion.datasetQuery(),
-      );
+      const rawSeries =
+        lastRunQuestion && lastRunResult
+          ? [{ card: lastRunQuestion.card(), data: lastRunResult.data }]
+          : null;
+      const isRunnable = Lib.canRun(question.query(), question.type());
+      const isResultDirty =
+        lastRunQuestion == null ||
+        !Lib.areQueriesEqual(
+          question.datasetQuery(),
+          lastRunQuestion.datasetQuery(),
+        );
 
-    return {
-      rawSeries,
-      isRunnable,
-      isResultDirty,
-    };
-  }, [question, lastRunResult, lastRunQuery]);
+      return {
+        lastRunQuestion,
+        rawSeries,
+        isRunnable,
+        isResultDirty,
+      };
+    }, [question, lastRunResult, lastRunQuery]);
 
   const runQuery = async () => {
     const runQuestion = getQuestionToRun(question, uiState.selectionRange);
@@ -85,6 +87,7 @@ export function useQueryResults(
 
   return {
     result: lastRunResult,
+    lastRunQuestion,
     rawSeries,
     isRunnable,
     isRunning,

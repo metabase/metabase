@@ -59,6 +59,8 @@ export interface DownloadQueryResultsOpts {
   visualizationSettings?: VisualizationSettings;
   /** The saved question that an ad-hoc `question` is an unsaved edit of. */
   editedQuestionId?: CardId;
+  /** The saved card id to export when `question` lost its id on a visual-only edit. */
+  storedCardId?: CardId;
 }
 
 interface DownloadQueryResultsParams {
@@ -143,8 +145,9 @@ const getDownloadedResourceType = ({
   documentUuid,
   documentId,
   question,
+  storedCardId,
 }: Partial<DownloadQueryResultsOpts>): DownloadedResourceInfo => {
-  const cardId = question?.id();
+  const cardId = question?.id() ?? storedCardId;
   const hasUuid = uuid != null || documentUuid != null;
   const hasToken = token != null;
 
@@ -486,8 +489,9 @@ export const getDatasetParams = ({
   result,
   visualizationSettings,
   editedQuestionId,
+  storedCardId,
 }: DownloadQueryResultsOpts): DownloadQueryResultsParams => {
-  const cardId = question.id();
+  const cardId = question.id() ?? storedCardId;
 
   const exportParams: ExportParams = {
     format_rows: enableFormatting,
@@ -503,6 +507,7 @@ export const getDatasetParams = ({
     documentUuid,
     documentId,
     question,
+    storedCardId,
   });
 
   // Public links use special endpoints that use uuids instead of ids

@@ -7,6 +7,7 @@ export {
   getRequiredColumnName,
   getRequiredFilterMessage,
   getRequiredFilterState,
+  getRequiredFilterStoredCardId,
   getSaveRequiredFilterViolation,
   isLockedRequiredFilter,
   withRequiredFilterDefault,

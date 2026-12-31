@@ -2,7 +2,12 @@ import fetchMock from "fetch-mock";
 
 import { getMainStore } from "__support__/entities-store";
 import { createMockMetadataFromState } from "__support__/metadata";
-import { setupGoalSourceResultsEndpoint } from "__support__/server-mocks";
+import {
+  setupAdhocPivotQueryEndpoint,
+  setupAdhocQueryEndpoint,
+  setupCardQueryEndpoints,
+  setupGoalSourceResultsEndpoint,
+} from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { waitFor } from "__support__/ui";
@@ -557,6 +562,49 @@ describe("metabase/querying/run-query > runQuestionQuery", () => {
       });
 
       expect(result).toEqual([{ error: errorMessage, status: 400 }]);
+    });
+
+    it("uses the stored card endpoint for a visual-only edit that lost its id", async () => {
+      const saved = createMockSavedQuestion();
+      const visualEdit = saved.withoutNameAndId().setDisplay("bar");
+      setupCardQueryEndpoints(saved.card(), createMockDataset());
+
+      await runQuestionQuery(visualEdit, {
+        dispatch: getRtkStore().dispatch,
+        signal: new AbortController().signal,
+        isDirty: false,
+        storedCardId: saved.id(),
+      });
+
+      expect(
+        fetchMock.callHistory.calls(`path:/api/card/${saved.id()}/query`),
+      ).toHaveLength(1);
+    });
+
+    it("uses the ad-hoc endpoint when the query is dirty or switched to an unsaved pivot", async () => {
+      const saved = createMockSavedQuestion();
+      const dirtyEdit = saved.withoutNameAndId();
+      const pivotEdit = saved.withoutNameAndId().setDisplay("pivot");
+      setupAdhocQueryEndpoint(createMockDataset());
+      setupAdhocPivotQueryEndpoint(createMockDataset());
+
+      await runQuestionQuery(dirtyEdit, {
+        dispatch: getRtkStore().dispatch,
+        signal: new AbortController().signal,
+        isDirty: true,
+        storedCardId: saved.id(),
+      });
+      await runQuestionQuery(pivotEdit, {
+        dispatch: getRtkStore().dispatch,
+        signal: new AbortController().signal,
+        isDirty: false,
+        storedCardId: saved.id(),
+      });
+
+      expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(1);
+      expect(
+        fetchMock.callHistory.calls("path:/api/dataset/pivot"),
+      ).toHaveLength(1);
     });
   });
 });

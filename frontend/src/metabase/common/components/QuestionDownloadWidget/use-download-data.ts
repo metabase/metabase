@@ -20,6 +20,7 @@ export type UseDownloadDataParams = Pick<
   | "params"
   | "visualizationSettings"
   | "editedQuestionId"
+  | "storedCardId"
 >;
 
 type HandleDataDownloadParams = Pick<
@@ -39,6 +40,7 @@ export const useDownloadData = ({
   params,
   visualizationSettings,
   editedQuestionId,
+  storedCardId,
 }: UseDownloadDataParams): AsyncFnReturn<
   (options: HandleDataDownloadParams) => Promise<void>
 > => {
@@ -66,6 +68,7 @@ export const useDownloadData = ({
           params,
           visualizationSettings,
           editedQuestionId,
+          storedCardId,
         }),
       );
     },
@@ -78,6 +81,7 @@ export const useDownloadData = ({
       params,
       question,
       result,
+      storedCardId,
       token,
       uuid,
       visualizationSettings,

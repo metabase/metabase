@@ -25,6 +25,9 @@ const ALLOWED_VISUALIZATION_PROPS = [
   "zoomedRowIndex",
   // Legend
   "hideLegend",
+  // Map tiles
+  "editedQuestionId",
+  "storedCardId",
 ] as const;
 
 export function VisualizationResult(props: QueryVisualizationProps) {

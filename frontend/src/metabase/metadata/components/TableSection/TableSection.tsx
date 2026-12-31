@@ -228,11 +228,10 @@ function TableActionsRow({
   onSyncOptionsClick,
 }: TableActionsRowProps) {
   return (
-    <Group gap="sm" wrap="wrap">
+    <Group gap="md" wrap="wrap">
       <Button
-        aria-label={t`Required filter`}
-        leftSection={<Icon name="filter" />}
         px="sm"
+        leftSection={<Icon name="filter" />}
         onClick={onRequiredFilterClick}
       >
         {t`Required filter`}
@@ -240,9 +239,8 @@ function TableActionsRow({
 
       {showSyncOptions && (
         <Button
-          aria-label={t`Sync options`}
-          leftSection={<Icon name="gear_settings_filled" />}
           px="sm"
+          leftSection={<Icon name="gear_settings_filled" />}
           onClick={onSyncOptionsClick}
         >
           {t`Sync options`}

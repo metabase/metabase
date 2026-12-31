@@ -1,6 +1,7 @@
 import { c } from "ttag";
 
 import { getSaveAsNewRequiredFilterViolation } from "metabase/common/components/SaveQuestionForm/util";
+import { getSavedCardId } from "metabase/querying/run-query";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { CardId } from "metabase-types/api";
@@ -10,14 +11,10 @@ import type {
   TableQueryWithRequiredFilter,
 } from "./types";
 
-/**
- * The required filter rule as it applies to `question`, where `originalQuestion` is the saved question that a person
- * edits, or null for a new question.
- */
-export function getRequiredFilterState(
+function getEnforcedRequiredFilterViolation(
   question: Question,
   originalQuestion: Question | null | undefined,
-): RequiredFilterState {
+): { isEnforced: boolean; violation: Lib.RequiredFilterViolation | null } {
   const query = question.query();
   const isEnforced =
     originalQuestion == null ||
@@ -26,16 +23,71 @@ export function getRequiredFilterState(
       originalQuestion.card().created_at,
       originalQuestion.query(),
     );
+  return {
+    isEnforced,
+    violation: isEnforced ? Lib.requiredFilterViolation(query) : null,
+  };
+}
+
+/**
+ * The required filter rule as it applies to `question`, where `originalQuestion` is the saved question that a person
+ * edits, or null for a new question.
+ */
+export function getRequiredFilterState(
+  question: Question,
+  originalQuestion: Question | null | undefined,
+): RequiredFilterState {
+  const { isEnforced, violation } = getEnforcedRequiredFilterViolation(
+    question,
+    originalQuestion,
+  );
+  if (violation == null) {
+    return { isEnforced, violation: null };
+  }
+  const savedCardId = question.isSaved()
+    ? question.id()
+    : getRequiredFilterStoredCardId({ question, originalQuestion });
   const runsAsStored =
-    question.isSaved() &&
+    savedCardId !== undefined &&
     originalQuestion != null &&
     !question.isQueryDirtyComparedTo(originalQuestion);
 
   return {
-    isEnforced,
-    violation:
-      isEnforced && !runsAsStored ? Lib.requiredFilterViolation(query) : null,
+    isEnforced: true,
+    violation: runsAsStored ? null : violation,
   };
+}
+
+type GetRequiredFilterStoredCardIdOpts = {
+  question: Question;
+  originalQuestion: Question | null | undefined;
+};
+
+/**
+ * The saved card id to fall back to when an unsaved display-only edit of
+ * `originalQuestion` keeps an unchanged query that would otherwise be rejected
+ * by an enforced required filter on `/api/dataset`, or undefined otherwise.
+ */
+export function getRequiredFilterStoredCardId({
+  question,
+  originalQuestion,
+}: GetRequiredFilterStoredCardIdOpts): CardId | undefined {
+  if (
+    question.isSaved() ||
+    originalQuestion == null ||
+    !originalQuestion.isSaved() ||
+    originalQuestion.display() === "pivot" ||
+    question.isQueryDirtyComparedTo(originalQuestion)
+  ) {
+    return undefined;
+  }
+  const { violation } = getEnforcedRequiredFilterViolation(
+    question,
+    originalQuestion,
+  );
+  return violation != null
+    ? getSavedCardId(question, originalQuestion.id())
+    : undefined;
 }
 
 /**
@@ -55,6 +107,12 @@ export function getSaveRequiredFilterViolation({
     originalQuestion.type() === "question" &&
     originalQuestion.canWrite();
   if (canOverwrite) {
+    if (
+      originalQuestion.isSaved() &&
+      !question.isQueryDirtyComparedTo(originalQuestion)
+    ) {
+      return null;
+    }
     return getRequiredFilterState(question, originalQuestion).violation;
   }
 

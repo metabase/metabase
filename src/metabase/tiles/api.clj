@@ -17,6 +17,7 @@
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.dashboard :as qp.dashboard]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.tiles.db :as tiles.db]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -231,19 +232,22 @@
                           [:zoom ms/Int]
                           [:x ms/Int]
                           [:y ms/Int]]
-   {:keys     [query]
-    lat-field :latField
-    lon-field :lonField} :- [:map {:closed true}
-                             [:query    ::query]
-                             [:latField ::legacy-ref]
-                             [:lonField ::legacy-ref]]]
-  (let [updated-query (tiles-query query zoom x y lat-field lon-field)
-        result        (qp/process-query
-                       (qp/userland-query
-                        (assoc updated-query :info {:executed-by api/*current-user-id*
-                                                    :context     :map-tiles})))
-        points        (result->points result lat-field lon-field)]
-    (tiles-response result zoom points)))
+   {:keys       [query]
+    question-id :question-id
+    lat-field   :latField
+    lon-field   :lonField} :- [:map {:closed true}
+                               [:query       ::query]
+                               [:latField    ::legacy-ref]
+                               [:lonField    ::legacy-ref]
+                               [:question-id {:optional true} [:maybe ms/PositiveInt]]]]
+  (binding [qp.i/*edited-question-id* question-id]
+    (let [updated-query (tiles-query query zoom x y lat-field lon-field)
+          result        (qp/process-query
+                         (qp/userland-query
+                          (assoc updated-query :info {:executed-by api/*current-user-id*
+                                                      :context     :map-tiles})))
+          points        (result->points result lat-field lon-field)]
+      (tiles-response result zoom points))))
 
 (defn process-tiles-query-for-card
   "Generates a single tile image for a pre-loaded Card and returns a Ring response that contains the data as a PNG.

@@ -38,6 +38,28 @@ describe("map", () => {
           `/api/tiles/${zoom}/${coord.x}/${coord.y}?query=${encodeURIComponent(encodedQuery)}&latField=${encodeURIComponent(latField)}&lonField=${encodeURIComponent(lonField)}`,
         );
       });
+
+      it("should include question-id for an adhoc edit of a pre-existing question", () => {
+        const datasetQuery: JsonQuery = Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [{ source: { type: "table", id: ORDERS_ID } }],
+          }),
+        );
+        const encodedQuery = JSON.stringify(datasetQuery);
+
+        const url = getTileUrl({
+          zoom,
+          coord,
+          latField,
+          lonField,
+          datasetQuery,
+          editedQuestionId: 42,
+        });
+
+        expect(url).toBe(
+          `/api/tiles/${zoom}/${coord.x}/${coord.y}?query=${encodeURIComponent(encodedQuery)}&latField=${encodeURIComponent(latField)}&lonField=${encodeURIComponent(lonField)}&question-id=42`,
+        );
+      });
     });
 
     describe("saved question", () => {
