@@ -417,7 +417,7 @@
 
 (deftest cached-discovery-key-is-stable-across-query-rebuilds-test
   (testing "the cache key is stable across per-row query rebuilds, so the discovery query runs once —"
-    (testing "keying on the reconstructed :dataset_query never hit: `lib/=` mints fresh :lib/uuids per row"
+    (testing "although the key has the card's query, and `lib/=` mints fresh :lib/uuids per row"
       (let [card-id  9000101
             mp       (mt/metadata-provider)
             base-ctx {:mp mp :target (category-target) :dim category-dim :segment nil :params {:k 2}}

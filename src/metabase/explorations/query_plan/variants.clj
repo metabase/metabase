@@ -142,7 +142,7 @@
   is a real warehouse query run under that user's lens: sandboxing, connection impersonation, and
   database routing can all give two users different top-K values for the same (card, dim, k), and
   serving one user's values to another would leak rows they cannot query. This isolates explorations
-  owned by different creators that happen to share a (card, dim, k, filters) tail. Attribute changes
+  owned by different creators that happen to share a (card, dim, k, filters, query) tail. Attribute changes
   within a single user are covered by the TTL rather than the key.
 
   Only *answers* are cached. A failed discovery (QP timeout, warehouse blip) is
@@ -155,7 +155,9 @@
         k         (:k params)
         ;; Include the "Explore further" filter chain in the key: two threads sharing a
         ;; (card, dim, k) but scoped to different segments must not share top-N discovery results.
-        cache-key [api/*current-user-id* card-id dim-id k explore-filters]
+        ;; The card's query is in the key because its Table's required filter, or an edit of the card, changes it.
+        cache-key [api/*current-user-id* card-id dim-id k explore-filters
+                   (lib/remove-lib-uuids (dissoc (:dataset_query card) :lib/metadata))]
         ;; `lookup-or-miss` caches a delay, so concurrent callers still share one QP run.
         result    (cache.wrapped/lookup-or-miss
                    discovery-cache cache-key
