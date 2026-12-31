@@ -195,6 +195,9 @@ export function createPool({
       env: {
         ...settings,
         NODE_ENV: "test",
+        NODE_COMPILE_CACHE:
+          settings.NODE_COMPILE_CACHE ??
+          path.join(CACHE_DIRECTORY, "v8-compile-cache"),
         JEST_WORKER_ID: settings.JEST_WORKER_ID ?? "1",
         NT_PROJECT: projectName,
       },

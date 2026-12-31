@@ -3196,6 +3196,7 @@ async function dragHeaderWithPointer({
   fireEvent.pointerMove(document, { ...pointer, clientX: startX + step });
   fireEvent.pointerMove(document, { ...pointer, clientX: endX });
   fireEvent.pointerUp(document, { ...pointer, clientX: endX });
-  // the drop saves the new order to the question, which updates the URL
-  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  // Wait past @dnd-kit's 50ms post-drag document click-suppression timer
+  // (AbstractPointerSensor.detach) before callers click follow-up controls.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
 }

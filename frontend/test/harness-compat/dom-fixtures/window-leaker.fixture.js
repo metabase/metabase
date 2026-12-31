@@ -208,4 +208,5 @@ test("changes the window state", () => {
   document.head.appendChild(document.createElement("style"));
   customElements.define("leaked-element", class extends HTMLElement {});
   window.addEventListener("leaked", () => {});
+  URL.leakedBySpec = "1";
 });
