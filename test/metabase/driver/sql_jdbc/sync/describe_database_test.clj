@@ -226,6 +226,12 @@
              :private-key-value (mt/priv-key->base64-uri (tx/db-test-env-var-or-throw :snowflake :private-key))
              :use-password false)))
 
+(defmethod filtered-db-details :athena
+  [driver filter-type-prop filter-type patterns-type-prop pattern]
+  ;; A Specific database takes precedence over the schema filters and syncs its tables without a schema.
+  (-> ((get-method filtered-db-details :default) driver filter-type-prop filter-type patterns-type-prop pattern)
+      (dissoc :dbname)))
+
 (deftest database-schema-filtering-test
   (mt/test-drivers (set/intersection (schema-filtering-drivers)
                                      (mt/normal-drivers-with-feature ::database-schema-filtering-test))
