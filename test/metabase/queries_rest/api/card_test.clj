@@ -1320,6 +1320,29 @@
    :type     :native
    :native   (qp.compile/compile query)})
 
+(deftest metadata-ignores-info-of-query-test
+  (testing "a query that a client sends can't give a column the properties of another Field"
+    (let [mp          (mt/metadata-provider)
+          query       (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          with-info   #(-> %
+                           (dissoc :lib/metadata)
+                           (assoc :info {"metadata/model-metadata" [{:name      "QUANTITY"
+                                                                     :base_type "type/Integer"
+                                                                     :id        (mt/id :venues :price)}]}))
+          description (fn [card]
+                        (:description (m/find-first #(= (:name %) "QUANTITY") (:result_metadata card))))]
+      (mt/with-temp-vals-in-db :model/Field (mt/id :venues :price) {:description "Private"}
+        (mt/with-model-cleanup [:model/Card]
+          (doseq [card-type [:question :model]]
+            (testing card-type
+              (let [card (mt/user-http-request :crowberto :post 200 "card"
+                                               (assoc (card-with-name-and-query (mt/random-name) (with-info query))
+                                                      :type card-type))]
+                (is (not= "Private" (description card)))
+                (is (not= "Private"
+                          (description (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                                             {:dataset_query (with-info (lib/limit query 10))}))))))))))))
+
 (deftest updating-card-updates-metadata
   (let [query          (updating-card-updates-metadata-query)
         modified-query (mt/mbql-query venues {:fields [$id $name $price]})]

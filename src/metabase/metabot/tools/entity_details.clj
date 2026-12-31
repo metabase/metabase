@@ -802,7 +802,8 @@
          query-needed? (or with-fields? with-related-tables? with-metrics? with-measures? with-segments?)
          card-type (:type base)
          card-query (when query-needed?
-                      (lib/query metadata-provider (metabot.tools.u/card-query-metadata base card-metadata)))
+                      (lib/query (metabot.tools.u/readable-cards-metadata-provider metadata-provider dataset-query)
+                                 (metabot.tools.u/card-query-metadata base card-metadata)))
          returned-fields (when with-fields?
                            (->> (lib/returned-columns card-query)
                                 permission-filter-columns
@@ -1181,7 +1182,7 @@
         database-id (:database normalized-query)
         _ (api/read-check :model/Database database-id)
         mp (lib-be/application-database-metadata-provider database-id)
-        query (lib/query mp normalized-query)
+        query (lib/query (metabot.tools.u/readable-cards-metadata-provider mp normalized-query) normalized-query)
         returned-cols (lib/returned-columns query)]
     {:type :query
      :query-id query-id

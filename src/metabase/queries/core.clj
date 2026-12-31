@@ -42,7 +42,6 @@
   card-ids-for-databases-reducible
   card-newest-runs
   card-newest-success-started-at
-  card-query-info
   card-summary
   cards-queries-info
   collection-curation-info-by-id

@@ -775,6 +775,12 @@
     (testing "the table viz hides details-only columns, so table exports drop them too (#70909)"
       (is (= [0 2]
              (@#'qp.streaming/export-column-order cols table-columns :table)))
+      (testing "as well as columns that are not to be included anywhere"
+        (doseq [visibility-type [:sensitive :retired]]
+          (is (= [0 2]
+                 (@#'qp.streaming/export-column-order (assoc-in cols [1 :visibility_type] visibility-type)
+                                                      table-columns
+                                                      :table)))))
       (testing "also when table-columns is nil"
         (is (= [0 2]
                (@#'qp.streaming/export-column-order (map #(dissoc % :field_ref) cols) nil :table)))))

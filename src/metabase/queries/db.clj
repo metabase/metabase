@@ -60,16 +60,6 @@
 (def ^:private query-info-columns
   [:model/Card :id :entity_id :type :dataset_query :result_metadata])
 
-(mu/defn card-query-info
-  "The query-related fields of the Card with `card-id`.
-
-  Accepts kv-args:
-  - `:include` is a seq of extra columns to select."
-  [card-id :- ::lib.schema.id/card
-   & {:keys [include]} :- [:maybe [:map {:closed true}
-                                   [:include {:optional true} [:seqable :keyword]]]]]
-  (t2/select-one (into query-info-columns include) :id card-id))
-
 (mu/defn card-document-ids
   "The `:document_id` of each of the Cards with `card-ids`, by Card id."
   [card-ids :- [:sequential ::lib.schema.id/card]]

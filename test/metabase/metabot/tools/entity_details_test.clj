@@ -1642,3 +1642,48 @@
         (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
           (is (= #{verified-card} (verified)))
           (is (= #{verified-card} (verified-ids))))))))
+
+(deftest question-on-unreadable-card-test
+  (testing "the tools don't give what changed in a Card that the user can't read, only what was saved with a question on it"
+    (mt/with-temp [:model/Collection {private-id :id} {}
+                   :model/Collection {public-id :id} {}]
+      (perms/revoke-collection-permissions! (perms/all-users-group) private-id)
+      (perms/grant-collection-read-permissions! (perms/all-users-group) public-id)
+      (let [mp       (mt/metadata-provider)
+            orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+            on       (fn [card-id]
+                       (let [mp (mt/metadata-provider)]
+                         (lib/query mp (lib.metadata/card mp card-id))))
+            question (fn [query collection-id]
+                       (assoc (mt/card-with-source-metadata-for-query query) :collection_id collection-id))
+            edited   (mapv #(cond-> % (= (:name %) "TOTAL") (assoc :display_name "Private total"))
+                           (:result_metadata (mt/card-with-source-metadata-for-query orders)))]
+        (mt/with-temp [:model/Card {model-id :id} (assoc (question orders private-id) :type :model)
+                       :model/Card {inner-id :id} (question (on model-id) private-id)
+                       :model/Card {direct-id :id} (question (on model-id) public-id)
+                       :model/Card {outer-id :id} (question (on inner-id) public-id)]
+          (t2/update! :model/Card :id model-id {:result_metadata edited})
+          (t2/update! :model/Card :id inner-id
+                      (-> (mt/card-with-source-metadata-for-query (lib/expression (on model-id) "Private bonus" (lib/+ 1 1)))
+                          (select-keys [:dataset_query :result_metadata])))
+          (let [details     (fn [user card-id]
+                              (mt/with-test-user user
+                                (into #{}
+                                      (map :display_name)
+                                      (get-in (entity-details/get-table-details {:entity-type        :question
+                                                                                 :entity-id          card-id
+                                                                                 :with-field-values? false})
+                                              [:structured-output :fields]))))
+                query-names (fn [user card-id]
+                              (mt/with-test-user user
+                                (into #{}
+                                      (map :display_name)
+                                      (get-in (entity-details/get-query-details {:query (dissoc (on card-id) :lib/metadata)})
+                                              [:structured-output :result-columns]))))]
+            (doseq [names   [details query-names]
+                    card-id [direct-id outer-id]]
+              (testing "a user who can read all of the Cards gets the changes"
+                (is (contains? (names :crowberto card-id) "Private total")))
+              (testing "a user who can only read the question doesn't"
+                (is (contains? (names :rasta card-id) "Total"))
+                (is (not-any? #{"Private total" "Private bonus"} (names :rasta card-id)))))))))))

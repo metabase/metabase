@@ -983,7 +983,7 @@
 (defn- result-columns-for-query
   "Generate result columns from a MBQL 5 query for LLM consumption."
   [mbql5-query metadata-provider]
-  (let [query (lib/query metadata-provider mbql5-query)
+  (let [query (lib/query (tools.u/readable-cards-metadata-provider metadata-provider mbql5-query) mbql5-query)
         cols  (lib/returned-columns query)]
     (tools.u/->result-columns query cols)))
 
