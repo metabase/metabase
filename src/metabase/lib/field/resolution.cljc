@@ -556,47 +556,53 @@
              (fallback-metadata id-or-name))]
     col))
 
-(mu/defn- remove-replaced-bucket-names :- ::lib.metadata.calculation/visible-column
-  "If a field ref with `opts` groups `col` by another temporal unit or binning than an earlier stage did, then remove the
-  name of the earlier one from the name that the display name is calculated from."
-  [{:keys [inherited-temporal-unit semantic-type], :lib/keys [original-binning], :as col} :- ::lib.metadata.calculation/visible-column
-   opts                                                                                   :- ::lib.schema.ref/field.options]
-  (cond-> col
-    (:temporal-unit opts)
-    (m/update-existing :lib/original-display-name lib.temporal-bucket/strip-temporal-unit inherited-temporal-unit)
+(mu/defn strip-replaced-bucket-names :- [:maybe :string]
+  "If `col` is grouped by `temporal-unit` or `binning`, then remove the name of the unit or binning of an earlier stage
+  from the end of `display-name`, since the new one replaces it."
+  [display-name  :- [:maybe :string]
+   col           :- :map
+   temporal-unit :- [:maybe :keyword]
+   binning       :- [:maybe :map]]
+  (cond-> display-name
+    temporal-unit (lib.temporal-bucket/strip-temporal-unit (:inherited-temporal-unit col))
+    binning       (lib.binning/strip-binning (:lib/original-binning col) (:semantic-type col))))
 
-    (:binning opts)
-    (m/update-existing :lib/original-display-name lib.binning/strip-binning original-binning semantic-type)))
+(mu/defn- resolve-ref-column :- ::lib.metadata.calculation/visible-column
+  "Find the column that a `:field` ref is for, without what the options of the ref say about it."
+  [query                                       :- ::lib.schema/query
+   stage-number                                :- :int
+   {:keys [source-field join-alias], :as opts} :- ::lib.schema.ref/field.options
+   id-or-name                                  :- ::id-or-name]
+  (or (when join-alias
+        (resolve-in-join query stage-number join-alias source-field id-or-name))
+      (when source-field
+        (resolve-in-implicit-join query stage-number opts id-or-name))
+      (merge
+       (or (resolve-from-previous-stage-or-source query stage-number id-or-name)
+           (fallback-metadata-for-field query stage-number id-or-name)
+           (fallback-metadata id-or-name))
+       (when (and join-alias
+                  (contains? (into #{}
+                                   (map :alias)
+                                   (:joins (lib.util/query-stage query stage-number)))
+                             join-alias))
+         {:lib/source     :source/joins
+          :lib/join-alias join-alias}))))
 
 (mu/defn resolve-field-ref :- ::lib.metadata.calculation/visible-column
   "Resolve metadata for a `:field` ref. This is part of the implementation
   for [[metabase.lib.metadata.calculation/metadata-method]] a `:field` clause. Guaranteed to have
   `:lib/source-column-alias` for wherever the hecc it comes from."
-  [query                                                                                                  :- ::lib.schema/query
-   stage-number                                                                                           :- :int
-   [_tag {:keys [source-field join-alias], :as opts} id-or-name, :as #?(:clj field-ref :cljs _field-ref)] :- :mbql.clause/field]
-  ;; this is just for easier debugging
-  (let [stage-number (lib.util/canonical-stage-index query stage-number)]
-    (log/debugf "Resolving %s in stage %s" (pr-str id-or-name) (pr-str stage-number))
+  [query                                                           :- ::lib.schema/query
+   stage-number                                                    :- :int
+   [_tag opts id-or-name, :as #?(:clj field-ref :cljs _field-ref)] :- :mbql.clause/field]
+  (let [stage-number (lib.util/canonical-stage-index query stage-number) ; this is just for easier debugging
+        _            (log/debugf "Resolving %s in stage %s" (pr-str id-or-name) (pr-str stage-number))
+        col          (resolve-ref-column query stage-number opts id-or-name)]
     (-> (merge-metadata
          [{:lib/type :metadata/column}
-          (remove-replaced-bucket-names
-           (or (when join-alias
-                 (resolve-in-join query stage-number join-alias source-field id-or-name))
-               (when source-field
-                 (resolve-in-implicit-join query stage-number opts id-or-name))
-               (merge
-                (or (resolve-from-previous-stage-or-source query stage-number id-or-name)
-                    (fallback-metadata-for-field query stage-number id-or-name)
-                    (fallback-metadata id-or-name))
-                (when (and join-alias
-                           (contains? (into #{}
-                                            (map :alias)
-                                            (:joins (lib.util/query-stage query stage-number)))
-                                      join-alias))
-                  {:lib/source                   :source/joins
-                   :lib/join-alias join-alias})))
-           opts)
+          (m/update-existing col :lib/original-display-name
+                             strip-replaced-bucket-names col (:temporal-unit opts) (:binning opts))
           (options-metadata opts)
           {:lib/original-ref-style-for-result-metadata-purposes (if (pos-int? id-or-name)
                                                                   :original-ref-style/id

@@ -187,7 +187,7 @@
       ;; 1e. Metadata associated with a Metric
       (when metric-based?
         (metric-visible-columns query stage-number card options))
-      ;; 1a and 1c. columns returned by the previous stage or by a saved Question
+      ;; 1a and 1c: columns returned by the previous stage or by a saved Question
       (lib.stage.source/source-columns query stage-number options)
       ;; 1d: `:lib/stage-metadata` for the (presumably native) query
       (mapv (fn [col]

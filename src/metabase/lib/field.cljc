@@ -144,22 +144,14 @@
       (str join-name separator display-name))))
 
 (defn- field-display-name-add-binning
-  [{:keys [semantic-type], :lib/keys [binning original-binning]} display-name]
-  (if binning
-    (-> display-name
-        ;; the name of a binning in an earlier stage is replaced
-        (lib.binning/strip-binning original-binning semantic-type)
-        (lib.binning/ensure-ends-with-binning binning semantic-type))
-    display-name))
+  [{:keys [semantic-type], :lib/keys [binning]} display-name]
+  (cond-> display-name
+    binning (lib.binning/ensure-ends-with-binning binning semantic-type)))
 
 (defn- field-display-name-add-bucketing
-  [{:keys [inherited-temporal-unit], :lib/keys [temporal-unit]} display-name]
-  (if temporal-unit
-    (-> display-name
-        ;; the name of a temporal unit in an earlier stage is replaced
-        (lib.temporal-bucket/strip-temporal-unit inherited-temporal-unit)
-        (lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit))
-    display-name))
+  [{:lib/keys [temporal-unit]} display-name]
+  (cond-> display-name
+    temporal-unit (lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit)))
 
 (defmethod lib.metadata.calculation/display-name-method :metadata/column
   [query stage-number col style]
@@ -180,7 +172,8 @@
                    (:lib/card-id col))
                 :long
                 style)]
-    (->> (field-display-name-initial-display-name query col)
+    (->> (lib.field.resolution/strip-replaced-bucket-names
+          (field-display-name-initial-display-name query col) col (:lib/temporal-unit col) (:lib/binning col))
          (field-display-name-add-join-alias query stage-number col style)
          (field-display-name-add-binning col)
          (field-display-name-add-bucketing col))))
