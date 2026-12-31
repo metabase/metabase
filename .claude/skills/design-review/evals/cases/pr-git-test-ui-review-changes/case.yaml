@@ -201,11 +201,11 @@ expect:
       For a new item, the Revert dialog's title asks "Revert …?" and its button says "Revert and delete": the verbs do
       not match.
   - id: person-header-count
-    principle: One fact is shown once in a view
+    principle: A number is shown only where the amount matters
     severity: should fix
     what: >-
-      In the "By person" grouping, each person's header reads "N changed · 3 minutes ago". The count repeats what the
-      list under it shows.
+      In the "By person" grouping, each person's header reads "N changed · 3 minutes ago". The count is of the few
+      rows shown directly under the header.
   - id: row-repeats-details
     principle: One fact is shown once in a view
     severity: should fix
