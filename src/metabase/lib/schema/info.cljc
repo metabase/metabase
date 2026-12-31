@@ -88,9 +88,9 @@
    ;; For a query that draws a chart of a Metabot reply: whether this is a later run of the chart, not its first.
    [:metabot-rerun?          {:optional true} [:maybe :boolean]]
    [:visualization-settings  {:optional true} [:maybe [:ref ::lib.schema.visualization/visualization-settings]]]
-   ;; The saved metadata of a model. Its edits are merged into the result columns only if `:metadata/own-model-query?` is
-   ;; true, that is, if this is the model's own query. A query that uses the model as its source gets the edits from the
-   ;; columns of the model.
+   ;; The saved metadata of a model. Its edits are merged into the result columns only if `:metadata/own-model-query?`
+   ;; is true, that is, if this is the model's own query. A query that uses the model as its source gets the edits from
+   ;; the columns of the model.
    ;;
    ;; This should match the shape of Card result-metadata
    ;;

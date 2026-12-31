@@ -230,7 +230,7 @@ function getSelectableColumns(
   card: Card,
 ): DatasetColumn[] {
   const columnListInfo = getCardColumnListInfo(metadataProvider, card.id);
-  if (columnListInfo == null) {
+  if (!columnListInfo) {
     return [];
   }
 

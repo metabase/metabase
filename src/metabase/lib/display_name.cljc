@@ -2,6 +2,7 @@
   "Utilities for parsing column display names for content translation."
   (:require
    [clojure.string :as str]
+   [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]))
 
 (def ^:const column-display-name-separator
@@ -52,9 +53,9 @@
        :join-alias (subs display-name 0 arrow-idx)
        :column     (subs display-name (+ arrow-idx (count join-display-name-separator)))})))
 
-(defn strip-join-display-name
+(mu/defn strip-join-display-name :- [:maybe :string]
   "Remove the names of joins from the start of a column display name, e.g. `Products → Created At` => `Created At`."
-  [display-name]
+  [display-name :- [:maybe :string]]
   (if-let [arrow-idx (some-> display-name (str/last-index-of join-display-name-separator))]
     (subs display-name (+ arrow-idx (count join-display-name-separator)))
     display-name))

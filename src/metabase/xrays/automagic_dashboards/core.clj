@@ -426,8 +426,9 @@
       (if (table-like? source)
         (let [card?             (mi/instance-of? :model/Card source)
               name->card-column (when card?
-                                  (let [mp (lib-be/application-database-metadata-provider (u/the-id db))]
-                                    (m/index-by :name (lib/card-returned-columns mp (lib.metadata/card mp (u/the-id source))))))
+                                  (let [mp   (lib-be/application-database-metadata-provider (u/the-id db))
+                                        card (lib.metadata/card mp (u/the-id source))]
+                                    (m/index-by :name (lib/card-returned-columns mp card))))
               source-fields     (for [field (:result_metadata source)
                                       :let  [card-column (get name->card-column (:name field))]
                                       :when (or card-column (not card?))]

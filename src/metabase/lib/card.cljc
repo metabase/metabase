@@ -216,22 +216,26 @@
    :lib/original-fk-join-alias
    :lib/original-join-alias])
 
-(defn- add-bucket-names
+(mu/defn- add-bucket-names :- [:maybe :string]
   "Add the names of the temporal unit and the binning that `col` has from inside a Card to `display-name`."
-  [display-name {:keys [semantic-type inherited-temporal-unit], :lib/keys [original-binning]}]
+  [display-name                                                                       :- [:maybe :string]
+   {:keys [semantic-type inherited-temporal-unit], :lib/keys [original-binning], :as _col} :- ::lib.schema.metadata/column]
   (cond-> display-name
     inherited-temporal-unit (lib.temporal-bucket/ensure-ends-with-temporal-unit inherited-temporal-unit)
     original-binning        (lib.binning/ensure-ends-with-binning original-binning semantic-type)))
 
-(defn- keep-display-name
+(mu/defn- keep-display-name :- ::lib.schema.metadata/column
   "Update what the display name of `model-col` is calculated from, so that everything calculated later starts from the
   display name that the model gives the column, which people can edit. The names of a join, a temporal unit and a
   binning that Lib added to the display name are not part of it: Lib adds them again."
-  [{:keys [display-name], :lib/keys [original-display-name original-join-alias original-fk-field-id], :as model-col}]
-  (let [joined-name? (cond
+  [{:keys     [display-name]
+    :lib/keys [original-display-name original-join-alias original-fk-field-id]
+    :as       model-col} :- ::lib.schema.metadata/column]
+  (let [separator    lib.display-name/join-display-name-separator
+        joined-name? (cond
                        (nil? display-name)  false
-                       original-fk-field-id (str/includes? display-name lib.display-name/join-display-name-separator)
-                       original-join-alias  (str/starts-with? display-name (str original-join-alias lib.display-name/join-display-name-separator)))
+                       original-fk-field-id (str/includes? display-name separator)
+                       original-join-alias  (str/starts-with? display-name (str original-join-alias separator)))
         own-name     (cond-> display-name
                        joined-name? lib.display-name/strip-join-display-name)
         calculated?  (and original-display-name
@@ -264,12 +268,14 @@
           (when (= (:type source-card) :model)
             source-card))))))
 
-(defn- same-column?
+(mu/defn- same-column? :- :boolean
   "Whether `col`, a column of a question on a model, can be the column `model-col` of that model, which has the same
   name. It can't if it is from another join or expression. Metadata without the Lib keys doesn't say where a column is
   from, so then it can."
-  [col model-col]
-  ;; IDs can't tell: metadata saved by 55 has wrong ones (#65532), and the ID of a column of a native model can be edited.
+  [col       :- ::lib.schema.metadata/column
+   model-col :- ::lib.schema.metadata/column]
+  ;; IDs can't tell: metadata saved by 55 has wrong ones (#65532), and the ID of a column of a native model can be
+  ;; edited.
   (perf/every? (fn [k]
                  (or (nil? (k col))
                      (= (k col) (k model-col))))
@@ -290,8 +296,8 @@
     (mapv (fn [col]
             (let [model-col (get name->model-col (:name col))]
               (if (and model-col (same-column? col model-col))
-                (let [model-col (u/select-non-nil-keys model-col (conj (model-preserved-keys native-model?) :lib/original-display-name))
-                      col       (merge col model-col)]
+                (let [edited-keys (conj (model-preserved-keys native-model?) :lib/original-display-name)
+                      col         (merge col (u/select-non-nil-keys model-col edited-keys))]
                   (m/update-existing col :display-name add-bucket-names col))
                 col)))
           cols)))

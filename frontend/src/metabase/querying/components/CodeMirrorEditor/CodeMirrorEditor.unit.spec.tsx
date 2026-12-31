@@ -5,6 +5,7 @@ import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  setupCardEndpoints,
   setupCardQueryMetadataEndpoint,
   setupDatabaseAutocompleteSuggestionsEndpoint,
 } from "__support__/server-mocks";
@@ -325,7 +326,7 @@ describe("CodemirrorEditor", () => {
       name: "Referenced Question",
       result_metadata: [createMockColumn({ name: "A_UNIQUE_COLUMN_NAME" })],
     });
-    fetchMock.get("path:/api/card/42", card);
+    setupCardEndpoints(card);
     setupCardQueryMetadataEndpoint(
       card,
       createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),

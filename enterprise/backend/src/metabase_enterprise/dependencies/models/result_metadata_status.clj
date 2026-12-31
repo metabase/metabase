@@ -25,7 +25,7 @@
 
   Version history:
   - 1: Initial version
-  - 2: A changed coercion changes the effective type"
+  - 2: The effective type follows a changed coercion, and questions get the final columns of their source card"
   2)
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
