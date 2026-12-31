@@ -311,25 +311,10 @@
       (reset! cache {})))
   nil)
 
-#?(:clj
-   (defonce ^:private redefining-forbidden? (atom false)))
-
-#?(:clj
-   (defn forbid-redefining!
-     "Make [[register!]] and [[def]] throw from now on if a schema already has another definition. This is for test
-  runs: tools that evaluate a namespace again, such as the REPL and Eastwood, redefine schemas."
-     []
-     (reset! redefining-forbidden? true)))
-
 (defn register!
-  "Register a spec with our Malli spec registry. Throws if `schema` already has another definition and
-  [[forbid-redefining!]] was called."
+  "Register a spec with our Malli spec registry. In test runs, this throws if `schema` already has another definition:
+  see `metabase.test.util.schema-registry`."
   [schema definition]
-  #?(:clj (when @redefining-forbidden?
-            (let [previous (get @registry* schema definition)]
-              (when (not= previous definition)
-                (throw (ex-info (str schema " is already registered with another definition")
-                                {:schema schema, :previous previous, :definition definition}))))))
   (redefine! schema definition))
 
 (defn registered-schema

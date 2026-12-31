@@ -23,11 +23,11 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.test.initialize :as initialize]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.test.util.schema-registry :as test.schema-registry]
    [metabase.util :as u]
    [metabase.util.date-2]
    [metabase.util.i18n.impl]
    [metabase.util.log :as log]
-   [metabase.util.malli.registry :as mr]
    [methodical.core :as methodical]
    [pjstadig.humane-test-output :as humane-test-output]))
 
@@ -194,7 +194,7 @@
 (defn- initialize-all-fixtures [runner]
   ;; not at the REPL, where loading a namespace again redefines its schemas
   (when (= runner :cli)
-    (mr/forbid-redefining!))
+    (test.schema-registry/refuse-redefining!))
   (let [steps (initialize/all-components)]
     (analytics.core/setup!)
     (log/info "Initialized prometheus collector")
