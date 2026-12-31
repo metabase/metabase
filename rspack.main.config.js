@@ -35,8 +35,8 @@ const {
   DropStylesEntryScriptPlugin,
 } = require("./frontend/build/shared/rspack/plugins/DropStylesEntryScriptPlugin");
 const {
-  LocaleCatalogManifest,
-} = require("./frontend/build/shared/rspack/plugins/LocaleCatalogManifest/locale-catalog-manifest");
+  LocaleCatalogs,
+} = require("./frontend/build/shared/rspack/plugins/locale-catalogs");
 const resolveConfig = require("./frontend/build/shared/rspack/resolve-config");
 const {
   SIDE_EFFECT_FREE_RULE,
@@ -377,7 +377,7 @@ const config = {
     new OnScriptError(),
     ...(isDevMode ? [] : [new DropStylesEntryScriptPlugin()]),
     new PreloadAssetTags(),
-    new LocaleCatalogManifest(),
+    new LocaleCatalogs({ emit: true, basePrefix: "" }),
     new HtmlWebpackPlugin({
       filename: "../../index.html",
       chunksSortMode: "manual",

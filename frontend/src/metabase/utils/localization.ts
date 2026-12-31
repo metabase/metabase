@@ -1,8 +1,9 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import {
   type LocaleDataWithLanguage,
   setLocalization,
 } from "metabase/utils/i18n";
+
+import { loadLocaleCatalog as loadNonEnglishCatalog } from "./locale-catalog-chunk-loader";
 
 // English is the msgid source, so the translation step builds no catalogue for
 // it. This stands in for one and falls back to the literals.
@@ -17,14 +18,6 @@ const ENGLISH_CATALOG: LocaleDataWithLanguage = {
   },
 };
 
-/**
- * Loads a locale's catalogue from our own bundle.
- *
- * Imported rather than fetched so the catalogues go through the same pipeline as
- * every other asset: rspack hashes each one, emits it as its own chunk, writes
- * the `.br` and `.gz` siblings, and resolves the URL at runtime. A hashed chunk
- * is cacheable, which a fetch of `app/locales/<locale>.json` never qualified for.
- */
 export function loadLocaleCatalog(
   locale: string,
 ): Promise<LocaleDataWithLanguage> {
@@ -32,10 +25,7 @@ export function loadLocaleCatalog(
     return Promise.resolve(ENGLISH_CATALOG);
   }
 
-  return import(
-    /* webpackChunkName: "locale-[request]" */
-    `locales/${locale.replace(/-/g, "_")}.json`
-  ).then((module) => module.default);
+  return loadNonEnglishCatalog(locale);
 }
 
 // note this won't refresh strings that are evaluated at load time

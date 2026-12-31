@@ -1,5 +1,4 @@
 /* eslint-env node */
-/* eslint-disable import/no-commonjs */
 const NodePolyfillPlugin = require("node-polyfill-webpack-plugin");
 const rspack = require("@rspack/core");
 const BundleAnalyzerPlugin =
@@ -24,6 +23,9 @@ const {
 } = require("./frontend/build/embedding-sdk/rspack/shared");
 const { BABEL_CONFIG } = require("./frontend/build/shared/rspack/babel-config");
 const { CSS_CONFIG } = require("./frontend/build/shared/rspack/css-config");
+const {
+  LocaleCatalogs,
+} = require("./frontend/build/shared/rspack/plugins/locale-catalogs");
 const {
   SIDE_EFFECT_FREE_RULE,
 } = require("./frontend/build/shared/rspack/side-effect-free-modules");
@@ -99,10 +101,7 @@ const config = {
     // Split chunks and bootstrap go into chunks/ subfolder.
     // The legacy monolithic bundle goes into legacy/.
     // The backend serves chunks/ with far-future immutable cache headers.
-    // `[name]` falls back to the chunk id when a chunk has no name, so this
-    // only changes chunks named through a `webpackChunkName` comment. The
-    // locale catalogues need their name in the filename: the bundle-size gate
-    // recognises them by it.
+    // `[name]` falls back to the chunk id when a chunk has no name.
     chunkFilename: "chunks/[name].[contenthash:8].js",
     filename: (pathData) => {
       switch (pathData.chunk?.name) {
@@ -310,6 +309,7 @@ const config = {
 
   plugins: [
     new rspack.experiments.VirtualModulesPlugin(FONT_FACES_VIRTUAL_MODULE),
+    new LocaleCatalogs({ emit: false, basePrefix: "../dist/" }),
     ...bundleStatsPlugins("stats-embedding-sdk.json"),
     new rspack.BannerPlugin(getBannerOptions(LICENSE_TEXT)),
     new NodePolyfillPlugin(), // for crypto, among others
