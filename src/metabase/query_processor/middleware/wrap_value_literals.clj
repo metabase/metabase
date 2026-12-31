@@ -40,13 +40,19 @@
 
   usually a `:field` clause; we use this info to wrap `rhs` if it's a raw value e.g. `1`."
   [query path clause]
-  (merge
-   (when (lib/clause-of-type? clause :field)
-     (type-info-from-col (lib.walk/apply-f-for-stage-at-path lib/metadata query path clause)))
-   (let [expr-type (lib.walk/apply-f-for-stage-at-path lib/type-of query path clause)
-         [_ {:keys [base-type]}] clause]
-     {:base-type      (or base-type expr-type)
-      :effective-type expr-type})))
+  (let [expr-type (lib.walk/apply-f-for-stage-at-path lib/type-of query path clause)
+        [_ {:keys [base-type]}] clause
+        col-info  (cond
+                    (lib/clause-of-type? clause :field)
+                    (type-info-from-col (lib.walk/apply-f-for-stage-at-path lib/metadata query path clause))
+
+                    (and (lib/clause? clause)
+                         (isa? expr-type :type/PostgresEnum))
+                    (select-keys (lib.walk/apply-f-for-stage-at-path lib/metadata query path clause)
+                                 [:database-type]))]
+    (merge col-info
+           {:base-type      (or base-type expr-type)
+            :effective-type expr-type})))
 
 ;; TODO -- parsing the temporal string literals should be moved into `auto-parse-filter-values`, it's really a
 ;; separate transformation from just wrapping the value

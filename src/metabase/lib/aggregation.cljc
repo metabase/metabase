@@ -359,15 +359,20 @@
   (i18n/tru "Count of rows matching condition"))
 
 (defmethod lib.metadata.calculation/metadata-method ::aggregation
-  [query stage-number [_tag _opts first-arg :as clause]]
-  (merge
-   ;; Flow :semantic-type and value-formatting :settings from the aggregated-over field; drop per-row cell
-   ;; behavior and other categories that can't apply to an aggregated row.
-   (when first-arg
-     (let [col (lib.metadata.calculation/metadata query stage-number first-arg)]
-       (m/assoc-some (select-keys col [:semantic-type])
-                     :settings (not-empty (select-keys (:settings col) value-formatting-settings-keys)))))
-   ((get-method lib.metadata.calculation/metadata-method :default) query stage-number clause)))
+  [query stage-number [tag _opts first-arg :as clause]]
+  (let [default-meta ((get-method lib.metadata.calculation/metadata-method :default) query stage-number clause)]
+    (merge
+     ;; Flow :semantic-type and value-formatting :settings from the aggregated-over field; drop per-row cell
+     ;; behavior and other categories that can't apply to an aggregated row. Also preserve :database-type for
+     ;; Postgres enum max/min aggregations so downstream enum filters can cast literals (#90764).
+     (when first-arg
+       (let [col (lib.metadata.calculation/metadata query stage-number first-arg)]
+         (m/assoc-some (select-keys col [:semantic-type])
+                       :settings      (not-empty (select-keys (:settings col) value-formatting-settings-keys))
+                       :database-type (when (and (#{:max :min} tag)
+                                                 (isa? (:base-type default-meta) :type/PostgresEnum))
+                                        (:database-type col)))))
+     default-meta)))
 
 (lib.common/defop count       [] [x])
 (lib.common/defop cum-count   [] [x])

@@ -95,13 +95,16 @@
   (lib.computed/with-cache-ephemeral* query [:expression-metadata/by-ref stage-number expression-ref-clause
                                              (lib.metadata.calculation/cacheable-options {})]
     (fn []
-      (let [base-type (lib.metadata.calculation/type-of query stage-number expression-ref-clause)]
+      (let [resolved  (resolve-expression query stage-number expression-name)
+            base-type (lib.metadata.calculation/type-of query stage-number expression-ref-clause)]
         ;; special case for when the expression is just a plain field -- pull in the Field ID and Table ID so we can
         ;; resolve Field ID refs in later stages (fix for a very specific bug, #70233)
-        (merge (let [resolved (resolve-expression query stage-number expression-name)]
-                 (when (lib.util/clause-of-type? resolved :field)
-                   (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
-                                [:id :table-id])))
+        (merge (when (lib.util/clause-of-type? resolved :field)
+                 (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
+                              [:id :table-id]))
+               (when (isa? base-type :type/PostgresEnum)
+                 (when-let [db-type (:database-type (lib.metadata.calculation/metadata query stage-number resolved))]
+                   {:database-type db-type}))
                {:lib/type                :metadata/column
                 ;; TODO (Cam 8/7/25) -- is the source UUID of an expression ref supposed to be the ID of the ref, or
                 ;; the ID of the expression definition??
@@ -266,11 +269,29 @@
   [query stage-number [_coalesce _opts expr _null-expr]]
   (lib.metadata.calculation/column-name query stage-number expr))
 
+(defn- common-enum-database-type
+  "If all clause arguments in `exprs` that carry a `:database-type` agree on one, return it."
+  [query stage-number exprs]
+  (let [db-types (into #{}
+                       (keep (fn [expr]
+                               (when (lib.util/clause? expr)
+                                 (:database-type (lib.metadata.calculation/metadata query stage-number expr)))))
+                       exprs)]
+    (when (= (count db-types) 1)
+      (first db-types))))
+
 (defmethod lib.metadata.calculation/type-of-method :coalesce
   [query stage-number [_coalesce _opts expr null-expr]]
   (let [expr-type      (lib.metadata.calculation/type-of query stage-number expr)
         null-expr-type (lib.metadata.calculation/type-of query stage-number null-expr)]
     (lib.schema.expression.conditional/case-coalesce-return-type [expr-type null-expr-type])))
+
+(defmethod lib.metadata.calculation/metadata-method :coalesce
+  [query stage-number [_coalesce _opts & exprs :as clause]]
+  (let [col ((get-method lib.metadata.calculation/metadata-method :default) query stage-number clause)]
+    (cond-> col
+      (isa? (:base-type col) :type/PostgresEnum)
+      (m/assoc-some :database-type (common-enum-database-type query stage-number exprs)))))
 
 ;;; believe it or not, a `:case` clause really has the syntax [:case {} [[pred1 expr1] [pred2 expr2] ...]]
 ;;; `:if` is an alias to `:case`
@@ -286,6 +307,16 @@
         types      (map #(lib.metadata.calculation/type-of query stage-number %)
                         exprs)]
     (lib.schema.expression.conditional/case-coalesce-return-type types)))
+
+(defmethod lib.metadata.calculation/metadata-method ::case
+  [query stage-number [_case _opts cases fallback :as clause]]
+  (let [col   ((get-method lib.metadata.calculation/metadata-method :default) query stage-number clause)
+        exprs (cond-> (map second cases)
+                (some? fallback)
+                (clojure.core/concat [fallback]))]
+    (cond-> col
+      (isa? (:base-type col) :type/PostgresEnum)
+      (m/assoc-some :database-type (common-enum-database-type query stage-number exprs)))))
 
 (defmethod lib.temporal-bucket/with-temporal-bucket-method :expression
   [expr-ref unit]

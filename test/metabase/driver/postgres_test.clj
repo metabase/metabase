@@ -550,3 +550,91 @@
                    (stages driver-api/nest-breakouts-in-stages-with-window-aggregation query)))
             (is (re-find #"\(SELECT .* FROM \"PUBLIC\"\.\"CHECKINS\" TABLESAMPLE SYSTEM \(2\.5\)\)" sql))
             (is (= 1 (count (re-seq #"TABLESAMPLE" sql))))))))))
+
+(deftest ^:parallel enum-expression-and-aggregation-filter-test
+  (testing "Filtering on Postgres enum custom columns and aggregations casts literals to the enum type (#90764)"
+    (let [base-mp  (lib.tu/mock-metadata-provider
+                    meta/metadata-provider
+                    {:database (assoc meta/database :engine :postgres)
+                     :fields   [(assoc (meta/field-metadata :products :category)
+                                       :base-type      :type/PostgresEnum
+                                       :effective-type :type/PostgresEnum
+                                       :database-type  "product_category")
+                                (assoc (meta/field-metadata :products :vendor)
+                                       :base-type      :type/PostgresEnum
+                                       :effective-type :type/PostgresEnum
+                                       :database-type  "\"custom_schema\".\"product_vendor\"")]})
+          products (lib/query base-mp (lib.metadata/table base-mp (meta/id :products)))
+          category (lib.metadata/field base-mp (meta/id :products :category))
+          vendor   (lib.metadata/field base-mp (meta/id :products :vendor))
+          rating   (lib.metadata/field base-mp (meta/id :products :rating))
+          col      (fn [query column-name]
+                     (m/find-first #(= (:name %) column-name) (lib/filterable-columns query)))
+          where    (fn [query]
+                     (let [sql (str/replace (:query (qp.compile/compile query)) #"\s+" " ")]
+                       (subs sql (.indexOf ^String sql "WHERE"))))]
+      (testing "custom column referencing an enum column in the same stage"
+        (let [with-copy (lib/expression products "Category copy" category)]
+          (is (= "WHERE \"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" = CAST(? AS \"product_category\") LIMIT 1048575"
+                 (where (lib/filter with-copy (lib/= (col with-copy "Category copy") "Widget")))))
+          (is (= "WHERE (\"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" <> CAST(? AS \"product_category\")) OR (\"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" IS NULL) LIMIT 1048575"
+                 (where (lib/filter with-copy (lib/!= (col with-copy "Category copy") "Widget")))))
+          (is (= "WHERE \"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" > CAST(? AS \"product_category\") LIMIT 1048575"
+                 (where (lib/filter with-copy (lib/> (col with-copy "Category copy") "Widget")))))
+          (is (= "WHERE \"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" BETWEEN CAST(? AS \"product_category\") AND CAST(? AS \"product_category\") LIMIT 1048575"
+                 (where (lib/filter with-copy (lib/between (col with-copy "Category copy") "Doohickey" "Widget")))))
+          (is (= "WHERE (\"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" = CAST(? AS \"product_category\")) OR (\"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" = CAST(? AS \"product_category\")) LIMIT 1048575"
+                 (where (lib/filter with-copy (lib/= (col with-copy "Category copy") "Doohickey" "Widget")))))))
+      (testing "custom column referencing an enum column filtered in the next stage"
+        (let [q (as-> (lib/expression products "Category copy" category) q
+                  (lib/append-stage q)
+                  (lib/filter q (lib/= (col q "Category copy") "Widget")))]
+          (is (= "WHERE \"__mb_source\".\"Category copy\" = CAST(? AS \"product_category\") LIMIT 1048575"
+                 (where q)))))
+      (testing "case and coalesce expressions over an enum column"
+        (let [case-q     (as-> (lib/expression products "Case cat" (lib/case [[(lib/> rating 3) category]] category)) q
+                           (lib/filter q (lib/= (col q "Case cat") "Widget")))
+              coalesce-q (lib/filter products (lib/= (lib/coalesce category category) "Widget"))]
+          (is (str/includes? (where case-q) "= CAST(? AS \"product_category\")"))
+          (is (= "WHERE COALESCE(\"PUBLIC\".\"PRODUCTS\".\"CATEGORY\", \"PUBLIC\".\"PRODUCTS\".\"CATEGORY\") = CAST(? AS \"product_category\") LIMIT 1048575"
+                 (where coalesce-q)))))
+      (testing "max and min aggregations over an enum column filtered in the next stage"
+        (doseq [[agg-name agg-fn] [["max" lib/max] ["min" lib/min]]]
+          (let [q (as-> products q
+                    (lib/breakout q rating)
+                    (lib/aggregate q (agg-fn category))
+                    (lib/append-stage q)
+                    (lib/filter q (lib/= (col q agg-name) "Widget")))]
+            (is (= (format "WHERE \"__mb_source\".\"%s\" = CAST(? AS \"product_category\")" agg-name)
+                   (where q))))))
+      (testing "saved question with enum custom column or max aggregation filtered in an outer query"
+        (let [copy-card-q (lib/expression products "Category copy" category)
+              max-card-q  (-> products (lib/breakout rating) (lib/aggregate (lib/max category)))
+              mp          (lib.tu/mock-metadata-provider
+                           base-mp
+                           {:cards [{:id 101, :name "Copy card", :database-id (meta/id), :dataset-query copy-card-q}
+                                    {:id 102, :name "Max card", :database-id (meta/id), :dataset-query max-card-q}]})
+              q-copy      (as-> (lib/query mp (lib.metadata/card mp 101)) q
+                            (lib/filter q (lib/= (col q "Category copy") "Widget")))
+              q-max       (as-> (lib/query mp (lib.metadata/card mp 102)) q
+                            (lib/filter q (lib/= (col q "max") "Widget")))]
+          (is (= "WHERE \"__mb_source\".\"Category copy\" = CAST(? AS \"product_category\") LIMIT 1048575"
+                 (where q-copy)))
+          (is (= "WHERE \"__mb_source\".\"max\" = CAST(? AS \"product_category\")"
+                 (where q-max)))))
+      (testing ":string/= parameter targeting an enum custom column"
+        (let [with-copy (lib/expression products "Category copy" category)
+              q         (assoc with-copy :parameters [{:type   :string/=
+                                                       :target [:dimension [:expression "Category copy"]]
+                                                       :value  ["Widget"]}])]
+          (is (= "WHERE \"PUBLIC\".\"PRODUCTS\".\"CATEGORY\" = CAST(? AS \"product_category\") LIMIT 1048575"
+                 (where q)))))
+      (testing "schema-qualified enum type on a custom column"
+        (let [with-vendor (lib/expression products "Vendor copy" vendor)]
+          (is (= "WHERE \"PUBLIC\".\"PRODUCTS\".\"VENDOR\" = CAST(? AS \"custom_schema\".\"product_vendor\") LIMIT 1048575"
+                 (where (lib/filter with-vendor (lib/= (col with-vendor "Vendor copy") "Acme")))))))
+      (testing "missing database-type on a :type/PostgresEnum value throws a clear invalid-query error"
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             #"Cannot cast value to PostgreSQL enum without a database type"
+             (sql.qp/->honeysql :postgres [:value {:base-type :type/PostgresEnum} "Widget"])))))))
