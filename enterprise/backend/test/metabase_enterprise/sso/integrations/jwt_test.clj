@@ -676,6 +676,27 @@
         (is (sso.test-setup/successful-login? (jwt-login! (:email user))))
         (is (= 404 (reset-url-status (:id user))))))))
 
+(defn- session-user-id
+  "The id of the current user of the session that the login `response` started."
+  [response]
+  (binding [client/*url-prefix* "/api"]
+    (:id (client/client (get-in response [:cookies "metabase.SESSION" :value]) :get 200 "user/current"))))
+
+(deftest jwt-user-cannot-claim-email-of-future-sso-user-test
+  (testing "a JWT user cannot take the email of a person who has not logged in yet, and so share that person's account"
+    (with-jwt-default-setup!
+      (mt/with-model-cleanup [:model/User]
+        (let [attacker-email   (mt/random-email)
+              victim-email     (mt/random-email)
+              attacker-login   (jwt-login! attacker-email)
+              attacker-session (get-in attacker-login [:cookies "metabase.SESSION" :value])
+              attacker-id      (session-user-id attacker-login)]
+          (binding [client/*url-prefix* "/api"]
+            (is (= "You don't have permissions to do that."
+                   (client/client attacker-session :put 403 (str "user/" attacker-id) {:email victim-email}))))
+          (is (= attacker-email (t2/select-one-fn :email :model/User :id attacker-id)))
+          (is (not= attacker-id (session-user-id (jwt-login! victim-email)))))))))
+
 (deftest login-update-account-test
   (testing "An existing user will be reactivated upon login"
     (with-jwt-default-setup!

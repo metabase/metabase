@@ -98,6 +98,12 @@ const UserProfileForm = ({
                   type="email"
                   label={t`Email`}
                   placeholder="nicetoseeyou@email.com"
+                  readOnly={!user.can_change_email}
+                  description={
+                    user.can_change_email
+                      ? undefined
+                      : t`Ask an admin to change your email.`
+                  }
                   mb="lg"
                 />
               </>

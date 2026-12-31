@@ -378,6 +378,7 @@
    [:has_model                  :boolean]
    [:slack_account_status       [:maybe [:enum "active" "inactive"]]]
    [:can_write_any_collection   :boolean]
+   [:can_change_email           :boolean]
    [:sso_source                 [:maybe :keyword]]
    [:has_used_password          :boolean]
    [:locale                     [:maybe :string]]
@@ -402,7 +403,7 @@
       ;; endpoint's response
       (dissoc :type)
       (t2/hydrate :personal_collection_id :group_ids :is_installer :has_invited_second_user :tenant_collection_id
-                  :has_used_password :worktree)
+                  :has_used_password :can_change_email :worktree)
       add-has-question-and-dashboard
       add-first-login
       add-query-permissions

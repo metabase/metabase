@@ -81,6 +81,8 @@ export interface User extends BaseUser {
   has_question_and_dashboard: boolean;
   slack_account_status?: "active" | "inactive" | null;
   can_write_any_collection: boolean;
+  /** Only `GET /api/user/current` returns it. */
+  can_change_email?: boolean;
   personal_collection_id: CollectionId | null;
   tenant_collection_id: CollectionId | null;
   sso_source:
