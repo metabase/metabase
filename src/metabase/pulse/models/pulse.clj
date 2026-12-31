@@ -239,9 +239,24 @@
       (perms/current-user-has-application-permissions? :subscription)
       (empty? (set/difference (email-recipient-keys changes) (email-recipient-keys pulse)))))
 
+(defn- user-recipient-ids
+  "The ids of the Users among the recipients of `channels`."
+  [channels]
+  (into #{} (comp (mapcat :recipients) (keep :id)) channels))
+
+(defn recipients-selectable?
+  "Whether the current user may give a Pulse the `channels`, when its stored ones are `existing-channels`: each User they
+  add as a recipient must be one they can select, since the Pulse is read back with the names and emails of its
+  recipients. A stored recipient may always stay, since a superuser may have added one that the owner can't."
+  [channels existing-channels]
+  (or api/*is-superuser?*
+      (let [added (set/difference (user-recipient-ids channels) (user-recipient-ids existing-channels))]
+        (= added (user/visible-user-ids added)))))
+
 (defmethod mi/can-update? :model/Pulse
   [pulse changes]
   (and (mi/can-write? pulse)
+       (recipients-selectable? (:channels changes) (:channels pulse))
        (or (some? (:dashboard_id pulse)) (collection/can-move? pulse changes))
        (recipient-additions-permitted? pulse changes)))
 
@@ -254,8 +269,9 @@
     (every? #(and % (not= % :no)) (perms/download-perms-levels queries api/*current-user-id*))))
 
 (defmethod mi/can-create? :model/Pulse
-  [_m {cards :cards dashboard-id :dashboard_id collection-id :collection_id}]
+  [_m {cards :cards channels :channels dashboard-id :dashboard_id collection-id :collection_id}]
   (and
+   (recipients-selectable? channels nil)
    ;; make sure we are allowed to *read* all the Cards we want to put in this Pulse
    (let [card-ids (into [] (comp (map u/the-id) (distinct)) cards)
          readable (t2/hydrate (pulse.db/cards card-ids) :can_read)]

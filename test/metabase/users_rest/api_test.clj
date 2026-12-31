@@ -276,6 +276,11 @@
                     (is (= [rasta]
                            (->> ((mt/user-http-request :rasta :get 200 "user/recipients") :data)
                                 (map :email)))))))))
+          (testing "Returns only self when user-visibility is same group and the user is in no group but All Users"
+            (mt/with-temporary-setting-values [user-visibility :group]
+              (mt/with-temp [:model/User {user-id :id} {}]
+                (is (= [user-id]
+                       (map :id (:data (mt/user-http-request user-id :get 200 "user/recipients"))))))))
           (testing "Returns only self when user-visibility is none"
             (mt/with-temporary-setting-values [user-visibility :none]
               (is (= [rasta]

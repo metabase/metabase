@@ -33,16 +33,6 @@
    ids   :- [:or [:set [:maybe [:or :int :string]]] [:sequential [:maybe [:or :int :string]]]]]
   (mdb/select-batched #(t2/select model :id [:in %]) ids))
 
-(mu/defn select-users-where
-  "The `:model/User` rows matching the HoneySQL `where` clause.
-
-  Takes an assembled clause rather than the values behind it: the clause encodes which users the caller is
-  allowed to resolve at all, which is a permission decision and belongs with the permission check."
-  ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
-  ;; Tighten it before argument checks are turned on in prod to block injection.
-  [where :- [:fn vector?]]
-  (t2/select :model/User {:where where}))
-
 (mu/defn table-by-id
   "The Table with `table-id`, or nil. Unlike [[select-one-by-id]], a nil `table-id` is answered with nil
   rather than refused — callers reach here with a column value, not with an id an agent supplied."
@@ -77,9 +67,8 @@
 (mu/defn browsable-database
   "The Database with `database-id` restricted by the HoneySQL `browsable-where` clause, or nil.
 
-  Takes an assembled clause rather than the values behind it, for the same reason
-  as [[select-users-where]]: which databases an agent may reach at all is a permission decision and
-  belongs with the permission check."
+  Takes an assembled clause rather than the values behind it: which databases an agent may reach at all is a
+  permission decision and belongs with the permission check."
   [database-id     :- :int
    ;; TODO (loose schema): any vector passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
    ;; Tighten it before argument checks are turned on in prod to block injection.

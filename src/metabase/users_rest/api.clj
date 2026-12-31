@@ -29,7 +29,6 @@
    [metabase.users.core :as users]
    [metabase.users.models.user :as user]
    [metabase.users.schema :as users.schema]
-   [metabase.users.settings :as users.settings]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -258,40 +257,16 @@
    - If user-visibility is :none or the user is sandboxed, include only themselves."
   {:paging [:limit :offset]}
   []
-  ;; defining these functions so the branching logic below can be as clear as possible
-  (letfn [(recipient-tenant-filter [] (cond
-                                        (not api/*is-superuser?*) (:tenant_id @api/*current-user*)
-                                        (not (perms/use-tenants)) nil
-                                        :else                     :all))
-          (all [] (let [filters {:tenant-filter (recipient-tenant-filter)
-                                 :sort          :last-name}]
-                    {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)
-                     :total  (users-rest.db/user-count filters)
-                     :limit  (request/limit)
-                     :offset (request/offset)}))
-          (within-group [] (let [user-ids (user/same-groups-user-ids api/*current-user-id*)
-                                 filters  {:tenant-filter (recipient-tenant-filter)
-                                           :user-ids      user-ids
-                                           :sort          :last-name}]
-                             {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)
-                              :total  (users-rest.db/user-count filters)
-                              :limit  (request/limit)
-                              :offset (request/offset)}))]
-    (cond
-      ;; if they're sandboxed OR if they're a superuser, ignore the setting and just give them nothing or everything,
-      ;; respectively.
-      (perms/sandboxed-user?)
+  (let [filters (cond-> (assoc (user/visible-user-filters) :sort :last-name)
+                  ;; without tenants, a superuser picks among internal users only
+                  (and api/*is-superuser?* (not (perms/use-tenants))) (assoc :tenant-filter nil))]
+    (if (or (perms/sandboxed-user?)
+            (= #{api/*current-user-id*} (:user-ids filters)))
       (just-me)
-
-      api/*is-superuser?*
-      (all)
-
-      ;; otherwise give them what the setting says on the tin
-      :else
-      (case (users.settings/user-visibility)
-        :none (just-me)
-        :group (within-group)
-        :all (all)))))
+      {:data   (users-rest.db/users-with-columns (user-visible-columns) filters)
+       :total  (users-rest.db/user-count filters)
+       :limit  (request/limit)
+       :offset (request/offset)})))
 
 (defn- add-query-permissions
   "Add `:can_create_queries` and `:can_create_native_queries` flags to user based on their create-queries

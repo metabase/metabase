@@ -862,6 +862,157 @@
                    (change-notification-creator (mt/user->id :rasta))
                    (move-card-collection (mt/user->id :rasta))))))))))))
 
+(defn- card-notification-body
+  "A request body for a notification on the Card with `card-id` that emails `recipients`."
+  [card-id recipients]
+  {:payload_type "notification/card"
+   :payload      {:card_id card-id, :send_condition "has_result"}
+   :handlers     [{:channel_type "channel/email"
+                   :recipients   recipients}]})
+
+(defn- user-recipient [user-id]
+  {:type "notification-recipient/user", :user_id user-id})
+
+(defn- group-recipient [group-id]
+  {:type "notification-recipient/group", :permissions_group_id group-id})
+
+(defn- response-recipients [notification]
+  (mapcat :recipients (:handlers notification)))
+
+(deftest notification-group-recipient-permissions-test
+  (testing "a non-admin can't list the members of a group by making it a recipient"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [admin-group-id (:id (perms/admin-group))]
+          (testing "sanity check: they can't read the group"
+            (mt/user-http-request :rasta :get 403 (str "permissions/group/" admin-group-id)))
+          (testing "POST /api/notification, with a group that exists and one that doesn't"
+            (doseq [group-id [admin-group-id Integer/MAX_VALUE]]
+              (is (= "You don't have permissions to do that."
+                     (mt/user-http-request :rasta :post 403 "notification"
+                                           (card-notification-body card-id [(group-recipient group-id)]))))))
+          (testing "POST /api/notification/send"
+            (mt/user-http-request :rasta :post 403 "notification/send"
+                                  (card-notification-body card-id [(group-recipient admin-group-id)])))
+          (testing "PUT /api/notification/:id"
+            (let [{:keys [id]} (mt/user-http-request :rasta :post 200 "notification"
+                                                     (card-notification-body card-id [(user-recipient (mt/user->id :rasta))]))]
+              (mt/user-http-request :rasta :put 403 (str "notification/" id)
+                                    (card-notification-body card-id [(group-recipient admin-group-id)]))
+              (is (= [(mt/user->id :rasta)]
+                     (map :user_id (response-recipients (mt/user-http-request :rasta :get 200 (str "notification/" id))))))))
+          (testing "an admin can still add a group, and sees its members"
+            (is (=? [{:permissions_group {:members (partial some #(= (mt/user->id :crowberto) (:id %)))}}]
+                    (response-recipients
+                     (mt/user-http-request :crowberto :post 200 "notification"
+                                           (card-notification-body card-id [(group-recipient admin-group-id)])))))))))))
+
+(deftest notification-group-manager-recipient-test
+  (mt/when-ee-evailable
+   (testing "a group manager can add the group they manage, and sees its members"
+     (mt/with-model-cleanup [:model/Notification]
+       (mt/with-premium-features #{:advanced-permissions}
+         (mt/with-temp [:model/Card                       {card-id :id}  {}
+                        :model/PermissionsGroup           {group-id :id} {}
+                        :model/PermissionsGroup           {other-id :id} {}
+                        :model/PermissionsGroupMembership _              {:user_id          (mt/user->id :rasta)
+                                                                          :group_id         group-id
+                                                                          :is_group_manager true}]
+           (is (=? [{:permissions_group {:members [{:id (mt/user->id :rasta)}]}}]
+                   (response-recipients
+                    (mt/user-http-request :rasta :post 200 "notification"
+                                          (card-notification-body card-id [(group-recipient group-id)])))))
+           (mt/user-http-request :rasta :post 403 "notification"
+                                 (card-notification-body card-id [(group-recipient other-id)]))))))))
+
+(deftest notification-stored-group-recipient-redaction-test
+  (testing "the owner of a notification an admin added a group to"
+    (notification.tu/with-card-notification
+      [{:keys [id]} {:notification {:creator_id (mt/user->id :rasta)}
+                     :handlers     [{:channel_type "channel/email"
+                                     :recipients   [{:type                 :notification-recipient/group
+                                                     :permissions_group_id (:id (perms/admin-group))}]}]}]
+      (let [url          (str "notification/" id)
+            notification (mt/user-http-request :rasta :get 200 url)
+            no-members?  (fn [response]
+                           (let [recipients (response-recipients response)]
+                             (and (= [(:id (perms/admin-group))] (map :permissions_group_id recipients))
+                                  (not-any? #(contains? (:permissions_group %) :members) recipients))))]
+        (testing "doesn't see the members of the group"
+          (is (no-members? notification))
+          (is (no-members? (m/find-first #(= id (:id %)) (mt/user-http-request :rasta :get 200 "notification")))))
+        (testing "can write back what they read, which keeps the group"
+          (is (no-members? (mt/user-http-request :rasta :put 200 url (dissoc notification :creator_id)))))
+        (testing "an admin sees the members"
+          (is (=? [{:permissions_group {:members seq}}]
+                  (response-recipients (mt/user-http-request :crowberto :get 200 url)))))))))
+
+(deftest notification-user-recipient-columns-test
+  (testing "a non-admin sees no more of a recipient than GET /api/user/recipients shows"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [create! (fn [user]
+                        (-> (mt/user-http-request user :post 200 "notification"
+                                                  (card-notification-body card-id [(user-recipient (mt/user->id :crowberto))]))
+                            response-recipients first :user))]
+          (is (= {:id          (mt/user->id :crowberto)
+                  :email       "crowberto@metabase.com"
+                  :first_name  "Crowberto"
+                  :last_name   "Corv"
+                  :common_name "Crowberto Corv"}
+                 (create! :rasta)))
+          (is (=? {:is_superuser true} (create! :crowberto))))))))
+
+(deftest notification-user-recipient-visibility-test
+  (mt/when-ee-evailable
+   (mt/with-model-cleanup [:model/Notification]
+     (mt/with-premium-features #{:email-restrict-recipients}
+       (mt/with-temp [:model/Card                       {card-id :id}   {:dataset_query (mt/mbql-query products {:aggregation [[:count]]})}
+                      :model/User                       {sharing-id :id} {}
+                      :model/User                       {hidden-id :id} {}
+                      :model/PermissionsGroup           {group-id :id}  {}
+                      :model/PermissionsGroupMembership _               {:user_id sharing-id, :group_id group-id}
+                      :model/PermissionsGroupMembership _               {:user_id (mt/user->id :rasta), :group_id group-id}]
+         (let [create! (fn [expected-status user-id]
+                         (mt/user-http-request :rasta :post expected-status "notification"
+                                               (card-notification-body card-id [(user-recipient user-id)])))]
+           (doseq [[visibility expected] {:all   {:self 200, :sharing 200, :hidden 200}
+                                          :group {:self 200, :sharing 200, :hidden 403}
+                                          :none  {:self 200, :sharing 403, :hidden 403}}]
+             (testing (str "user-visibility " visibility)
+               (mt/with-temporary-setting-values [user-visibility visibility]
+                 (create! (:self expected) (mt/user->id :rasta))
+                 (create! (:sharing expected) sharing-id)
+                 (create! (:hidden expected) hidden-id)
+                 (testing "a user that doesn't exist looks like one they can't see"
+                   (create! 403 Integer/MAX_VALUE)))))
+           (testing "the owner can keep a recipient that an admin added, but not add another"
+             (mt/with-temporary-setting-values [user-visibility :none]
+               (let [{:keys [id]} (create! 200 (mt/user->id :rasta))
+                     update!      (fn [user expected-status user-ids]
+                                    (mt/user-http-request user :put expected-status (str "notification/" id)
+                                                          (card-notification-body card-id (map user-recipient user-ids))))]
+                 (update! :crowberto 200 [hidden-id])
+                 (update! :rasta 200 [hidden-id (mt/user->id :rasta)])
+                 (update! :rasta 403 [hidden-id sharing-id])
+                 (testing "and the same goes for sending the edited notification without saving it"
+                   (let [send! (fn [user expected-status body-id user-ids]
+                                 (notification.tu/with-channel-fixtures [:channel/email]
+                                   (->> (notification.tu/with-captured-channel-send!
+                                          (mt/user-http-request user :post expected-status "notification/send"
+                                                                (cond-> (card-notification-body card-id (map user-recipient user-ids))
+                                                                  body-id (assoc :id body-id))))
+                                        :channel/email
+                                        (mapcat :recipients)
+                                        set)))
+                         email #(t2/select-one-fn :email :model/User :id %)]
+                     (is (= #{(email hidden-id)} (send! :rasta 200 id [hidden-id])))
+                     (is (= #{} (send! :rasta 403 id [hidden-id sharing-id])))
+                     (is (= #{} (send! :rasta 403 nil [hidden-id])))
+                     (is (= #{} (send! :rasta 403 Integer/MAX_VALUE [hidden-id])))
+                     (testing "someone who can't edit it gets no more than for an unsaved one"
+                       (is (= #{} (send! :lucky 403 id [hidden-id])))))))))))))))
+
 (deftest create-notification-template-permission-test
   (testing "POST /api/notification - attaching a ChannelTemplate requires the same permission as writing one directly"
     (mt/with-premium-features #{}
