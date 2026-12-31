@@ -377,6 +377,20 @@
     :map-tiles              nil
     context))
 
+(defn- dashcard-viz-settings-overrides
+  "The `visualization_settings` of a dashcard as overrides of those of its card: a nil `:column_settings` or
+  `:series_settings`, or a nil entry in them, overrides nothing."
+  [dash-viz]
+  ;; the frontend's `mergeSettings` merges these the same way, so downloads match what the dashboard shows
+  (reduce (fn [viz k]
+            (let [nested (get viz k)]
+              (cond
+                (map? nested) (assoc viz k (m/remove-vals nil? nested))
+                (nil? nested) (dissoc viz k)
+                :else         viz)))
+          dash-viz
+          [:column_settings :series_settings]))
+
 (mu/defn process-query-for-card
   "Run the query for Card with `parameters` and `constraints`. By default, returns results in a
   `metabase.server.streaming_response.StreamingResponse` (see [[metabase.server.streaming-response]]) that should be
@@ -432,7 +446,7 @@
         dash-viz    (when (and (not= context :question) dashcard)
                       (:visualization_settings dashcard))
         card-viz    (:visualization_settings card)
-        merged-viz  (m/deep-merge card-viz dash-viz)
+        merged-viz  (m/deep-merge card-viz (dashcard-viz-settings-overrides dash-viz))
         ;; We need to check this here because dashcards don't get selected until this point
         qp          (if (= :pivot (:display card))
                       qp.pivot/run-pivot-query
