@@ -127,6 +127,8 @@ There are some limitations to this indexing:
 - The record containing the field must have an integer entity key.
 - To keep your search speedy, Metabase will only index 25,000 unique values from that field, so this option isn't the best choice to turn on for tables with a ton of records.
 
+To find any record in a model with more records than that, use a question with a dropdown filter instead: pick a value from the list to see its record.
+
 ## Edit a model's query
 
 You can edit a model's query by clicking on the down arrow next to the model's name and clicking on **Edit query definition**. When you're done editing, be sure to save your changes. Unlike questions, which prompt you to save as a new question, any changes here will overwrite the existing model. If you want to create a new model from an existing model, select **Duplicate this model** from the model sidebar (the icon of two overlapping squares).
