@@ -483,7 +483,7 @@
                  :model/Card {card-id :id} {:type :metric, :dataset_query (orders-count-query)}]
     (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                              {:required_filter_field_id (mt/id :orders :created_at)
-                              :required_filter_default  {:type "relative-date", :value -30, :unit "year"}
+                              :required_filter_default  {:type "filter", :operator "time-interval", :args [-30 "year"]}
                               :required_filter_set_at   (t/offset-date-time)}
       (doseq [[query-type params] [["default" {}]
                                    ["top-n-other" {:k 2}]]]
@@ -524,7 +524,7 @@
                      :model/Card {card-id :id} {:type :metric, :dataset_query query}]
         (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                                  {:required_filter_field_id (mt/id :orders :created_at)
-                                  :required_filter_default  {:type "relative-date", :value -30, :unit "year"}
+                                  :required_filter_default  {:type "filter", :operator "time-interval", :args [-30 "year"]}
                                   :required_filter_set_at   (t/offset-date-time)}
           (let [row (run-orders-by-quantity! user-id card-id "default" {})]
             (is (=? {:status "done"} row))
@@ -537,7 +537,7 @@
         created-at   (lib.metadata/field query (mt/id :orders :created_at))
         own-filter   (lib/filter query (lib/> created-at "2019-01-01"))
         rule         {:required_filter_field_id (mt/id :orders :created_at)
-                      :required_filter_default  {:type "relative-date", :value -30, :unit "day"}
+                      :required_filter_default  {:type "filter", :operator "time-interval", :args [-30 "day"]}
                       :required_filter_set_at   (t/offset-date-time)}
         filter-names (fn [user-id row]
                        (let [exploration-id (t2/select-one-fn :exploration_id :model/ExplorationThread
@@ -558,7 +558,14 @@
         (let [row (mt/with-temp-vals-in-db :model/Table (mt/id :orders) rule
                     (run-orders-by-quantity! user-id card-id "default" {}))]
           (is (= ["Created At is in the previous 30 days"]
-                 (filter-names user-id row))))))))
+                 (filter-names user-id row)))))
+      (testing "a default on a field that is not a date is named"
+        (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                                 (assoc rule
+                                        :required_filter_field_id (mt/id :orders :total)
+                                        :required_filter_default  {:type "filter", :operator "between", :args [20 100]})
+          (is (= ["Total is between 20 and 100"]
+                 (filter-names user-id (run-orders-by-quantity! user-id card-id "default" {})))))))))
 
 (deftest finalize-row-stores-the-resolved-source-ids-test
   (testing "finalizing a deferred row stores the resolved source ids its lens stamp was computed over beside the stamp"
@@ -984,9 +991,9 @@
       ;; The default covers 2020 to last year. The orders end in 2020, when product 59 has the most.
       (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
                                {:required_filter_field_id (mt/id :orders :created_at)
-                                :required_filter_default  {:type  "relative-date"
-                                                           :value (- 2020 (t/as (t/local-date) :year))
-                                                           :unit  "year"}
+                                :required_filter_default  {:type     "filter"
+                                                           :operator "time-interval"
+                                                           :args     [(- 2020 (t/as (t/local-date) :year)) "year"]}
                                 :required_filter_set_at   (t/offset-date-time)}
         (testing "a metric that was not explored before the rule"
           (is (=? [["59" 20] ["(Other)" int?]]

@@ -11,6 +11,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.core :as qp]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.queue-listener.core :as queue-listener]
    [metabase.sync.core :as sync]
    [metabase.util :as u])
@@ -105,11 +106,13 @@
                                        (for [field pk-fields]
                                          (lib/= (lib.metadata/field mp (:id field))
                                                 (get row-pk (:name field)))))))))]
-        (->> query
-             qp/userland-query-with-default-constraints
-             qp/process-query
-             :data
-             qp-result->row-map)))))
+        ;; Internal PK re-read of the modified rows built by Metabase itself, not an ad-hoc query a user wrote.
+        (binding [qp.i/*skip-required-filter-check* true]
+          (->> query
+               qp/userland-query-with-default-constraints
+               qp/process-query
+               :data
+               qp-result->row-map))))))
 
 (defn apply-coercions
   "For fields that have a coercion_strategy, apply the coercion function (defined in data-editing.coerce) to the corresponding value in each row.

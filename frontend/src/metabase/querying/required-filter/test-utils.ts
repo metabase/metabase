@@ -2,7 +2,13 @@ import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
-import type { Database, FieldId, Table, TableId } from "metabase-types/api";
+import type {
+  Card,
+  Database,
+  FieldId,
+  Table,
+  TableId,
+} from "metabase-types/api";
 import { createMockCard, createMockSegment } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -38,9 +44,9 @@ export function createRequiredFilterRule({
   return {
     required_filter_field_id: fieldId,
     required_filter_default: {
-      type: "relative-date",
-      value: -30,
-      unit: "day",
+      type: "filter",
+      operator: "time-interval",
+      args: [-30, "day"],
     },
     required_filter_set_at: RULE_SET_AT,
     default_segment_id: DEFAULT_SEGMENT_ID,
@@ -85,18 +91,45 @@ export function createRequiredFilterDatabase(
   });
 }
 
-/** A new question on Orders in {@link createRequiredFilterDatabase}, with the Table's defaults applied. */
-export function createNewRequiredFilterQuestion(ordersOpts?: Partial<Table>) {
+/** Sample Database with a required filter on Orders.Created At, its metadata, provider, Orders table, unfiltered query, and defaulted query. */
+export function createRequiredFilterFixture(ordersOpts?: Partial<Table>) {
   const database = createRequiredFilterDatabase(ordersOpts);
   const metadata = createMockMetadata({ databases: [database] });
   const provider = Lib.metadataProvider(database.id, metadata);
-  const tableQuery = Lib.queryFromTableOrCardMetadata(
-    provider,
-    checkNotNull(Lib.tableOrCardMetadata(provider, ORDERS_ID)),
+  const table = checkNotNull(Lib.tableOrCardMetadata(provider, ORDERS_ID));
+  const tableQuery = Lib.queryFromTableOrCardMetadata(provider, table);
+  const defaultedQuery = Lib.applyNewQueryDefaults(tableQuery).query;
+  return { database, metadata, provider, table, tableQuery, defaultedQuery };
+}
+
+/** A saved question on Orders created before the required filter rule, with no filters. */
+export function createPreExistingRequiredFilterQuestion({
+  ordersOpts,
+  card,
+}: {
+  ordersOpts?: Partial<Table>;
+  card?: Partial<Card>;
+} = {}) {
+  const { database, metadata, provider, tableQuery } =
+    createRequiredFilterFixture(ordersOpts);
+  const originalQuestion = new Question(
+    createMockCard({
+      id: 42,
+      created_at: BEFORE_RULE,
+      dataset_query: Lib.toJsQuery(tableQuery),
+      ...card,
+    }),
+    metadata,
   );
+  return { database, metadata, provider, tableQuery, originalQuestion };
+}
+
+/** A new question on Orders in {@link createRequiredFilterDatabase}, with the Table's defaults applied. */
+export function createNewRequiredFilterQuestion(ordersOpts?: Partial<Table>) {
+  const { metadata, defaultedQuery } = createRequiredFilterFixture(ordersOpts);
   const question = new Question(
     createMockCard({ id: undefined }),
     metadata,
-  ).setQuery(Lib.applyNewQueryDefaults(tableQuery).query);
+  ).setQuery(defaultedQuery);
   return { question };
 }

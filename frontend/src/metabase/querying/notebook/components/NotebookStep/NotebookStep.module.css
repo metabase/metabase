@@ -7,7 +7,7 @@
     opacity: 0.4;
   }
 
-  &:hover {
+  &:not([data-disabled]):hover {
     color: var(--mb-color-text-brand-strong);
   }
 }

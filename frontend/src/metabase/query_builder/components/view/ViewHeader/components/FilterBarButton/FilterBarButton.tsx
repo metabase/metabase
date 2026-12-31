@@ -16,6 +16,7 @@ import { getFilterConditionCount } from "./utils";
 type FilterBarButtonProps = {
   question: Question;
   isExpanded: boolean;
+  isForcedOpen?: boolean;
   onExpand: () => void;
   onCollapse: () => void;
   onToggle: () => void;
@@ -25,6 +26,7 @@ type FilterBarButtonProps = {
 export const FilterBarButton = ({
   question,
   isExpanded,
+  isForcedOpen = false,
   onExpand,
   onCollapse,
   onToggle,
@@ -47,6 +49,9 @@ export const FilterBarButton = ({
   };
 
   const handleToggle = (triggeredFrom: FilterBarOpenedTriggeredFrom) => {
+    if (isForcedOpen) {
+      return;
+    }
     if (!isExpanded) {
       trackFilterBarOpened(question, triggeredFrom);
     }
@@ -86,6 +91,7 @@ export const FilterBarButton = ({
           </Badge>
         )
       }
+      disabled={isForcedOpen}
       onClick={isExpanded ? onCollapse : () => handleExpand("filter_button")}
       data-testid="filters-visibility-control"
       data-expanded={isExpanded}

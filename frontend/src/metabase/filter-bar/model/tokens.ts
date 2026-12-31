@@ -29,6 +29,9 @@ export const isPillToken = <F>(
   token: Token<F> | undefined,
 ): token is PillToken<F> => token?.type === "pill";
 
+export const getPillFilters = <F>(tokens: readonly Token<F>[]): F[] =>
+  tokens.filter(isPillToken).map((token) => token.filter);
+
 export const isAndToken = <F>(token: Token<F> | undefined): token is AndToken =>
   token?.type === "and";
 

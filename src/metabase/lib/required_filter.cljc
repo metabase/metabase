@@ -12,7 +12,10 @@
    [metabase.lib.remove-replace :as lib.remove-replace]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.literal :as lib.schema.literal]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.util :as lib.util]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
@@ -125,20 +128,97 @@
                       :table-id    (:id table)}
                field-visible? (assoc :field-id (:id field))))))
 
-(defn- default-filter-clause
-  "The filter clause for the Table's default value on `field`, or nil when there is no default value that fits."
-  [{:keys [table field]}]
-  (let [{default-type :type
-         :keys [value unit offset_value offset_unit include_current]} (:required-filter-default table)]
-    (when (and (= default-type "relative-date")
-               (isa? (:effective-type field) :type/HasDate))
-      (lib.fe-util/relative-date-filter-clause
-       field
-       value
-       (keyword unit)
-       offset_value
-       (some-> offset_unit keyword)
-       (when (some? include_current) {:include-current include_current})))))
+(mu/defn- string-type? :- :boolean
+  [effective-type :- :keyword]
+  (or (isa? effective-type :type/Text)
+      (isa? effective-type :type/TextLike)))
+
+(mu/defn- valid-temporal-literal? :- :boolean
+  [effective-type :- :keyword
+   value          :- [:or :string number? :boolean]]
+  (boolean
+   (and (string? value)
+        (cond
+          (isa? effective-type :type/Time)     (mr/validate ::lib.schema.literal/string.time value)
+          (isa? effective-type :type/DateTime) (or (mr/validate ::lib.schema.literal/string.datetime value)
+                                                   (mr/validate ::lib.schema.literal/string.date value))
+          (isa? effective-type :type/Date)     (mr/validate ::lib.schema.literal/string.date value)
+          :else                                false))))
+
+(mu/defn- valid-ordered-default-args? :- :boolean
+  [effective-type :- :keyword
+   operator       :- :string
+   args           :- [:sequential [:or :string number? :boolean]]]
+  (cond
+    (isa? effective-type :type/Number)
+    (perf/every? number? args)
+
+    (or (isa? effective-type :type/Time)
+        (isa? effective-type :type/HasDate))
+    (and (contains? #{">" "<" "between"} operator)
+         (perf/every? #(valid-temporal-literal? effective-type %) args))
+
+    :else
+    false))
+
+(mu/defn- valid-equality-default-args? :- :boolean
+  [effective-type :- :keyword
+   operator       :- :string
+   args           :- [:sequential [:or :string number? :boolean]]]
+  (cond
+    (isa? effective-type :type/Boolean) (and (= "=" operator)
+                                             (= 1 (count args))
+                                             (boolean? (first args)))
+    (isa? effective-type :type/Number)  (perf/every? number? args)
+    (string-type? effective-type)       (perf/every? string? args)
+    (isa? effective-type :type/Time)    false
+    (isa? effective-type :type/HasDate) (and (= "=" operator)
+                                             (= 1 (count args))
+                                             (valid-temporal-literal? effective-type (first args)))
+    :else                               (perf/every? string? args)))
+
+(mu/defn valid-required-filter-default-for-type? :- :boolean
+  "Whether `default`, a `::lib.schema.metadata/table.required-filter-default` map, fits a Field with `effective-type`."
+  [effective-type :- [:maybe :keyword]
+   default        :- [:maybe :map]]
+  (boolean
+   (when (and effective-type
+              (mr/validate ::lib.schema.metadata/table.required-filter-default default))
+     (let [{:keys [operator args]} default]
+       (case operator
+         ("time-interval" "relative-time-interval")                (isa? effective-type :type/HasDate)
+         ("contains" "does-not-contain" "starts-with" "ends-with") (isa? effective-type :type/Text)
+         ("is-empty" "not-empty")                                  (string-type? effective-type)
+         ("is-null" "not-null")                                    true
+         (">" ">=" "<" "<=" "between")
+         (valid-ordered-default-args? effective-type operator args)
+         ("=" "!=" "in" "not-in")
+         (valid-equality-default-args? effective-type operator args)
+         false)))))
+
+(mu/defn required-filter-default-clause :- [:maybe ::lib.schema.expression/boolean]
+  "The MBQL 5 filter clause for `default` on `field`, or nil when `default` does not fit `field`."
+  [field   :- ::lib.schema.metadata/column
+   default :- [:maybe :map]]
+  (let [effective-type (or (:effective-type field) (:base-type field))]
+    (when (valid-required-filter-default-for-type? effective-type default)
+      (let [{:keys [operator args options]} default]
+        (case operator
+          "time-interval"
+          (let [[value unit] args]
+            (lib.fe-util/relative-date-filter-clause field value (keyword unit) nil nil options))
+
+          "relative-time-interval"
+          (let [[value unit offset-value offset-unit] args]
+            (lib.fe-util/relative-date-filter-clause
+             field value (keyword unit) offset-value (keyword offset-unit) {}))
+
+          (let [with-time? (and (isa? effective-type :type/DateTime)
+                                (seq args)
+                                (perf/some #(mr/validate ::lib.schema.literal/string.datetime %) args))
+                target     (cond-> field
+                             with-time? (lib.temporal-bucket/with-temporal-bucket :minute))]
+            (lib.fe-util/expression-clause-with-in (keyword operator) (into [target] args) (or options {}))))))))
 
 (mr/def ::rule
   "The parts of a Table's rule that are in effect: the required field, the filter of its default value, and the default
@@ -155,7 +235,7 @@
   [query :- ::lib.schema/query]
   (when-let [table (starting-table query)]
     (let [field   (required-field query table)
-          clause  (when field (default-filter-clause {:table table, :field field}))
+          clause  (when field (required-filter-default-clause field (:required-filter-default table)))
           segment (some->> (:default-segment-id table) (lib.metadata/segment query))]
       (perf/not-empty (cond-> {}
                         field   (assoc :field field)
@@ -174,18 +254,29 @@
   whose rule is in effect and has no filter on the required field. Adds no segment. When there is no default value
   that fits the field, adds no filter and returns the violation under `:needs-value`."
   [query :- ::lib.schema/query]
-  (if-let [violation (required-filter-violation query)]
-    (if-let [clause (default-filter-clause violation)]
+  (if-let [{:keys [table field] :as violation} (required-filter-violation query)]
+    (if-let [clause (required-filter-default-clause field (:required-filter-default table))]
       {:query (lib.filter/filter query 0 clause)}
       {:query query, :needs-value violation})
     {:query query}))
 
+(mu/defn- has-segment? :- :boolean
+  "Whether the first stage of `query` already has a `:segment` filter for `segment-id`."
+  [query      :- ::lib.schema/query
+   segment-id :- ::lib.schema.id/segment]
+  (boolean
+   (perf/some (fn [clause]
+                (and (lib.util/clause-of-type? clause :segment)
+                     (= segment-id (nth clause 2 nil))))
+              (lib.filter/atomic-filters query 0))))
+
 (mu/defn apply-new-query-defaults :- ::defaults-result
   "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
   from a Table. Returns `{:query query}`. When the rule is in effect and has no default value that fits the field, adds
-  no filter and also returns the violation under `:needs-value`. A query that already has the required filter gets no
-  second one."
+  no filter and also returns the violation under `:needs-value`. A query that already has the default segment or the
+  required filter gets no second one."
   [query :- ::lib.schema/query]
   (let [segment (some->> (starting-table query) :default-segment-id (lib.metadata/segment query))]
     (apply-required-filter-default (cond-> query
-                                     segment (lib.filter/filter 0 segment)))))
+                                     (and segment (not (has-segment? query (:id segment))))
+                                     (lib.filter/filter 0 segment)))))

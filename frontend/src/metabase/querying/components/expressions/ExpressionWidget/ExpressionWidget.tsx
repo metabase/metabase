@@ -35,6 +35,7 @@ export type ExpressionWidgetProps = {
   availableColumns: Lib.ColumnMetadata[];
   availableMetrics?: Lib.MetricMetadata[];
   readOnly?: boolean;
+  validateClause?: (clause: Lib.ExpressionClause) => Error | null;
 
   onChangeClause?: (name: string, clause: Lib.ExpressionClause) => void;
   onClose?: () => void;
@@ -53,6 +54,7 @@ export const ExpressionWidget = (props: ExpressionWidgetProps) => {
     header,
     availableColumns,
     availableMetrics,
+    validateClause,
     onChangeClause,
     onClose,
     initialExpressionClause,
@@ -69,14 +71,26 @@ export const ExpressionWidget = (props: ExpressionWidgetProps) => {
   const [isCombiningColumns, setIsCombiningColumns] = useState(false);
   const [isExtractingColumn, setIsExtractingColumn] = useState(false);
 
+  const validationError = useMemo(
+    () => (!error && clause ? (validateClause?.(clause) ?? null) : null),
+    [error, clause, validateClause],
+  );
+  const activeError = error ?? validationError;
+
   const isValidName = withName ? name.trim().length > 0 : true;
   const isValidExpressionClause = isNotNull(clause);
-  const isValid = !error && isValidName && isValidExpressionClause;
+  const isValid = !activeError && isValidName && isValidExpressionClause;
 
   const handleCommit = useCallback(
     (clause: Lib.ExpressionClause | null) => {
+      const clauseValidationError =
+        !error && clause ? (validateClause?.(clause) ?? null) : null;
       const isValidExpressionClause = isNotNull(clause);
-      const isValid = !error && isValidName && isValidExpressionClause;
+      const isValid =
+        !error &&
+        !clauseValidationError &&
+        isValidName &&
+        isValidExpressionClause;
 
       if (!isValid) {
         return;
@@ -85,7 +99,7 @@ export const ExpressionWidget = (props: ExpressionWidgetProps) => {
       onChangeClause?.(name, clause);
       onClose?.();
     },
-    [name, isValidName, error, onChangeClause, onClose],
+    [name, isValidName, error, validateClause, onChangeClause, onClose],
   );
 
   const handleSubmit = useCallback(() => {
@@ -202,7 +216,7 @@ export const ExpressionWidget = (props: ExpressionWidgetProps) => {
         availableMetrics={availableMetrics}
         reportTimezone={reportTimezone}
         shortcuts={shortcuts}
-        error={error}
+        error={activeError}
         hasHeader={Boolean(header)}
         onCloseEditor={onClose}
         initialExpressionClause={initialExpressionClause}

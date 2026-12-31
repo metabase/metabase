@@ -1,7 +1,8 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 
-import { getPillToken } from "../nodes/nodes";
+import { isLockedPill } from "../document";
+import { getEditedPill, getPillToken } from "../nodes/nodes";
 import { type PillNode, isPillNode } from "../nodes/types";
 
 import { editPill } from "./actions";
@@ -34,8 +35,12 @@ const editClickedPill = (
   event: MouseEvent,
 ) => {
   const step = getClickedStep(event);
-  const hasParts = getPillToken(pill)?.content.type === "parts";
+  const token = getPillToken(pill);
+  const hasParts = token?.content.type === "parts";
   if (hasParts && step === null) {
+    return false;
+  }
+  if (step === "column" && isLockedPill(editor, token, pos)) {
     return false;
   }
   return editPill(editor, pos, step);
@@ -45,6 +50,12 @@ const editClickedPart = (editor: Editor, part: PmNode, pos: number) => {
   const step = part.type.name;
   const draft = findDraftAt(editor.state.doc.resolve(pos));
   if (!isDraftStep(step) || !draft) {
+    return false;
+  }
+  if (
+    step === "column" &&
+    isLockedPill(editor, getEditedPill(draft.node), draft.pos)
+  ) {
     return false;
   }
   return placeDraftInput(editor, draft, readDraft(draft), step);

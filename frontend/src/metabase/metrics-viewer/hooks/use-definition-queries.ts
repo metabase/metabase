@@ -36,6 +36,11 @@ import {
   getEffectiveTokenDefinitionEntry,
 } from "../utils/definition-entries";
 import { getDimensionBreakoutConfig } from "../utils/dimension-breakout-config";
+import { buildDimensionFilterClause } from "../utils/dimension-filters";
+import {
+  findDimensionById,
+  findFilterDimensionById,
+} from "../utils/dimension-lookup";
 import type { MetricSlot } from "../utils/metric-slots";
 import {
   computeMetricSlots,
@@ -43,6 +48,7 @@ import {
   findStandaloneSlot,
 } from "../utils/metric-slots";
 import { parseExpression } from "../utils/parse-expression";
+import { getRequiredFilterViolation } from "../utils/required-filter";
 
 export interface UseDefinitionQueriesResult {
   resultsByEntityIndex: Map<number, Dataset>;
@@ -77,6 +83,35 @@ function getModifiedDefinitionForDimensionBreakout(
   );
 }
 
+function getBreakoutValuesDefinition(
+  definition: MetricDefinition,
+  slotIndex: number,
+  dimensionBreakout: MetricsViewerDimensionBreakoutState | null,
+): MetricDefinition | null {
+  if (!getRequiredFilterViolation(definition)) {
+    return definition;
+  }
+
+  const dimensionFilter = dimensionBreakout?.projectionConfig.dimensionFilter;
+  const dimensionId = dimensionBreakout?.dimensionMapping[slotIndex];
+  if (!dimensionFilter || !dimensionId) {
+    return null;
+  }
+
+  const filterDimension =
+    findFilterDimensionById(definition, dimensionId) ??
+    findDimensionById(definition, dimensionId);
+  if (!filterDimension) {
+    return null;
+  }
+
+  const withBottomFilter = LibMetric.filter(
+    definition,
+    buildDimensionFilterClause(filterDimension, dimensionFilter),
+  );
+  return getRequiredFilterViolation(withBottomFilter) ? null : withBottomFilter;
+}
+
 function buildArithmeticRequest(
   definitions: Record<MetricSourceId, MetricsViewerDefinitionEntry>,
   dimensionBreakout: MetricsViewerDimensionBreakoutState,
@@ -95,6 +130,7 @@ function buildArithmeticRequest(
   const leafRefs = new Map<number, ExpressionRef>();
   const projections: TypedProjection[] = [];
   const filters: InstanceFilter[] = [];
+  let hasRequiredFilterViolation = false;
 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
@@ -123,6 +159,8 @@ function buildArithmeticRequest(
     }
 
     modifiedDefinitionsBySlotIndex.set(slotIndex, modifiedDefinition);
+    hasRequiredFilterViolation ||=
+      getRequiredFilterViolation(modifiedDefinition) != null;
 
     const uuid = `leaf-${i}`;
     const metricId = LibMetric.sourceMetricId(modifiedDefinition);
@@ -154,6 +192,10 @@ function buildArithmeticRequest(
         filter: f.filter,
       })),
     );
+  }
+
+  if (hasRequiredFilterViolation) {
+    return;
   }
 
   const expr = parseExpression(tokens, leafRefs);
@@ -209,11 +251,13 @@ function buildQueryItems(
       if (!modifiedDefinition) {
         return;
       }
-      const jsDefinition = toJsDefinition(modifiedDefinition);
-      datasetRequestsByEntityIndex.set(entityIndex, {
-        definition: jsDefinition,
-      });
       modifiedDefinitionsBySlotIndex.set(slot.slotIndex, modifiedDefinition);
+      if (getRequiredFilterViolation(modifiedDefinition)) {
+        return;
+      }
+      datasetRequestsByEntityIndex.set(entityIndex, {
+        definition: toJsDefinition(modifiedDefinition),
+      });
     }
 
     if (isExpressionEntry(entity)) {
@@ -255,6 +299,7 @@ export function useDefinitionQueries(
   );
 
   const breakoutRequests = useMemo(() => {
+    const metricSlots = computeMetricSlots(formulaEntities);
     return formulaEntities.flatMap((entity, entityIndex) => {
       if (!isMetricEntry(entity)) {
         return [];
@@ -263,8 +308,20 @@ export function useDefinitionQueries(
       if (!effectiveEntry.definition || !entryHasBreakout(effectiveEntry)) {
         return [];
       }
+      const slot = findStandaloneSlot(metricSlots, entityIndex);
+      if (!slot) {
+        return [];
+      }
+      const breakoutDefinition = getBreakoutValuesDefinition(
+        effectiveEntry.definition,
+        slot.slotIndex,
+        dimensionBreakout,
+      );
+      if (!breakoutDefinition) {
+        return [];
+      }
 
-      const jsDefinition = toJsDefinition(effectiveEntry.definition);
+      const jsDefinition = toJsDefinition(breakoutDefinition);
 
       return [
         {
@@ -273,7 +330,7 @@ export function useDefinitionQueries(
         },
       ];
     });
-  }, [formulaEntities, definitions]);
+  }, [formulaEntities, definitions, dimensionBreakout]);
 
   useListSegmentsQuery(); // FIXME segments don't have any filters yet. We should load only segments that are related to the formula
 
@@ -334,7 +391,8 @@ export function useDefinitionQueries(
       let queriesError = null;
 
       for (const { entityIndex, result } of datasetResults) {
-        if (result.data?.data?.cols?.length) {
+        // after a failed refetch `data` still holds the previous result
+        if (!result.error && result.data?.data?.cols?.length) {
           if (result.data.data.cols.some((col) => isMetric(col))) {
             resultsByEntityIndex.set(entityIndex, result.data);
           } else {

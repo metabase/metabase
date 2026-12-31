@@ -35,7 +35,7 @@ function setup({
   requiredFilter,
 }: SetupOpts = {}) {
   const stageIndex = -1;
-  const updateQuestion = jest.fn();
+  const updateQuestion = jest.fn<void, [Question, { run?: boolean }?]>();
 
   const getNextBreakouts = () => {
     const nextQuestion = updateQuestion.mock.calls[0][0];
@@ -229,16 +229,19 @@ describe("TimeseriesChrome", () => {
       { displayName: "Created At: Year" },
     ]);
   });
-  it("should not remove the required filter when All time is picked", async () => {
+  it("should not offer All time when the filter is a locked required filter", async () => {
     const question = createRequiredFilterTimeseriesQuestion();
-    const { updateQuestion } = setup({
+    setup({
       question,
       requiredFilter: getRequiredFilterState(question, null),
     });
 
-    await clearDateFilter("Previous");
+    await userEvent.click(screen.getByTestId("timeseries-filter-button"));
+    await userEvent.click(await screen.findByDisplayValue("Previous"));
 
-    expect(updateQuestion).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("option", { name: "All time" }),
+    ).not.toBeInTheDocument();
   });
 
   it("should remove the date filter when All time is picked where the rule is not applied", async () => {

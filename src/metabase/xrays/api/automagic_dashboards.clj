@@ -198,14 +198,20 @@
   (cond-> show (= "all" show) keyword))
 
 (mu/defn get-automagic-dashboard
-  "Return an automagic dashboard for entity `entity` with id `id`."
-  [entity              :- Entity
-   entity-id-or-query  :- ::entity-id-or-query
-   show                :- [:maybe [:or [:= "all"] nat-int?]]]
-  (if (= entity :transform)
-    (transforms.dashboard/dashboard (->entity entity entity-id-or-query))
-    (-> (->entity entity entity-id-or-query)
-        (automagic-dashboards.core/automagic-analysis {:show (coerce-show show)}))))
+  "Return an automagic dashboard for `entity` identified by `entity-id-or-query`. Optional `opts` is merged into the
+  options map forwarded to [[automagic-dashboards.core/automagic-analysis]] (ignored when `entity` is `:transform`)."
+  ([entity             :- Entity
+    entity-id-or-query :- ::entity-id-or-query
+    show               :- [:maybe [:or [:= "all"] nat-int?]]]
+   (get-automagic-dashboard entity entity-id-or-query show nil))
+  ([entity             :- Entity
+    entity-id-or-query :- ::entity-id-or-query
+    show               :- [:maybe [:or [:= "all"] nat-int?]]
+    opts               :- [:maybe :map]]
+   (if (= entity :transform)
+     (transforms.dashboard/dashboard (->entity entity entity-id-or-query))
+     (-> (->entity entity entity-id-or-query)
+         (automagic-dashboards.core/automagic-analysis (merge {:show (coerce-show show)} opts))))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -250,7 +256,7 @@
   [{:keys [entity entity-id-or-query]} :- [:map {:closed true}
                                            [:entity             Entity]
                                            [:entity-id-or-query ::entity-id-or-query]]]
-  (dashboard-metadata (get-automagic-dashboard entity entity-id-or-query nil)))
+  (dashboard-metadata (get-automagic-dashboard entity entity-id-or-query nil {:query-defaults :deferred})))
 
 (defn linked-entities
   "Identify the pk field of the model with `pk_ref`, and then find any fks that have that pk as a target."

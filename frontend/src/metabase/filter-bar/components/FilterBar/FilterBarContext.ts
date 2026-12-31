@@ -4,6 +4,7 @@ import type { FilterParts } from "../../types";
 
 type FilterBarContextValue = {
   formatValues: (treeIndex: number, parts: FilterParts) => string;
+  isLocked: (treeIndex: number, filter: unknown) => boolean;
 };
 
 /*

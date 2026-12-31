@@ -309,7 +309,7 @@
   "Throws a 400 unless the required filter and default segment that `body` sets on `table` satisfy these rules:
 
   - the required field is a Field of the Table, active, and neither sensitive nor retired
-  - a default value has a required field, and that field has a date or datetime effective type
+  - a default value has a required field, and matches the field's effective type
   - the default segment is a Segment of the Table, and not archived"
   [{table-id :id :as table} body]
   (when (or (contains? body :required_filter_field_id) (contains? body :required_filter_default))
@@ -332,8 +332,8 @@
       (when (some? default)
         (api/check-400 field
                        (tru "A default value needs a required filter field."))
-        (api/check-400 (isa? (:effective_type field) :type/HasDate)
-                       (tru "A relative date default needs a required filter field of a date or datetime type.")))))
+        (api/check-400 (lib/valid-required-filter-default-for-type? (:effective_type field) default)
+                       (tru "The default value does not match the required filter field type.")))))
   (when-let [segment-id (:default_segment_id body)]
     (let [segment (warehouse-schema-rest.db/segment segment-id)]
       (api/check-400 (= table-id (:table_id segment))
@@ -439,19 +439,28 @@
                     [:id ms/PositiveInt]]]
   (api/read-check :model/Table id)
   (when-let [field-ids (seq (warehouse-schema-rest.db/active-unretired-field-ids-for-table id))]
-    (let [origin-fields (t2/hydrate (warehouse-schema-rest.db/active-fields-targeting field-ids) [:table :db] :can_read)
-          origin-fields (map (fn [field db] (cond-> field (:table field) (assoc-in [:table :db] db)))
-                             origin-fields
-                             (database/add-json-access (map (comp :db :table) origin-fields)))
-          destinations  (when (seq origin-fields)
-                          (u/index-by :id (t2/hydrate (warehouse-schema-rest.db/fields-by-ids
-                                                       (into [] (comp (map :fk_target_field_id) (distinct))
-                                                             origin-fields))
-                                                      :table)))]
-      (for [origin-field origin-fields
-            :when (and (-> origin-field :table :active)
-                       (mi/can-read? origin-field))
-            :let [origin-field (update origin-field :table schema.table/present-table)]]
+    (let [origin-fields     (t2/hydrate (warehouse-schema-rest.db/active-fields-targeting field-ids) [:table :db] :can_read)
+          origin-fields     (map (fn [field db] (cond-> field (:table field) (assoc-in [:table :db] db)))
+                                 origin-fields
+                                 (database/add-json-access (map (comp :db :table) origin-fields)))
+          readable-origins  (filterv (fn [origin-field]
+                                       (and (-> origin-field :table :active)
+                                            (mi/can-read? origin-field)))
+                                     origin-fields)
+          presented-origins (when (seq readable-origins)
+                              (mapv (fn [field table] (assoc field :table table))
+                                    readable-origins
+                                    (schema.table/present-tables (map :table readable-origins))))
+          destinations      (when (seq readable-origins)
+                              (let [dest-fields     (t2/hydrate (warehouse-schema-rest.db/fields-by-ids
+                                                                 (into [] (comp (map :fk_target_field_id) (distinct))
+                                                                       readable-origins))
+                                                                :table)
+                                    redacted-tables (schema.table/redact-required-filters (map :table dest-fields))]
+                                (u/index-by :id (map (fn [field table] (assoc field :table table))
+                                                     dest-fields
+                                                     redacted-tables))))]
+      (for [origin-field presented-origins]
         {:relationship   :Mt1
          :origin_id      (:id origin-field)
          :origin         origin-field

@@ -16,7 +16,11 @@ import {
   isQuestionDirty,
   isQuestionRunnable,
 } from "metabase/querying/common/utils/question";
-import { getRequiredFilterState as getRequiredFilterStateForQuestion } from "metabase/querying/required-filter";
+import {
+  getPreExistingQuestionId as getPreExistingQuestionIdForQuestion,
+  getRequiredFilterState as getRequiredFilterStateForQuestion,
+  getRequiredFilterStoredCardId as getRequiredFilterStoredCardIdForQuestion,
+} from "metabase/querying/required-filter";
 import type {
   MetabotCardBaseline,
   QuestionHistorySnapshot,
@@ -681,6 +685,48 @@ export const getRequiredFilterState = createSelector(
   (question, originalQuestion) =>
     question
       ? getRequiredFilterStateForQuestion(question, originalQuestion)
+      : undefined,
+);
+
+export const getPreExistingQuestionId = createSelector(
+  [getOriginalQuestion, getQuestion],
+  (originalQuestion, question) =>
+    getPreExistingQuestionIdForQuestion(originalQuestion, question),
+);
+
+export const getRequiredFilterStoredCardId = createSelector(
+  [getQuestion, getOriginalQuestion],
+  (question, originalQuestion) =>
+    question
+      ? getRequiredFilterStoredCardIdForQuestion({
+          question,
+          originalQuestion,
+        })
+      : undefined,
+);
+
+const getRenderedDatasetQuestion = createSelector(
+  [getQuestion, getLastRunDatasetQuery],
+  (question, lastRunDatasetQuery) =>
+    question && lastRunDatasetQuery
+      ? question.setDatasetQuery(lastRunDatasetQuery)
+      : question,
+);
+
+export const getRenderedPreExistingQuestionId = createSelector(
+  [getOriginalQuestion, getRenderedDatasetQuestion],
+  (originalQuestion, question) =>
+    getPreExistingQuestionIdForQuestion(originalQuestion, question),
+);
+
+export const getRenderedRequiredFilterStoredCardId = createSelector(
+  [getRenderedDatasetQuestion, getOriginalQuestion],
+  (question, originalQuestion) =>
+    question
+      ? getRequiredFilterStoredCardIdForQuestion({
+          question,
+          originalQuestion,
+        })
       : undefined,
 );
 

@@ -1,13 +1,13 @@
 import cx from "classnames";
 
 import CS from "metabase/css/core/index.css";
-import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { useSelector } from "metabase/redux";
 
 import {
   getFirstQueryResult,
-  getOriginalQuestion,
+  getPreExistingQuestionId,
   getQuestion,
+  getRequiredFilterStoredCardId,
   getVisualizationSettings,
 } from "../../../store/selectors";
 import { QuestionDownloadPopover } from "../../QuestionDownloadPopover";
@@ -16,7 +16,8 @@ export const ViewFooterDownloadWidget = () => {
   const question = useSelector(getQuestion);
   const result = useSelector(getFirstQueryResult);
   const visualizationSettings = useSelector(getVisualizationSettings);
-  const originalQuestion = useSelector(getOriginalQuestion);
+  const editedQuestionId = useSelector(getPreExistingQuestionId);
+  const storedCardId = useSelector(getRequiredFilterStoredCardId);
 
   return (
     question &&
@@ -29,7 +30,8 @@ export const ViewFooterDownloadWidget = () => {
         visualizationSettings={visualizationSettings}
         dashcardId={question.card().dashcardId}
         dashboardId={question.card().dashboardId}
-        editedQuestionId={getPreExistingQuestionId(originalQuestion)}
+        editedQuestionId={editedQuestionId}
+        storedCardId={storedCardId}
       />
     )
   );

@@ -27,6 +27,8 @@ export function createMockMetricsViewerResult(
     isSidebarOpen: true,
     closeSidebar: jest.fn(),
     openSidebar: jest.fn(),
+    openRequiredFilterSourceIndex: null,
+    setOpenRequiredFilterSourceIndex: jest.fn<void, [number | null]>(),
     addMetric: jest.fn(),
     swapMetric: jest.fn(),
     removeMetric: jest.fn(),

@@ -19,6 +19,7 @@ import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
+import { getRequiredFilterState } from "../../../store/selectors";
 import { FormulaBarSlotTarget, useIsFormulaBarOpen } from "../FormulaBar";
 import { ViewSection } from "../ViewSection";
 
@@ -78,6 +79,8 @@ interface ViewTitleHeaderProps {
   onCollapseFilters: () => void;
   isShowingQuestionInfoSidebar: boolean;
   onCloseQuestionInfo: () => void;
+  isRequiredFilterPickerOpen?: boolean;
+  onRequiredFilterPickerOpenChange?: (opened: boolean) => void;
 
   updateQuestion: (question: Question, opts?: { run?: boolean }) => void;
 
@@ -113,10 +116,13 @@ export function ViewTitleHeader({
   setQueryBuilderMode,
   isShowingQuestionInfoSidebar,
   onCloseQuestionInfo,
+  isRequiredFilterPickerOpen,
+  onRequiredFilterPickerOpenChange,
   className,
   style,
 }: ViewTitleHeaderProps): React.JSX.Element {
   const isFormulaBarOpen = useIsFormulaBarOpen();
+  const requiredFilter = useSelector(getRequiredFilterState);
   const [
     areFiltersExpanded,
     { turnOn: expandFilters, turnOff: collapseFilters, toggle: toggleFilters },
@@ -169,6 +175,8 @@ export function ViewTitleHeader({
   const isModelOrMetric =
     question.type() === "model" || question.type() === "metric";
   const isSummarized = Lib.aggregations(query, -1).length > 0;
+  const isFiltersBarForcedOpen = Boolean(requiredFilter?.violation);
+  const isFiltersBarExpanded = areFiltersExpanded || isFiltersBarForcedOpen;
 
   return (
     <>
@@ -225,7 +233,8 @@ export function ViewTitleHeader({
           isObjectDetail={isObjectDetail}
           isSaved={isSaved}
           isModelOrMetric={isModelOrMetric}
-          areFiltersExpanded={areFiltersExpanded}
+          areFiltersExpanded={isFiltersBarExpanded}
+          isFiltersBarForcedOpen={isFiltersBarForcedOpen}
           onExpandFilters={handleExpandFilters}
           onCollapseFilters={collapseFilters}
           onToggleFilters={toggleFilters}
@@ -240,15 +249,25 @@ export function ViewTitleHeader({
           }) &&
           (isFilterBarEnabled ? (
             <QuestionFilterBarHeader
-              expanded={areFiltersExpanded}
+              expanded={isFiltersBarExpanded}
               filterBarRef={filterBarRef}
               question={question}
+              requiredFilter={requiredFilter}
+              isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
+              onRequiredFilterPickerOpenChange={
+                onRequiredFilterPickerOpenChange
+              }
               updateQuestion={updateQuestion}
             />
           ) : (
             <QuestionFiltersHeader
-              expanded={areFiltersExpanded}
+              expanded={isFiltersBarExpanded}
               question={question}
+              requiredFilter={requiredFilter}
+              isRequiredFilterPickerOpen={isRequiredFilterPickerOpen}
+              onRequiredFilterPickerOpenChange={
+                onRequiredFilterPickerOpenChange
+              }
               updateQuestion={updateQuestion}
             />
           ))}

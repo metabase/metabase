@@ -7,7 +7,7 @@ import { getTranslatedFilterDisplayName } from "metabase/querying/filters/utils/
 import { Popover, useStablePopoverPosition } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
-import { FilterPill } from "../FilterPill";
+import { FilterPill } from "../../FilterPill";
 
 interface FilterPanelPopoverProps {
   query: Lib.Query;
@@ -15,6 +15,7 @@ interface FilterPanelPopoverProps {
   filter: Lib.FilterClause;
   filterIndex: number;
   isRemovable: boolean;
+  allowColumnChange?: boolean;
   onChange: (query: Lib.Query) => void;
 }
 
@@ -24,6 +25,7 @@ export function FilterPanelPopover({
   filter,
   filterIndex,
   isRemovable,
+  allowColumnChange,
   onChange,
 }: FilterPanelPopoverProps) {
   const [isOpened, setIsOpened] = useState(false);
@@ -69,6 +71,7 @@ export function FilterPanelPopover({
           stageIndex={stageIndex}
           filter={filter}
           filterIndex={filterIndex}
+          allowColumnChange={allowColumnChange}
           onSelect={handleChange}
         />
       </Popover.Dropdown>

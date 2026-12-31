@@ -97,6 +97,7 @@ interface SimpleDateFilterPickerProps {
   stageIndex: number;
   column: Lib.ColumnMetadata;
   filter?: Lib.FilterClause;
+  allowClear?: boolean;
   onChange: (filter: Lib.ExpressionClause | undefined) => void;
 }
 
@@ -105,6 +106,7 @@ export function SimpleDateFilterPicker({
   stageIndex,
   column,
   filter,
+  allowClear = true,
   onChange,
 }: SimpleDateFilterPickerProps) {
   const { value, availableUnits, getFilterClause } = useDateFilter({
@@ -127,6 +129,7 @@ export function SimpleDateFilterPicker({
       <SimpleDatePicker
         value={value}
         availableUnits={availableUnits}
+        allowClear={allowClear}
         onChange={handleChange}
       />
     </div>

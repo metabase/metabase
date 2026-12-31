@@ -8,6 +8,7 @@ export {
   type FilterTree,
   type FilterTrees,
   emptyTree,
+  getTreeFilters,
   isEmptyTree,
   removeFilter,
 } from "./tree";
@@ -19,6 +20,7 @@ export {
   type Token,
   type TokensByTree,
   type TokenType,
+  getPillFilters,
   isBoolOpToken,
   isConnectorToken,
   isCloseToken,

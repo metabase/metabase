@@ -15,6 +15,7 @@ import {
   type TokensByTree,
   applyImplicitAnds,
   dropTrailingEmptyTrees,
+  getPillFilters,
   isConnectorToken,
   isPillToken,
   isSameTokensByTree,
@@ -23,6 +24,7 @@ import {
   tokensToTrees,
 } from "../model";
 
+import { getContext } from "./context";
 import type { ExternalEditorRequest } from "./draft/types";
 import {
   connectorContent,
@@ -138,6 +140,34 @@ export const insertAtTree = (
   return target.pos + thens.reduce((size, then) => size + then.nodeSize, 0);
 };
 
+export const ALLOW_LOCKED_CHANGE_META = "filterBarAllowLockedChange";
+
+export const getDocumentFiltersByTree = <F>(doc: PmNode): F[][] =>
+  documentToTokens<F>(doc).map(getPillFilters);
+
+export const getDocumentTreeFilters = <F>(
+  doc: PmNode,
+  treeIndex: number,
+): F[] => getPillFilters(documentToTokens<F>(doc)[treeIndex] ?? []);
+
+export const isLockedPill = <F>(
+  editor: Editor,
+  token: PillToken<F> | null,
+  pos: number,
+): boolean => {
+  if (token === null) {
+    return false;
+  }
+  const treeIndex = getTreeIndexAt(editor.state.doc, pos);
+  return getContext<F>(editor)
+    .getAdapter()
+    .tree(treeIndex)
+    .isLockedFilter(
+      token.filter,
+      getDocumentTreeFilters<F>(editor.state.doc, treeIndex),
+    );
+};
+
 /** Puts the pill in its tree in place of `range`. Returns the position after it */
 export const insertPill = <F>(
   transaction: Transaction,
@@ -157,6 +187,7 @@ export const placeNode = (
   caretOffset = node.nodeSize,
   caretTreeIndex = nodeTreeIndex,
 ) => {
+  const previousDoc = editor.state.doc;
   const { tr } = editor.state;
   const pos = insertAtTree(tr, range, node, nodeTreeIndex);
   const caret =
@@ -164,7 +195,7 @@ export const placeNode = (
       ? pos + caretOffset
       : findTreeEnd(tr.doc, caretTreeIndex).pos;
   editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, caret)));
-  return true;
+  return editor.state.doc !== previousDoc;
 };
 
 export const placePill = <F>(
@@ -198,9 +229,11 @@ export const replaceDocument = <F>(
   tokens: TokensByTree<F>,
   { emitUpdate = true }: { emitUpdate?: boolean } = {},
 ) => {
-  editor.commands.setContent(tokensToContent(tokens), {
-    emitUpdate,
-  });
+  editor
+    .chain()
+    .setMeta(ALLOW_LOCKED_CHANGE_META, true)
+    .setContent(tokensToContent(tokens), { emitUpdate })
+    .run();
 };
 
 const hasLooseContent = (doc: PmNode) =>

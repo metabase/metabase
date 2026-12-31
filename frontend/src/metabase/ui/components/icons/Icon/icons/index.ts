@@ -260,6 +260,7 @@ import stop_component from "./stop.svg?component";
 import store_component from "./store.svg?component";
 import straight_component from "./straight.svg?component";
 import string_component from "./string.svg?component";
+import sub_input_component from "./sub_input.svg?component";
 import subscription_component from "./subscription.svg?component";
 import sum_component from "./sum.svg?component";
 import sun_component from "./sun.svg?component";
@@ -527,6 +528,7 @@ export const Icons: Record<IconName, React.FC> = {
   sort_arrows: sort_arrows_component,
   split: split_component,
   sql: sql_component,
+  sub_input: sub_input_component,
   subscription: subscription_component,
   straight: straight_component,
   stepped: stepped_component,

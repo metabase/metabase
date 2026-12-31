@@ -717,6 +717,8 @@ class Visualization extends PureComponent<
       zoomedRowIndex,
       onZoomRow,
       tableFooterExtraButtons,
+      editedQuestionId,
+      storedCardId,
     } = this.props;
     const { width, height } = this.getNormalizedSizes();
 
@@ -948,6 +950,7 @@ class Visualization extends PureComponent<
                       dashboard={dashboard}
                       dashcard={dashcard}
                       dispatch={dispatch}
+                      editedQuestionId={editedQuestionId}
                       errorIcon={errorIcon}
                       fontFamily={fontFamily}
                       getExtraDataForClick={getExtraDataForClick}
@@ -990,6 +993,7 @@ class Visualization extends PureComponent<
                       showAllLegendItems={showAllLegendItems}
                       hideLegend={hideLegend}
                       showTitle={!!showTitle}
+                      storedCardId={storedCardId}
                       tableHeaderHeight={tableHeaderHeight}
                       timelineEvents={timelineEvents}
                       timelineEventsVisibility={timelineEventsVisibility}

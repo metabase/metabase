@@ -5,6 +5,11 @@ import {
   createMockState,
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
+import {
+  AFTER_RULE,
+  BEFORE_RULE,
+  createRequiredFilterDatabase,
+} from "metabase/querying/required-filter/test-utils";
 import type {
   QueryBuilderState,
   QueryBuilderUIControls,
@@ -52,6 +57,9 @@ import {
   getNativeEditorSelectedText,
   getQuestion,
   getQuestionDetailsTimelineDrawerState,
+  getRenderedPreExistingQuestionId,
+  getRenderedRequiredFilterStoredCardId,
+  getRequiredFilterStoredCardId,
   getShouldShowUnsavedChangesWarning,
   getSubmittableQuestion,
   toMetabotCardBaseline,
@@ -990,5 +998,160 @@ describe("getCanRedoQuestionChange", () => {
         getStateWithRedoStep({ card, hasDataPermissions: false }),
       ),
     ).toBe(false);
+  });
+});
+
+describe("required-filter card id selectors", () => {
+  const unfilteredOrdersQuery = Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: ORDERS_ID } }],
+    }),
+  );
+
+  const filteredOrdersQuery = Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", fieldId: ORDERS.CREATED_AT },
+                { type: "literal", value: "2024-01-01" },
+              ],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+
+  const productsQuery = Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+    }),
+  );
+
+  type SetupOpts = {
+    originalCard: Card;
+    card: QueryBuilderState["card"];
+    lastRunCard?: QueryBuilderState["lastRunCard"];
+  };
+
+  function getRequiredFilterQbState({
+    originalCard,
+    card,
+    lastRunCard = card,
+  }: SetupOpts) {
+    const database = createRequiredFilterDatabase({
+      required_filter_default: null,
+    });
+    return createMockState({
+      entities: createMockEntitiesState({
+        databases: [database],
+        questions: [originalCard],
+      }),
+      qb: createMockQueryBuilderState({
+        originalCard,
+        card,
+        lastRunCard,
+        uiControls: createMockQueryBuilderUIControlsState({
+          queryBuilderMode: "view",
+        }),
+      }),
+    });
+  }
+
+  it("tracks storedCardId separately for draft downloads vs rendered visualizations when an edit has not run yet", () => {
+    const originalCard = createMockCard({
+      id: 42,
+      created_at: AFTER_RULE,
+      dataset_query: unfilteredOrdersQuery,
+    });
+    const visualEditCard = createMockCard({
+      id: undefined,
+      original_card_id: originalCard.id,
+      display: "map",
+      dataset_query: unfilteredOrdersQuery,
+    });
+    const unrunFilteredDraft = createMockCard({
+      id: undefined,
+      original_card_id: originalCard.id,
+      display: "map",
+      dataset_query: filteredOrdersQuery,
+    });
+
+    const beforeDraftEdit = getRequiredFilterQbState({
+      originalCard,
+      card: visualEditCard,
+      lastRunCard: visualEditCard,
+    });
+    expect(getRequiredFilterStoredCardId(beforeDraftEdit)).toBe(
+      originalCard.id,
+    );
+    expect(getRenderedRequiredFilterStoredCardId(beforeDraftEdit)).toBe(
+      originalCard.id,
+    );
+
+    const withUnrunDraftEdit = getRequiredFilterQbState({
+      originalCard,
+      card: unrunFilteredDraft,
+      lastRunCard: visualEditCard,
+    });
+    expect(getRequiredFilterStoredCardId(withUnrunDraftEdit)).toBeUndefined();
+    expect(getRenderedRequiredFilterStoredCardId(withUnrunDraftEdit)).toBe(
+      originalCard.id,
+    );
+
+    const afterFilteredRun = getRequiredFilterQbState({
+      originalCard,
+      card: unrunFilteredDraft,
+      lastRunCard: unrunFilteredDraft,
+    });
+    expect(
+      getRenderedRequiredFilterStoredCardId(afterFilteredRun),
+    ).toBeUndefined();
+  });
+
+  it("derives getRenderedPreExistingQuestionId from lastRunCard rather than an un-run draft source change", () => {
+    const originalCard = createMockCard({
+      id: 77,
+      created_at: BEFORE_RULE,
+      dataset_query: unfilteredOrdersQuery,
+    });
+    const renderedEditOnOrders = createMockCard({
+      id: undefined,
+      original_card_id: originalCard.id,
+      display: "map",
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: ORDERS_ID }, limit: 2000 }],
+        }),
+      ),
+    });
+    const unrunSwitchToProducts = createMockCard({
+      id: undefined,
+      original_card_id: originalCard.id,
+      display: "map",
+      dataset_query: productsQuery,
+    });
+
+    const withUnrunSourceSwitch = getRequiredFilterQbState({
+      originalCard,
+      card: unrunSwitchToProducts,
+      lastRunCard: renderedEditOnOrders,
+    });
+    expect(getRenderedPreExistingQuestionId(withUnrunSourceSwitch)).toBe(
+      originalCard.id,
+    );
+
+    const afterProductsRun = getRequiredFilterQbState({
+      originalCard,
+      card: unrunSwitchToProducts,
+      lastRunCard: unrunSwitchToProducts,
+    });
+    expect(getRenderedPreExistingQuestionId(afterProductsRun)).toBeUndefined();
   });
 });

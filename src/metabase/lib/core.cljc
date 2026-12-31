@@ -1701,9 +1701,11 @@
   pre-existing-for-table?
   pre-existing-question?
   required-filter-clause?
+  required-filter-default-clause
   required-filter-violation
   required-filter-violation-error
-  required-filter-rule]
+  required-filter-rule
+  valid-required-filter-default-for-type?]
  [lib.schema
   native-only-query?]
  [metabase.lib.schema.util

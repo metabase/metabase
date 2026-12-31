@@ -8,7 +8,12 @@ import {
   isPartsPillContent,
 } from "../../types";
 import { getContext } from "../context";
-import { getTreeIndexAt, insertPill, placePill } from "../document";
+import {
+  getTreeIndexAt,
+  insertPill,
+  isLockedPill,
+  placePill,
+} from "../document";
 import { getEditedPill, getPillToken, pillContent } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
 
@@ -91,7 +96,8 @@ export const exitDraft = (
     return transaction;
   }
   const editedPill = getEditedPill(draft.node);
-  if (!editedPill || isEmptyDraft(draft.node)) {
+  const isLocked = isLockedPill(editor, editedPill, draft.pos);
+  if (!editedPill || (!isLocked && isEmptyDraft(draft.node))) {
     return transaction.delete(range.from, range.to);
   }
   return transaction.replaceWith(

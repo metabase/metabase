@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useMemo } from "react";
 import { t } from "ttag";
 
 import {
@@ -89,8 +89,11 @@ const ObjectDetailPreviewBase = ({
 
   if (!data || !row || columns.length === 0) {
     return (
-      <Stack h="100%" justify="center" p="lg">
+      <Stack h="100%" justify="center" align="center" gap="sm" p="lg">
         <EmptyState title={t`No data to show`} />
+        {sampleQuery?.defaultFilterName != null && (
+          <DefaultFilterNote filterName={sampleQuery.defaultFilterName} />
+        )}
       </Stack>
     );
   }
@@ -151,15 +154,10 @@ function getDataSampleQuery(
 }
 
 function useDataSample({ databaseId, field, fieldId, tableId }: Props) {
-  // do not generate a new query when metadata changes
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
-  const metadataProviderRef = useRef(metadataProvider);
-  metadataProviderRef.current = metadataProvider;
   const sampleQuery = useMemo(
-    () => getDataSampleQuery(metadataProviderRef.current, tableId, fieldId),
-    // databaseId is not read above, but it selects the provider held in the ref
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [databaseId, tableId, fieldId],
+    () => getDataSampleQuery(metadataProvider, tableId, fieldId),
+    [metadataProvider, tableId, fieldId],
   );
   const query = sampleQuery?.type === "query" ? sampleQuery.query : undefined;
 

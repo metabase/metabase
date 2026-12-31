@@ -29,6 +29,7 @@ import { SAVE_QUESTION_SCHEMA } from "./schema";
 import type { FormValues, SaveQuestionProps } from "./types";
 import {
   getInitialValues,
+  getSaveAsNewBlockedMessage,
   resolveCollectionReference,
   submitQuestion,
 } from "./util";
@@ -41,6 +42,7 @@ type SaveQuestionContextType = {
   values: FormValues;
   setValues: (values: FormValues) => void;
   showSaveType: boolean;
+  saveAsNewBlockedMessage: string | null;
   multiStep: boolean;
   targetCollection?: CollectionId;
   saveToDashboard?: DashboardId;
@@ -199,6 +201,11 @@ export const SaveQuestionProvider = ({
       ? undefined
       : (question.dashboardId() ?? undefined);
 
+  const saveAsNewBlockedMessage = useMemo(
+    () => getSaveAsNewBlockedMessage({ question, originalQuestion }),
+    [question, originalQuestion],
+  );
+
   return (
     <FormProvider
       initialValues={initialValues}
@@ -216,6 +223,7 @@ export const SaveQuestionProvider = ({
               values,
               setValues,
               showSaveType,
+              saveAsNewBlockedMessage,
               multiStep,
               targetCollection,
               saveToDashboard,

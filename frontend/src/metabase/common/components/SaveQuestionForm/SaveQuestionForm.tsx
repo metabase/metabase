@@ -14,7 +14,7 @@ import {
   FormTextInput,
   FormTextarea,
 } from "metabase/forms";
-import { Button, Radio, Stack, useIsInModal } from "metabase/ui";
+import { Alert, Button, Radio, Stack, useIsInModal } from "metabase/ui";
 
 import type { OmniPickerItem } from "../Pickers";
 
@@ -32,6 +32,7 @@ export const SaveQuestionForm = ({
     question,
     originalQuestion,
     showSaveType,
+    saveAsNewBlockedMessage,
     values,
     targetCollection,
     saveToDashboard,
@@ -56,10 +57,17 @@ export const SaveQuestionForm = ({
 
   const showPickerInput =
     values.saveType === "create" && !targetCollection && !saveToDashboard;
+  const isCreateBlocked =
+    values.saveType === "create" && saveAsNewBlockedMessage != null;
 
   return (
     <Form>
       <Stack gap={isInModal ? "xl" : "lg"}>
+        {!showSaveType && isCreateBlocked && (
+          <Alert color="warning" size="compact">
+            {saveAsNewBlockedMessage}
+          </Alert>
+        )}
         {showSaveType && (
           <FormRadioGroup name="saveType" label={title}>
             <Stack gap="sm">
@@ -77,6 +85,8 @@ export const SaveQuestionForm = ({
               <Radio
                 name={t`Save as new question`}
                 value="create"
+                disabled={saveAsNewBlockedMessage != null}
+                description={saveAsNewBlockedMessage ?? undefined}
                 classNames={{
                   label: cx(S.label, {
                     [S.labelActive]: values.saveType === "create",
@@ -127,6 +137,7 @@ export const SaveQuestionForm = ({
           label={t`Save`}
           data-testid="save-question-button"
           variant="filled"
+          disabled={isCreateBlocked}
           onSuccess={onSaveSuccess}
           data-autofocus
         />

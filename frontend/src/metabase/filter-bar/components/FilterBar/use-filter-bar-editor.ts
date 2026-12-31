@@ -7,10 +7,9 @@ import {
   type DraftSuggestion,
   type EditorContext,
   exitDraftAtCaret,
+  getDocumentFiltersByTree,
   hasFocusedValuePicker,
-  readTokens,
 } from "../../editor";
-import { isPillToken } from "../../model";
 import type { FilterBarProps, FilterParts, KeyHandler } from "../../types";
 
 import { createExtensions } from "./extensions";
@@ -95,17 +94,27 @@ export const useFilterBarEditor = <F>({
     [editor, setValue],
   );
 
-  const hasFilters = useEditorState({
+  const filtersByTree = useEditorState({
     editor,
-    selector: ({ editor }) => readTokens<F>(editor).flat().some(isPillToken),
+    selector: ({ editor }) => getDocumentFiltersByTree<F>(editor.state.doc),
   });
+  const hasFilters = filtersByTree.some((filters) => filters.length > 0);
 
   const context = useMemo(
     () => ({
       formatValues: (treeIndex: number, parts: FilterParts) =>
         adapter.tree(treeIndex).formatValues(parts),
+      isLocked: (treeIndex: number, filter: unknown) => {
+        const treeFilters = filtersByTree[treeIndex] ?? [];
+        // FilterBarContext is non-generic, so matching by reference narrows `unknown` to `F` without casting.
+        return treeFilters.some(
+          (candidate) =>
+            candidate === filter &&
+            adapter.tree(treeIndex).isLockedFilter(candidate, treeFilters),
+        );
+      },
     }),
-    [adapter],
+    [adapter, filtersByTree],
   );
 
   return {

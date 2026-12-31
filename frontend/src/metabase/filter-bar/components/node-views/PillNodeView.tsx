@@ -8,6 +8,7 @@ import { P, match } from "ts-pattern";
 import { FixedSizeIcon, Flex } from "metabase/ui";
 
 import {
+  getEditedPill,
   getNodeViewTreeIndex,
   getPillToken,
   hasErrorDecoration,
@@ -16,6 +17,7 @@ import {
   isTextDraft,
 } from "../../editor";
 import { isOpaquePillContent, isPartsPillContent } from "../../types";
+import { useFilterBarContext } from "../FilterBar/FilterBarContext";
 import { PartView } from "../pill/PartView/PartView";
 import PartsS from "../pill/PartsCommon.module.css";
 import { PillFrame } from "../pill/PillFrame/PillFrame";
@@ -25,6 +27,8 @@ import { useNodeClick } from "./use-node-click";
 
 export const PillNodeView = (props: NodeViewProps) => {
   const { editor, node, decorations, deleteNode } = props;
+  const { isLocked } = useFilterBarContext();
+  const treeIndex = getNodeViewTreeIndex(props);
   const nodeClick = useNodeClick(props);
   const handleRemove = () => {
     deleteNode();
@@ -33,9 +37,16 @@ export const PillNodeView = (props: NodeViewProps) => {
 
   if (isDraftNode(node)) {
     const isText = isTextDraft(node);
+    const editedPill = getEditedPill(node);
+    const isEditingLocked =
+      editedPill !== null && isLocked(treeIndex, editedPill.filter);
     return (
       <NodeViewWrapper as="span">
-        <PillFrame isEditing isText={isText} onRemove={handleRemove}>
+        <PillFrame
+          isEditing
+          isText={isText}
+          onRemove={isEditingLocked ? undefined : handleRemove}
+        >
           <NodeViewContent<"span">
             as="span"
             className={PartsS.parts}
@@ -53,6 +64,7 @@ export const PillNodeView = (props: NodeViewProps) => {
 
   const { content } = token;
   const isOpaque = isOpaquePillContent(content);
+  const isPillLocked = isLocked(treeIndex, token.filter);
 
   return (
     <NodeViewWrapper as="span" {...nodeClick}>
@@ -60,7 +72,7 @@ export const PillNodeView = (props: NodeViewProps) => {
         isSelected={hasSelectionDecoration(decorations)}
         hasError={hasErrorDecoration(decorations)}
         isOpaqueContent={isOpaque}
-        onRemove={handleRemove}
+        onRemove={isPillLocked ? undefined : handleRemove}
       >
         <Flex
           className={PartsS.parts}
@@ -76,16 +88,21 @@ export const PillNodeView = (props: NodeViewProps) => {
               </>
             ))
             .with(P.when(isPartsPillContent), ({ parts }) => {
-              const targetTree = getNodeViewTreeIndex(props);
               return (
                 <>
                   <PartView
-                    part={{ type: "column", column: parts.column, targetTree }}
+                    part={{
+                      type: "column",
+                      column: parts.column,
+                      targetTree: treeIndex,
+                    }}
                   />
                   <PartView
                     part={{ type: "operator", operator: parts.operator }}
                   />
-                  <PartView part={{ type: "values", parts, targetTree }} />
+                  <PartView
+                    part={{ type: "values", parts, targetTree: treeIndex }}
+                  />
                 </>
               );
             })

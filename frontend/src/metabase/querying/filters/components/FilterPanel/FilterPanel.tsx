@@ -8,6 +8,8 @@ import {
 import { Flex } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
+import { MissingRequiredFilterPopover } from "../MissingRequiredFilterPopover";
+
 import S from "./FilterPanel.module.css";
 import { FilterPanelPopover } from "./FilterPanelPopover";
 import { getFilterItems } from "./utils";
@@ -15,6 +17,8 @@ import { getFilterItems } from "./utils";
 interface FilterPanelProps {
   query: Lib.Query;
   requiredFilter?: RequiredFilterState;
+  isRequiredFilterPickerOpen?: boolean;
+  onRequiredFilterPickerOpenChange?: (opened: boolean) => void;
   onChange: (query: Lib.Query) => void;
   className?: string;
 }
@@ -22,16 +26,19 @@ interface FilterPanelProps {
 export function FilterPanel({
   query,
   requiredFilter,
+  isRequiredFilterPickerOpen,
+  onRequiredFilterPickerOpenChange,
   onChange,
   className,
 }: FilterPanelProps) {
   const items = useMemo(() => getFilterItems(query), [query]);
+  const missingRequiredFilter = requiredFilter?.violation ?? null;
 
   const handleChange = (query: Lib.Query) => {
     onChange(Lib.dropEmptyStages(query));
   };
 
-  if (items.length === 0) {
+  if (items.length === 0 && missingRequiredFilter == null) {
     return null;
   }
 
@@ -44,19 +51,35 @@ export function FilterPanel({
       py="sm"
       data-testid="qb-filters-panel"
     >
-      {items.map(({ filter, filterIndex, stageIndex }, itemIndex) => (
-        <FilterPanelPopover
-          key={itemIndex}
+      {missingRequiredFilter != null && (
+        <MissingRequiredFilterPopover
           query={query}
-          stageIndex={stageIndex}
-          filter={filter}
-          filterIndex={filterIndex}
-          isRemovable={
-            !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
-          }
-          onChange={handleChange}
+          violation={missingRequiredFilter}
+          opened={isRequiredFilterPickerOpen}
+          onOpenChange={onRequiredFilterPickerOpenChange}
+          onAddFilter={(filter) => handleChange(Lib.filter(query, 0, filter))}
         />
-      ))}
+      )}
+      {items.map(({ filter, filterIndex, stageIndex }, itemIndex) => {
+        const isLocked = isLockedRequiredFilter(
+          requiredFilter,
+          query,
+          stageIndex,
+          filter,
+        );
+        return (
+          <FilterPanelPopover
+            key={itemIndex}
+            query={query}
+            stageIndex={stageIndex}
+            filter={filter}
+            filterIndex={filterIndex}
+            isRemovable={!isLocked}
+            allowColumnChange={!isLocked}
+            onChange={handleChange}
+          />
+        );
+      })}
     </Flex>
   );
 }

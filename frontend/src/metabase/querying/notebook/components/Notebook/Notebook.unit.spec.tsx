@@ -231,6 +231,211 @@ describe("Notebook", () => {
         within(step).queryByLabelText("Remove step"),
       ).not.toBeInTheDocument();
     });
+
+    it("cannot remove the filter step when multiple filters exist on the required field", () => {
+      const { question: baseQuestion } = createRequiredFilterQuestion();
+      const baseQuery = baseQuestion.query();
+      const createdAt = checkNotNull(
+        Lib.filterableColumns(baseQuery, 0).find(
+          (column) =>
+            Lib.displayInfo(baseQuery, 0, column).displayName === "Created At",
+        ),
+      );
+      const queryWithTwoRequiredFilters = Lib.filter(
+        baseQuery,
+        0,
+        Lib.relativeDateFilterClause({
+          column: createdAt,
+          value: -7,
+          unit: "day",
+          offsetValue: null,
+          offsetUnit: null,
+          options: {},
+        }),
+      );
+      const question = baseQuestion.setQuery(queryWithTwoRequiredFilters);
+
+      setup({
+        question,
+        requiredFilter: getRequiredFilterState(question, null),
+      });
+
+      const step = screen.getByTestId("step-filter-0-0");
+      expect(
+        within(step).getByText("Created At is in the previous 30 days"),
+      ).toBeInTheDocument();
+      expect(
+        within(step).getByText("Created At is in the previous 7 days"),
+      ).toBeInTheDocument();
+      expect(
+        within(step).queryByLabelText("Remove step"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("can remove a later-stage filter step while stage 0 holds the required filter", () => {
+      const { question: baseQuestion } = createRequiredFilterQuestion();
+      const baseQuery = baseQuestion.query();
+      const createdAt = checkNotNull(
+        Lib.breakoutableColumns(baseQuery, 0).find(
+          (column) =>
+            Lib.displayInfo(baseQuery, 0, column).displayName === "Created At",
+        ),
+      );
+      const countOperator = checkNotNull(
+        Lib.availableAggregationOperators(baseQuery, 0).find(
+          (operator) =>
+            Lib.displayInfo(baseQuery, 0, operator).displayName ===
+            "Count of rows",
+        ),
+      );
+      const summarized = Lib.breakout(
+        Lib.aggregate(baseQuery, 0, Lib.aggregationClause(countOperator)),
+        0,
+        createdAt,
+      );
+      const withStage1 = Lib.appendStage(summarized);
+      const countColumn = checkNotNull(
+        Lib.filterableColumns(withStage1, 1).find(
+          (column) =>
+            Lib.displayInfo(withStage1, 1, column).displayName === "Count",
+        ),
+      );
+      const queryWithStage1Filter = Lib.filter(
+        withStage1,
+        1,
+        Lib.numberFilterClause({
+          operator: ">",
+          column: countColumn,
+          values: [5],
+        }),
+      );
+      const question = baseQuestion.setQuery(queryWithStage1Filter);
+
+      setup({
+        question,
+        requiredFilter: getRequiredFilterState(question, null),
+      });
+
+      expect(
+        within(screen.getByTestId("step-filter-0-0")).queryByLabelText(
+          "Remove step",
+        ),
+      ).not.toBeInTheDocument();
+      expect(
+        within(screen.getByTestId("step-filter-1-0")).getByLabelText(
+          "Remove step",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("can remove a non-required filter step when the query is already missing the required filter", () => {
+      const { question: baseQuestion } = createRequiredFilterQuestion({
+        required_filter_default: null,
+      });
+      const baseQuery = baseQuestion.query();
+      const totalColumn = checkNotNull(
+        Lib.filterableColumns(baseQuery, 0).find(
+          (column) =>
+            Lib.displayInfo(baseQuery, 0, column).displayName === "Total",
+        ),
+      );
+      const question = baseQuestion.setQuery(
+        Lib.filter(
+          baseQuery,
+          0,
+          Lib.numberFilterClause({
+            operator: ">",
+            column: totalColumn,
+            values: [10],
+          }),
+        ),
+      );
+
+      setup({
+        question,
+        requiredFilter: getRequiredFilterState(question, null),
+      });
+
+      const step = screen.getByTestId("step-filter-0-0");
+      expect(within(step).getByLabelText("Remove step")).toBeInTheDocument();
+    });
+
+    it("can remove the filter step when the rule is not enforced", () => {
+      const { question } = createRequiredFilterQuestion();
+      setup({
+        question,
+        requiredFilter: { isEnforced: false, violation: null },
+      });
+
+      const step = screen.getByTestId("step-filter-0-0");
+      expect(within(step).getByLabelText("Remove step")).toBeInTheDocument();
+    });
+
+    it("disables preview on the Data step with a tooltip and keeps the Filter step preview enabled", async () => {
+      const { question } = createRequiredFilterQuestion();
+      setup({
+        question,
+        requiredFilter: getRequiredFilterState(question, null),
+      });
+
+      const dataPreview = within(
+        screen.getByTestId("step-data-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(dataPreview).toHaveAttribute("aria-disabled", "true");
+
+      await userEvent.hover(dataPreview);
+      expect(
+        await screen.findByText(
+          "Requires a filter on Created At. Preview from the Filter step instead.",
+        ),
+      ).toBeInTheDocument();
+
+      await userEvent.click(dataPreview);
+      expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
+
+      const filterPreview = within(
+        screen.getByTestId("step-filter-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(filterPreview).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("explains to add the required filter in the preview tooltip when no filter is set", async () => {
+      const { question } = createRequiredFilterQuestion({
+        required_filter_default: null,
+      });
+      setup({
+        question,
+        requiredFilter: getRequiredFilterState(question, null),
+      });
+
+      const dataPreview = within(
+        screen.getByTestId("step-data-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(dataPreview).toHaveAttribute("aria-disabled", "true");
+
+      await userEvent.hover(dataPreview);
+      expect(
+        await screen.findByText("Add a filter on Created At to preview"),
+      ).toBeInTheDocument();
+    });
+
+    it("keeps Data step preview enabled when the rule is not enforced", async () => {
+      const { question } = createRequiredFilterQuestion({
+        required_filter_default: null,
+      });
+      setup({
+        question,
+        requiredFilter: { isEnforced: false, violation: null },
+      });
+
+      const dataPreview = within(
+        screen.getByTestId("step-data-0-0"),
+      ).getByTestId("step-preview-button");
+      expect(dataPreview).not.toHaveAttribute("aria-disabled");
+
+      await userEvent.hover(dataPreview);
+      expect(await screen.findByText("Preview")).toBeInTheDocument();
+    });
   });
 
   it.each<CardType>(["question", "model"])(

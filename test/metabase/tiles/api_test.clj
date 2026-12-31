@@ -367,3 +367,17 @@
       (is (not (contains? decoded :qp/source-card-id)))
       (is (every? (fn [stage] (not (contains? stage :qp/stage-had-source-card))) (:stages decoded))
           "internal keys are stripped from every stage"))))
+
+(deftest ad-hoc-tiles-required-filter-test
+  (testing "an ad-hoc tile request that names a question returns a tile without the Table's required filter"
+    (let [mp           (mt/metadata-provider)
+          people-query (lib/query mp (lib.metadata/table mp (mt/id :people)))]
+      (mt/with-temp-vals-in-db :model/Table (mt/id :people)
+                               {:required_filter_field_id (mt/id :people :created_at)
+                                :required_filter_set_at   (t/minus (t/offset-date-time) (t/minutes 1))}
+        (mt/with-temp [:model/Card {question-id :id} {:dataset_query people-query}]
+          (is (png? (mt/user-http-request :crowberto :get 200 "tiles/4/2/4"
+                                          :query (json/encode people-query)
+                                          :latField (encoded-lat-field-ref :mbql)
+                                          :lonField (encoded-lon-field-ref :mbql)
+                                          :question-id question-id))))))))

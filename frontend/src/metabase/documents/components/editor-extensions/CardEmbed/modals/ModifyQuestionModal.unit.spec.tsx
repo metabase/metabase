@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+
 import { setupDatabasesEndpoints } from "__support__/server-mocks";
 import { createMockSettingsState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -21,15 +23,21 @@ const CARD = createMockCard({
   }),
 });
 
-function setup({ database }: { database: Database }) {
+type SetupOpts = {
+  database: Database;
+};
+
+function setup({ database }: SetupOpts) {
   setupDatabasesEndpoints([database]);
+  const onClose = jest.fn<void, []>();
+  const onSave = jest.fn<void, [{ card_id: number }]>();
 
   renderWithProviders(
     <ModifyQuestionModal
       card={CARD}
       isOpen
-      onClose={jest.fn()}
-      onSave={jest.fn()}
+      onClose={onClose}
+      onSave={onSave}
     />,
     {
       storeInitialState: {
@@ -41,16 +49,27 @@ function setup({ database }: { database: Database }) {
       },
     },
   );
+
+  return { onClose, onSave };
 }
 
 describe("ModifyQuestionModal", () => {
   it("asks for the required filter and disables saving until it has a value", async () => {
     setup({ database: createRequiredFilterDatabase() });
 
-    expect(
-      await screen.findByText("Add a filter on Created At (required)"),
-    ).toBeInTheDocument();
+    const prompt = await screen.findByText(
+      "Add a filter on Created At (required)",
+    );
+    expect(prompt).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save and use" })).toBeDisabled();
+
+    await userEvent.click(prompt);
+    await userEvent.click(await screen.findByText("Relative date range…"));
+    await userEvent.click(screen.getByRole("button", { name: "Add filter" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Save and use" }),
+    ).toBeEnabled();
   });
 
   it("allows saving a question on a Table with no rule", async () => {

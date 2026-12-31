@@ -16,6 +16,10 @@ import {
   applyDefinitionToFormulaEntities,
   getDefinitionSources,
 } from "../../utils/definition-sources";
+import {
+  type ActionableMissingRequiredFilter,
+  getMissingRequiredFilters,
+} from "../../utils/required-filter";
 import { FilterPopover } from "../FilterPopover";
 import { MetricSearchInput as MetricSearch } from "../MetricSearch";
 import { MetricsFilterPills } from "../MetricsFilterPills";
@@ -27,8 +31,12 @@ export function MetricSearchPanel() {
     definitions,
     formulaEntities,
     activeDimensionBreakout,
+    metricSlots,
+    modifiedDefinitionsBySlotIndex,
     selectedMetrics,
     sourceColors: metricColors,
+    openRequiredFilterSourceIndex,
+    setOpenRequiredFilterSourceIndex,
     setFormulaEntities: onFormulaEntitiesChange,
     addMetric,
     removeMetric,
@@ -80,8 +88,24 @@ export function MetricSearchPanel() {
     [formulaEntities, onFormulaEntitiesChange],
   );
 
+  const missingRequiredFilters = useMemo(
+    () =>
+      getMissingRequiredFilters(
+        definitionSources,
+        metricSlots,
+        modifiedDefinitionsBySlotIndex,
+      ).filter(
+        (item): item is ActionableMissingRequiredFilter =>
+          item.dimension !== null,
+      ),
+    [definitionSources, metricSlots, modifiedDefinitionsBySlotIndex],
+  );
+
   const hasDefinitions = definitionSources.length > 0;
   const hasFilters = filterCount > 0;
+  const hasMissingRequiredFilters = missingRequiredFilters.length > 0;
+  const showFilterPills =
+    (hasFilters && isFilterPillsExpanded) || hasMissingRequiredFilters;
   const toggleLabel = isFilterPillsExpanded ? t`Hide filters` : t`Show filters`;
 
   return (
@@ -143,7 +167,7 @@ export function MetricSearchPanel() {
             onSetBreakout={onSetBreakout}
           />
         </Box>
-        {hasFilters && isFilterPillsExpanded && (
+        {showFilterPills && (
           <Box
             className={S.filterPillsSection}
             px="sm"
@@ -153,6 +177,11 @@ export function MetricSearchPanel() {
             <MetricsFilterPills
               definitionSources={definitionSources}
               sourceColors={metricColors}
+              showAppliedFilters={isFilterPillsExpanded}
+              missingRequiredFilters={missingRequiredFilters}
+              openRequiredFilterSourceIndex={openRequiredFilterSourceIndex}
+              onOpenRequiredFilterChange={setOpenRequiredFilterSourceIndex}
+              onRequiredFilterAdded={() => setIsFilterPillsExpanded(true)}
               onSourceDefinitionChange={handleSourceDefinitionChange}
             />
           </Box>

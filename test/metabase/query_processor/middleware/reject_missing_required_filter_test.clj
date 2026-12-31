@@ -155,6 +155,7 @@
   "The endpoint, request body and execution context of each dataset endpoint that runs `query`."
   [query]
   [["dataset"       query                                         "ad-hoc"]
+   ["dataset/stats" query                                         "filter-stats"]
    ["dataset/pivot" (assoc query :pivot_rows [0] :pivot_cols [])  "ad-hoc"]
    ["dataset/csv"   {:query (json/encode query)}                  "csv-download"]])
 
