@@ -1,7 +1,11 @@
 (ns build.uberjar-test
   (:require
+   [build.uber :as uber]
    [build.uberjar :as uberjar]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.edn :as edn]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing]]
+   [metabuild-common.core :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -33,8 +37,6 @@
      "javax/annotation"             ;; jsr250-api vs jsr305 — annotation-only JARs
      "net/jcip/annotations"         ;; jcip-annotations vs stephenc jcip-annotations — same lib, two Maven coords
      "io/netty/buffer"              ;; databricks-jdbc-thin bundles custom Arrow netty buffers
-     "org/apache/calcite/avatica"   ;; avatica vs avatica-core — Hive transitive dep
-     ;; org/slf4j — handled by slf4j-conflict-handler (prefers org.slf4j/slf4j-api)
      "org/apache/hadoop"            ;; hadoop-common single-class overlap
      "org/apache/hive"})            ;; hive-common single-class overlap
 
@@ -57,3 +59,38 @@
                (pr-str unexpected)
                "\nIf benign, add to known-conflicting-prefixes with a comment. "
                "If dangerous, add a conflict handler in build.uberjar.")))))
+
+(deftest ^:parallel hive-metastore-exclusions-test
+  (let [patterns  (map re-pattern @#'uberjar/dependency-ignore-patterns)
+        excluded? #(@#'uber/exclude-from-uber? patterns %)]
+    (testing "Excludes unused server-side Hive Metastore gRPC and Thrift RPC stubs"
+      (doseq [path ["org/apache/hadoop/hive/metastore/grpc/GrpcHiveMetastoreGrpc.class"
+                    "org/apache/hadoop/hive/metastore/grpc/GrpcHiveMetastoreGrpc$GrpcHiveMetastoreBlockingStub.class"
+                    "org/apache/hadoop/hive/metastore/api/ThriftHiveMetastore.class"
+                    "org/apache/hadoop/hive/metastore/api/ThriftHiveMetastore$Client.class"
+                    "org/apache/hadoop/hive/metastore/AbstractThriftHiveMetastore.class"]]
+        (is (excluded? path) path)))
+    (testing "Preserves Hive Metastore types referenced by hive-jdbc and hive-common"
+      (doseq [path ["org/apache/hadoop/hive/metastore/api/FieldSchema.class"
+                    "org/apache/hadoop/hive/metastore/api/Table.class"
+                    "org/apache/hadoop/hive/metastore/TableType.class"
+                    "org/apache/hadoop/hive/metastore/utils/SecurityUtils.class"
+                    "org/apache/hadoop/hive/metastore/utils/FileUtils$RemoteIteratorWithFilter.class"]]
+        (is (not (excluded? path)) path)))))
+
+(deftest ^:parallel trimmed-driver-deps-test
+  (let [libs (:libs @basis)]
+    (testing "Heavy optional or duplicated driver deps stay out of the EE uberjar basis"
+      (is (not (contains? libs 'org.conscrypt/conscrypt-openjdk-uber)))
+      (is (not (contains? libs 'org.apache.calcite.avatica/avatica)))
+      (is (contains? libs 'org.apache.calcite.avatica/avatica-core))
+      (is (not (contains? libs 'org.apache.hive/hive-hplsql)))
+      (is (not (contains? libs 'org.apache.hive/hive-llap-client))))
+    (testing "druid-jdbc protobuf-java pin stays aligned with protobuf-java-util under :drivers"
+      (let [druid-pin (get-in (edn/read-string
+                               (slurp (io/file u/project-root-directory "modules/drivers/druid-jdbc/deps.edn")))
+                              [:deps 'com.google.protobuf/protobuf-java :mvn/version])
+            pb        (get-in libs ['com.google.protobuf/protobuf-java :mvn/version])
+            pb-util   (get-in libs ['com.google.protobuf/protobuf-java-util :mvn/version])]
+        (is (some? druid-pin))
+        (is (= druid-pin pb pb-util))))))

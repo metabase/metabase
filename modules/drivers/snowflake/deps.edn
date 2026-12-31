@@ -27,6 +27,9 @@
                                                    org.bouncycastle/bcprov-jdk18on
                                                    ;; resolved from /deps.edn transitively via bcpkix-jdk18on
                                                    org.bouncycastle/bcutil-jdk18on
+                                                   ;; JDK 21 provides native TLS/ALPN and
+                                                   ;; grpc-netty-shaded ships tcnative
+                                                   org.conscrypt/conscrypt-openjdk-uber
                                                    org.jsoup/jsoup
                                                    org.ow2.asm/asm]}
   ;; drop when snowflake update driver to the one without the vulnerabilities
@@ -41,5 +44,4 @@
   ;; (SNYK-JAVA-IONETTY-16438930, SNYK-JAVA-IONETTY-16438322). Pin the full family to avoid mixed-version classpath.
   io.netty/netty-codec                    {:mvn/version "4.1.142.Final"}
   io.netty/netty-handler                  {:mvn/version "4.1.142.Final"}
-  io.netty/netty-transport-classes-epoll  {:mvn/version "4.1.142.Final"}
-  org.conscrypt/conscrypt-openjdk-uber    {:mvn/version "2.10.0"}}}
+  io.netty/netty-transport-classes-epoll  {:mvn/version "4.1.142.Final"}}}
