@@ -89,6 +89,13 @@
   normally splices in. Set by callers that want the query's own columns and nothing else -- calculating a Card's
   result metadata, or fetching field values for a filter widget; default `false`."}
     [:maybe :boolean]]
+   [:disable-last-stage-remaps?
+    {:optional true
+     :description
+     "Like `:disable-remaps?`, but only for the columns that the query returns: earlier stages, source cards and joins
+  keep their remaps, because a sort on a remapped column there decides which rows a limit keeps. Set by
+  `POST /api/dataset/stats`, whose queries return a breakout and its count; default `false`."}
+    [:maybe :boolean]]
    [:csv-include-bom?
     {:optional true
      :description

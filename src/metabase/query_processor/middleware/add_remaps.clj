@@ -366,15 +366,36 @@
                 (dissoc stage ::remaps)))
      :remaps remaps}))
 
+(defn- remaps-disabled?
+  "Whether the query returns its columns without remapped columns."
+  [{{:keys [disable-remaps? disable-last-stage-remaps?]} :middleware}]
+  (boolean (or disable-remaps? disable-last-stage-remaps?)))
+
+(mu/defn- add-fk-remaps-before-last-stage :- ::lib.schema/query
+  "Add the FK remaps to the earlier stages and the joins of `query`, where a sort on a remapped column decides which rows
+  a limit keeps, but keep the columns, breakouts and sorts of its last stage as they are."
+  [query :- ::lib.schema/query]
+  (let [last-stage (lib/query-stage query -1)]
+    (update-in (:query (add-fk-remaps query))
+               [:stages (dec (count (:stages query)))]
+               merge
+               (select-keys last-stage [:fields :breakout :order-by]))))
+
 (mu/defn add-remapped-columns :- ::lib.schema/query
   "Pre-processing middleware. For columns that have remappings to other columns (FK remaps), rewrite the query to
   include the extra column. Add `::external-remaps` information about which columns were remapped so [[remap-results]]
   can do appropriate results transformations in post-processing."
-  [{{:keys [disable-remaps?]} :middleware, :as query} :- ::lib.schema/query]
-  (if (or disable-remaps?
-          ;; last stage (only stage) is native
-          (= (:lib/type (lib/query-stage query -1)) :mbql.stage/native))
+  [{{:keys [disable-remaps? disable-last-stage-remaps?]} :middleware, :as query} :- ::lib.schema/query]
+  (cond
+    (or disable-remaps?
+        ;; last stage (only stage) is native
+        (= (:lib/type (lib/query-stage query -1)) :mbql.stage/native))
     query
+
+    disable-last-stage-remaps?
+    (add-fk-remaps-before-last-stage query)
+
+    :else
     (let [{:keys [remaps query]} (add-fk-remaps query)
           returned-ids           (into #{} (keep :id) (lib/returned-columns query))
           ;; Only retain those remappings which actually apply to returned columns.
@@ -648,9 +669,9 @@
 (mu/defn remap-results :- ::qp.schema/rff
   "Post-processing middleware. Handles `::external-remaps` added by [[add-remapped-columns-middleware]]; transforms
   results and adds additional metadata based on these remaps, as well as internal (human-readable values) remaps."
-  [{::keys [external-remaps], {:keys [disable-remaps?]} :middleware, :as _query} :- ::lib.schema/query
-   rff                                                                           :- ::qp.schema/rff]
-  (if disable-remaps?
+  [{::keys [external-remaps], :as query} :- ::lib.schema/query
+   rff                                    :- ::qp.schema/rff]
+  (if (remaps-disabled? query)
     rff
     (fn remap-results-rff* [metadata]
       (let [internal-cols-info (cols-internal-columns-info (:cols metadata))
@@ -671,12 +692,12 @@
 (mu/defn remap-cols :- [:maybe ::qp.schema/result-metadata.columns]
   "The result columns `cols` of the preprocessed `query` as running it returns them: with the remapping metadata
   [[remap-results]] adds, and without the remap info [[strip-remap-dictionaries]] removes."
-  [{::keys [external-remaps], {:keys [disable-remaps?]} :middleware, :as _query} :- ::lib.schema/query
-   cols                                                                          :- [:maybe ::qp.schema/result-metadata.columns]]
+  [{::keys [external-remaps], :as query} :- ::lib.schema/query
+   cols                                    :- [:maybe ::qp.schema/result-metadata.columns]]
   (if (empty? cols)
     cols
     (cols-without-remap-dictionaries
-     (if disable-remaps?
+     (if (remaps-disabled? query)
        cols
        (:cols (add-remapped-to-and-from-metadata {:cols cols} external-remaps (cols-internal-columns-info cols)))))))
 

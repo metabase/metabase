@@ -214,6 +214,37 @@
                                  (meta/id :categories :name)]]}]}
             (qp.add-remaps/add-remapped-columns query)))))
 
+(defn- count-by-category-id [query]
+  (let [category-id (first (filter #(= "CATEGORY_ID" (:name %)) (lib/breakoutable-columns query)))]
+    (-> query
+        (lib/aggregate (lib/count))
+        (lib/breakout category-id)
+        (assoc-in [:middleware :disable-last-stage-remaps?] true))))
+
+(deftest ^:parallel add-remapped-columns-disable-last-stage-remaps-test
+  (let [venues (lib/query category-id-remap-metadata-provider (meta/table-metadata :venues))]
+    (testing "disable-last-stage-remaps? leaves a single stage as it is"
+      (let [query (count-by-category-id venues)]
+        (is (= query
+               (qp.add-remaps/add-remapped-columns query)))))
+    (testing "disable-last-stage-remaps? keeps the remaps of earlier stages, where a sort decides the rows of a limit"
+      (let [query  (-> venues
+                       (lib/order-by (meta/field-metadata :venues :category-id))
+                       (lib/limit 5)
+                       (lib/append-stage)
+                       count-by-category-id)
+            result (qp.add-remaps/add-remapped-columns query)]
+        (is (=? {:stages [{:order-by [[:asc {} [:field
+                                                {:source-field                          (meta/id :venues :category-id)
+                                                 ::qp.add-remaps/new-field-dimension-id pos-int?}
+                                                (meta/id :categories :name)]]]
+                           :limit    5}
+                          {}]}
+                result))
+        (is (= (lib/query-stage query -1)
+               (lib/query-stage result -1)))
+        (is (not (contains? result ::qp.add-remaps/external-remaps)))))))
+
 ;;; ---------------------------------------- remap-results (post-processing) -----------------------------------------
 
 (defn- remap-results [query metadata rows]

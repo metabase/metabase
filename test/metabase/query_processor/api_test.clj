@@ -509,6 +509,102 @@
                  :error       nil}
                 (query-execution query :filter-stats)))))))
 
+(defn- count-by-category-query []
+  (let [mp          (mt/metadata-provider)
+        query       (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        category-id (m/find-first #(= "CATEGORY_ID" (:name %)) (lib/breakoutable-columns query))]
+    (-> query
+        (lib/aggregate (lib/count))
+        (lib/breakout category-id)
+        (lib/limit 2)
+        (dissoc :lib/metadata))))
+
+(defn- check-stats-without-remaps []
+  (let [query (count-by-category-query)]
+    (testing "POST /api/dataset returns the display values"
+      (is (= 3 (count (get-in (mt/user-http-request :rasta :post 202 "dataset" query) [:data :cols])))))
+    (testing "POST /api/dataset/stats returns only the raw values"
+      (let [stats (mt/user-http-request :rasta :post 202 "dataset/stats" query)]
+        (is (= ["CATEGORY_ID" "count"]
+               (map :name (get-in stats [:data :cols]))))
+        (is (= [[2 8] [3 2]]
+               (get-in stats [:data :rows])))))))
+
+(deftest stats-query-remapped-column-test
+  (doseq [[remap-type remap-to] {"a column remapped to another column" (mt/id :categories :name)
+                                 "a column with custom display values" {2 "American", 3 "Artisan"}}]
+    (testing remap-type
+      (qp.store/with-metadata-provider (lib.tu/remap-metadata-provider
+                                        (mt/metadata-provider)
+                                        (mt/id :venues :category_id)
+                                        remap-to)
+        (check-stats-without-remaps)))))
+
+(defn- count-by-checkins-column-query
+  "A count of Checkins rows by the breakoutable column that `pred` picks."
+  [pred]
+  (let [mp     (mt/metadata-provider)
+        query  (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+        column (m/find-first pred (lib/breakoutable-columns query))]
+    (-> query
+        (lib/aggregate (lib/count))
+        (lib/breakout column)
+        (lib/limit 2)
+        (dissoc :lib/metadata))))
+
+(deftest stats-query-remapped-column-other-shapes-test
+  (doseq [[shape original remap-to pred expected-cols expected-rows]
+          [["an FK column remapped to the table it points to"
+            (mt/id :checkins :venue_id) (mt/id :venues :name)
+            #(= (mt/id :checkins :venue_id) (:id %))
+            ["VENUE_ID" "count"]
+            [[1 3] [2 9]]]
+           ["an implicitly joined column remapped to another column"
+            (mt/id :venues :category_id) (mt/id :categories :name)
+            #(and (= (mt/id :venues :category_id) (:id %)) (:fk-field-id %))
+            ["CATEGORY_ID" "count"]
+            [[2 91] [3 22]]]]]
+    (testing (str "POST /api/dataset/stats returns only the raw values for " shape)
+      (qp.store/with-metadata-provider (lib.tu/remap-metadata-provider (mt/metadata-provider) original remap-to)
+        (let [stats (mt/user-http-request :rasta :post 202 "dataset/stats" (count-by-checkins-column-query pred))]
+          (is (= expected-cols
+                 (map :name (get-in stats [:data :cols]))))
+          (is (= expected-rows
+                 (get-in stats [:data :rows]))))))))
+
+(defn- column-values [{:keys [cols rows]} column-name]
+  (let [index (u/index-of #(= column-name (:name %)) cols)]
+    (map #(nth % index) rows)))
+
+(defn- check-stats-count-the-rows-of-the-source-card []
+  (let [mp        (mt/metadata-provider)
+        venue-id? #(= "VENUE_ID" (:name %))
+        checkins  (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+        sorted    (lib/order-by checkins (m/find-first venue-id? (lib/orderable-columns checkins)))]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (lib/limit sorted 50)}]
+      (let [card-query  (lib/query mp (lib.metadata/card mp card-id))
+            stats-query (-> card-query
+                            (lib/aggregate (lib/count))
+                            (lib/breakout (m/find-first venue-id? (lib/breakoutable-columns card-query)))
+                            (dissoc :lib/metadata))
+            shown       (:data (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id)))
+            stats       (:data (mt/user-http-request :crowberto :post 202 "dataset/stats" stats-query))]
+        (is (= ["VENUE_ID" "count"]
+               (map :name (:cols stats))))
+        (is (= (frequencies (column-values shown "VENUE_ID"))
+               (zipmap (column-values stats "VENUE_ID") (column-values stats "count"))))))))
+
+(deftest stats-query-source-card-limit-remapped-column-test
+  (testing "POST /api/dataset/stats counts the rows that a card with a sort and a limit shows"
+    (testing "without a remapping"
+      (check-stats-count-the-rows-of-the-source-card))
+    (testing "with the sort column remapped"
+      (qp.store/with-metadata-provider (lib.tu/remap-metadata-provider
+                                        (mt/metadata-provider)
+                                        (mt/id :checkins :venue_id)
+                                        (mt/id :venues :name))
+        (check-stats-count-the-rows-of-the-source-card)))))
+
 (deftest stats-query-prometheus-test
   (testing "POST /api/dataset/stats is counted apart from the other queries"
     (mt/with-prometheus-system! [_ system]
