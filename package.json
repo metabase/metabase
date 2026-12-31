@@ -99,7 +99,7 @@
     "fast-text-encoding": "^1.0.6",
     "formik": "^2.4.5",
     "frimousse": "^0.4.0",
-    "fuse.js": "^7.1.0",
+    "fuse.js": "~7.3.0",
     "html2canvas-pro": "^2.0.2",
     "iframe-resizer": "~4.3.2",
     "immer": "^11.1.15",

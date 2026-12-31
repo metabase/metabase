@@ -90,7 +90,7 @@
         "fast-text-encoding": "^1.0.6",
         "formik": "^2.4.5",
         "frimousse": "^0.4.0",
-        "fuse.js": "^7.1.0",
+        "fuse.js": "~7.3.0",
         "html2canvas-pro": "^2.0.2",
         "iframe-resizer": "~4.3.2",
         "immer": "^11.1.15",
@@ -3161,7 +3161,7 @@
 
     "functions-have-names": ["functions-have-names@1.2.3", "", {}, "sha512-xckBUXyTIqT97tq2x2AMb+g163b5JFysYk0x4qxNFwbfQkmNZoiRHb6sPzI9/QV33WeuvVYBUIiD4NzNIyqaRQ=="],
 
-    "fuse.js": ["fuse.js@7.1.0", "", {}, "sha512-trLf4SzuuUxfusZADLINj+dE8clK1frKdmqiJNb1Es75fmI5oY6X2mxLVUciLLjxqw/xr72Dhy+lER6dGd02FQ=="],
+    "fuse.js": ["fuse.js@7.3.0", "", {}, "sha512-plz8RVjfcDedTGfVngWH1jmJvBvAwi1v2jecfDerbEnMcmOYUEEwKFTHbNoCiYyzaK2Ws8lABkTCcRSqCY1q4w=="],
 
     "gen-css-identifier": ["gen-css-identifier@1.0.0", "", {}, "sha1-tEi11/lJzea9k/vI/BFNq0Byo0I="],
 
