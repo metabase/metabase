@@ -140,14 +140,6 @@
                     (convert metric)))))
           cards)))
 
-(mu/defn- user-metadata-provider :- ::lib.metadata.protocols/metadata-provider
-  "The metadata provider for the dimension lists that the current user sees and edits. See
-  [[metabase.lib-be.core/user-metadata-provider]]."
-  []
-  (lib-metric/metadata-provider
-   {:database-provider-fn (comp lib-be/user-metadata-provider
-                                lib-be/application-database-metadata-provider)}))
-
 (defn compute-dimensions
   "The dimensions of an entity as a read shows them, without writing anything. Returns
    `{:dimensions … :dimension_mappings …}` in the shape [[filter-dimensions-for-user]] consumes, or nil when the
@@ -159,7 +151,7 @@
 
    `metadata-type` is `:metadata/metric` or `:metadata/measure`; `id` is the entity id."
   [metadata-type id]
-  (when-let [entity (first (lib.metadata.protocols/metadatas (user-metadata-provider)
+  (when-let [entity (first (lib.metadata.protocols/metadatas (lib-metric/metadata-provider)
                                                              {:lib/type metadata-type :id #{id}}))]
     (when-let [dimensions (lib-metric/get-persisted-dimensions entity)]
       {:dimensions         dimensions
@@ -177,13 +169,13 @@
    [:id ::lib.schema.id/card]])
 
 (mu/defn- dimension-lists :- [:map-of ::lib.schema.id/card ::dimension-list]
-  "The dimension list of each of the metrics with `ids`, by id, computed together with `mp`, a lib-metric provider; with
+  "The dimension list of each of the metrics with `ids`, by id, computed together with one metadata provider; with
    `skip-failures?`, a computation that throws is repeated one metric at a time, logging and leaving out each metric
    whose own list cannot be computed."
-  [mp             :- ::lib.metadata.protocols/metadata-provider
-   ids            :- [:sequential ::lib.schema.id/card]
+  [ids            :- [:sequential ::lib.schema.id/card]
    skip-failures? :- [:maybe :boolean]]
-  (let [lists (fn [metric-ids]
+  (let [mp    (lib-metric/metadata-provider)
+        lists (fn [metric-ids]
                 (into {}
                       (map (fn [metric]
                              [(:id metric)
@@ -205,7 +197,7 @@
               ids)))))
 
 (mu/defn with-dimensions :- [:maybe [:sequential ::metric-card]]
-  "`cards`, rows of metric Cards, each with the dimension list that the current user sees under `:dimensions` and
+  "`cards`, rows of metric Cards, each with the dimension list that its readers see under `:dimensions` and
    `:dimension_mappings`: its curated list resolved against the columns of its query, or else its default list (see
    [[metabase.lib-metric.core/metric-dimensions]]). The list is computed here and not stored.
 
@@ -218,24 +210,22 @@
     {:keys [skip-failures?]} :- [:maybe [:map [:skip-failures? {:optional true} [:maybe :boolean]]]]]
    (if (empty? cards)
      cards
-     (let [id->list (dimension-lists (user-metadata-provider) (mapv :id cards) skip-failures?)]
+     (let [id->list (dimension-lists (mapv :id cards) skip-failures?)]
        ;; A card whose list could not be computed gets no list.
        (mapv #(merge % {:dimensions nil, :dimension_mappings nil} (get id->list (:id %))) cards)))))
 
 (mu/defn curated-dimension-table-ids :- [:map-of ::lib.schema.id/card [:set ::lib.schema.id/table]]
   "The ids of the Tables that the dimensions of a metric with a curated dimension list map to, by the id of the
    metric, for the metrics among the Cards with `card-ids`. A metric with no curated list is left out: its default
-   list maps to the Tables that its query reads. The result is the same for every user."
+   list maps to the Tables that its query reads."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (let [curated-ids (into []
-                          (comp (filter #(some? (:curated_dimensions %))) (map :id))
-                          (metrics.db/metric-cards-by-ids card-ids))
-        id->list    (when (seq curated-ids)
-                      (dimension-lists (lib-metric/metadata-provider) curated-ids true))]
+  (let [curated (into []
+                      (filter #(some? (:curated_dimensions %)))
+                      (metrics.db/metric-cards-by-ids card-ids))]
     (into {}
-          (map (fn [id]
-                 [id (into #{} (keep :table-id) (:dimension_mappings (get id->list id)))]))
-          curated-ids)))
+          (map (fn [{:keys [id], mappings :dimension_mappings}]
+                 [id (into #{} (keep :table-id) mappings)]))
+          (with-dimensions curated {:skip-failures? true}))))
 
 (mu/defn with-default-dimension :- [:maybe [:sequential ::metric-card]]
   "`cards`, rows of metric Cards with their `:curated_dimensions`, for a reader that uses only the default dimension of
@@ -361,7 +351,7 @@
    filtered by `query`, a name substring, and by the current user's permissions. Orphaned dimensions are omitted
    unless `include-orphaned?` is true."
   [id {:keys [query with-addable? include-orphaned?]}]
-  (let [mp            (user-metadata-provider)
+  (let [mp            (lib-metric/metadata-provider)
         metric        (metric-metadata mp id)
         visible       (cond-> {:dimensions         (or (lib-metric/get-persisted-dimensions metric) [])
                                :dimension_mappings (or (lib-metric/get-persisted-dimension-mappings metric) [])}
@@ -383,7 +373,7 @@
    target, among the columns that can still be added; only the UUID, display name, and description come from the
    request. Returns the updated `:added` list."
   [id api-dims]
-  (let [mp             (user-metadata-provider)
+  (let [mp             (lib-metric/metadata-provider)
         metric         (metric-metadata mp id)
         before         (curated-dimensions-before-edit mp metric)
         pair-by-target (into {}
@@ -407,7 +397,7 @@
 (defn remove-dimensions!
   "Remove dimensions (by UUID) from the metric with `id`. Returns the updated `:added` list."
   [id dimension-ids]
-  (let [mp     (user-metadata-provider)
+  (let [mp     (lib-metric/metadata-provider)
         metric (metric-metadata mp id)
         before (curated-dimensions-before-edit mp metric)
         after  (lib-metric/remove-curated-dimensions before dimension-ids)]
@@ -418,7 +408,7 @@
   "Persist a new ordering for the dimensions of the metric with `id`. `dimension-ids` is the desired order;
    dimensions not listed keep their relative order after the listed ones. Returns the updated `:added` list."
   [id dimension-ids]
-  (let [mp     (user-metadata-provider)
+  (let [mp     (lib-metric/metadata-provider)
         metric (metric-metadata mp id)
         before (curated-dimensions-before-edit mp metric)
         after  (lib-metric/reorder-curated-dimensions before dimension-ids)]
@@ -441,7 +431,7 @@
    metric with `id` (`source` is a `{:field-id}`). Changing the source column is only allowed to a column of the same
    effective type. Returns the updated API dimension."
   [id dimension-id {:keys [display_name default_temporal_unit source] :as body}]
-  (let [mp            (user-metadata-provider)
+  (let [mp            (lib-metric/metadata-provider)
         metric        (metric-metadata mp id)
         before        (curated-dimensions-before-edit mp metric)
         current       (or (u/seek #(= dimension-id (:id %)) (lib-metric/get-persisted-dimensions metric))
@@ -479,7 +469,7 @@
    `dimension-id` clears the default without setting a new one, leaving the metric to render as a scalar. Throws a
    404 when the dimension does not exist and a 400 when it is orphaned. Returns the updated `:added` list."
   [id dimension-id]
-  (let [mp     (user-metadata-provider)
+  (let [mp     (lib-metric/metadata-provider)
         metric (metric-metadata mp id)
         before (curated-dimensions-before-edit mp metric)]
     (when dimension-id

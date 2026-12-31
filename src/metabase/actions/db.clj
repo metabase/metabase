@@ -313,7 +313,7 @@
 (mu/defn card-scope-columns
   "The query-relevant columns of the Card with `card-id`, plus its Collection id and display, or nil."
   [card-id :- ::lib.schema.id/card]
-  ;; Spelled out rather than calling `metabase.queries.core/cards-queries-info`: `queries` loads `actions` (via
+  ;; Spelled out rather than calling `metabase.queries.core/card-query-info`: `queries` loads `actions` (via
   ;; `driver-api`), so requiring its API namespace back from here is a cyclic load.
   (t2/select-one [:model/Card :id :entity_id :type :dataset_query :result_metadata :collection_id :database_id :display]
                  :id card-id))

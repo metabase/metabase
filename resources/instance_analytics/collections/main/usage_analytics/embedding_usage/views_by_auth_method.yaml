@@ -98,6 +98,7 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: timestamp
   lib/desired-column-alias: timestamp
+  lib/from-model?: true
   lib/original-display-name: Timestamp
   lib/original-name: timestamp
   lib/source: source/previous-stage
@@ -123,6 +124,7 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: auth_method
   lib/desired-column-alias: auth_method
+  lib/from-model?: true
   lib/original-display-name: Auth Method
   lib/original-name: auth_method
   lib/source: source/previous-stage

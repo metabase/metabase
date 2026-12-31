@@ -146,6 +146,7 @@ result_metadata:
   lib/card-id: 1018
   lib/deduplicated-name: name
   lib/desired-column-alias: Content - Entity Qualified__name
+  lib/from-model?: true
   lib/join-alias: Content - Entity Qualified
   lib/original-display-name: Name
   lib/original-join-alias: Content - Entity Qualified
@@ -173,6 +174,7 @@ result_metadata:
   lib/card-id: 1018
   lib/deduplicated-name: entity_id
   lib/desired-column-alias: Content - Entity Qualified__entity_id
+  lib/from-model?: true
   lib/join-alias: Content - Entity Qualified
   lib/original-display-name: Entity ID
   lib/original-join-alias: Content - Entity Qualified
@@ -213,6 +215,7 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: embedding_client
   lib/desired-column-alias: embedding_client
+  lib/from-model?: true
   lib/internal-remap:
     human-readable-values: [Modular embedding SDK, Modular embedding SDK (Preview), Modular embedding, Modular embedding (Preview), Public sharing, Static embedding, Static embedding (Preview), Full app embedding, Full app embedding (Preview), Embedding (Unknown), Data app, Data app (Preview)]
     id: 291
@@ -243,6 +246,7 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: auth_method
   lib/desired-column-alias: auth_method
+  lib/from-model?: true
   lib/original-display-name: Auth Method
   lib/original-name: auth_method
   lib/source: source/previous-stage

@@ -94,6 +94,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: created_at
   lib/desired-column-alias: created_at
+  lib/from-model?: true
   lib/original-display-name: Created At
   lib/original-name: created_at
   lib/source: source/previous-stage
@@ -119,6 +120,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: schedule_type
   lib/desired-column-alias: schedule_type
+  lib/from-model?: true
   lib/original-display-name: Schedule Type
   lib/original-name: schedule_type
   lib/source: source/previous-stage
@@ -144,6 +146,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: schedule_day
   lib/desired-column-alias: schedule_day
+  lib/from-model?: true
   lib/original-display-name: Schedule Day
   lib/original-name: schedule_day
   lib/source: source/previous-stage
@@ -169,6 +172,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: schedule_hour
   lib/desired-column-alias: schedule_hour
+  lib/from-model?: true
   lib/original-display-name: Schedule Hour
   lib/original-name: schedule_hour
   lib/source: source/previous-stage
@@ -194,6 +198,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: recipient_type
   lib/desired-column-alias: recipient_type
+  lib/from-model?: true
   lib/original-display-name: Recipient Type
   lib/original-name: recipient_type
   lib/source: source/previous-stage
@@ -219,6 +224,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: recipients
   lib/desired-column-alias: recipients
+  lib/from-model?: true
   lib/original-display-name: Recipients
   lib/original-name: recipients
   lib/source: source/previous-stage
@@ -243,6 +249,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: recipient_external
   lib/desired-column-alias: recipient_external
+  lib/from-model?: true
   lib/original-display-name: Recipient External
   lib/original-name: recipient_external
   lib/source: source/previous-stage
@@ -268,6 +275,7 @@ result_metadata:
   lib/card-id: 162
   lib/deduplicated-name: parameters
   lib/desired-column-alias: parameters
+  lib/from-model?: true
   lib/original-display-name: Parameters
   lib/original-name: parameters
   lib/source: source/previous-stage

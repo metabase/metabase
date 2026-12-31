@@ -406,7 +406,8 @@
     (is (=? {:stages [{:joins [{:stages [{:aggregation [[:avg {} [:field {} (meta/id :products :rating)]]]}
                                          ;; Empty stage added by resolved-source-cards to nest join
                                          (=?/exactly {:lib/type                 :mbql.stage/mbql
-                                                      :qp/stage-had-source-card (:id question)})]}]}]}
+                                                      :qp/stage-had-source-card (:id question)
+                                                      :source-query/model?      false})]}]}]}
             (adjust query)))))
 
 (defn- model-based-metric-question

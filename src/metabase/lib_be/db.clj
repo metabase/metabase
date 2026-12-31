@@ -15,11 +15,6 @@
   [card-ids :- [:set ::lib.schema.id/card]]
   (app-db/select-batched #(t2/select [:model/Card :id :database_id] :id [:in %]) card-ids))
 
-(mu/defn cards-for-read-check
-  "The Cards with `card-ids`, with the columns that their `:can_read` hydration reads."
-  [card-ids :- [:set ::lib.schema.id/card]]
-  (app-db/select-batched #(t2/select [:model/Card :id :collection_id :document_id] :id [:in %]) card-ids))
-
 (mu/defn database
   "The `:metadata/database` with `database-id`, or nil."
   [database-id :- ::lib.schema.id/database]

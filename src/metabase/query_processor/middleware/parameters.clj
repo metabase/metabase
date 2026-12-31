@@ -123,17 +123,9 @@
   (assoc query :qp/non-default-parameterized?
          (boolean (some stage-has-non-default-params? (:stages query)))))
 
-(mu/defn- targets-next-stage? :- :boolean
-  "Whether any of `parameters` targets the stage after the last one of `query`. It filters the results of `query`, e.g.
-  by an aggregation."
-  [query      :- ::lib.schema/query
-   parameters :- [:maybe [:sequential ::lib.schema.parameter/parameter]]]
-  (boolean (some #(= (parameter->stage-number query %) (count (:stages query)))
-                 parameters)))
-
 (mu/defn- move-top-level-params-to-stage :- ::lib.schema/query
   "Move any top-level parameters to the stage they affect."
-  [{:keys [parameters], :as query} :- ::lib.schema/query]
+  [{:keys [info parameters], :as query} :- ::lib.schema/query]
   ;; TODO (Cam 8/8/25) -- as far as I can tell the only reason why we keep parameters around is that `:user-parameters`
   ;; is used in one single place, by [[metabase.driver.redshift/field->parameter-value]] for some nefarious purposes.
   ;; Seems icky to have a driver be digging into the query like that. Maybe we can fix that usage and remove this.
@@ -143,7 +135,7 @@
     ;; Native models don't actual get filtered even when linked to dashboard filters, but that's not a regression.
     ;; This can be fixed properly once this middleware is powered by Lib. See #40011.
     (and (seq parameters)
-         (targets-next-stage? query parameters)
+         (:metadata/model-metadata info)
          (not (lib/native-stage? (lib/query-stage query -1))))
     lib/append-stage
 

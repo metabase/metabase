@@ -394,15 +394,31 @@
   (for [col (lib.field.util/add-deduplicated-names cols)]
     (assoc col :name (:lib/deduplicated-name col))))
 
+;;; TODO (Cam 6/13/25) -- duplicated/overlapping responsibility with [[metabase.lib.card/merge-model-metadata]] as
+;;; well as [[metabase.lib.field/previous-stage-metadata]] -- find a way to deduplicate these
 (mu/defn- merge-model-metadata :- [:sequential ::kebab-cased-map]
-  "If `query` is the query of a model, then merge the edits in its `:metadata/model-metadata` into `cols`."
+  "Merge in snake-cased `:metadata/model-metadata`."
   [query :- ::lib.schema/query
    cols  :- [:sequential ::kebab-cased-map]]
   (let [model-metadata (some->> (get-in query [:info :metadata/model-metadata])
                                 (lib.card/->card-metadata-columns query))]
-    (cond-> cols
-      (seq model-metadata)
-      (lib.card/merge-model-metadata model-metadata (lib.util/native-stage? query -1)))))
+    (if-not (seq model-metadata)
+      cols ; If not a model, nothing to change
+      (let [last-stage (lib.util/query-stage query -1)
+            ;; Assumption: we're in a call path in which fetch-source-query has added this field.
+            ;; Fallback: for direct model queries (e.g. viewing a native model), fetch-source-query
+            ;; doesn't run because there's no :source-card to resolve. In that case, check if the
+            ;; query stage itself is native.
+            native-model? (if (contains? last-stage :source-query/native-model?)
+                            (:source-query/native-model? last-stage)
+                            (lib.util/native-stage? last-stage))
+            ;; Set explicitly by [[metabase.query-processor.card]] when the card is run
+            ;; directly. When true, aggregation columns are merged and temporal/binning
+            ;; suffixes are NOT re-appended (preserving user-customized names).
+            ;; When absent/false, this is an outer query using the model as source.
+            own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))]
+        (lib.card/merge-model-metadata cols model-metadata {:native-model?    native-model?
+                                                            :own-model-query? own-model-query?})))))
 
 (defn- add-source-and-desired-aliases [query cols]
   (into []

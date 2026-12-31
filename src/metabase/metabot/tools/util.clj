@@ -435,12 +435,6 @@
   (some-> (metabot.db/card-by-entity-id entity-id)
           api/read-check))
 
-(defn metadata-provider
-  "The metadata provider for the Database with `database-id` for what a tool tells the current user.
-  See [[metabase.lib-be.core/user-metadata-provider]]."
-  [database-id]
-  (lib-be/user-metadata-provider (lib-be/application-database-metadata-provider database-id)))
-
 (defn card-query-metadata
   "Return an MBQL pivot question's underlying query, or the card metadata for other cards."
   [card card-metadata]
@@ -454,7 +448,7 @@
   "Return a query for the model or question with ID `card-id` and card type `expected-type`."
   [card-id expected-type]
   (when-let [card (get-card card-id expected-type)]
-    (let [mp (metadata-provider (:database_id card))]
+    (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
       (lib/query mp (card-query-metadata card (lib.metadata/card mp card-id))))))
 
 (defn card-results-query
@@ -465,7 +459,7 @@
    (card-results-query card-id nil))
   ([card-id expected-type]
    (when-let [card (if expected-type (get-card card-id expected-type) (get-card card-id))]
-     (let [mp (metadata-provider (:database_id card))]
+     (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
        (lib/query mp (lib.metadata/card mp card-id))))))
 
 (defn card-definition-table-ids
@@ -649,7 +643,7 @@
   model."
   [metric-id]
   (when-let [card (get-card metric-id :metric)]
-    (let [mp     (metadata-provider (:database_id card))
+    (let [mp     (lib-be/application-database-metadata-provider (:database_id card))
           metric (lib.metadata/metric mp metric-id)]
       (metric-dimension-query mp metric (metric-required-source mp metric)))))
 

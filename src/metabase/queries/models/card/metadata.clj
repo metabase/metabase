@@ -28,11 +28,9 @@
   [query :- ::lib-be.schema/maybe-legacy-or-empty-query]
   (future
     (try
-      ;; a client can send a query with `:info`, and its `:metadata/model-metadata` can have the ID of any Field
-      ;;
       ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
       #_{:clj-kondo/ignore [:deprecated-var]}
-      (qp.metadata/legacy-result-metadata (dissoc query :info) api/*current-user-id*)
+      (qp.metadata/legacy-result-metadata query api/*current-user-id*)
       (catch Throwable e
         ;; a native query with a required parameter and no default can't run without a value; that's expected here
         (if (qp.error-type/missing-required-parameter? e)
@@ -180,8 +178,9 @@ saved later when it is ready."
   (let [model?         (= (:type card) :model)
         model-metadata (when model? (:result_metadata card))
         ;; If this is a model, include that model metadata so QP will infer correctly overridden metadata.
-        query          (cond-> (dissoc query :info)
-                         model-metadata (assoc :info {:metadata/model-metadata model-metadata}))]
+        query          (cond-> query
+                         model-metadata (update :info merge {:metadata/model-metadata   model-metadata
+                                                             :metadata/own-model-query? true}))]
     (infer-metadata query)))
 
 (defn untyped-metadata?

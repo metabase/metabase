@@ -34,11 +34,13 @@
   (when (should-add-implicit-fields? stage)
     (let [cols        (if source-table-id
                         (lib/returned-columns query (lib.metadata/table query source-table-id))
-                        (do
-                          (when-not (lib.walk/previous-path path)
-                            (throw (ex-info "Expected :source-card to be spliced into the query by now"
-                                            {:type qp.error-type/invalid-query})))
-                          (lib.walk/apply-f-for-stage-at-path lib/source-columns query path)))
+                        (for [col (lib.walk/apply-f-for-stage-at-path
+                                   lib/returned-columns
+                                   query
+                                   (or (lib.walk/previous-path path)
+                                       (throw (ex-info "Expected :source-card to be spliced into the query by now"
+                                                       {:type qp.error-type/invalid-query}))))]
+                          (lib/update-keys-for-col-from-previous-stage col)))
           ;; generate a new expression ref clause for each expression defined in the query.
           expressions (lib.walk/apply-f-for-stage-at-path lib/expressions-metadata query path)]
       ;; if the Table has no Fields, throw an Exception, because there is no way for us to proceed

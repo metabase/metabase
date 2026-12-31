@@ -136,6 +136,7 @@ result_metadata:
   lib/card-id: 126
   lib/deduplicated-name: name
   lib/desired-column-alias: Tables - Entity Qualified__name
+  lib/from-model?: true
   lib/join-alias: Tables - Entity Qualified
   lib/original-display-name: Name
   lib/original-join-alias: Tables - Entity Qualified
@@ -163,6 +164,7 @@ result_metadata:
   lib/card-id: 117
   lib/deduplicated-name: name_2
   lib/desired-column-alias: Databases__name
+  lib/from-model?: true
   lib/join-alias: Databases
   lib/original-display-name: Name
   lib/original-join-alias: Databases
@@ -190,6 +192,7 @@ result_metadata:
   lib/card-id: 117
   lib/deduplicated-name: entity_id
   lib/desired-column-alias: Databases__entity_id
+  lib/from-model?: true
   lib/join-alias: Databases
   lib/original-display-name: Entity ID
   lib/original-join-alias: Databases
@@ -217,6 +220,7 @@ result_metadata:
   lib/card-id: 126
   lib/deduplicated-name: entity_id_2
   lib/desired-column-alias: Tables - Entity Qualified__entity_id
+  lib/from-model?: true
   lib/join-alias: Tables - Entity Qualified
   lib/original-display-name: Entity ID
   lib/original-join-alias: Tables - Entity Qualified

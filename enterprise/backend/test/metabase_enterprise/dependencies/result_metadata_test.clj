@@ -20,7 +20,6 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [toucan2.core :as t2]))
 
@@ -223,45 +222,6 @@
           (run-jobs!)
           (is (not (pending? model-id)))
           (is (= "Grand total" (:display_name (column model-id "TOTAL")))))))))
-
-(defn- do-with-field-changes!
-  "Run `thunk` with `changes` written to the Field with `field-id` as a sync or an admin writes them."
-  [field-id changes thunk]
-  (let [stored (select-keys (t2/select-one :model/Field :id field-id) (keys changes))]
-    (field/update-fields! [(assoc changes :id field-id)])
-    (try
-      (thunk)
-      (finally
-        (field/update-fields! [(assoc stored :id field-id)])))))
-
-(deftest changes-pass-models-test
-  (testing "a change of a field reaches the cards behind a chain of models, except for what a model's column overrides"
-    (with-dependencies-feature
-      (mt/with-temp [:model/Card {first-id :id}    {:type :model :dataset_query (table-query :orders)}
-                     :model/Card {second-id :id}   {:type :model :dataset_query (card-query first-id)}
-                     :model/Card {question-id :id} {:dataset_query (card-query second-id)}]
-        (run-jobs!)
-        (let [cards  [first-id second-id question-id]
-              values (fn [column-name k] (mapv #(get (column % column-name) k) cards))]
-          (testing "types"
-            (do-with-field-changes! (mt/id :orders :total)
-                                    {:base_type :type/Decimal :effective_type :type/Decimal :database_type "DECIMAL"}
-                                    (fn []
-                                      (run-jobs!)
-                                      (is (= (repeat 3 :type/Decimal) (values "TOTAL" :base_type)))
-                                      (is (= (repeat 3 :type/Decimal) (values "TOTAL" :effective_type))))))
-          (testing "coercion"
-            (doseq [coercion [:Coercion/UNIXSeconds->DateTime :Coercion/UNIXMilliSeconds->DateTime]]
-              (do-with-field-changes! (mt/id :orders :quantity)
-                                      {:coercion_strategy coercion :effective_type :type/Instant}
-                                      (fn []
-                                        (run-jobs!)
-                                        (is (= (repeat 3 :type/Instant) (values "QUANTITY" :effective_type)))
-                                        (is (= (repeat 3 coercion) (values "QUANTITY" :coercion_strategy)))))))
-          (testing "the display name is an override of the model"
-            (with-field-display-name! (mt/id :orders :total) "Amount"
-              (run-jobs!)
-              (is (= (repeat 3 "Total") (values "TOTAL" :display_name))))))))))
 
 (deftest field-user-settings-test
   (testing "renaming a field re-derives the MBQL cards reading its table"
@@ -643,21 +603,6 @@
       (testing "a new source type within the root type takes the inferred type and keeps the stored fingerprint"
         (is (= {:name "X" :base_type :type/Decimal :database_type "DECIMAL" :fingerprint {:type {:type/Number {}}}}
                (patch {:name "X" :base_type :type/Decimal :database_type "DECIMAL"}))))
-      (testing "a stored effective type is kept only if it fits the current coercion"
-        (let [coercion  :Coercion/UNIXSeconds->DateTime
-              effective (fn [stored-type stored-coercion new-type new-coercion]
-                          (:effective_type
-                           (first (#'deps.result-metadata/patch-result-metadata
-                                   [(assoc stored :effective_type stored-type :coercion_strategy stored-coercion)]
-                                   [{:name "X" :base_type :type/Integer :database_type "BIGINT"
-                                     :effective_type new-type :coercion_strategy new-coercion}]))))]
-          (are [expected stored-type stored-coercion new-type new-coercion]
-               (= expected (effective stored-type stored-coercion new-type new-coercion))
-            "type/BigInteger" "type/BigInteger" nil                      :type/Integer nil
-            "type/Instant"    "type/Instant"    (u/qualified-name coercion) :type/Instant coercion
-            ;; stored next to the current coercion by a version of the job that didn't look at it
-            :type/Instant     "type/Integer"    (u/qualified-name coercion) :type/Instant coercion
-            :type/Integer     "type/Instant"    nil                      :type/Integer nil)))
       (testing "a column without a stored one gets no fingerprint"
         (is (= {:name "Y" :base_type :type/Text}
                (first (#'deps.result-metadata/patch-result-metadata

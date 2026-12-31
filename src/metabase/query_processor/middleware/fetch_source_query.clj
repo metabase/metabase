@@ -46,7 +46,9 @@
 (def ^:private qp-owned-stage-keys
   [:persisted-info/native
    :qp/stage-is-from-source-card
-   :qp/stage-had-source-card])
+   :qp/stage-had-source-card
+   :source-query/model?
+   :source-query/native-model?])
 
 (mu/defn normalize-card-query :- ::lib.schema.metadata/card
   "Convert Card's query (`:dataset-query`) to MBQL 5 as needed; splice in stage metadata and some extra keys."
@@ -135,9 +137,20 @@
         (dep/topo-sort <>)))
     (let [card          (card query (:source-card stage))
           card-stages   (get-in card [:dataset-query :stages])
+          model?        (= (:type card) :model)
+          native-model? (when model?
+                          (-> (lib.card/card->underlying-query query card)
+                              (lib/native-stage? -1)))
+          ;; TODO this information WAS used
+          ;; by [[metabase.query-processor.middleware.annotate/col-info-for-field-clause*]] which doesn't exist anymore
+          ;; -- do we still need it? -- Cam
           stage'        (-> stage
-                            ;; [[metabase.lib.stage.source]] merges the metadata of this Card into the stage's columns
-                            (assoc :qp/stage-had-source-card (:id card))
+                            ;; these keys are used by the [[metabase.query-processor.middleware.annotate]] middleware to
+                            ;; decide whether to "flow" the Card's metadata or not (whether to use it preferentially over
+                            ;; the metadata associated with Fields themselves)
+                            (assoc :qp/stage-had-source-card (:id card)
+                                   :source-query/model? model?)
+                            (cond-> model? (assoc :source-query/native-model? native-model?))
                             (dissoc :source-card))]
       (into (vec card-stages) [stage']))))
 

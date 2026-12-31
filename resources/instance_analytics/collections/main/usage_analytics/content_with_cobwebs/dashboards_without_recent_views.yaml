@@ -101,6 +101,7 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: entity_id
   lib/desired-column-alias: entity_id
+  lib/from-model?: true
   lib/original-display-name: Entity ID
   lib/original-name: entity_id
   lib/source: source/previous-stage
@@ -126,6 +127,7 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: created_at
   lib/desired-column-alias: created_at
+  lib/from-model?: true
   lib/original-display-name: Created At
   lib/original-name: created_at
   lib/source: source/previous-stage
@@ -151,6 +153,7 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: name
   lib/desired-column-alias: name
+  lib/from-model?: true
   lib/original-display-name: Name
   lib/original-name: name
   lib/source: source/previous-stage

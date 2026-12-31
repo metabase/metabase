@@ -3073,6 +3073,7 @@ dataset_query:
         lib/deduplicated-name: text
         lib/desired-column-alias: text
         lib/expression-name: text
+        lib/from-model?: false
         lib/join-alias: text
         lib/options:
           lib/expression-name: text
@@ -3094,6 +3095,7 @@ dataset_query:
         lib/simple-display-name: null
         lib/source: null
         lib/source-column-alias: null
+        lib/source-display-name: null
         lib/source-uuid: null
         lib/temporal-unit: null
       - active: true
@@ -3160,6 +3162,7 @@ dataset_query:
           num-bins: 1
           strategy: num-bins
         lib/breakout?: true
+        lib/from-model?: true
         lib/options: {}
         lib/original-binning:
           max-value: 1.5

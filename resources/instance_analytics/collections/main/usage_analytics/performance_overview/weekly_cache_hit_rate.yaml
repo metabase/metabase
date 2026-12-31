@@ -60,6 +60,7 @@ result_metadata:
   lib/card-id: 116
   lib/deduplicated-name: cache_hit
   lib/desired-column-alias: cache_hit
+  lib/from-model?: true
   lib/original-display-name: Cache Hit
   lib/original-name: cache_hit
   lib/source: source/previous-stage
@@ -87,6 +88,7 @@ result_metadata:
   lib/card-id: 116
   lib/deduplicated-name: started_at
   lib/desired-column-alias: started_at
+  lib/from-model?: true
   lib/original-display-name: Started At
   lib/original-name: started_at
   lib/source: source/previous-stage

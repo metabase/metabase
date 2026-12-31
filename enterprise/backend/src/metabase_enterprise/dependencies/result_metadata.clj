@@ -30,7 +30,7 @@
 (def ^:private compared-column-keys
   "The result metadata column keys that the queries using a card as a source see."
   [:name :display_name :description :semantic_type :fk_target_field_id :id :settings :visibility_type
-   :base_type :effective_type :coercion_strategy :unit :inherited_temporal_unit])
+   :base_type :effective_type :unit :inherited_temporal_unit])
 
 (def ^:private measured-column-keys
   "The result metadata column keys a run of the card measures, within the type that inference gets right."
@@ -75,24 +75,13 @@
 
 (mu/defn- measured-by-a-run? :- [:maybe :boolean]
   "Whether the stored column `stored-col` holds what a run measured for the inferred column `col`: a run stored its
-  source type, the two have base types of the same root and the same coercion, and the source type of `col` is that of
-  `stored-col` or unknown. Their effective types, if both have one, must be equal under a coercion, and of the same root
-  without one."
+  source type, they have types of the same root, and the column's source type is unchanged or unknown."
   [stored-col :- Column
    col        :- Column]
   (and (some? (:database_type stored-col))
        (same-root-type? (:base_type stored-col) (:base_type col))
        (or (nil? (:database_type col))
-           (= (:database_type col) (:database_type stored-col)))
-       (let [coercion       (some-> (:coercion_strategy col) keyword)
-             effective-type (some-> (:effective_type col) keyword)
-             stored-type    (some-> (:effective_type stored-col) keyword)]
-         (and (= coercion (some-> (:coercion_strategy stored-col) keyword))
-              (or (nil? effective-type)
-                  (nil? stored-type)
-                  (if coercion
-                    (= effective-type stored-type)
-                    (same-root-type? effective-type stored-type)))))))
+           (= (:database_type col) (:database_type stored-col)))))
 
 (mu/defn- patch-result-metadata :- [:vector Column]
   "The inferred result metadata `inferred`, each column keeping the [[measured-column-keys]] of the stored column of

@@ -195,6 +195,7 @@ result_metadata:
   lib/ref-name: null
   lib/simple-display-name: null
   lib/source-column-alias: null
+  lib/source-display-name: null
   lib/source-uuid: null
 - name: text
   name-field:
@@ -278,6 +279,7 @@ result_metadata:
     lib/ref-name: null
     lib/simple-display-name: null
     lib/source-column-alias: null
+    lib/source-display-name: null
     lib/source-uuid: null
 - name: text
   name-field:

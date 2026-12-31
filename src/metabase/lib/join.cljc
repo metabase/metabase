@@ -9,8 +9,8 @@
    [metabase.lib.card :as lib.card]
    [metabase.lib.common :as lib.common]
    [metabase.lib.dispatch :as lib.dispatch]
-   [metabase.lib.display-name :as lib.display-name]
    [metabase.lib.equality :as lib.equality]
+   [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.join.util :as lib.join.util]
@@ -26,7 +26,6 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
-   [metabase.lib.stage.source :as lib.stage.source]
    [metabase.lib.stage.util :as lib.stage.util]
    [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.types.isa :as lib.types.isa]
@@ -252,15 +251,11 @@
        :lib/source                :source/joins
        :lib/join-alias               join-alias
        :lib/original-name         ((some-fn :lib/original-name :name) col)
-       ;; the display name can start with the name of a join inside of what is joined here; only the name of the join
-       ;; that is made here is shown
-       :lib/original-display-name (lib.display-name/strip-join-alias
-                                   (or (:lib/original-display-name col)
-                                       (lib.metadata.calculation/display-name
-                                        query stage-number
-                                        (cond-> (dissoc col :lib/join-alias :lib/original-join-alias)
-                                          (= (:lib/source col) :source/joins) (dissoc :lib/source))))
-                                   (:lib/original-join-alias col)))
+       :lib/original-display-name (or (:lib/original-display-name col)
+                                      (lib.metadata.calculation/display-name
+                                       query stage-number
+                                       (cond-> (dissoc col :lib/join-alias :lib/original-join-alias)
+                                         (= (:lib/source col) :source/joins) (dissoc :lib/source)))))
       (set/rename-keys {:lib/expression-name :lib/original-expression-name})
       (as-> $col (assoc $col :display-name (lib.metadata.calculation/display-name query stage-number $col)))))
 
@@ -334,12 +329,13 @@
     options                       :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
    (into []
          (comp
+          (map lib.field.util/update-keys-for-col-from-previous-stage)
           (map #(column-from-join query stage-number % join-alias))
           (if-let [fk-field-id (:fk-field-id join)]
             (map (fn [col]
                    (assoc col :fk-field-id fk-field-id)))
             identity))
-         (lib.stage.source/join-columns query stage-number join options))))
+         (lib.metadata.calculation/returned-columns-for-next-stage query stage-number join options))))
 
 (mu/defn join-fields-to-add-to-parent-stage :- [:maybe [:sequential ::lib.metadata.calculation/column-metadata-with-source]]
   "The resolved `:fields` from a join, which we automatically append to the parent stage's `:fields`."
@@ -405,8 +401,9 @@
    {join-alias :alias, :as join} :- ::lib.schema.join/join
    options                       :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
   (into []
-        (map #(column-from-join query stage-number % join-alias))
-        (lib.stage.source/join-columns query stage-number join options)))
+        (comp (map lib.field.util/update-keys-for-col-from-previous-stage)
+              (map #(column-from-join query stage-number % join-alias)))
+        (lib.metadata.calculation/returned-columns-for-next-stage query stage-number join options)))
 
 (mu/defn all-joins-visible-columns-relative-to-parent-stage :- ::lib.metadata.calculation/visible-columns
   "Convenience for calling [[join-visible-columns-relative-to-parent-stage]] on all of the joins in a query stage."

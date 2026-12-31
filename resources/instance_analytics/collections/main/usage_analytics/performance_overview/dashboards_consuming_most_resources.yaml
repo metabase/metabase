@@ -106,6 +106,7 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: name
   lib/desired-column-alias: Content - Dashboard Qualified__name
+  lib/from-model?: true
   lib/join-alias: Content - Dashboard Qualified
   lib/original-display-name: Name
   lib/original-join-alias: Content - Dashboard Qualified
@@ -135,6 +136,7 @@ result_metadata:
   lib/card-id: 116
   lib/deduplicated-name: started_at
   lib/desired-column-alias: started_at
+  lib/from-model?: true
   lib/original-display-name: Started At
   lib/original-name: started_at
   lib/source: source/previous-stage
@@ -160,6 +162,7 @@ result_metadata:
   lib/card-id: 116
   lib/deduplicated-name: dashboard_id
   lib/desired-column-alias: dashboard_id
+  lib/from-model?: true
   lib/original-display-name: Dashboard ID
   lib/original-name: dashboard_id
   lib/source: source/previous-stage

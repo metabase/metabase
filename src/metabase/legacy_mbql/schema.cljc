@@ -2051,9 +2051,7 @@
    (lib.schema.common/disallowed-keys
     {:lib/type          "Legacy results metadata should not have :lib/type, use :metabase.lib.schema.metadata/column for Lib metadata"
      :model/inner_ident ":model/inner_ident is deprecated"
-     :lib/model-display-name ":lib/model-display-name is deprecated"
-     :lib/from-model?   ":lib/from-model? is deprecated"
-     :lib/source-display-name ":lib/source-display-name is deprecated"})
+     :lib/model-display-name ":lib/model-display-name is deprecated"})
    (letfn [(disallowed-key? [k]
              (or (not (keyword? k))
                  (let [disallowed-char (if (qualified-keyword? k)

@@ -16,6 +16,7 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
@@ -420,7 +421,7 @@
                        :effective-type :type/Text
                        :fingerprint               map?
                        :id                        (meta/id :products :category)
-                       :lib/original-display-name "Products → Category"
+                       :lib/original-display-name "Category"
                        :lib/original-name         "CATEGORY"
                        :lib/original-join-alias   "Products"
                        :lib/source                :source/card ; or is it supposed to be `:source/table-defaults`
@@ -464,7 +465,7 @@
                      :visibility-type                  :normal
                      :lib/original-binning             {:strategy :default}
                      :lib/card-id                      1
-                     :lib/original-display-name        "C → Name: Auto binned: Month"
+                     :lib/original-display-name        "Name"
                      :lib/original-join-alias          "C"
                      :lib/original-name                "NAME"
                      :lib/source                       :source/card
@@ -507,7 +508,7 @@
                  :fingerprint-version          5
                  :has-field-values             :auto-list
                  :id                           (meta/id :products :category)
-                 :lib/original-display-name    "Products → Category"
+                 :lib/original-display-name    "Category"
                  :lib/original-join-alias      "Products"
                  :lib/original-name            "CATEGORY"
                  :lib/source                   :source/card
@@ -710,14 +711,14 @@
           (testing "second stage (from Card 2)"
             (is (=? {:name                      "RATING"
                      :display-name              "Product → Rating"
-                     :lib/original-display-name "Product → Rating"
+                     :lib/original-display-name "Rating"
                      :lib/original-join-alias   "Product"}
                     (m/find-first #(= (:name %) "RATING")
                                   (stage-cols 1)))))))
       (testing "returned columns (final stage)"
         (binding [lib.metadata.calculation/*display-name-style* :long]
           (is (=? [{:display-name              "Product → Rating"
-                    :lib/original-display-name "Product → Rating"
+                    :lib/original-display-name "Rating"
                     :lib/original-join-alias   "Product"}
                    {:display-name "Sum of Total"}]
                   (lib/returned-columns query))))))))
@@ -1396,7 +1397,7 @@
              :semantic-type                            :type/State
              :table-id                                 (meta/id :people)
              :lib/breakout?                            false
-             :lib/original-display-name                "User → State"
+             :lib/original-display-name                "State"
              :lib/original-fk-field-id                 (meta/id :orders :user-id)
              :lib/original-join-name                   "PEOPLE__via__USER_ID"
              :lib/original-name                        "STATE"
@@ -1909,11 +1910,19 @@
                :table-id                  (meta/id :products)
                :visibility-type           :normal
                :lib/card-id               1
+               :lib/from-model?           true
                :lib/original-display-name "[RENAMED]"
                :lib/original-join-alias   "Products"
-               :lib/original-name         "ID"
+               :lib/original-name         "ID_2"
                :lib/type                  :metadata/column}
-              (lib.field.resolution/resolve-field-ref
+              (#'lib.field.resolution/additional-metadata-from-source-card
                query
                -1
-               [:field {:lib/uuid (str (random-uuid)), :base-type :type/BigInteger} "Products__ID"]))))))
+               (lib/normalize
+                ::lib.schema.metadata/column
+                {:lib/type                :metadata/column
+                 :lib/source              :source/previous-stage
+                 :id                      (meta/id :products :id)
+                 :name                    "Products__ID"
+                 :lib/source-column-alias "Products__ID"
+                 :base-type               :type/Integer})))))))

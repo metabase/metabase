@@ -90,6 +90,7 @@ result_metadata:
   lib/deduplicated-name: user_id
   lib/desired-column-alias: user_id
   lib/external-remap: {field-id: 1645, id: 35, name: User ID, lib/type: metadata.column.remapping/external}
+  lib/from-model?: true
   lib/original-display-name: User ID
   lib/original-name: user_id
   lib/source: source/previous-stage

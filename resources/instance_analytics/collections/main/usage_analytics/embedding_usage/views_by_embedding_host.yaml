@@ -91,6 +91,7 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: embedding_hostname
   lib/desired-column-alias: embedding_hostname
+  lib/from-model?: true
   lib/original-display-name: Embedding Hostname
   lib/original-name: embedding_hostname
   lib/source: source/previous-stage

@@ -24,9 +24,8 @@
   entity again.
 
   Version history:
-  - 1: Initial version
-  - 2: The effective type follows a changed coercion, and questions get the final columns of their source card"
-  2)
+  - 1: Initial version"
+  1)
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 

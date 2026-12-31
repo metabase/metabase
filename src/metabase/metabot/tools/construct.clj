@@ -983,7 +983,7 @@
 (defn- result-columns-for-query
   "Generate result columns from a MBQL 5 query for LLM consumption."
   [mbql5-query metadata-provider]
-  (let [query (lib/query (lib-be/user-metadata-provider metadata-provider) mbql5-query)
+  (let [query (lib/query metadata-provider mbql5-query)
         cols  (lib/returned-columns query)]
     (tools.u/->result-columns query cols)))
 
@@ -1364,7 +1364,7 @@
             ;; clause left alone - and `resolve-query` below resolves the query for real. A refusal
             ;; in there reaches nobody, so it must not go into the audit trail as an access attempt.
             repaired      (binding [shared.content-store/*audit-refusals?* false]
-                            (repr.repair/repair (lib-be/user-metadata-provider mp) parsed permission-aware-content-store))
+                            (repr.repair/repair mp parsed permission-aware-content-store))
             _perms        (check-source-table-query-permissions! mp repaired checked)
             _validated    (repr/validate-query repaired)
             pmbql-query   (repr.resolve/resolve-query mp repaired permission-aware-content-store)

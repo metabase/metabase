@@ -91,12 +91,16 @@
     ;; add sensible constraints for results limits on our query
     (let [source-card-id (when (= (lib/normalized-query-type query) :mbql/query)
                            (query->source-card-id query))
-          info           (merge (select-keys metabot-link metabot-link-keys)
-                                {:executed-by api/*current-user-id*
-                                 :context     context
-                                 ;; `query->source-card-id` has already done the read check, so leaving
-                                 ;; `:card-id` out changes only what the QueryExecution row records.
-                                 :card-id     (when record-source-card? source-card-id)})]
+          source-card    (when source-card-id
+                           (queries/card-query-info source-card-id))
+          info           (cond-> (merge (select-keys metabot-link metabot-link-keys)
+                                        {:executed-by api/*current-user-id*
+                                         :context     context
+                                         ;; `query->source-card-id` has already done the read check, so leaving
+                                         ;; `:card-id` out changes only what the QueryExecution row records.
+                                         :card-id     (when record-source-card? source-card-id)})
+                           (= (:type source-card) :model)
+                           (assoc :metadata/model-metadata (:result_metadata source-card)))]
       (qp.streaming/streaming-response [rff export-format]
         (if was-pivot
           (let [constraints (if (= export-format :api)

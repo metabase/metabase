@@ -2,7 +2,6 @@
   "Utilities for parsing column display names for content translation."
   (:require
    [clojure.string :as str]
-   [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]))
 
 (def ^:const column-display-name-separator
@@ -52,26 +51,6 @@
       {:matched    true
        :join-alias (subs display-name 0 arrow-idx)
        :column     (subs display-name (+ arrow-idx (count join-display-name-separator)))})))
-
-(mu/defn strip-join-alias :- [:maybe :string]
-  "Remove `join-alias` from the start of `display-name`, if it is there, e.g. `Products → Created At` =>
-  `Created At`."
-  [display-name :- [:maybe :string]
-   join-alias   :- [:maybe :string]]
-  (let [prefix (some-> join-alias (str join-display-name-separator))]
-    (cond-> display-name
-      (and display-name prefix (str/starts-with? display-name prefix))
-      (subs (count prefix)))))
-
-(mu/defn strip-suffix :- [:maybe :string]
-  "Remove `suffix`, the name of a temporal unit or a binning, from the end of `display-name`, if it is there, e.g.
-  `Created At: Month` => `Created At`."
-  [display-name :- [:maybe :string]
-   suffix       :- [:maybe :string]]
-  (let [suffix (some->> suffix (str column-display-name-separator))]
-    (cond-> display-name
-      (and display-name suffix (str/ends-with? display-name suffix))
-      (subs 0 (- (count display-name) (count suffix))))))
 
 (defn- try-parse-implicit-join-to-parts
   "Try to parse an implicit join alias (e.g., 'People - Product').

@@ -5,6 +5,7 @@
    [medley.core :as m]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.hierarchy :as lib.hierarchy]
+   [metabase.lib.join :as lib.join]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.join :as lib.schema.join]
@@ -239,7 +240,7 @@
     (if (empty? more)
       {:query query, :stage-number stage-number}
       (let [[_joins join-number & more] more
-            join                        (nth (:joins (lib.util/query-stage query stage-number)) join-number)
+            join                        (nth (lib.join/joins query stage-number) join-number)
             query'                      (assoc query :stages (:stages join))]
         (recur query' (if (empty? more) [:stages 0] more))))))
 

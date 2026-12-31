@@ -2,7 +2,6 @@
   "Some small field-related helper functions which are used from a few different namespaces."
   (:require
    [clojure.set :as set]
-   [medley.core :as m]
    [metabase.lib.join.util :as lib.join.util]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -135,14 +134,11 @@
                         :lib/temporal-unit :inherited-temporal-unit
                         :lib/join-alias     :lib/original-join-alias})
       (assoc :lib/breakout? false
+             ;; TODO (Cam 6/26/25) -- should we set `:lib/original-display-name` here too?
              :lib/original-name ((some-fn :lib/original-name :name) col)
              ;; desired-column-alias is previous stage => source column alias in next stage
              :lib/source-column-alias ((some-fn :lib/desired-column-alias :lib/source-column-alias :name) col)
              :lib/source :source/previous-stage)
-      ;; the display name is final now, whether it was calculated or edited. The next stage only adds to it what the
-      ;; next stage itself does with the column.
-      (as-> $col (m/assoc-some $col :lib/original-display-name (:display-name $col)))
-      (dissoc :lib/simple-display-name :lib/ref-display-name)
       ;; Native sandboxes need special handling for any type coercions set on the sandboxed table's fields.
       ;; The columns first appear in the native stage, but we need to propagate the coercion metadata to the next stage
       ;; so it gets applied in MBQL. After that first propagation, it should always be removed to prevent

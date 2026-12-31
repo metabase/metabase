@@ -72,6 +72,7 @@ result_metadata:
   lib/card-id: 120
   lib/deduplicated-name: timestamp
   lib/desired-column-alias: timestamp
+  lib/from-model?: true
   lib/original-display-name: Timestamp
   lib/original-name: timestamp
   lib/source: source/previous-stage
@@ -97,6 +98,7 @@ result_metadata:
   lib/card-id: 122
   lib/deduplicated-name: group_name
   lib/desired-column-alias: Group Members - User__group_name
+  lib/from-model?: true
   lib/join-alias: Group Members - User
   lib/original-display-name: Group Name
   lib/original-join-alias: Group Members - User

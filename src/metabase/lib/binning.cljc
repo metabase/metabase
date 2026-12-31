@@ -4,7 +4,6 @@
    [clojure.string :as str]
    [metabase.lib.binning.util :as lib.binning.util]
    [metabase.lib.dispatch :as lib.dispatch]
-   [metabase.lib.display-name :as lib.display-name]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.ref :as lib.ref]
@@ -274,11 +273,3 @@
           (ends-with-binning? s binning-options semantic-type))
     s
     (lib.util/format "%s: %s" s (binning-display-name binning-options semantic-type))))
-
-(mu/defn strip-binning :- [:maybe :string]
-  "Remove the name of a binning, which can be nil, from the end of `s`, if it is there."
-  [s               :- [:maybe :string]
-   binning-options :- [:maybe ::lib.schema.binning/binning]
-   semantic-type   :- [:maybe ::lib.schema.common/semantic-or-relation-type]]
-  (lib.display-name/strip-suffix s (when (:strategy binning-options)
-                                     (binning-display-name binning-options semantic-type))))

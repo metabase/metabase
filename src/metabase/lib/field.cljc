@@ -6,8 +6,8 @@
    [medley.core :as m]
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.binning :as lib.binning]
+   [metabase.lib.computed :as lib.computed]
    [metabase.lib.dispatch :as lib.dispatch]
-   [metabase.lib.display-name :as lib.display-name]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.field.resolution :as lib.field.resolution]
@@ -80,20 +80,56 @@
     (when (every? some? path)
       (str/join ": " path))))
 
+(defn- clauses-in-stage-by-uuid
+  [query stage-number]
+  (lib.computed/with-cache-ephemeral* query [::clauses-in-stage-by-uuid stage-number]
+    (fn []
+      (let [sink (volatile! (transient {}))]
+        (lib.walk/walk-clauses-in-stage
+         (lib.util/query-stage query stage-number)
+         (fn [clause]
+           (when-let [lib-uuid (lib.options/uuid clause)]
+             (vswap! sink assoc! lib-uuid clause))
+           nil))
+        (persistent! @sink)))))
+
+(defn- find-stage-index-and-clause-by-uuid
+  "Find the clause in `query` with the given `lib-uuid`. Return a [stage-index clause] pair, if found."
+  [query stage-number lib-uuid]
+  (let [max-stage (lib.util/canonical-stage-index query stage-number)]
+    (loop [stage-number 0]
+      (if (> stage-number max-stage)
+        nil
+        (if-let [clause (get (clauses-in-stage-by-uuid query stage-number) lib-uuid)]
+          [stage-number clause]
+          (recur (inc stage-number)))))))
+
 (defn- field-display-name-initial-display-name
   [query
+   stage-number
    {field-display-name    :display-name
     field-name            :name
+    join-alias            :lib/join-alias
+    fk-field-id           :fk-field-id
+    original-fk-field-id  :lib/original-fk-field-id
     parent-id             :parent-id
     ;; TODO (Cam 6/19/25) -- not sure why we need both "simple display name" and "original display name". QUE-1408
     simple-display-name   :lib/simple-display-name
     original-display-name :lib/original-display-name
     ref-display-name      :lib/ref-display-name
-    :as                   col}]
+    source                :lib/source
+    source-uuid           :lib/source-uuid
+    :as                   col}
+   style]
   (let [humanized-name     (u.humanization/name->human-readable-name :simple field-name)
         field-display-name (or ref-display-name
-                               original-display-name
-                               field-display-name)]
+                               ;; the `:display-name` of a column from an earlier stage or a Card is final: it already
+                               ;; has everything that the earlier stages did, or a user edited it in a model.
+                               (when (or (not (lib.field.util/inherited-column? col))
+                                         (nil? field-display-name))
+                                 original-display-name)
+                               field-display-name)
+        fk-field-id        (or fk-field-id original-fk-field-id)]
     (or simple-display-name
         (when (and parent-id
                    ;; check that we haven't nested yet
@@ -107,60 +143,103 @@
                                              (:id col))]
                          (when-let [raw-field (lib.metadata/field query field-id)]
                            (= field-display-name (:display-name raw-field))))))
-          (nest-display-name query (assoc col :display-name (or field-display-name humanized-name))))
+          (nest-display-name query col))
+        (when-let [[source-index source-clause]
+                   (and source-uuid
+                        field-display-name
+                        (= style :long)
+                        (= source :source/previous-stage)
+                        (not (or fk-field-id join-alias))
+                        (not (str/includes? field-display-name " → "))
+                        (when-let [previous-stage-number (lib.util/previous-stage-number query stage-number)]
+                          (find-stage-index-and-clause-by-uuid query previous-stage-number source-uuid)))]
+          ;; The :display-name from the field metadata is probably not a :long display name, so
+          ;; if the caller requested a :long name and we can lookup the original clause by the
+          ;; source-uuid, use that to get the :long name. This allows display-info to get the
+          ;; long display-name with join info included for aggregations over a joined field
+          ;; from the previous stage, like "Max of Products -> ID" rather than "Max of ID".
+          (lib.metadata.calculation/display-name query source-index source-clause style))
         field-display-name
         (when (string? field-name)
           humanized-name)
         (str field-name))))
 
-(mu/defn- join-display-name :- [:maybe :string]
-  "The name that the join of the current stage adds to the display name of a column."
-  [query                                                      :- ::lib.schema/query
-   stage-number                                               :- :int
-   {join-alias :lib/join-alias, :keys [fk-field-id table-id]} :- ::lib.schema.metadata/column.map
-   style                                                      :- ::lib.metadata.calculation/display-name-style]
-  (or (when fk-field-id
-        ;; Implicitly joined column pickers don't use the target table's name, they use the
-        ;; FK field's name with "ID" dropped instead.
-        ;;
-        ;; This is very intentional: one table might have several FKs to one foreign table,
-        ;; each with different meaning (eg. ORDERS.customer_id vs. ORDERS.supplier_id both
-        ;; linking to a PEOPLE table). See #30109 for more details.
-        (if-let [field (lib.metadata/field query fk-field-id)]
-          (-> (lib.metadata.calculation/display-info query stage-number field)
-              :display-name
-              lib.util/strip-id)
-          (let [table (lib.metadata/table-or-card query table-id)]
-            (lib.metadata.calculation/display-name query stage-number table style))))
-      join-alias))
-
 (defn- field-display-name-add-join-alias
-  [query stage-number {:lib/keys [original-fk-field-id], :as col} style display-name]
-  (let [join-name (when (= style :long)
-                    (join-display-name query stage-number col style))
-        separator lib.display-name/join-display-name-separator]
-    (if (or (nil? join-name)
-            (str/starts-with? display-name (str join-name separator))
-            ;; the name of an implicit join inside of what is joined here already tells the column from the others
-            (and original-fk-field-id (str/includes? display-name separator)))
-      display-name
-      (str join-name separator display-name))))
+  [query
+   stage-number
+   {join-alias           :lib/join-alias
+    original-join-alias  :lib/original-join-alias
+    fk-field-id          :fk-field-id
+    original-fk-field-id :lib/original-fk-field-id
+    table-id             :table-id
+    :as                  col}
+   style
+   display-name]
+  (let [join-alias        (or join-alias
+                              original-join-alias)
+        fk-field-id       (or fk-field-id original-fk-field-id)
+        join-display-name (when (and (= style :long)
+                                     ;; don't append join aliases to columns that come from an earlier stage or a
+                                     ;; Card, since their `:display-name` should already include the join alias and if
+                                     ;; it doesn't it's because the user edited the display name to something else in
+                                     ;; a model. Still ok to prepend join aliases when we JOIN a Card, since that
+                                     ;; should be added on top of whatever is already there.
+                                     (not (lib.field.util/inherited-column? col))
+                                     ;; don't prepend a join display name if `:display-name` already contains one!
+                                     ;; Legacy result metadata might include it for joined Fields, don't want to add
+                                     ;; it twice. Otherwise we'll end up with display names like
+                                     ;;
+                                     ;;    Products → Products → Category
+                                     (not (str/includes? display-name " → ")))
+                            (or (when fk-field-id
+                                  ;; Implicitly joined column pickers don't use the target table's name, they use the
+                                  ;; FK field's name with "ID" dropped instead.
+                                  ;;
+                                  ;; This is very intentional: one table might have several FKs to one foreign table,
+                                  ;; each with different meaning (eg. ORDERS.customer_id vs. ORDERS.supplier_id both
+                                  ;; linking to a PEOPLE table). See #30109 for more details.
+                                  (if-let [field (lib.metadata/field query fk-field-id)]
+                                    (-> (lib.metadata.calculation/display-info query stage-number field)
+                                        :display-name
+                                        lib.util/strip-id)
+                                    (let [table (lib.metadata/table-or-card query table-id)]
+                                      (lib.metadata.calculation/display-name query stage-number table style))))
+                                join-alias))]
+    (if join-display-name
+      (str join-display-name " → " display-name)
+      display-name)))
 
 (defn- field-display-name-add-binning
-  [{:keys [semantic-type], :lib/keys [binning]} display-name]
-  (cond-> display-name
-    binning (lib.binning/ensure-ends-with-binning binning semantic-type)))
+  [{binning          :lib/binning
+    original-binning :lib/original-binning
+    semantic-type    :semantic-type
+    :as              col}
+   display-name]
+  (let [binning    (or binning (when-not (lib.field.util/inherited-column? col) original-binning))
+        bin-format #(lib.binning/ensure-ends-with-binning % binning semantic-type)
+        add-bin?   (and binning
+                        (not= display-name (bin-format display-name)))]
+    ;; temporal unit and binning formatting are only applied if they haven't been applied yet
+    (as-> display-name display-name
+      (cond-> display-name add-bin? bin-format))))
 
 (defn- field-display-name-add-bucketing
-  [{:lib/keys [temporal-unit]} display-name]
-  (cond-> display-name
-    temporal-unit (lib.temporal-bucket/ensure-ends-with-temporal-unit temporal-unit)))
+  [{inherited-temporal-unit :inherited-temporal-unit
+    temporal-unit           :lib/temporal-unit
+    :as                     col}
+   display-name]
+  (let [temporal-unit   (or temporal-unit (when-not (lib.field.util/inherited-column? col) inherited-temporal-unit))
+        temporal-format #(lib.temporal-bucket/ensure-ends-with-temporal-unit % temporal-unit)
+        add-bucket?     (and temporal-unit
+                             (not= display-name (temporal-format display-name)))]
+    ;; temporal unit and binning formatting are only applied if they haven't been applied yet
+    (as-> display-name display-name
+      (cond-> display-name add-bucket? temporal-format))))
 
+;;; this lives here as opposed to [[metabase.lib.metadata]] because that namespace is more of an interface namespace
+;;; and moving this there would cause circular references.
 (defmethod lib.metadata.calculation/display-name-method :metadata/column
   [query stage-number col style]
-  ;; A column that comes from a Card or an earlier stage already has its final display name
-  ;; (see [[lib.field.util/update-keys-for-col-from-previous-stage]]), so only what this stage does is added to it.
-  ;;
   ;; ALWAYS generate long display names regardless of style when the column came from the previous stage.
   ;;
   ;; > "When we cross the stage, everything is “long”" -- Alex P
@@ -175,8 +254,10 @@
                    (:lib/card-id col))
                 :long
                 style)]
-    (->> (lib.field.resolution/strip-replaced-bucket-names
-          (field-display-name-initial-display-name query col) col (:lib/temporal-unit col) (:lib/binning col))
+    (->> (field-display-name-initial-display-name
+          query stage-number
+          (lib.field.resolution/remove-replaced-bucket-name col (:lib/temporal-unit col) (:lib/binning col))
+          style)
          (field-display-name-add-join-alias query stage-number col style)
          (field-display-name-add-binning col)
          (field-display-name-add-bucketing col))))

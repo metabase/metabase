@@ -727,31 +727,6 @@
                             :type :category}]
                           (t2/select-one-fn :parameters :model/Card :id (:id card)))))))))))))
 
-(deftest keep-values-source-of-remapped-column-test
-  (testing "a parameter keeps the remapped column of a card as the source of its values when the card changes"
-    (mt/with-column-remappings [orders.product_id products.title]
-      (let [mp    (mt/metadata-provider)
-            query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
-        (mt/with-model-cleanup [:model/Card]
-          (mt/with-temp [:model/Card {source-id :id} (mt/card-with-source-metadata-for-query query)]
-            (let [parameters [{:name                 "Title"
-                               :slug                 "title"
-                               :id                   "title"
-                               :type                 :string/=
-                               :values_source_type   :card
-                               :values_source_config {:card_id     source-id
-                                                      :value_field [:field "TITLE" {:base-type :type/Text}]}}]
-                  [{:keys [id]}] (card/create-cards! [{:name                   (mt/random-name)
-                                                       :creator_id             (mt/user->id :rasta)
-                                                       :database_id            (mt/id)
-                                                       :display                :table
-                                                       :visualization_settings {}
-                                                       :dataset_query          query
-                                                       :parameters             parameters}])]
-              (card/update-cards! [(assoc (mt/card-with-source-metadata-for-query (lib/limit query 10)) :id source-id)])
-              (is (=? parameters
-                      (t2/select-one-fn :parameters :model/Card :id id))))))))))
-
 (deftest cleanup-parameter-join-aliased-value-field-test
   (let [mp                (mt/metadata-provider)
         venue-table       (lib.metadata/table mp (mt/id :venues))

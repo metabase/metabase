@@ -11,8 +11,6 @@
    [metabase.lib.metadata.invocation-tracker :as lib.metadata.invocation-tracker]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
-   [metabase.permissions.models.permissions :as perms]
-   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -338,43 +336,3 @@
       (mt/with-dynamic-fn-redefs [t2/select (fn [& _] (throw (ex-info "boom" {})))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error fetching metadata with spec"
                               (lib.metadata.protocols/metadatas mp {:lib/type :metadata/table, :id #{Integer/MAX_VALUE}})))))))
-
-(deftest user-metadata-provider-test
-  (mt/with-temp [:model/Collection {private-id :id} {}
-                 :model/Collection {public-id :id} {}]
-    (perms/revoke-collection-permissions! (perms-group/all-users) private-id)
-    (perms/grant-collection-read-permissions! (perms-group/all-users) public-id)
-    (let [mp       (mt/metadata-provider)
-          orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-          card     (fn [query collection-id]
-                     (assoc (mt/card-with-source-metadata-for-query query) :collection_id collection-id))
-          on       (fn [card-id]
-                     (let [mp (mt/metadata-provider)]
-                       (lib/query mp (lib.metadata/card mp card-id))))
-          columns  (fn [user card-id]
-                     (mt/with-test-user user
-                       (let [mp (lib.metadata.jvm/user-metadata-provider (mt/metadata-provider))]
-                         (into #{}
-                               (map :display-name)
-                               (lib/returned-columns (lib/query mp (lib.metadata/card mp card-id)))))))]
-      (mt/with-temp [:model/Card {inner-id :id} (card orders private-id)
-                     :model/Card {metric-id :id} {:type          :metric
-                                                  :name          "Old name"
-                                                  :collection_id private-id
-                                                  :dataset_query (lib/aggregate orders (lib/count))}]
-        (mt/with-temp [:model/Card {on-card-id :id} (card (on inner-id) public-id)
-                       :model/Card {with-metric-id :id} (card (lib/aggregate orders (lib.metadata/metric (mt/metadata-provider) metric-id))
-                                                              public-id)]
-          (t2/update! :model/Card :id metric-id {:name "New name"})
-          (t2/update! :model/Card :id inner-id
-                      (select-keys (card (lib/expression orders "Bonus" (lib/+ 1 1)) private-id)
-                                   [:dataset_query :result_metadata]))
-          (testing "a user who can read all of the Cards gets the current columns of the questions"
-            (is (contains? (columns :crowberto on-card-id) "Bonus"))
-            (is (= #{"New name"} (columns :crowberto with-metric-id))))
-          (testing "a user who can read only the questions gets the columns that were saved with them"
-            (is (contains? (columns :rasta on-card-id) "Total"))
-            (is (not (contains? (columns :rasta on-card-id) "Bonus")))
-            (is (= #{"Old name"} (columns :rasta with-metric-id))))
-          (testing "a query directly on a Card that the user can't read has the columns of that Card"
-            (is (contains? (columns :rasta inner-id) "Total"))))))))

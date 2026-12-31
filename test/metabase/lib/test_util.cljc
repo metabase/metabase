@@ -341,7 +341,7 @@
             :database-id     (:id (lib.metadata/database metadata-provider))
             :dataset-query   query
             :name            (str (gensym))
-            ;; saved metadata has the names of joins
+            ;; saved metadata has long display names
             :result-metadata (binding [lib.metadata.calculation/*display-name-style* :long]
                                (sort-by :id (lib/returned-columns query)))}
            card-details))))

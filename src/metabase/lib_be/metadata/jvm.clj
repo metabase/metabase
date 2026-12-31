@@ -8,8 +8,6 @@
    [clojure.string :as str]
    [malli.core :as mc]
    [metabase.lib-be.db :as lib-be.db]
-   [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.cached-provider :as lib.metadata.cached-provider]
    [metabase.lib.metadata.invocation-tracker :as lib.metadata.invocation-tracker]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -644,38 +642,6 @@
   (if-let [cache-atom *metadata-provider-cache*]
     (cache.wrapped/lookup-or-miss cache-atom database-id application-database-metadata-provider-factory)
     (application-database-metadata-provider-factory database-id)))
-
-(defn- mark-cards-on-unreadable-cards
-  "`cards` from a metadata provider, with `:lib/saved-columns-only?` for each one whose query uses a Card that the
-  current user can't read."
-  [cards]
-  (let [id->source-ids (into {}
-                             (map (juxt :id #(some-> (:dataset-query %) perf/not-empty lib/all-source-card-ids)))
-                             cards)
-        source-ids     (into #{} (mapcat val) id->source-ids)
-        readable-ids   (when (seq source-ids)
-                         (into #{}
-                               (comp (filter mi/can-read?) (map :id))
-                               (t2/hydrate (lib-be.db/cards-for-read-check source-ids) :can_read)))]
-    (perf/mapv (fn [card]
-                 (cond-> card
-                   (not-every? readable-ids (id->source-ids (:id card))) (assoc :lib/saved-columns-only? true)))
-               cards)))
-
-(mu/defn user-metadata-provider :- ::lib.schema.metadata/metadata-provider
-  "`metadata-provider` for the columns that the current user is shown.
-
-  Lib calculates the columns of a question on another Card from that Card as it is now. For a user who can read the
-  question and not the other Card, this provider makes Lib give the columns that were saved with the question.
-  Permission to run a query is checked elsewhere."
-  [metadata-provider :- ::lib.schema.metadata/metadata-provider]
-  ;; a cache of its own, since Lib caches the Cards and the columns that it calculates in the provider
-  (lib.metadata.cached-provider/cached-metadata-provider
-   (lib.metadata/transforming-metadata-provider
-    (fn [{metadata-type :lib/type} objects]
-      (cond-> objects
-        (and (= metadata-type :metadata/card) (seq objects)) mark-cards-on-unreadable-cards))
-    metadata-provider)))
 
 ;;; do not encode MetadataProviders to JSON, just generate `nil` instead.
 (json/add-encoder

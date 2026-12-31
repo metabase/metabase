@@ -612,9 +612,8 @@
   {:type            :model
    :dataset_query   query
    :result_metadata (let [mp (mt/metadata-provider)]
-                      (mapv #(cond-> % (= "CREATED_AT" (:name %)) (assoc :display_name    "Ordered on"
-                                                                         :description     "Order date"
-                                                                         :visibility_type :details-only))
+                      (mapv #(cond-> % (= "CREATED_AT" (:name %)) (assoc :display_name "Ordered on"
+                                                                         :description  "Order date"))
                             (:result_metadata (mt/card-with-source-metadata-for-query
                                                (lib/query mp (lib.metadata/table mp (mt/id :orders)))))))})
 
@@ -641,176 +640,19 @@
                                                                                 (dissoc :lib/metadata)))]
                                   columns   [(get-in response [:data :cols])
                                              (get-in response [:data :results_metadata :columns])]]
-                              (select-keys (first columns) [:id :display_name :description :visibility_type])))]
+                              (select-keys (first columns) [:id :display_name :description])))]
               (testing "column of the model"
                 (doseq [column (created (mt/id :orders :created_at))]
-                  (is (= {:id              (mt/id :orders :created_at)
-                          :display_name    "Ordered on: Month"
-                          :description     "Order date"
-                          ;; the model has `:details-only`, but the groups of a summary are always visible
-                          :visibility_type "normal"}
+                  (is (= {:id           (mt/id :orders :created_at)
+                          :display_name "Ordered on: Month"
+                          :description  "Order date"}
                          column))))
               (testing "joined column"
                 (doseq [column (created (mt/id :products :created_at))]
-                  (is (=? {:id              (mt/id :products :created_at)
-                           :display_name    "Products → Created At: Month"
-                           :description     (symbol "nil #_\"key is not present.\"")
-                           :visibility_type "normal"}
+                  (is (=? {:id           (mt/id :products :created_at)
+                           :display_name "Products → Created At: Month"
+                           :description  (symbol "nil #_\"key is not present.\"")}
                           column)))))))))))
-
-(deftest edited-model-properties-test
-  (testing "POST /api/dataset on a model returns every property that people can edit in the columns of the model"
-    (let [edits {:display_name       "Amount"
-                 :description        "How many"
-                 :semantic_type      "type/FK"
-                 :fk_target_field_id (mt/id :people :id)
-                 :settings           {:show_mini_bar true}
-                 :visibility_type    "details-only"}]
-      (is (= (set (map u/->snake_case_en (lib/model-preserved-keys false)))
-             (set (keys edits))))
-      (mt/with-temp [:model/Card {model-id :id} (update (orders-model (let [mp (mt/metadata-provider)]
-                                                                        (lib/query mp (lib.metadata/table mp (mt/id :orders)))))
-                                                        :result_metadata
-                                                        (partial mapv #(cond-> % (= "QUANTITY" (:name %)) (merge edits))))]
-        (let [mp    (mt/metadata-provider)
-              query (lib/query mp (lib.metadata/card mp model-id))]
-          (doseq [query [query (lib/append-stage query)]]
-            (is (=? edits
-                    (m/find-first #(= "QUANTITY" (:name %))
-                                  (get-in (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))
-                                          [:data :cols]))))))))))
-
-(deftest custom-column-of-model-that-copies-field-test
-  (testing "POST /api/dataset on a model keeps a custom column that only copies a field apart from that field"
-    (let [mp       (mt/metadata-provider)
-          orders   (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-          subtotal (lib.metadata/field mp (mt/id :orders :subtotal))
-          fields   (fn [query field-ids]
-                     (lib/with-fields query (concat (for [id field-ids] (lib.metadata/field mp id))
-                                                    [(lib/expression-ref query "Net")])))
-          query    (lib/expression orders "Net" subtotal)]
-      (doseq [query [(fields query [(mt/id :orders :id) (mt/id :orders :subtotal)])
-                     (fields query [(mt/id :orders :id)])]
-              edits [{} {:display_name "Net amount", :description "Without tax"}]]
-        (mt/with-temp [:model/Card {model-id :id} (-> (mt/card-with-source-metadata-for-query query)
-                                                      (assoc :type :model)
-                                                      (update :result_metadata
-                                                              (partial mapv #(cond-> % (= "Net" (:name %)) (merge edits)))))]
-          (let [mp    (mt/metadata-provider)
-                query (lib/query mp (lib.metadata/card mp model-id))]
-            (doseq [query [query (lib/append-stage query)]]
-              (is (= [(:display_name edits "Net") (:description edits)]
-                     (->> (get-in (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))
-                                  [:data :cols])
-                          (m/find-first #(= "Net" (:name %)))
-                          ((juxt :display_name :description))))))))))))
-
-(deftest parameter-on-results-test
-  (testing "POST /api/dataset applies a parameter that targets the stage after the last one to the results of the query"
-    (let [mp     (mt/metadata-provider)
-          venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
-      (mt/with-temp [:model/Card {model-id :id}    (assoc (mt/card-with-source-metadata-for-query venues) :type :model)
-                     :model/Card {question-id :id} (mt/card-with-source-metadata-for-query venues)]
-        (doseq [source [(lib.metadata/table mp (mt/id :venues))
-                        (lib.metadata/card mp question-id)
-                        (lib.metadata/card mp model-id)]
-                :let   [query (lib/query mp source)
-                        price (m/find-first #(= "PRICE" (:name %)) (lib/breakoutable-columns query))
-                        query (-> query (lib/breakout price) (lib/aggregate (lib/count)))]]
-          (testing (:lib/type source)
-            (is (= [[1 22] [2 59]]
-                   (mt/formatted-rows
-                    [int int]
-                    (mt/user-http-request :crowberto :post 202 "dataset"
-                                          (-> (dissoc query :lib/metadata)
-                                              (assoc :parameters [{:type   :number/>=
-                                                                   :target [:dimension
-                                                                            [:field "count" {:base-type :type/Integer}]
-                                                                            {:stage-number 1}]
-                                                                   :value  [20]}]))))))))))))
-
-(deftest filter-on-date-plus-hours-of-question-on-model-test
-  (testing "POST /api/dataset finds the rows of a day in a column of a question on a model that adds hours to a date"
-    (let [mp     (mt/metadata-provider)
-          people (lib/query mp (lib.metadata/table mp (mt/id :people)))]
-      (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query people) :type :model)]
-        (let [mp       (mt/metadata-provider)
-              model    (lib/query mp (lib.metadata/card mp model-id))
-              question (lib/expression model "Later" (lib/datetime-add
-                                                      (m/find-first #(= "BIRTH_DATE" (:name %)) (lib/visible-columns model))
-                                                      9 :hour))]
-          (mt/with-temp [:model/Card {question-id :id} {:dataset_query   question
-                                                        :result_metadata (get-in (qp/process-query question)
-                                                                                 [:data :results_metadata :columns])}]
-            (let [mp    (mt/metadata-provider)
-                  query (lib/query mp (lib.metadata/card mp question-id))
-                  later (m/find-first #(= "Later" (:name %)) (lib/filterable-columns query))
-                  query (-> query
-                            (lib/filter (lib/= later "1986-12-12"))
-                            (lib/aggregate (lib/count)))]
-              (is (= [[1]]
-                     (mt/rows (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))))))))))))
-
-(deftest old-model-with-two-joins-of-one-table-test
-  (testing "POST /api/dataset on a model with metadata of an old version keeps the edits of two columns of one field"
-    (let [mp         (mt/metadata-provider)
-          product-id (lib.metadata/field mp (mt/id :orders :product_id))
-          title      (lib.metadata/field mp (mt/id :products :title))
-          join       (fn [query join-alias]
-                       (lib/join query (-> (lib/join-clause (lib.metadata/table mp (mt/id :products))
-                                                            [(lib/= product-id (lib.metadata/field mp (mt/id :products :id)))])
-                                           (lib/with-join-alias join-alias)
-                                           (lib/with-join-fields [title]))))
-          query      (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                         (lib/with-fields [product-id])
-                         (join "Bought")
-                         (join "Gift"))
-          titles     {"TITLE" "Bought title", "TITLE_2" "Gift title"}
-          old-col    (fn [col]
-                       (-> (m/remove-keys #(= (namespace %) "lib") col)
-                           (m/assoc-some :display_name (titles (:name col)))))]
-      (mt/with-temp [:model/Card {model-id :id} (-> (mt/card-with-source-metadata-for-query query)
-                                                    (assoc :type :model)
-                                                    (update :result_metadata (partial mapv old-col)))]
-        (let [mp    (mt/metadata-provider)
-              query (lib/query mp (lib.metadata/card mp model-id))]
-          (doseq [query [query (lib/append-stage query)]]
-            (is (= ["Product ID" "Bought title" "Gift title"]
-                   (map :display_name (get-in (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))
-                                              [:data :cols]))))))))))
-
-(deftest old-refs-to-renamed-joined-column-of-model-test
-  (testing "POST /api/dataset on a model gives a joined column the name that the model gives it, however the query refers to it"
-    (let [mp         (mt/metadata-provider)
-          orders     (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-          product-id (lib.metadata/field mp (mt/id :orders :product_id))
-          category   (lib.metadata/field mp (mt/id :products :category))
-          joined     (lib/join orders (-> (lib/join-clause (lib.metadata/table mp (mt/id :products))
-                                                           [(lib/= product-id (lib.metadata/field mp (mt/id :products :id)))])
-                                          (lib/with-join-alias "Products")
-                                          (lib/with-join-fields :all)))
-          implicit   (lib/with-fields orders [product-id
-                                              (m/find-first #(= (:id %) (:id category)) (lib/visible-columns orders))])]
-      (doseq [[query options column-name] [[joined {:join-alias "Products"} "Products__CATEGORY"]
-                                           [implicit {:source-field (:id product-id)} "PRODUCTS__via__PRODUCT_ID__CATEGORY"]]]
-        (mt/with-temp [:model/Card {model-id :id} (-> (mt/card-with-source-metadata-for-query query)
-                                                      (assoc :type :model)
-                                                      (update :result_metadata
-                                                              (partial mapv #(cond-> %
-                                                                               (= (:id %) (:id category))
-                                                                               (assoc :display_name "Kind", :description "Of product")))))]
-          (doseq [field-ref [[:field (:id category) options]
-                             [:field column-name {:base-type :type/Text}]]]
-            (testing field-ref
-              (is (=? [{:display_name "Kind", :description "Of product"} {:display_name "Count"}]
-                      (get-in (mt/user-http-request :crowberto :post 202 "dataset"
-                                                    ;; Lib does not make these refs anymore, but saved queries have them
-                                                    {:database (mt/id)
-                                                     :type     :query
-                                                     :query    {:source-table (str "card__" model-id)
-                                                                :aggregation  [[:count]]
-                                                                :breakout     [field-ref]}})
-                              [:data :cols]))))))))))
 
 (deftest api-card-join-permissions-test
   (testing "POST /api/dataset should error for card join permission violations"

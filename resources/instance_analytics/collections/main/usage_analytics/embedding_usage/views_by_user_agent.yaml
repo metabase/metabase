@@ -91,6 +91,7 @@ result_metadata:
   lib/card-id: 1020
   lib/deduplicated-name: sanitized_user_agent
   lib/desired-column-alias: sanitized_user_agent
+  lib/from-model?: true
   lib/original-display-name: Sanitized User Agent
   lib/original-name: sanitized_user_agent
   lib/source: source/previous-stage

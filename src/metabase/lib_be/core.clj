@@ -25,7 +25,6 @@
   application-database-metadata-provider
   instance->metadata
   metadata-provider-cache
-  user-metadata-provider
   with-existing-metadata-provider-cache
   with-metadata-provider-cache]
  [metabase.lib-be.models.transforms

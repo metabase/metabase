@@ -113,6 +113,7 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: name
   lib/desired-column-alias: Content - Entity Qualified__name
+  lib/from-model?: true
   lib/join-alias: Content - Entity Qualified
   lib/original-display-name: Name
   lib/original-join-alias: Content - Entity Qualified
@@ -140,6 +141,7 @@ result_metadata:
   lib/card-id: 118
   lib/deduplicated-name: entity_id
   lib/desired-column-alias: Content - Entity Qualified__entity_id
+  lib/from-model?: true
   lib/join-alias: Content - Entity Qualified
   lib/original-display-name: Entity ID
   lib/original-join-alias: Content - Entity Qualified

@@ -48,6 +48,7 @@ result_metadata:
   lib/deduplicated-name: entity_qualified_id
   lib/desired-column-alias: entity_qualified_id
   lib/external-remap: {field-id: 1508, id: 36, name: Entity Qualified ID, lib/type: metadata.column.remapping/external}
+  lib/from-model?: true
   lib/original-display-name: Entity Qualified ID
   lib/original-name: entity_qualified_id
   lib/source: source/previous-stage

@@ -17,8 +17,8 @@
    [metabase.lib.pivot :as lib.pivot]
    [metabase.lib.query :as lib.query]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
-   [metabase.lib.stage.source :as lib.stage.source]
    [metabase.lib.stage.util]
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
@@ -118,6 +118,32 @@
     (breakouts-columns query stage-number options)
     (aggregations-columns query stage-number))))
 
+(mu/defn- visible-columns-from-previous-stage-returned-columns :- [:maybe ::lib.metadata.calculation/visible-columns]
+  "Columns that are visible in the current stage because they were returned by the previous stage, if there is one.
+  These are updated to use correct aliases and other info for the current stage
+  with [[lib.field.util/update-keys-for-col-from-previous-stage]]."
+  [query        :- ::lib.schema/query
+   stage-number :- :int
+   options      :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
+  (when-let [previous-stage-number (lib.util/previous-stage-number query stage-number)]
+    (not-empty
+     (into []
+           (map lib.field.util/update-keys-for-col-from-previous-stage)
+           (lib.metadata.calculation/returned-columns-for-next-stage query
+                                                                     previous-stage-number
+                                                                     (lib.util/query-stage query previous-stage-number)
+                                                                     options)))))
+
+(mu/defn- saved-question-returned-columns :- [:maybe ::lib.metadata.calculation/returned-columns]
+  "Metadata associated with a Saved Question, e.g. if we have a `:source-card`"
+  [query          :- ::lib.schema/query
+   stage-number   :- :int
+   card-id        :- [:maybe ::lib.schema.id/card]
+   options        :- ::lib.metadata.calculation/visible-columns.options]
+  (when card-id
+    (when-let [card (lib.metadata/card query card-id)]
+      (not-empty (lib.metadata.calculation/returned-columns-for-next-stage query stage-number card options)))))
+
 ;;; TODO (Cam 8/6/25) -- this should probably live in [[metabase.lib.metric]]
 (mu/defn- metric-visible-columns :- [:maybe ::lib.metadata.calculation/visible-columns]
   [query         :- ::lib.schema/query
@@ -179,6 +205,8 @@
         metric-based? (= (:type card) :metric)]
     (vec
      (or
+      ;; 1a. columns returned by previous stage
+      (visible-columns-from-previous-stage-returned-columns query stage-number options)
       ;; 1b: default visible Fields for the source Table
       (when source-table
         (assert (integer? source-table))
@@ -187,8 +215,15 @@
       ;; 1e. Metadata associated with a Metric
       (when metric-based?
         (metric-visible-columns query stage-number card options))
-      ;; 1a and 1c: columns returned by the previous stage or by a saved Question
-      (lib.stage.source/source-columns query stage-number options)
+      ;; 1c. Metadata associated with a saved Question
+      (when source-card
+        (when-let [cols (not-empty (saved-question-returned-columns query stage-number source-card
+                                                                    (assoc options :include-implicitly-joinable? false)))]
+          (into []
+                (comp (map lib.field.util/update-keys-for-col-from-previous-stage)
+                      (map (fn [col]
+                             (assoc col :lib/source :source/card))))
+                cols)))
       ;; 1d: `:lib/stage-metadata` for the (presumably native) query
       (mapv (fn [col]
               (let [source-column-alias ((some-fn :lib/source-column-alias :name) col)]

@@ -454,7 +454,7 @@
    ;; For nested fields (fields with a `:parent-id`, e.g. JSON columns), the pre-computed display name including the
    ;; full parent chain prefix, e.g. `"Grandparent: Parent: Child"`. Used as the highest-priority initial display
    ;; name in the display name pipeline, before join alias, binning, and temporal bucketing decorations are added.
-   ;; This is distinct from `:lib/original-display-name`, which for a nested field of a Table stores just the leaf name
+   ;; This is distinct from `:lib/original-display-name`, which for a nested field stores just the leaf name
    ;; (e.g. `"Child"`) — both may coexist on the same column.
    [:lib/simple-display-name {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:lib/original-effective-type {:optional true} [:maybe ::lib.schema.common/base-type]]
@@ -488,6 +488,13 @@
    ;; used for creating column groups. AFAIK this should get propagated indefinitely -- Cam
    [:lib/card-id {:optional true} [:maybe ::lib.schema.id/card]]
    ;;
+   ;; Whether this column originally was introduced by a Model. Model metadata has special rules, for example because
+   ;; `:display-name` can be user-edited we should be careful not to recalculate it unnecessarily. See for
+   ;; example [[metabase.query-processor.model-test/preserve-model-display-names-test]].
+   ;;
+   ;; This key should get propagated indefinitely.
+   [:lib/from-model? {:optional true} [:maybe :boolean]]
+   ;;
    ;; this stuff is adapted from [[metabase.query-processor.util.add-alias-info]]. It is included in
    ;; the [[metabase.lib.metadata.calculation/metadata]]
    ;;
@@ -503,11 +510,13 @@
    [:lib/original-name     {:optional true} ::original-name]
    [:lib/deduplicated-name {:optional true} ::deduplicated-name]
    ;;
-   ;; the display name of this column before the current stage adds its join, temporal unit or binning to it, as in
-   ;; `Join -> <whatever>`, `<whatever>: Month` or `<whatever>: Auto-binned`. For a column that comes from a Card or an
-   ;; earlier stage, this is its display name there, but without a unit or binning that the current stage replaces, and,
-   ;; if the current stage joins that Card, without the name of a join inside it. Otherwise it is the name that the
-   ;; metadata provider gives, usually a humanized `:name`.
+   ;; the original display name of this column before adding join/temporal bucketing/binning stuff to it. `Join ->
+   ;; <whatever>` or `<whatever>: Month` or `<whatever>: Auto-binned`. Should be equal to the very first
+   ;; `:display-name` we see when the column comes out of a metadata provider. Usually this is auto-generated with
+   ;; humanized names from `:name`, but may differ.
+   ;;
+   ;; For model columns, this is set to the clean column name from the model's result_metadata with any
+   ;; join arrow prefix stripped (e.g. "Products → Category" becomes "Category").
    [:lib/original-display-name {:optional true} [:maybe :string]]
    ;;
    ;; If this metadata was resolved from a ref (e.g. a `:field` ref) that contained a `:display-name` in the options,
@@ -595,6 +604,7 @@
    [:lib/original-fk-field-name  {:optional true} [:maybe :string]]
    [:lib/original-fk-join-alias  {:optional true} [:maybe ::lib.schema.join/alias]]
    [:lib/original-join-name      {:optional true} [:maybe :string]]
+   [:lib/source-display-name     {:optional true} [:maybe :string]]
    [:metabase.lib.join/HACK-from-incomplete-join? {:optional true} [:maybe :boolean]]
    ;; where the Mongo driver keeps the aliases of a `:field` ref while it compiles the ref as a column
    [:metabase.driver.mongo.query-processor/source-alias {:optional true} [:maybe :string]]
@@ -693,8 +703,6 @@
     (into {:binning           ":binning is deprecated; use :lib/binning instead"
            :field-ref         ":field-ref is deprecated. For QP result metadata, use :metabase.lib.metadata.result-metadata/field-ref"
            :ident             ":ident is deprecated and should not be included in column metadata"
-           :lib/from-model?   ":lib/from-model? is deprecated and should not be included in column metadata"
-           :lib/source-display-name ":lib/source-display-name is deprecated and should not be included in column metadata"
            :lib/model-display-name ":lib/model-display-name is deprecated and should not be included in column metadata"
            :model/inner-ident ":model/inner_ident (normalized to :model/inner-ident) is deprecated and should not be included in column metadata"
            :source            ":source is deprecated; use :lib/source instead. For QP result metadata, use :metabase.lib.metadata.result-metadata/source"
@@ -869,8 +877,6 @@
    [:curated-dimensions     {:optional true} [:maybe [:sequential [:ref ::curated-dimension]]]]
    [:display-name           {:optional true} [:maybe :string]]
    [:fields                 {:optional true} [:maybe [:ref ::card.result-metadata]]]
-   ;; whether queries on this Card get the columns that were saved with it, and not the ones that its query returns now
-   [:lib/saved-columns-only? {:optional true} [:maybe :boolean]]
    ;;
    ;; PERSISTED INFO: This comes from the [[metabase.model-persistence.models.persisted-info]] model.
    ;;

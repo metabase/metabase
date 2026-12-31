@@ -984,7 +984,8 @@
                       (-> stages (nth 0) (dissoc :joins)))))
             (testing "second stage"
               ;; we should be using `Reviews__` here for names
-              (is (=? {:breakout            [[:field
+              (is (=? {:source-query/model? true
+                       :breakout            [[:field
                                               {::add/source-alias "Reviews__CREATED_AT", ::add/desired-alias "Reviews__CREATED_AT"}
                                               "Reviews__CREATED_AT"]]
                        :aggregation         [[:avg
