@@ -51,7 +51,8 @@
       ;; add the fields & expressions under the `:fields` clause
       (when (seq cols)
         (letfn [(updated-stage [query stage-number]
-                  (-> (lib/with-fields query stage-number (concat cols expressions))
+                  ;; Unchecked: these are the columns the stage returns anyway, so no later stage can lose one.
+                  (-> (lib/with-fields-unchecked query stage-number (concat cols expressions))
                       (lib/query-stage stage-number)
                       ;; this is used
                       ;; by [[metabase.lib.metadata.result-metadata/super-broken-legacy-field-ref]] (via [[metabase.lib.stage/fields-columns]])
