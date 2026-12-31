@@ -43,6 +43,8 @@ npm install jsonwebtoken --save
 
 Next, set up an endpoint on your backend (e.g., `/sso/metabase`) that uses your Metabase JWT shared secret to generate a JWT for the authenticated user. **This endpoint must return a JSON object with a `jwt` property containing the signed JWT.** For example: `{ "jwt": "your-signed-jwt" }`.
 
+Give each JWT an expiration in its `exp` claim, as the examples below do. The embed treats its Metabase session as expired at that time, and calls your endpoint for a new JWT before its next request. You don't need to write refresh code, but your endpoint has to keep signing JWTs for as long as the person is signed in to your app. If a JWT has no `exp`, the embed shows a warning.
+
 This example code for Node.js sets up an endpoint using Express:
 
 ```js
