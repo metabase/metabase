@@ -875,3 +875,17 @@
              (map :name (lib/returned-columns query))))
       (is (= ["CREATED_AT" "CREATED_AT"]
              (map #(:name (lib/breakout-column query %)) (lib/breakouts query)))))))
+
+(deftest ^:parallel details-only-breakout-test
+  (testing "a `:details-only` column is visible in the results that it groups, and in the next stage"
+    (let [total  (meta/id :orders :total)
+          mp     (lib.tu/merged-mock-metadata-provider
+                  meta/metadata-provider
+                  {:fields [{:id total, :visibility-type :details-only}]})
+          orders (lib/query mp (meta/table-metadata :orders))
+          column (m/find-first #(= (:id %) total) (lib/breakoutable-columns orders))
+          query  (-> orders (lib/breakout column) (lib/aggregate (lib/count)))]
+      (is (=? {:visibility-type :details-only} column))
+      (doseq [query [query (lib/append-stage query)]]
+        (is (=? [{:id total, :visibility-type :normal} {:name "count"}]
+                (lib/returned-columns query)))))))

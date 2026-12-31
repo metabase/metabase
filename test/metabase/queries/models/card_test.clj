@@ -727,6 +727,31 @@
                             :type :category}]
                           (t2/select-one-fn :parameters :model/Card :id (:id card)))))))))))))
 
+(deftest keep-values-source-of-remapped-column-test
+  (testing "a parameter keeps the remapped column of a card as the source of its values when the card changes"
+    (mt/with-column-remappings [orders.product_id products.title]
+      (let [mp    (mt/metadata-provider)
+            query (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+        (mt/with-model-cleanup [:model/Card]
+          (mt/with-temp [:model/Card {source-id :id} (mt/card-with-source-metadata-for-query query)]
+            (let [parameters [{:name                 "Title"
+                               :slug                 "title"
+                               :id                   "title"
+                               :type                 :string/=
+                               :values_source_type   :card
+                               :values_source_config {:card_id     source-id
+                                                      :value_field [:field "TITLE" {:base-type :type/Text}]}}]
+                  [{:keys [id]}] (card/create-cards! [{:name                   (mt/random-name)
+                                                       :creator_id             (mt/user->id :rasta)
+                                                       :database_id            (mt/id)
+                                                       :display                :table
+                                                       :visualization_settings {}
+                                                       :dataset_query          query
+                                                       :parameters             parameters}])]
+              (card/update-cards! [(assoc (mt/card-with-source-metadata-for-query (lib/limit query 10)) :id source-id)])
+              (is (=? parameters
+                      (t2/select-one-fn :parameters :model/Card :id id))))))))))
+
 (deftest cleanup-parameter-join-aliased-value-field-test
   (let [mp                (mt/metadata-provider)
         venue-table       (lib.metadata/table mp (mt/id :venues))
@@ -767,42 +792,6 @@
                      :values_query_type :list,
                      :values_source_type nil}]
                    (t2/select-one-fn :parameters :model/Card :id param-card-id)))))))))
-
-(defn- values-source-type-after-source-update!
-  "The values source type of a parameter that takes its values from the remapped column of a card on
-  `table-name`, after an update of that card."
-  [table-name]
-  (let [mp    (mt/metadata-provider)
-        query (lib/query mp (lib.metadata/table mp (mt/id table-name)))]
-    (mt/with-model-cleanup [:model/Card]
-      (mt/with-temp [:model/Card {source-id :id, metadata :result_metadata} (mt/card-with-source-metadata-for-query query)]
-        (let [column-name       (some #(when (:remapped_from %) (:name %)) metadata)
-              [{param-card :id}] (card/create-cards!
-                                  [{:name                   (mt/random-name)
-                                    :creator_id             (mt/user->id :rasta)
-                                    :database_id            (mt/id)
-                                    :display                :table
-                                    :visualization_settings {}
-                                    :dataset_query          query
-                                    :parameters             [{:name                 "Label"
-                                                              :slug                 "label"
-                                                              :id                   "label"
-                                                              :type                 :string/=
-                                                              :values_source_type   :card
-                                                              :values_source_config {:card_id     source-id
-                                                                                     :value_field [:field column-name {:base-type :type/Text}]}}]}])]
-          (is (some? column-name))
-          (card/update-cards! [(assoc (mt/card-with-source-metadata-for-query (lib/limit query 10)) :id source-id)])
-          (t2/select-one-fn (comp :values_source_type first :parameters) :model/Card :id param-card))))))
-
-(deftest reset-values-source-of-remapped-column-test
-  (testing "a remapped column is not a returned column of a query on the card, so a parameter can't take its values from it"
-    (testing "internal remapping"
-      (mt/with-column-remappings [venues.category_id (values-of categories.name)]
-        (is (nil? (values-source-type-after-source-update! :venues)))))
-    (testing "external remapping"
-      (mt/with-column-remappings [orders.product_id products.title]
-        (is (nil? (values-source-type-after-source-update! :orders)))))))
 
 (defn- content-dependencies [card]
   (into #{}
@@ -2553,23 +2542,7 @@
                               (statement-count #(card/update-cards! (mapv (fn [id] {:id id :archived true}) ids)))))]
               (archive 2)
               (archive 2)
-              (is (= (archive 2) (archive 6)))))
-          (testing "changing the result metadata of questions on a model"
-            (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query (table-query :users))
-                                                             :type :model)]
-              (let [mp       (mt/metadata-provider)
-                    question (-> (mt/card-with-source-metadata-for-query (lib/query mp (lib.metadata/card mp model-id)))
-                                 (select-keys [:dataset_query :result_metadata]))
-                    change   (fn [n]
-                               (let [ids (mapv :id (card/create-cards! (mapv #(merge % question)
-                                                                             (cards-with-metadata n from-id))))]
-                                 (statement-count
-                                  #(card/update-cards! (mapv (fn [id]
-                                                               {:id              id
-                                                                :result_metadata (vec (rest (:result_metadata question)))})
-                                                             ids)))))]
-                (change 2)
-                (is (= (change 2) (change 6)))))))))))
+              (is (= (archive 2) (archive 6))))))))))
 
 (deftest update-cards-same-query-for-several-cards-test
   (testing "rows that give the same query to several Cards each apply to their own Card"

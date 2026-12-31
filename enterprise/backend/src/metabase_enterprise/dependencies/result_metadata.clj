@@ -30,7 +30,7 @@
 (def ^:private compared-column-keys
   "The result metadata column keys that the queries using a card as a source see."
   [:name :display_name :description :semantic_type :fk_target_field_id :id :settings :visibility_type
-   :base_type :effective_type :unit :inherited_temporal_unit])
+   :base_type :effective_type :coercion_strategy :unit :inherited_temporal_unit])
 
 (def ^:private measured-column-keys
   "The result metadata column keys a run of the card measures, within the type that inference gets right."

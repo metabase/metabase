@@ -251,13 +251,13 @@
                                       (is (= (repeat 3 :type/Decimal) (values "TOTAL" :base_type)))
                                       (is (= (repeat 3 :type/Decimal) (values "TOTAL" :effective_type))))))
           (testing "coercion"
-            (do-with-field-changes! (mt/id :orders :quantity)
-                                    {:coercion_strategy :Coercion/UNIXSeconds->DateTime :effective_type :type/Instant}
-                                    (fn []
-                                      (run-jobs!)
-                                      (is (= (repeat 3 :type/Instant) (values "QUANTITY" :effective_type)))
-                                      (is (= (repeat 3 :Coercion/UNIXSeconds->DateTime)
-                                             (values "QUANTITY" :coercion_strategy))))))
+            (doseq [coercion [:Coercion/UNIXSeconds->DateTime :Coercion/UNIXMilliSeconds->DateTime]]
+              (do-with-field-changes! (mt/id :orders :quantity)
+                                      {:coercion_strategy coercion :effective_type :type/Instant}
+                                      (fn []
+                                        (run-jobs!)
+                                        (is (= (repeat 3 :type/Instant) (values "QUANTITY" :effective_type)))
+                                        (is (= (repeat 3 coercion) (values "QUANTITY" :coercion_strategy)))))))
           (testing "the display name is an override of the model"
             (with-field-display-name! (mt/id :orders :total) "Amount"
               (run-jobs!)

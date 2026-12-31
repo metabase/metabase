@@ -115,6 +115,7 @@
    [metabase.lib.segment :as lib.segment]
    [metabase.lib.serialize]
    [metabase.lib.stage :as lib.stage]
+   [metabase.lib.stage.source :as lib.stage.source]
    [metabase.lib.swap :as lib.swap]
    [metabase.lib.table :as lib.table]
    [metabase.lib.template-tags :as lib.template-tags]
@@ -223,6 +224,7 @@
          lib.measure/keep-me
          metabase.lib.serialize/keep-me
          lib.stage/keep-me
+         lib.stage.source/keep-me
          lib.swap/keep-me
          lib.table/keep-me
          lib.template-tags/keep-me
@@ -1714,6 +1716,8 @@
   drop-empty-stages
   ensure-filter-stage
   has-clauses?]
+ [lib.stage.source
+  source-columns]
  [lib.swap
   swap-clauses]
  [lib.template-tags

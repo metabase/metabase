@@ -35,6 +35,12 @@
     stage-number :- :int]
    (not-empty (:breakout (lib.util/query-stage query stage-number)))))
 
+(defn- show-in-tables
+  "Tables leave out `:details-only` columns, but the results of a summary mean nothing without its groups."
+  [col]
+  (cond-> col
+    (= (:visibility-type col) :details-only) (assoc :visibility-type :normal)))
+
 (mu/defn breakouts-metadata :- [:maybe ::lib.metadata.calculation/visible-columns]
   "Get metadata about the breakouts in a given stage of a `query`."
   ([query :- ::lib.schema/query]
@@ -44,7 +50,8 @@
    (some->> (breakouts query stage-number)
             (mapv (mu/fn [a-ref :- [:or :mbql.clause/field :mbql.clause/expression]]
                     (-> (lib.metadata.calculation/metadata query stage-number a-ref)
-                        (assoc :lib/breakout? true)))))))
+                        (assoc :lib/breakout? true)
+                        show-in-tables))))))
 
 (mu/defn breakout :- ::lib.schema/query
   "Add a new breakout on an expression, presumably a Field reference. Ignores attempts to add a duplicate breakout."

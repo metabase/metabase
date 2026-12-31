@@ -1,5 +1,5 @@
 (ns metabase.lib.stage.source
-  "The one place where the columns of an earlier stage, a source Card or a join enter a stage."
+  "How the columns of an earlier stage, a source Card or a join enter a stage."
   (:refer-clojure :exclude [not-empty])
   (:require
    [metabase.lib.card :as lib.card]

@@ -811,7 +811,7 @@
                           old-query (assoc question :lib/metadata (model {}))
                           mp        (mock-card-provider mp 2 :question question (long-returned-columns old-query))]
                       (first (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))
-          edits   {:display-name "Ordered on", :description "Order date", :visibility-type :details-only}]
+          edits   {:display-name "Ordered on", :description "Order date"}]
       (testing "have the current metadata of the model"
         (is (=? (assoc edits :id created)
                 (column (model edits) created))))
@@ -977,28 +977,157 @@
       (is (= (meta/id :orders :subtotal)
              (:id (m/find-first net (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))))))
 
-(deftest ^:parallel question-on-model-with-unknown-table-test
+(deftest ^:parallel question-on-model-with-unknown-metadata-test
   (testing "a question on a model has its saved columns if the metadata provider doesn't have all that its query uses"
-    (let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
-          mp       (mock-card-provider meta/metadata-provider 1 :model orders (long-returned-columns orders))
-          model    (lib/query mp (lib.metadata/card mp 1))
-          columns  (fn [question]
-                     (let [mp (mock-card-provider
-                               (lib.tu/mock-metadata-provider
-                                {:database meta/database
-                                 :tables   [(meta/table-metadata :orders)]
-                                 :fields   (map #(meta/field-metadata :orders %) (meta/fields :orders))
-                                 :cards    [(lib.metadata/card mp 1)]})
-                               2 :question question (long-returned-columns question))]
-                       (map :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 2)))))]
-      (testing "explicit join"
-        (is (some #{"Products → Category"} (columns (orders-with-products model)))))
+    (let [orders  (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          mp      (-> meta/metadata-provider
+                      (mock-card-provider 1 :model orders (long-returned-columns orders))
+                      (lib.tu/mock-metadata-provider
+                       {:cards    [{:id            3
+                                    :name          "Orders question"
+                                    :type          :question
+                                    :database-id   (meta/id)
+                                    :dataset-query orders}
+                                   {:id            4
+                                    :name          "Revenue"
+                                    :type          :metric
+                                    :database-id   (meta/id)
+                                    :dataset-query (lib/aggregate orders (lib/sum (meta/field-metadata :orders :total)))}]
+                        :measures [{:id         5
+                                    :name       "Income"
+                                    :table-id   (meta/id :orders)
+                                    :definition (lib/aggregate orders (lib/sum (meta/field-metadata :orders :total)))}]
+                        :segments [{:id         6
+                                    :name       "Large"
+                                    :table-id   (meta/id :orders)
+                                    :definition (lib/filter orders (lib/> (meta/field-metadata :orders :total) 100))}]}))
+          model   (lib/query mp (lib.metadata/card mp 1))
+          columns (fn [question]
+                    (let [saved (mapv #(assoc % :display-name (str "Saved " (:display-name %))) (long-returned-columns question))
+                          mp    (mock-card-provider
+                                 (lib.tu/mock-metadata-provider
+                                  {:database meta/database
+                                   :tables   [(meta/table-metadata :orders)]
+                                   :fields   (cons (meta/field-metadata :products :id)
+                                                   (map #(meta/field-metadata :orders %) (meta/fields :orders)))
+                                   :cards    [(lib.metadata/card mp 1)]})
+                                 2 :question question saved)]
+                      ;; unlike in production, an unknown table or field throws where schemas are enforced
+                      (mu/disable-enforcement
+                        (mapv :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 2))))))
+          clause  (fn [clause-type id]
+                    [clause-type {:lib/uuid (str (random-uuid))} id])]
+      (testing "nothing is unknown"
+        (is (= ["Count"] (columns (lib/aggregate model (lib/count))))))
+      (testing "explicit join with a table"
+        (is (some #{"Saved Products → Category"} (columns (orders-with-products model)))))
+      (testing "explicit join with a card"
+        (is (some #{"Saved Other → Total"}
+                  (columns (lib/join model (-> (lib/join-clause (lib.metadata/card mp 3)
+                                                                [(lib/= (meta/field-metadata :orders :id)
+                                                                        (meta/field-metadata :orders :id))])
+                                               (lib/with-join-alias "Other")))))))
       (testing "implicit join"
-        (is (= ["Product → Category" "Count"]
+        (is (= ["Saved Product → Category" "Saved Count"]
                (columns (-> model
                             (lib/aggregate (lib/count))
                             (lib/breakout (m/find-first #(= (:id %) (meta/id :products :category))
-                                                        (lib/breakoutable-columns model)))))))))))
+                                                        (lib/breakoutable-columns model))))))))
+      (testing "metric"
+        (is (= ["Saved Revenue"] (columns (lib/aggregate model (clause :metric 4))))))
+      (testing "measure"
+        (is (= ["Saved Income"] (columns (lib/aggregate model (clause :measure 5))))))
+      (testing "segment"
+        (is (= ["Saved Count"] (columns (-> model (lib/aggregate (lib/count)) (lib/filter (clause :segment 6))))))))))
+
+(deftest ^:parallel question-on-model-with-broken-query-test
+  (testing "a question on a model has its saved columns if its query uses an expression that is gone"
+    ;; the schema of a query refuses such a ref, but schemas are not enforced in production
+    (mu/disable-enforcement
+      (let [orders   (lib/query meta/metadata-provider (meta/table-metadata :orders))
+            mp       (mock-card-provider meta/metadata-provider 1 :model orders (long-returned-columns orders))
+            question (lib/expression (lib/query mp (lib.metadata/card mp 1)) "Double" (lib/+ 1 1))
+            broken   (-> (lib/aggregate question (lib/sum (lib/expression-ref question "Double")))
+                         (m/dissoc-in [:stages 0 :expressions]))
+            mp       (mock-card-provider mp 2 :question broken [{:lib/type     :metadata/column
+                                                                 :name         "sum"
+                                                                 :display-name "Saved sum"
+                                                                 :base-type    :type/Integer}])]
+        (is (= ["Saved sum"]
+               (map :display-name (lib/returned-columns (lib/query mp (lib.metadata/card mp 2))))))))))
+
+(deftest ^:parallel measured-types-of-question-on-model-test
+  (let [people (lib/query meta/metadata-provider (meta/table-metadata :people))
+        mp     (mock-card-provider meta/metadata-provider 1 :model people (long-returned-columns people))
+        model  (lib/query mp (lib.metadata/card mp 1))
+        types  (fn [mp column saved]
+                 (let [question (lib/expression model "X" column)
+                       cols     (mapv #(cond-> % (= (:name %) "X") (merge saved)) (long-returned-columns question))
+                       mp       (mock-card-provider mp 2 :question question cols)]
+                   (->> (lib/returned-columns (lib/query mp (lib.metadata/card mp 2)))
+                        (m/find-first #(= (:name %) "X"))
+                        ((juxt :base-type :effective-type)))))
+        date   (lib/datetime-add (m/find-first #(= (:name %) "BIRTH_DATE") (lib/visible-columns model)) 9 :hour)]
+    (testing "a column has the type that a run measured, e.g. a date plus some hours is a datetime"
+      (is (= [:type/DateTime :type/DateTime]
+             (types mp date {:base-type :type/DateTime, :effective-type :type/DateTime}))))
+    (testing "a saved type of another kind is old"
+      (is (= [:type/Date :type/Date]
+             (types mp date {:base-type :type/Text, :effective-type :type/Text}))))
+    (testing "an unknown saved type is not used"
+      (is (= [:type/Date :type/Date]
+             (types mp date {:base-type :type/*, :effective-type :type/*}))))))
+
+(deftest ^:parallel measured-type-of-field-with-unknown-type-test
+  (testing "a run can measure the type of a field whose type is unknown"
+    (let [mp     (lib.tu/merged-mock-metadata-provider
+                  meta/metadata-provider
+                  {:fields [{:id (meta/id :orders :quantity), :base-type :type/*, :effective-type :type/*}]})
+          orders (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+          mp     (mock-card-provider mp 1 :model orders (long-returned-columns orders))
+          model  (lib/query mp (lib.metadata/card mp 1))
+          mp     (mock-card-provider mp 2 :question model
+                                     (edit-column (long-returned-columns model) (meta/id :orders :quantity)
+                                                  {:base-type :type/Integer, :effective-type :type/Integer}))]
+      (is (=? {:base-type :type/Integer, :effective-type :type/Integer}
+              (m/find-first #(= (:name %) "QUANTITY")
+                            (lib/returned-columns (lib/query mp (lib.metadata/card mp 2)))))))))
+
+(deftest ^:parallel measured-types-of-coerced-field-test
+  (testing "the effective type of a question's column follows the current coercion of its field"
+    (let [effective-type (fn [before after]
+                           (let [with-coercion (fn [coercion]
+                                                 (lib.tu/merged-mock-metadata-provider
+                                                  meta/metadata-provider
+                                                  {:fields [(merge {:id (meta/id :orders :quantity)} coercion)]}))
+                                 orders        (fn [mp]
+                                                 (lib/query mp (lib.metadata/table mp (meta/id :orders))))
+                                 with-cards    (fn [mp saved]
+                                                 (let [mp (mock-card-provider mp 1 :model (orders mp) (long-returned-columns (orders mp)))]
+                                                   (mock-card-provider mp 2 :question (lib/query mp (lib.metadata/card mp 1)) saved)))
+                                 saved         (long-returned-columns (orders (with-coercion before)))
+                                 mp            (with-cards (with-coercion after) saved)]
+                             (->> (lib/returned-columns (lib/query mp (lib.metadata/card mp 2)))
+                                  (m/find-first #(= (:name %) "QUANTITY"))
+                                  :effective-type)))
+          seconds        {:coercion-strategy :Coercion/UNIXSeconds->DateTime, :effective-type :type/Instant}
+          none           {:coercion-strategy nil, :effective-type :type/Integer}]
+      (is (= :type/Instant (effective-type none seconds)))
+      (is (= :type/Integer (effective-type seconds none)))
+      (is (= :type/Date (effective-type {:coercion-strategy :Coercion/ISO8601->DateTime, :effective-type :type/DateTime}
+                                        {:coercion-strategy :Coercion/ISO8601->Date, :effective-type :type/Date}))))))
+
+(deftest ^:parallel saved-columns-of-other-fields-test
+  (testing "a column doesn't get the metadata of a column that had its name before"
+    (let [orders (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          cols   (mapv #(cond-> %
+                          (= (:name %) "TOTAL") (assoc :id (meta/id :orders :tax), :display-name "Old tax"))
+                       (long-returned-columns orders))
+          mp     (mock-card-provider meta/metadata-provider 1 :model orders cols)]
+      (is (= "Total"
+             (->> (lib.card/add-card-metadata (lib.metadata/card mp 1) cols (long-returned-columns orders))
+                  (m/find-first #(= (:id %) (meta/id :orders :total)))
+                  :display-name))))))
 
 (deftest ^:parallel joined-column-with-join-separator-in-its-name-test
   (testing "an arrow in the name of a column is not the name of a join"
@@ -1065,6 +1194,19 @@
             (is (=? {:visibility-type expected}
                     (m/find-first #(= (:id %) total)
                                   (lib.card/card-returned-columns mp (lib.metadata/card mp 1)))))))))))
+
+(deftest ^:parallel question-column-visibility-test
+  (testing "a column of a question has the current visibility of its field"
+    (let [orders (lib/query meta/metadata-provider (meta/table-metadata :orders))
+          total  (meta/id :orders :total)
+          mp     (-> (lib.tu/merged-mock-metadata-provider
+                      meta/metadata-provider
+                      {:fields [{:id total, :visibility-type :details-only}]})
+                     (mock-card-provider 1 :question orders
+                                         (edit-column (lib/returned-columns orders) total {:visibility-type :normal})))]
+      (is (=? {:visibility-type :details-only}
+              (m/find-first #(= (:id %) total)
+                            (lib.card/card-returned-columns mp (lib.metadata/card mp 1))))))))
 
 (deftest ^:parallel fallback-display-name-test
   (is (= "Question 42" (lib.card/fallback-display-name 42)))

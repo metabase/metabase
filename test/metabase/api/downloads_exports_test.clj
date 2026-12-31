@@ -21,6 +21,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [dk.ative.docjure.spreadsheet :as spreadsheet]
+   [medley.core :as m]
    [metabase.formatter.impl :as formatter]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -1858,6 +1859,23 @@
                                                                   :visualization_settings {:visualization {:display "table"}}}]
                 (is (true? (has-discount? (header-names (dashcard-download plain-dashcard {:export-format :csv})))))
                 (is (false? (has-discount? (header-names (dashcard-download table-dashcard {:export-format :csv})))))))))))))
+
+(deftest details-only-breakout-export-test
+  (testing "a table export of a question grouped by a `:details-only` column of a model keeps the groups"
+    (let [mp     (mt/metadata-provider)
+          orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          model  (-> (mt/card-with-source-metadata-for-query orders)
+                     (assoc :type :model)
+                     (update :result_metadata (partial mapv #(cond-> %
+                                                               (= (:name %) "QUANTITY")
+                                                               (assoc :visibility_type :details-only)))))]
+      (mt/with-temp [:model/Card {model-id :id} model]
+        (let [query    (lib/query mp (lib.metadata/card mp model-id))
+              quantity (m/find-first #(= (:name %) "QUANTITY") (lib/breakoutable-columns query))]
+          (mt/with-temp [:model/Card card {:display       :table
+                                           :dataset_query (-> query (lib/breakout quantity) (lib/aggregate (lib/count)))}]
+            (is (= ["Quantity" "Count"]
+                   (first (card-download card {:export-format :csv}))))))))))
 
 (deftest ^:parallel ^:mb/driver-tests pivot-xlsx-export-respects-custom-title
   (testing "Pivot tables exported as xlsx should respect column title viz settings #51342"

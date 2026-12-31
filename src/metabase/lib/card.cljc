@@ -15,8 +15,11 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
+   [metabase.lib.walk.util :as lib.walk.util]
+   [metabase.types.core :as types]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.performance :as perf :refer [mapv select-keys empty? not-empty]]))
@@ -136,26 +139,20 @@
   references between one another."
   #{})
 
-(defn- updated-result-metadata
-  "The `:result-metadata` of `card` with the current `:active` and `:visibility-type` of each Field. A model keeps its
-  own `:visibility-type`, which people can edit, unless that of the Field is `:sensitive` or `:retired`."
-  [metadata-providerable card]
-  (when-let [saved-metadata-cols (not-empty (:result-metadata card))]
-    (let [ids                       (into #{} (keep :id) saved-metadata-cols)
-          id->metadata-provider-col (u/index-by :id (lib.metadata/bulk-metadata metadata-providerable :metadata/column ids))]
-      (mapv (fn [saved-metadata-col]
-              (merge
-               saved-metadata-col
-               (when-let [metadata-provider-col (id->metadata-provider-col (:id saved-metadata-col))]
-                 (let [visibility-key   (if (contains? saved-metadata-col :base_type) :visibility_type :visibility-type)
-                       visibility-type  (:visibility-type metadata-provider-col)
-                       keep-visibility? (and (= (:type card) :model)
-                                             (not (contains? #{:sensitive :retired} visibility-type)))]
-                   (cond-> (select-keys metadata-provider-col [:active])
-                     (and (contains? metadata-provider-col :visibility-type)
-                          (not keep-visibility?))
-                     (assoc visibility-key visibility-type))))))
-            saved-metadata-cols))))
+(mu/defn- with-current-field-status :- [:maybe [:sequential ::lib.schema.metadata/column]]
+  "Give `cols`, the columns from the metadata of `card`, the current `:active` and `:visibility-type` of their Fields. A
+  model keeps its own `:visibility-type`, which people can edit, unless that of the Field is `:sensitive` or `:retired`."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   card                  :- ::lib.schema.metadata/card
+   cols                  :- [:maybe [:sequential ::lib.schema.metadata/column]]]
+  (let [id->field (m/index-by :id (lib.metadata/bulk-metadata metadata-providerable :metadata/column
+                                                              (into #{} (keep :id) cols)))]
+    (mapv (fn [col]
+            (let [{:keys [visibility-type], :as field} (id->field (:id col))
+                  keep-visibility?                     (and (= (:type card) :model)
+                                                            (not (contains? #{:sensitive :retired} visibility-type)))]
+              (merge col (select-keys field (if keep-visibility? [:active] [:active :visibility-type])))))
+          cols)))
 
 (mu/defn card->underlying-query :- ::lib.schema/query
   "Given a `card` return the underlying query that would be run if executing the Card directly. This is different from
@@ -207,32 +204,31 @@
             result-cols))))
 
 (mu/defn- known-query-on-cards? :- :boolean
-  "Whether `query` has a `:source-card`, and the metadata provider has every source Card, source Table and Field ID in
-  it."
+  "Whether `query` uses other Cards, and the metadata provider has everything that it uses."
   [query :- ::lib.schema/query]
-  ;; the provider in the browser has only what was loaded, and that can lack e.g. a Table that a question joins
-  (let [clauses (filter vector? (tree-seq coll? seq (:stages query)))
-        ;; the entries of a map are vectors too
-        ids     (fn [tag f]
-                  (into #{}
-                        (comp (filter #(= (first %) tag)) (map f) (filter pos-int?))
-                        clauses))
-        cards   (ids :source-card second)]
+  (let [card-ids (lib.walk.util/all-source-card-ids query)]
     (boolean
-     (and (seq cards)
-          (perf/every? #(lib.metadata/card query %) cards)
-          (perf/every? #(lib.metadata.protocols/table (lib.metadata/->metadata-provider query) %)
-                       (ids :source-table second))
-          (perf/every? #(lib.metadata/field query %) (ids :field #(get % 2)))))))
+     (and card-ids
+          ;; the provider in the browser has only what was loaded, and that can lack e.g. a Table that a question
+          ;; joins. A Table is loaded with all its Fields.
+          (perf/every? (fn [[metadata-type ids]]
+                         (= (count (lib.metadata/bulk-metadata query metadata-type ids))
+                            (count ids)))
+                       {:metadata/card    card-ids
+                        :metadata/table   (lib.walk.util/all-source-table-ids query)
+                        :metadata/column  (lib.walk.util/all-field-ids query)
+                        :metadata/segment (lib.walk.util/all-segment-ids query)
+                        :metadata/measure (lib.walk.util/all-measure-ids query)})))))
 
 (mu/defn- column-finder :- fn?
   "A function from a column that the query of a Card returns to the same column in `card-cols`, the columns from the
   metadata of that Card, or nil."
   [card-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]]
-  (let [alias->col (m/index-by (some-fn :lib/desired-column-alias :lib/source-column-alias :name) card-cols)
+  (let [col-alias  (some-fn :lib/desired-column-alias :lib/source-column-alias :name)
+        alias->col (m/index-by col-alias card-cols)
         id->cols   (group-by :id card-cols)]
     (fn [{:keys [id], :as col}]
-      (let [same-alias (get alias->col ((some-fn :lib/desired-column-alias :lib/source-column-alias :name) col))
+      (let [same-alias (get alias->col (col-alias col))
             same-id    (when id
                          (get id->cols id))]
         ;; The alias comes first: a Card can return several columns with one ID (e.g. with different bucketing units),
@@ -245,58 +241,86 @@
           ;; On very old saved Card metadata the alias might be something like `ID_2` rather than `Products__ID`, but
           ;; `:id` has been around since the dawn of human history.
           (= (count same-id) 1)
-          (first same-id))))))
+          (first same-id)
 
-(def ^:private model-keys
-  "Keys that the metadata of a model has the final values for."
-  (into [:active :base-type :converted-timezone :fingerprint :table-id]
-        (model-preserved-keys true)))
+          :else
+          (m/find-first #(= (col-alias %) (:lib/deduplicated-name col)) same-id))))))
 
-(def ^:private question-keys
-  "Keys that the metadata of a question has the final values for: `:active` is that of the current Field, and
-  `:fingerprint` comes from a run. A question has no edits, so its query gives the rest."
-  [:active :fingerprint])
+(mu/defn- measured-types :- [:maybe [:map
+                                     [:base-type      ::lib.schema.common/base-type]
+                                     [:effective-type ::lib.schema.common/base-type]]]
+  "The types of `card-col`, a column from the metadata of a Card, which can come from a run, if they still fit `col`, the
+  same column as the query of the Card returns it. A run knows more than the query, e.g. that a date plus some hours is
+  a datetime."
+  [card-col :- [:maybe ::lib.schema.metadata/column]
+   col      :- ::lib.schema.metadata/column]
+  (let [effective-type (some-fn :effective-type :base-type)]
+    (when (and card-col
+               ;; the type that a coercion gives is known, and the coercion can be newer than the run
+               (not (:coercion-strategy col))
+               (or (= (:base-type col) :type/*)
+                   ;; e.g. Integer and Decimal are both numbers
+                   (not= (types/most-specific-common-ancestor (effective-type card-col) (effective-type col))
+                         :type/*)))
+      {:base-type      (:base-type card-col)
+       :effective-type (effective-type card-col)})))
 
 (mu/defn add-card-metadata :- [:maybe [:sequential ::lib.schema.metadata/column]]
   "Merge what `card-cols`, the columns from the metadata of `card`, decide into `cols`, the columns that its query
-  returns: for a model the values of the [[model-keys]], for a question those of the [[question-keys]], and for both the
-  `:id` of a column that has none."
+  returns: what a run measured, the edits of a model, and the `:id` of a column that has none."
   [card      :- ::lib.schema.metadata/card
    card-cols :- [:maybe [:sequential ::lib.schema.metadata/column]]
    cols      :- [:maybe [:sequential ::lib.schema.metadata/column]]]
   (let [card-column (column-finder card-cols)
-        final-keys  (if (= (:type card) :model) model-keys question-keys)]
+        final-keys  (cond-> [:fingerprint]
+                      (= (:type card) :model) (into (model-preserved-keys false)))]
     (mapv (fn [col]
             (let [card-col (card-column col)]
-              (-> (merge col (u/select-non-nil-keys card-col final-keys))
+              (-> (merge col
+                         (measured-types card-col col)
+                         (u/select-non-nil-keys card-col final-keys))
                   ;; running a Card can find the Field of a column that Lib doesn't know, e.g. of an expression of a
                   ;; source Card that is only a field
                   (u/assoc-default :id (:id card-col)))))
           cols)))
 
+(mu/defn- calculated-columns :- [:maybe [:sequential ::lib.schema.metadata/column]]
+  "The columns of `card` as its query returns them now, or nil if the query is broken, e.g. because an expression that it
+  uses is gone from its source Card."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   card                  :- ::lib.schema.metadata/card]
+  (try
+    (->card-metadata-columns metadata-providerable card (infer-returned-columns metadata-providerable card))
+    (catch #?(:clj Throwable :cljs :default) e
+      (log/warnf e "Can't calculate the columns of Card %s" (:id card)))))
+
 (mu/defn- card-cols* :- [:maybe [:sequential ::lib.schema.metadata/column]]
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    card                  :- ::lib.schema.metadata/card]
-  (let [saved-cols    (->> (or (not-empty (:fields card))
-                               (updated-result-metadata metadata-providerable card))
-                           (->card-metadata-columns metadata-providerable card))
-        ;; if someone edits a model, then the saved metadata of the questions that use it is old, but the columns that
-        ;; their queries return have the edits
-        inferred-cols (when (or (empty? saved-cols)
-                                (and (not= (:type card) :model)
-                                     (some->> (not-empty (:dataset-query card))
-                                              (lib.query/query metadata-providerable)
-                                              known-query-on-cards?)))
-                        (->> (infer-returned-columns metadata-providerable card)
-                             (->card-metadata-columns metadata-providerable card)))]
-    (if (seq inferred-cols)
-      (add-card-metadata card saved-cols inferred-cols)
+  (let [saved-cols (->> (or (not-empty (:fields card)) (:result-metadata card))
+                        (->card-metadata-columns metadata-providerable card)
+                        (with-current-field-status metadata-providerable card))]
+    (cond
+      (empty? saved-cols)
+      (->card-metadata-columns metadata-providerable card (infer-returned-columns metadata-providerable card))
+
+      ;; if someone edits a model, then the saved metadata of the questions that use it is old, but the columns that
+      ;; their queries return have the edits
+      (and (not= (:type card) :model)
+           (some->> (not-empty (:dataset-query card))
+                    (lib.query/query metadata-providerable)
+                    known-query-on-cards?))
+      (or (some->> (not-empty (calculated-columns metadata-providerable card))
+                   (add-card-metadata card saved-cols))
+          saved-cols)
+
+      :else
       saved-cols)))
 
 (mu/defn card-returned-columns :- [:maybe ::maybe-columns]
   "The columns that a query on `card`, a model or a question, gets from it, with the edits of a model applied. If the
-  query of a question uses other Cards and the metadata provider doesn't have everything that it uses, then the columns
-  can lack edits made after the question was saved.
+  query of a question uses other Cards, and it is broken or the metadata provider doesn't have everything that it uses,
+  then the columns can lack edits made after the question was saved.
 
   The columns that remappings add to the Card's own results are left out."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable

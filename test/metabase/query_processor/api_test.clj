@@ -647,7 +647,8 @@
                   (is (= {:id              (mt/id :orders :created_at)
                           :display_name    "Ordered on: Month"
                           :description     "Order date"
-                          :visibility_type "details-only"}
+                          ;; the model has `:details-only`, but the groups of a summary are always visible
+                          :visibility_type "normal"}
                          column))))
               (testing "joined column"
                 (doseq [column (created (mt/id :products :created_at))]
@@ -703,6 +704,80 @@
                                   [:data :cols])
                           (m/find-first #(= "Net" (:name %)))
                           ((juxt :display_name :description))))))))))))
+
+(deftest parameter-on-results-test
+  (testing "POST /api/dataset applies a parameter that targets the stage after the last one to the results of the query"
+    (let [mp     (mt/metadata-provider)
+          venues (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (mt/with-temp [:model/Card {model-id :id}    (assoc (mt/card-with-source-metadata-for-query venues) :type :model)
+                     :model/Card {question-id :id} (mt/card-with-source-metadata-for-query venues)]
+        (doseq [source [(lib.metadata/table mp (mt/id :venues))
+                        (lib.metadata/card mp question-id)
+                        (lib.metadata/card mp model-id)]
+                :let   [query (lib/query mp source)
+                        price (m/find-first #(= "PRICE" (:name %)) (lib/breakoutable-columns query))
+                        query (-> query (lib/breakout price) (lib/aggregate (lib/count)))]]
+          (testing (:lib/type source)
+            (is (= [[1 22] [2 59]]
+                   (mt/formatted-rows
+                    [int int]
+                    (mt/user-http-request :crowberto :post 202 "dataset"
+                                          (-> (dissoc query :lib/metadata)
+                                              (assoc :parameters [{:type   :number/>=
+                                                                   :target [:dimension
+                                                                            [:field "count" {:base-type :type/Integer}]
+                                                                            {:stage-number 1}]
+                                                                   :value  [20]}]))))))))))))
+
+(deftest filter-on-date-plus-hours-of-question-on-model-test
+  (testing "POST /api/dataset finds the rows of a day in a column of a question on a model that adds hours to a date"
+    (let [mp     (mt/metadata-provider)
+          people (lib/query mp (lib.metadata/table mp (mt/id :people)))]
+      (mt/with-temp [:model/Card {model-id :id} (assoc (mt/card-with-source-metadata-for-query people) :type :model)]
+        (let [mp       (mt/metadata-provider)
+              model    (lib/query mp (lib.metadata/card mp model-id))
+              question (lib/expression model "Later" (lib/datetime-add
+                                                      (m/find-first #(= "BIRTH_DATE" (:name %)) (lib/visible-columns model))
+                                                      9 :hour))]
+          (mt/with-temp [:model/Card {question-id :id} {:dataset_query   question
+                                                        :result_metadata (get-in (qp/process-query question)
+                                                                                 [:data :results_metadata :columns])}]
+            (let [mp    (mt/metadata-provider)
+                  query (lib/query mp (lib.metadata/card mp question-id))
+                  later (m/find-first #(= "Later" (:name %)) (lib/filterable-columns query))
+                  query (-> query
+                            (lib/filter (lib/= later "1986-12-12"))
+                            (lib/aggregate (lib/count)))]
+              (is (= [[1]]
+                     (mt/rows (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))))))))))))
+
+(deftest old-model-with-two-joins-of-one-table-test
+  (testing "POST /api/dataset on a model with metadata of an old version keeps the edits of two columns of one field"
+    (let [mp         (mt/metadata-provider)
+          product-id (lib.metadata/field mp (mt/id :orders :product_id))
+          title      (lib.metadata/field mp (mt/id :products :title))
+          join       (fn [query join-alias]
+                       (lib/join query (-> (lib/join-clause (lib.metadata/table mp (mt/id :products))
+                                                            [(lib/= product-id (lib.metadata/field mp (mt/id :products :id)))])
+                                           (lib/with-join-alias join-alias)
+                                           (lib/with-join-fields [title]))))
+          query      (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/with-fields [product-id])
+                         (join "Bought")
+                         (join "Gift"))
+          titles     {"TITLE" "Bought title", "TITLE_2" "Gift title"}
+          old-col    (fn [col]
+                       (-> (m/remove-keys #(= (namespace %) "lib") col)
+                           (m/assoc-some :display_name (titles (:name col)))))]
+      (mt/with-temp [:model/Card {model-id :id} (-> (mt/card-with-source-metadata-for-query query)
+                                                    (assoc :type :model)
+                                                    (update :result_metadata (partial mapv old-col)))]
+        (let [mp    (mt/metadata-provider)
+              query (lib/query mp (lib.metadata/card mp model-id))]
+          (doseq [query [query (lib/append-stage query)]]
+            (is (= ["Product ID" "Bought title" "Gift title"]
+                   (map :display_name (get-in (mt/user-http-request :crowberto :post 202 "dataset" (dissoc query :lib/metadata))
+                                              [:data :cols]))))))))))
 
 (deftest old-refs-to-renamed-joined-column-of-model-test
   (testing "POST /api/dataset on a model gives a joined column the name that the model gives it, however the query refers to it"

@@ -191,39 +191,38 @@
 (deftest ^:parallel nested-with-aggregations-at-both-levels-test
   (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries)
     (mt/dataset test-data
-      (doseq [model? [true false]]
-        (testing (format "Aggregations in both nested and outer query for %s have correct metadata (#19403) and (#23248)"
-                         (if model? "questions" "models"))
-          (qp.store/with-metadata-provider (qp.test-util/metadata-provider-with-cards-with-metadata-for-queries
-                                            [(mt/mbql-query products
-                                               {:aggregation [[:aggregation-options
-                                                               [:sum $price]
-                                                               {:name "sum"}]
-                                                              [:aggregation-options
-                                                               [:max $rating]
-                                                               {:name "max"}]]
-                                                :breakout    [$category]
-                                                :order-by    [[:asc $category]]})])
+      (doseq [card-type [:question :model]]
+        (testing (format "Aggregations in both nested and outer query for a %s have correct metadata (#19403) and (#23248)"
+                         (name card-type))
+          (qp.store/with-metadata-provider (lib.tu/merged-mock-metadata-provider
+                                            (qp.test-util/metadata-provider-with-cards-with-metadata-for-queries
+                                             [(mt/mbql-query products
+                                                {:aggregation [[:aggregation-options
+                                                                [:sum $price]
+                                                                {:name "sum"}]
+                                                               [:aggregation-options
+                                                                [:max $rating]
+                                                                {:name "max"}]]
+                                                 :breakout    [$category]
+                                                 :order-by    [[:asc $category]]})])
+                                            {:cards [{:id 1, :type card-type}]})
             (is (partial= {:data {:cols [{:name "sum" :display_name "Sum of Sum of Price"}
                                          {:name "count" :display_name "Count"}]
                                   :rows [[11149 4]]}}
                           (mt/format-rows-by
                            [int int]
-                           (qp/process-query (merge {:type     :query
-                                                     :database (mt/id)
-                                                     :query    {:source-table "card__1"
-                                                                :aggregation  [[:aggregation-options
-                                                                                [:sum
-                                                                                 [:field
-                                                                                  "sum"
-                                                                                  {:base-type :type/Float}]]
-                                                                                {:name "sum"}]
-                                                                               [:aggregation-options
-                                                                                [:count]
-                                                                                {:name "count"}]]}}
-                                                    (when model?
-                                                      {:info {:metadata/model-metadata
-                                                              (:result-metadata (lib.metadata/card (qp.store/metadata-provider) 1))}}))))))))))))
+                           (qp/process-query {:type     :query
+                                              :database (mt/id)
+                                              :query    {:source-table "card__1"
+                                                         :aggregation  [[:aggregation-options
+                                                                         [:sum
+                                                                          [:field
+                                                                           "sum"
+                                                                           {:base-type :type/Float}]]
+                                                                         {:name "sum"}]
+                                                                        [:aggregation-options
+                                                                         [:count]
+                                                                         {:name "count"}]]}}))))))))))
 
 (deftest ^:parallel sql-source-query-breakout-aggregation-test
   (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries)

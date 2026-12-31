@@ -514,35 +514,31 @@
         (write-followers! update-followers! :model/Dashboard dashboard-updates)))))
 
 (defn- reset-values-sources-of-changed-cards!
-  "For each `[card changes]` pair whose `changes` have new `:result_metadata`, resets to the default source the
-  parameters of any Dashboard or Card that take their values from a column that a query on the card no longer gets. A
-  query doesn't get the remapped columns of the card's own results. [[update-cards!]] resets those of archived cards."
+  "Resets to the default source the parameters of any Dashboard or Card that take their values from a field of one of
+  the `cards` that its new `result_metadata` in its changes, `[card changes]` pairs, no longer has;
+  [[update-cards!]] resets those of archived cards."
   [cards+changes]
   (let [targets (into {}
-                      (keep (fn [[{:keys [id database_id] :as card} changes]]
+                      (keep (fn [[{:keys [id database_id]} changes]]
                               (when (and (contains? changes :result_metadata) (not (:archived changes)))
-                                ;; most cards give no parameter its values, so the columns are read only if needed
-                                [id (delay
-                                      (when-let [result-metadata (:result_metadata changes)]
-                                        (lib/card-returned-columns
-                                         (lib-be/application-database-metadata-provider database_id)
-                                         (lib-be/instance->metadata (assoc card :result_metadata result-metadata)
-                                                                    :metadata/card))))])))
+                                [id (when-let [result-metadata (:result_metadata changes)]
+                                      (lib/->card-metadata-columns
+                                       (lib-be/application-database-metadata-provider database_id)
+                                       result-metadata))])))
                       cards+changes)]
     (when (seq targets)
-      (lib-be/with-metadata-provider-cache
-        (reset-values-sources!
-         (queries.db/parameter-cards-for-cards (vec (keys targets)))
-         (fn [param-cards parameters]
-           (let [param-id->parameter (m/index-by :id parameters)]
-             (->> param-cards
-                  (filter (fn [param-card]
-                            (value-field-gone?
-                             (deref (get targets (:card_id param-card)))
-                             (get-in (param-id->parameter (:parameter_id param-card))
-                                     [:values_source_config :value_field]))))
-                  (map :parameter_id)
-                  set))))))))
+      (reset-values-sources!
+       (queries.db/parameter-cards-for-cards (vec (keys targets)))
+       (fn [param-cards parameters]
+         (let [param-id->parameter (m/index-by :id parameters)]
+           (->> param-cards
+                (filter (fn [param-card]
+                          (value-field-gone?
+                           (get targets (:card_id param-card))
+                           (get-in (param-id->parameter (:parameter_id param-card))
+                                   [:values_source_config :value_field]))))
+                (map :parameter_id)
+                set)))))))
 
 (defn- metadata-provider-fetch?
   "Whether `card` was selected as one of the lib metadata-provider models (`:metadata/card`, `:metadata/metric`, ...)

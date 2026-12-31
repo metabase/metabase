@@ -123,6 +123,14 @@
   (assoc query :qp/non-default-parameterized?
          (boolean (some stage-has-non-default-params? (:stages query)))))
 
+(mu/defn- targets-next-stage? :- :boolean
+  "Whether any of `parameters` targets the stage after the last one of `query`. It filters the results of `query`, e.g.
+  by an aggregation."
+  [query      :- ::lib.schema/query
+   parameters :- [:maybe [:sequential ::lib.schema.parameter/parameter]]]
+  (boolean (some #(= (parameter->stage-number query %) (count (:stages query)))
+                 parameters)))
+
 (mu/defn- move-top-level-params-to-stage :- ::lib.schema/query
   "Move any top-level parameters to the stage they affect."
   [{:keys [info parameters], :as query} :- ::lib.schema/query]
@@ -135,7 +143,8 @@
     ;; Native models don't actual get filtered even when linked to dashboard filters, but that's not a regression.
     ;; This can be fixed properly once this middleware is powered by Lib. See #40011.
     (and (seq parameters)
-         (:metadata/model-metadata info)
+         (or (:metadata/model-metadata info)
+             (targets-next-stage? query parameters))
          (not (lib/native-stage? (lib/query-stage query -1))))
     lib/append-stage
 
