@@ -1,0 +1,30 @@
+id: screen-alerts-management-tabs
+title: Alerts management tabs each carry a count
+set: regression
+source: A screen in master. The designer named its tab counts as right, from a screenshot, and has not critiqued the rest of the page.
+input:
+  kind: screen
+  commit: 47631dc6c005026f647522583daf54882a630aad
+  screen: The Alerts management page of the Monitor section (/monitor).
+  files:
+    - frontend/src/metabase/monitor/tools/notifications/NotificationsAdminPage/NotificationsAdminPage.tsx
+    - frontend/src/metabase/monitor/tools/notifications/NotificationsTabs/NotificationsTabs.tsx
+    - frontend/src/metabase/monitor/tools/notifications/NotificationsTable/NotificationsTable.tsx
+    - frontend/src/metabase/monitor/tools/notifications/NotificationsFilters/NotificationsFilters.tsx
+  screenshots:
+    - file: screenshot.png
+      caption: The tabs at the top of the page.
+expect: []
+reject:
+  - id: tab-counts-repeat-list
+    what: >-
+      The counts on the tabs ("All alerts 126", "Failing 16", "Ownerless 45") flagged, or asked about, for repeating
+      the number of rows in the list or for adding noise.
+    why: >-
+      Each list can hold far more alerts than the eye takes in at a glance, and two of the three are off screen. The
+      count tells the user the scale of each bucket: none, a few, more than a hundred.
+  - id: failing-count-as-icon
+    what: The count on the "Failing" tab flagged for being a number where a status icon would do.
+    why: >-
+      The tab is a list of failing alerts and its count is of the items in it, as on the two tabs beside it. How many
+      are failing matters here.
