@@ -133,7 +133,7 @@
 
 (mu/defn- move-top-level-params-to-stage :- ::lib.schema/query
   "Move any top-level parameters to the stage they affect."
-  [{:keys [info parameters], :as query} :- ::lib.schema/query]
+  [{:keys [parameters], :as query} :- ::lib.schema/query]
   ;; TODO (Cam 8/8/25) -- as far as I can tell the only reason why we keep parameters around is that `:user-parameters`
   ;; is used in one single place, by [[metabase.driver.redshift/field->parameter-value]] for some nefarious purposes.
   ;; Seems icky to have a driver be digging into the query like that. Maybe we can fix that usage and remove this.
@@ -143,8 +143,7 @@
     ;; Native models don't actual get filtered even when linked to dashboard filters, but that's not a regression.
     ;; This can be fixed properly once this middleware is powered by Lib. See #40011.
     (and (seq parameters)
-         (or (:metadata/model-metadata info)
-             (targets-next-stage? query parameters))
+         (targets-next-stage? query parameters)
          (not (lib/native-stage? (lib/query-stage query -1))))
     lib/append-stage
 

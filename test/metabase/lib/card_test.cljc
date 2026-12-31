@@ -11,6 +11,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.metadata.result-metadata :as lib.metadata.result-metadata]
+   [metabase.lib.options :as lib.options]
    [metabase.lib.ref :as lib.ref]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
@@ -751,22 +752,19 @@
                     :settings           {:show_mini_bar true}
                     :visibility-type    :details-only
                     :fk-target-field-id 42}
-        model-col  (merge result-col edits {:id 200, :base-type :type/Text})]
-    (testing "without the metadata of the model"
-      (is (= [result-col]
-             (lib.card/merge-model-metadata [result-col] [] false))))
+        model-col  (merge result-col edits {:base-type :type/Text})]
     (testing "without result columns"
       (is (= [model-col]
              (lib.card/merge-model-metadata [] [model-col] false))))
     (testing "only what people can edit is merged"
       (is (= [(merge result-col edits)]
              (lib.card/merge-model-metadata [result-col] [model-col] false))))
+    (testing "a column of another field that had the name before is another column"
+      (is (= [result-col]
+             (lib.card/merge-model-metadata [result-col] [(assoc model-col :id 200)] false))))
     (testing "people can also edit the :id in a native model"
       (is (= [(merge result-col edits {:id 200})]
-             (lib.card/merge-model-metadata [result-col] [model-col] true))))
-    (testing "the display name of the model is final"
-      (is (=? [{:display-name "Custom Foo"}]
-              (lib.card/merge-model-metadata [(assoc result-col :lib/temporal-unit :month)] [model-col] false))))
+             (lib.card/merge-model-metadata [result-col] [(assoc model-col :id 200)] true))))
     (testing "a value that the model does not have is kept"
       (is (=? [{:display-name "Sum of Foo"}]
               (lib.card/merge-model-metadata [result-col] [(assoc model-col :display-name nil)] false))))))
@@ -867,6 +865,23 @@
                         :lib/original-fk-field-id (meta/id :orders :product-id)}]
                       (lib/returned-columns query))))))))))
 
+(deftest ^:parallel renamed-nested-column-of-model-test
+  (testing "the name that a model gives a nested column is final"
+    (let [mp     (lib.tu/mock-metadata-provider
+                  meta/metadata-provider
+                  {:fields [(assoc (meta/field-metadata :orders :quantity)
+                                   :id 1, :name "child", :display-name "Child", :parent-id (meta/id :orders :total))]})
+          orders (lib/query mp (meta/table-metadata :orders))
+          orders (lib/with-fields orders [(m/find-first #(= (:id %) 1) (lib/fieldable-columns orders))])
+          cols   (long-returned-columns orders)
+          mp     (mock-card-provider mp 1 :model orders (edit-column cols 1 {:display-name "Kind"}))
+          query  (lib/query mp (lib.metadata/card mp 1))]
+      (is (= ["Total: Child"]
+             (map :display-name cols)))
+      (is (= ["Kind"]
+             (map :display-name (lib/returned-columns query))
+             (map #(:display-name (lib/display-info query %)) (lib/visible-columns query)))))))
+
 (deftest ^:parallel ref-to-renamed-column-of-second-join-in-model-test
   (testing "a ref with an ID and the alias of a join in a model finds the column of that join after it is renamed"
     (let [title  (meta/id :products :title)
@@ -888,19 +903,6 @@
         (is (=? {:display-name            (str join-alias " title")
                  :lib/source-column-alias (str join-alias "__TITLE")}
                 (lib.metadata.calculation/metadata query stage [:field {:lib/uuid (str (random-uuid)), :join-alias join-alias} title])))))))
-
-(deftest ^:parallel question-on-model-with-renamed-joined-column-test
-  (testing "a question that was saved before a joined column of its model was renamed has the new name"
-    (let [orders   (orders-with-products (lib/query meta/metadata-provider (meta/table-metadata :orders)))
-          category (meta/id :products :category)
-          model    #(mock-card-provider meta/metadata-provider 1 :model orders
-                                        (edit-column (long-returned-columns orders) category {:display-name %}))
-          old-mp   (model "Products → Category")
-          question (lib/query old-mp (lib.metadata/card old-mp 1))
-          mp       (mock-card-provider (model "Kind") 2 :question question (long-returned-columns question))
-          query    (lib/query mp (lib.metadata/card mp 2))]
-      (is (=? {:display-name "Kind"}
-              (m/find-first #(= (:id %) category) (lib/returned-columns query)))))))
 
 (deftest ^:parallel own-column-of-question-on-model-test
   (testing "a column that a question on a model adds doesn't get the metadata of the model's column with the same name"
@@ -1132,6 +1134,107 @@
              (->> (lib.card/add-card-metadata (lib.metadata/card mp 1) cols (long-returned-columns orders))
                   (m/find-first #(= (:id %) (meta/id :orders :total)))
                   :display-name))))))
+
+(deftest ^:parallel same-column-in-card-metadata-test
+  (let [column (fn [column-name & {:as options}]
+                 (merge {:lib/type :metadata/column, :name column-name, :base-type :type/Integer} options))
+        model  {:lib/type :metadata/card, :id 1, :name "Card 1", :type :model, :database-id (meta/id)}
+        names  (fn [card-cols cols]
+                 (let [on-model (map :display-name (lib.card/add-card-metadata model card-cols cols))]
+                   (testing "the results of the model have the same names"
+                     (is (= on-model
+                            (map :display-name (lib.card/merge-model-metadata cols card-cols false)))))
+                   on-model))
+        joined (column "ID" :lib/desired-column-alias "Products__ID", :lib/deduplicated-name "ID_2")]
+    (testing "metadata with aliases"
+      (is (= ["Saved"]
+             (names [(column "ID" :lib/source-column-alias "Products__ID", :display-name "Saved")] [joined]))))
+    (testing "metadata without aliases, for columns with one ID"
+      (is (= ["Month" "Year"]
+             (names [(column "CREATED_AT" :id 5, :display-name "Month")
+                     (column "CREATED_AT_2" :id 5, :display-name "Year")]
+                    [(column "CREATED_AT" :id 5)
+                     (column "CREATED_AT" :id 5, :lib/desired-column-alias "Orders__CREATED_AT", :lib/deduplicated-name "CREATED_AT_2")]))))
+    (testing "very old metadata, with a name that the column doesn't have anymore"
+      (is (= ["Saved"]
+             (names [(column "ID_3" :id 5, :display-name "Saved")] [(assoc joined :id 5)]))))
+    (testing "very old metadata, for a joined column without an ID"
+      (is (= [nil "Saved"]
+             (names [(column "ID_2" :display-name "Saved")] [(column "ID") joined]))))
+    (testing "a column without an ID that the metadata doesn't have"
+      (is (= [nil]
+             (names [(column "A" :display-name "Other")] [(column "B")])))
+      (testing "and whose name is the alias of another column"
+        (is (= [nil "Saved"]
+               (names [(column "A" :lib/source-column-alias "A", :display-name "Saved")]
+                      [(column "A" :lib/desired-column-alias "J__A", :lib/deduplicated-name "A")
+                       (column "A" :lib/desired-column-alias "A", :lib/deduplicated-name "A_2")])))))))
+
+(deftest ^:parallel add-card-metadata-without-value-test
+  (testing "a value that a model does not have is kept"
+    (let [col {:lib/type :metadata/column, :name "USER_ID", :base-type :type/Integer, :fk-target-field-id 7}]
+      (is (=? [{:semantic-type :type/Category, :fk-target-field-id 7}]
+              (lib.card/add-card-metadata {:lib/type :metadata/card, :id 1, :name "Card 1", :type :model, :database-id (meta/id)}
+                                          [(assoc col :semantic-type :type/Category, :fk-target-field-id nil)]
+                                          [col]))))))
+
+(deftest ^:parallel add-card-metadata-types-test
+  (let [card  {:lib/type :metadata/card, :id 1, :name "Card 1", :type :question, :database-id (meta/id)}
+        types (fn [col]
+                (->> (lib.card/add-card-metadata card
+                                                 [{:lib/type       :metadata/column
+                                                   :name           "X"
+                                                   :base-type      :type/BigInteger
+                                                   :effective-type :type/BigInteger}]
+                                                 [(merge {:lib/type :metadata/column, :name "X"} col)])
+                     first
+                     ((juxt :base-type :effective-type))))]
+    (testing "the effective type of a column tells whether the measured type fits, e.g. for the month of the year"
+      (is (= [:type/BigInteger :type/BigInteger]
+             (types {:base-type :type/DateTime, :effective-type :type/Integer}))))
+    (testing "the base type does it if there is no effective type"
+      (is (= [:type/BigInteger :type/BigInteger]
+             (types {:base-type :type/Integer}))))))
+
+(deftest ^:parallel question-with-empty-query-test
+  (testing "a question with an empty query has its saved columns"
+    (let [mp (mock-card-provider meta/metadata-provider 1 :question {} [(meta/field-metadata :orders :id)])]
+      (is (= ["ID"]
+             (map :display-name (lib.card/card-returned-columns mp (lib.metadata/card mp 1))))))))
+
+(deftest ^:parallel names-in-pickers-test
+  (let [orders (lib/query meta/metadata-provider (meta/table-metadata :orders))]
+    (testing "a unit that is picked replaces the name of the unit of a question's column"
+      (let [query (lib/breakout orders (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :month))
+            mp    (mock-card-provider meta/metadata-provider 1 :question query (long-returned-columns query))
+            query (lib/query mp (lib.metadata/card mp 1))
+            col   (first (lib/breakoutable-columns query))]
+        (is (= "Created At: Month"
+               (:display-name (lib/display-info query col))))
+        (is (= "Created At: Year"
+               (:display-name (lib/display-info query (lib/with-temporal-bucket col :year)))))))
+    (testing "the name of a join is not added to a name that starts with it"
+      (let [total  (meta/id :orders :total)
+            mp     (mock-card-provider meta/metadata-provider 1 :model orders
+                                       (edit-column (long-returned-columns orders) total {:display-name "M → Total"}))
+            query  (lib/join (lib/query mp (meta/table-metadata :reviews))
+                             (-> (lib/join-clause (lib.metadata/card mp 1)
+                                                  [(lib/= (meta/field-metadata :reviews :rating)
+                                                          (meta/field-metadata :orders :id))])
+                                 (lib/with-join-alias "M")))]
+        (is (= "M → Total"
+               (:long-display-name (lib/display-info query (m/find-first #(= (:id %) total) (lib/visible-columns query))))))))))
+
+(deftest ^:parallel named-ref-with-unit-in-next-stage-test
+  (testing "the next stage has the whole name of a column whose ref has a name and a unit"
+    (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                    (lib/breakout (-> (lib/ref (meta/field-metadata :orders :created-at))
+                                      (lib/with-temporal-bucket :month)
+                                      (lib.options/update-options assoc :display-name "Placed"))))]
+      (is (= ["Placed: Month"]
+             (map :display-name (long-returned-columns query))
+             (let [query (lib/append-stage query)]
+               (map #(:display-name (lib/display-info query %)) (lib/breakoutable-columns query))))))))
 
 (deftest ^:parallel joined-column-with-join-separator-in-its-name-test
   (testing "an arrow in the name of a column is not the name of a join"

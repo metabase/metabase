@@ -505,7 +505,8 @@
    ;;
    ;; the display name of this column before the current stage adds its join, temporal unit or binning to it, as in
    ;; `Join -> <whatever>`, `<whatever>: Month` or `<whatever>: Auto-binned`. For a column that comes from a Card or an
-   ;; earlier stage, this is its display name there, with what was added to it there. Otherwise it is the name that the
+   ;; earlier stage, this is its display name there, but without a unit or binning that the current stage replaces, and,
+   ;; if the current stage joins that Card, without the name of a join inside it. Otherwise it is the name that the
    ;; metadata provider gives, usually a humanized `:name`.
    [:lib/original-display-name {:optional true} [:maybe :string]]
    ;;

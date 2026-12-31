@@ -1,7 +1,7 @@
 (ns metabase.lib.display-name-test
   (:require
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [are deftest is testing]]
    [medley.core :as m]
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.core :as lib]
@@ -226,3 +226,18 @@
           col   (m/find-first #(= (:name %) "CREATED_AT") (lib/visible-columns query))]
       (is (= "Created At" (lib/display-name query col)))
       (is (not (str/includes? (lib/display-name query col) "Default period"))))))
+
+(deftest ^:parallel strip-join-alias-test
+  (are [expected display-name join-alias] (= expected (lib.display-name/strip-join-alias display-name join-alias))
+    "Created At"            "Products → Created At" "Products"
+    "Products → Created At" "Products → Created At" "Orders"
+    "Products → Created At" "Products → Created At" nil
+    "Price (USD → EUR)"     "Price (USD → EUR)"     "Products"
+    nil                     nil                     "Products"))
+
+(deftest ^:parallel strip-suffix-test
+  (are [expected display-name suffix] (= expected (lib.display-name/strip-suffix display-name suffix))
+    "Created At"        "Created At: Month" "Month"
+    "Created At: Month" "Created At: Month" "Year"
+    "Created At: Month" "Created At: Month" nil
+    nil                 nil                 "Month"))

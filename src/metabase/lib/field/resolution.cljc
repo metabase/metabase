@@ -85,8 +85,8 @@
                :lib/original-display-name (:display-name col))
         (->> (add-parent-column-metadata metadata-providerable)))))
 
-(mu/defn- column-with-name :- [:maybe ::lib.metadata.calculation/visible-column]
-  [cols        :- [:maybe [:sequential ::lib.metadata.calculation/visible-column]]
+(mu/defn- column-with-name :- [:maybe ::lib.schema.metadata/column]
+  [cols        :- [:maybe [:sequential ::lib.schema.metadata/column]]
    column-name :- :string]
   ;; if there is no match with the same alias, look for a match using the legacy `deduplicated-name`
   (some (fn [k]
@@ -392,11 +392,7 @@
                                                      nil))]
       (let [current-stage-metadata-columns (lib.field.util/add-deduplicated-names current-stage-metadata-columns)]
         (u/prog1 (if (string? id-or-name)
-                   (some (fn [k]
-                           (m/find-first #(= (k %) id-or-name)
-                                         current-stage-metadata-columns))
-                         [:lib/source-column-alias
-                          :lib/deduplicated-name])
+                   (column-with-name current-stage-metadata-columns id-or-name)
                    (m/find-first #(= (:id %) id-or-name) current-stage-metadata-columns))
           (if <>
             (log/debugf "Found match: %s" (pr-str (select-keys <> [:id :lib/source-column-alias :lib/deduplicated-name])))
@@ -437,16 +433,6 @@
         ;; resolution pathways to figure out what join this came from.
         (when (= (:table-id col) source-table-id)
           col))
-
-      ;; we maybe have incorrectly used a field name ref when we should have used a field ID ref.
-      ;;
-      ;; TODO (Cam 8/15/25) -- what happens if this field is marked inactive? It won't come back from
-      ;; `returned-columns`... we'd get fallback metadata, right?
-      (and source-table-id
-           (string? id-or-name))
-      (when-some [table (lib.metadata/table query source-table-id)]
-        (m/find-first #(= (:name %) id-or-name)
-                      (lib.metadata.calculation/returned-columns query table)))
 
       (= (:lib/type stage) :mbql.stage/native)
       (when-some [col (resolve-in-current-stage-metadata query stage-number id-or-name)]
@@ -536,26 +522,25 @@
    stage-number :- :int
    id-or-name   :- ::id-or-name]
   (log/debugf "Resolving %s from previous stage, source table, or source card" (pr-str id-or-name))
-  (let [col (or ;; Allow nested dedup resolution for other columns encountered through card resolution,
-             ;; join resolution, etc. Only the direct dedup call below should be blocked by the guard.
-             (binding [*in-deduplicated-column-resolution?* false]
-               (or (resolve-from-previous-stage-or-source* query stage-number id-or-name)
-                   (do
-                     (log/debugf "Failed to resolve Field %s in stage %s. Trying other methods..." (pr-str id-or-name) (pr-str stage-number))
-                     (resolve-ref-missing-join-alias query stage-number id-or-name))
-                   ;; if we haven't found a match yet try getting metadata from the metadata provider if this is a
-                   ;; Field ID ref. It's likely a ref that makes little or no sense (e.g. wrong table) but we can
-                   ;; let QP code worry about that.
-                   (fallback-metadata-for-field query stage-number id-or-name)
-                   ;; try looking in the expressions in this stage to see if someone incorrectly used a field ref for an
-                   ;; expression.
-                   (maybe-resolve-expression-in-current-stage query stage-number id-or-name)))
-             ;; if that fails and this is a deduplicated name like `CATEGORY_2` then try looking for `CATEGORY` and
-             ;; so forth. The *in-deduplicated-column-resolution?* guard prevents re-entry here.
-             (resolve-nonexistent-deduplicated-column-name query stage-number id-or-name)
-             ;; if we STILL can't find a match, return made-up fallback metadata.
-             (fallback-metadata id-or-name))]
-    col))
+  (or ;; Allow nested dedup resolution for other columns encountered through card resolution,
+   ;; join resolution, etc. Only the direct dedup call below should be blocked by the guard.
+   (binding [*in-deduplicated-column-resolution?* false]
+     (or (resolve-from-previous-stage-or-source* query stage-number id-or-name)
+         (do
+           (log/debugf "Failed to resolve Field %s in stage %s. Trying other methods..." (pr-str id-or-name) (pr-str stage-number))
+           (resolve-ref-missing-join-alias query stage-number id-or-name))
+         ;; if we haven't found a match yet try getting metadata from the metadata provider if this is a
+         ;; Field ID ref. It's likely a ref that makes little or no sense (e.g. wrong table) but we can
+         ;; let QP code worry about that.
+         (fallback-metadata-for-field query stage-number id-or-name)
+         ;; try looking in the expressions in this stage to see if someone incorrectly used a field ref for an
+         ;; expression.
+         (maybe-resolve-expression-in-current-stage query stage-number id-or-name)))
+   ;; if that fails and this is a deduplicated name like `CATEGORY_2` then try looking for `CATEGORY` and
+   ;; so forth. The *in-deduplicated-column-resolution?* guard prevents re-entry here.
+   (resolve-nonexistent-deduplicated-column-name query stage-number id-or-name)
+   ;; if we STILL can't find a match, return made-up fallback metadata.
+   (fallback-metadata id-or-name)))
 
 (mu/defn strip-replaced-bucket-names :- [:maybe :string]
   "If `col` is grouped by `temporal-unit` or `binning`, then remove the name of the unit or binning of an earlier stage
@@ -580,9 +565,7 @@
       (when source-field
         (resolve-in-implicit-join query stage-number opts id-or-name))
       (merge
-       (or (resolve-from-previous-stage-or-source query stage-number id-or-name)
-           (fallback-metadata-for-field query stage-number id-or-name)
-           (fallback-metadata id-or-name))
+       (resolve-from-previous-stage-or-source query stage-number id-or-name)
        (when (and join-alias
                   (contains? (into #{}
                                    (map :alias)

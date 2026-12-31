@@ -436,7 +436,8 @@
           api/read-check))
 
 (defn metadata-provider
-  "The metadata provider for the Database with `database-id` for what a tool tells the current user. See [[metabase.lib-be.core/user-metadata-provider]]."
+  "The metadata provider for the Database with `database-id` for what a tool tells the current user.
+  See [[metabase.lib-be.core/user-metadata-provider]]."
   [database-id]
   (lib-be/user-metadata-provider (lib-be/application-database-metadata-provider database-id)))
 

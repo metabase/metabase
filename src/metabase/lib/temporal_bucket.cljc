@@ -510,11 +510,7 @@
   "Remove the name of `temporal-unit`, which can be nil, from the end of `s`, if it is there."
   [s             :- [:maybe :string]
    temporal-unit :- [:maybe ::lib.schema.temporal-bucketing/unit]]
-  (cond-> s
-    (and (string? s) temporal-unit (ends-with-temporal-unit? s temporal-unit))
-    (subs 0 (- (count s)
-               (count lib.display-name/column-display-name-separator)
-               (count (describe-temporal-unit temporal-unit))))))
+  (lib.display-name/strip-suffix s (some-> temporal-unit describe-temporal-unit)))
 
 (def ^:private valid-units-for-date     (conj lib.schema.temporal-bucketing/date-bucketing-units :default))
 (def ^:private valid-units-for-time     (conj lib.schema.temporal-bucketing/time-bucketing-units :default))

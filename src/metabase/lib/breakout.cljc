@@ -35,9 +35,9 @@
     stage-number :- :int]
    (not-empty (:breakout (lib.util/query-stage query stage-number)))))
 
-(defn- show-in-tables
+(mu/defn- show-in-tables :- ::lib.schema.metadata/column
   "Tables leave out `:details-only` columns, but the results of a summary mean nothing without its groups."
-  [col]
+  [col :- ::lib.schema.metadata/column]
   (cond-> col
     (= (:visibility-type col) :details-only) (assoc :visibility-type :normal)))
 

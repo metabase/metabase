@@ -1827,7 +1827,6 @@
    [:qp.pivot/forced-shape         {:optional true} [:enum :native-pivot-query :union-all]]
    [:persisted-info/native         {:optional true} ::lib.schema.common/non-blank-string]
    [:source-query/model?           {:optional true} :boolean]
-   ;; not used anymore, but a stored query can have it
    [:source-query/native-model?    {:optional true} [:maybe :boolean]]
    [:metabase.query-processor.middleware.add-remaps/remaps {:optional true} [:ref :metabase.lib.schema/external-remappings]]
    [:metabase.query-processor.middleware.cumulative-aggregations/replaced-indexes {:optional true} [:set [:int {:min 0}]]]])

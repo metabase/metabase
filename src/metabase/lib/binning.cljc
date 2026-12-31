@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase.lib.binning.util :as lib.binning.util]
    [metabase.lib.dispatch :as lib.dispatch]
+   [metabase.lib.display-name :as lib.display-name]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.ref :as lib.ref]
@@ -279,8 +280,5 @@
   [s               :- [:maybe :string]
    binning-options :- [:maybe ::lib.schema.binning/binning]
    semantic-type   :- [:maybe ::lib.schema.common/semantic-or-relation-type]]
-  (cond-> s
-    (and (string? s)
-         (:strategy binning-options)
-         (ends-with-binning? s binning-options semantic-type))
-    (subs 0 (- (count s) (count ": ") (count (binning-display-name binning-options semantic-type))))))
+  (lib.display-name/strip-suffix s (when (:strategy binning-options)
+                                     (binning-display-name binning-options semantic-type))))

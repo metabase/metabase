@@ -666,8 +666,8 @@
   "`metadata-provider` for the columns that the current user is shown.
 
   Lib calculates the columns of a question on another Card from that Card as it is now. For a user who can read the
-  question and not the other Card, this provider makes Lib give the columns that were saved with the question. Permission
-  to run a query is checked elsewhere."
+  question and not the other Card, this provider makes Lib give the columns that were saved with the question.
+  Permission to run a query is checked elsewhere."
   [metadata-provider :- ::lib.schema.metadata/metadata-provider]
   ;; a cache of its own, since Lib caches the Cards and the columns that it calculates in the provider
   (lib.metadata.cached-provider/cached-metadata-provider

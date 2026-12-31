@@ -92,8 +92,8 @@
    [:qp/skip-persisted-cache {:optional true} :boolean]
    [:qp.pivot/forced-shape {:optional true} [:enum :native-pivot-query :union-all]]
    [:persisted-info/native {:optional true} ::common/non-blank-string]
+   ;; these two are not used anymore, but a stored query can have them
    [:source-query/model?        {:optional true} :boolean]
-   ;; not used anymore, but a stored query can have it
    [:source-query/native-model? {:optional true} [:maybe :boolean]]
    [:query-permissions/sandboxed-table {:optional true} [:ref ::id/table]]
    [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/sandbox? {:optional true} :boolean]
