@@ -76,10 +76,10 @@ nav: false
   driver that supports the flag gives sync a better sample of a table's rows for fingerprints than the first rows, and
   says how it read them: `{:method :block | :row | :first-rows | :unspecified, :fraction f, :runs n, :result r}`. The
   options, `:metabase.driver/table-random-sample.options`, are `:rows` (the sample size), `:row-count` (the row count
-  estimate) and `:truncation-size`; the options and the result are closed maps. The sample uses the engine's own
-  sampling syntax, so declare the flag for the driver itself, as `(= driver :my-driver)`: sync calls the method only
-  for a driver that supports the flag, so a child driver keeps its own `table-rows-sample` unless it declares the flag
-  too. `table-rows-sample` does not change and stays the fallback: sync uses it when the new method throws an
+  estimate) and `:truncation-size`; the options and the result are closed maps. List the flag in the driver's feature
+  map, so that a child driver inherits it. When a child must not inherit it, declare it for the parent only, with a
+  method that returns `(= driver :my-driver)`, as Postgres does for Redshift. `table-rows-sample` does not change and
+  stays the fallback: sync uses it when the new method throws an
   Exception that is not a connection failure, returns the wrong shape, or takes longer than the time limit of the
   fingerprint step's driver calls, and then for the rest of the run for that database. An Error, an interrupt and a
   connection failure are rethrown. Sync stores the method with each fingerprint, in
@@ -100,9 +100,9 @@ nav: false
   :values [...]}, :origin o, :parts {part o}}}}`, with only the parts it has. Of a fingerprint, only the global distinct
   count and nil fraction are taken; an answer with another fingerprint part is refused. The schemas are
   `:metabase.driver/table-statistics.options` and `:metabase.driver/table-statistics.result`, closed maps. The default
-  returns `{}`. The statistics depend on the engine's catalog, so declare the flag for the driver itself, as
-  `(= driver :my-driver)`: a child driver that does not declare it is not asked, and one that does may use the method
-  it inherits. Sync calls the method once for each table in the fingerprint step, with a time limit. When it throws,
+  returns `{}`. List the flag in the driver's feature map, so that a child driver inherits it. When a child must not
+  inherit it, declare it for the parent only, with a method that returns `(= driver :my-driver)`, as Postgres does for
+  Redshift. Sync calls the method once for each table in the fingerprint step, with a time limit. When it throws,
   takes longer than the limit, or takes more than a tenth of the limit, sync uses the sample alone for that database
   for the rest of the run; an Error or an interrupt instead fails the fingerprints of that table, and the next sync
   tries them again.
