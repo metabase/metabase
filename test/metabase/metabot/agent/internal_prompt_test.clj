@@ -169,6 +169,10 @@
                                                       :permission/metabot-sql-generation :no
                                                       :permission/metabot-other-tools    :no}}})
 
+(def ^:private classes-without-notebook-query
+  "The names of the `restricted-classes` that cannot build a notebook query."
+  #{"no NLQ" ":internal-sql" "discovery only" "discovery only, no other tools"})
+
 (defn- missing-names
   "The tool names and skill ids that the full class has and `class` does not."
   [class]
@@ -215,7 +219,7 @@
                        "In your first turn, load `create-sql-query` when you'll write SQL.\n")))
   (testing "a user with notebook queries loads the other query skills only when core is not enough"
     (doseq [[description class] (assoc restricted-classes "full" {})]
-      (is (= (not (contains? #{"no NLQ" ":internal-sql" "discovery only" "discovery only, no other tools"} description))
+      (is (= (not (contains? classes-without-notebook-query description))
              (str/includes? (render! class)
                             (str "load `construct-notebook-query-core` for a notebook query"
                                  (when-not (= "no SQL" description) ", and `create-sql-query` when you'll write SQL")
@@ -355,6 +359,17 @@
       (testing "the model still uses uncurated data, and still reports a more curated source that it did not use"
         (is (str/includes? prompt "If it finds nothing curated, fall back to the best uncurated candidate.\n"))
         (is (str/includes? prompt "a more curated source you didn't use"))))))
+
+(deftest internal-prompt-adds-the-unique-id-only-for-people-test
+  (doseq [[description class] (assoc restricted-classes "full" {})
+          :let [prompt (render! class)]]
+    (testing description
+      (testing "a user with notebook queries gets the ID rule for people"
+        (is (= (not (contains? classes-without-notebook-query description))
+               (str/includes? prompt (str "When it ranks people, such as customers, employees or users, break out on "
+                                          "their unique ID as well")))))
+      (testing "the rule is not for each entity whose name can repeat, such as a campaign"
+        (is (not (str/includes? prompt "different entities can share a name")))))))
 
 (def ^:private x-ray-limit
   "Use that tool only when the user explicitly asks for an X-ray or an automatic dashboard.")
