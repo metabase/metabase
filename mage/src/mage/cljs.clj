@@ -16,7 +16,7 @@
 
 (def ^:private default-release-version
   "Pinned `cljs_ts` release version used when auto-downloading managed binaries."
-  "0.1.4")
+  "0.1.6")
 
 (def ^:private release-repo "stasgavrylov/cljs-ts")
 
@@ -25,13 +25,15 @@
 
 (def ^:private pinned-release-digests
   "Committed per-platform SHA-256 digests for pinned `cljs_ts` releases."
-  {"0.1.4"
-   {"darwin-arm64" {::tarball "ebc0ed1edf85583b1a19e83e746c685b0e8f449132b25d1d6e72195cfb3f8b3d"
-                    ::binary  "8c82c607104f939012210eaebb8e12bef513040c69e673eed71be69014e807e9"}
-    "linux-x86_64" {::tarball "8412a5cbc0770ecf139498449f8998064608f2deb895e7077d0b8221c29f0083"
-                    ::binary  "59986264df94b5c9af9694dab4f7f37492069492548fcd1dcd4100985097153b"}
-    "linux-arm64"  {::tarball "271a63aead4ee5e74625d15300ad63e1b6e053af3c7754730ee5513346e36191"
-                    ::binary  "5cc5324175459d78ff5ca7bee39df8d80021e1ba77507abe277e91c1ba226b79"}}})
+  {"0.1.6"
+   {"darwin-arm64"  {::tarball "90873a30785a4fd487190ff8a68dc704da64a7fe51845c0a7f9d187651aa29c6"
+                     ::binary  "a4b82bcab453b4b92db72dc71170627052d7a765602d1d02d785047c21d5da84"}
+    "darwin-x86_64" {::tarball "5a34c17928aa6e1b0ffb448a8972116c69431c3846889b29bb74118b9bfec754"
+                     ::binary  "24c7206fc70e563c6ac571d8cd3fc005e4fae2625506d05067ff46cd5ad28091"}
+    "linux-x86_64"  {::tarball "28c2624517bb883b96036af7be86d8bdde01b3955cc9909fb2ef5684b0a9bffb"
+                     ::binary  "abb2c346ba886c5fbf068ed558fb6a52dee9115ff079e816cff4e0717788e4cc"}
+    "linux-arm64"   {::tarball "877b4bc93b224d9c53361ec637b01a5dd1a0822dbf872258384864f858aa7211"
+                     ::binary  "9aceef7cb8b9fdcf1794a2c677e8f0b28d0ed14ca506ff50c64f8ca4c561bca2"}}})
 
 (defn- unsupported-platform-error [os-name os-arch]
   (ex-info (str "Unsupported platform for prebuilt cljs_ts binary: " os-name " / " os-arch)
@@ -49,6 +51,7 @@
         arch (str/lower-case (or os-arch ""))]
     (cond
       (and (str/includes? os "mac") (#{"aarch64" "arm64"} arch))   "darwin-arm64"
+      (and (str/includes? os "mac") (#{"amd64" "x86_64"} arch))    "darwin-x86_64"
       (and (str/includes? os "linux") (#{"amd64" "x86_64"} arch))  "linux-x86_64"
       (and (str/includes? os "linux") (#{"aarch64" "arm64"} arch)) "linux-arm64"
       :else (throw (unsupported-platform-error os-name os-arch)))))
@@ -92,7 +95,7 @@
     (throw (ex-info (str "Invalid cljs_ts version: " (pr-str version))
                     {::version      version
                      :mage/error    (str "Invalid CLJS_TS_VERSION " (pr-str version)
-                                         ". Expected semantic version such as 0.1.4.")
+                                         ". Expected semantic version such as 0.1.6.")
                      :babashka/exit 1})))
   version)
 
