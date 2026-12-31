@@ -34,16 +34,16 @@
 (deftest sha256sums-test
   (let [hex-a  (apply str (repeat 64 \a))
         hex-b  (apply str (repeat 64 \b))
-        sample (str hex-a "  cljs-ts-v0.1.2-darwin-arm64.tar.gz\n"
+        sample (str hex-a "  cljs-ts-v0.1.3-darwin-arm64.tar.gz\n"
                     "malformed line\n"
-                    hex-b " *cljs-ts-v0.1.2-linux-x86_64.tar.gz\n")]
-    (is (= {"cljs-ts-v0.1.2-darwin-arm64.tar.gz" hex-a
-            "cljs-ts-v0.1.2-linux-x86_64.tar.gz" hex-b}
+                    hex-b " *cljs-ts-v0.1.3-linux-x86_64.tar.gz\n")]
+    (is (= {"cljs-ts-v0.1.3-darwin-arm64.tar.gz" hex-a
+            "cljs-ts-v0.1.3-linux-x86_64.tar.gz" hex-b}
            (cljs/sha256sums sample)))
     (is (= {} (cljs/sha256sums nil)))))
 
 (deftest version-from-output-test
-  (is (= "0.1.2" (cljs/version-from-output "cljs_ts 0.1.2\n")))
+  (is (= "0.1.3" (cljs/version-from-output "cljs_ts 0.1.3\n")))
   (is (= "0.2.3-rc1" (cljs/version-from-output "cljs_ts 0.2.3-rc1")))
   (is (nil? (cljs/version-from-output "not a version"))))
 
@@ -167,26 +167,26 @@
     (try
       (let [marker     (fs/file tmp "ext-executed.marker")
             fake-ext   (write-executable! (fs/file tmp "fake-ext")
-                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.2'\n"))
+                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.3'\n"))
             good-ext   (write-executable! (fs/file tmp "good-ext") "#!/bin/sh\necho 'good'\n")
             good-sha   (sha256-of-file good-ext)
-            pins       {"0.1.2" {"darwin-arm64" {:mage.cljs/binary good-sha}}}
+            pins       {"0.1.3" {"darwin-arm64" {:mage.cljs/binary good-sha}}}
             local-bin  (fs/file tmp "local-bin")
             downloaded (atom nil)]
         (is (= (str local-bin)
                (cljs/resolve-binary! {:env             {}
-                                      :version         "0.1.2"
+                                      :version         "0.1.3"
                                       :platform-suffix "darwin-arm64"
                                       :pinned-digests  pins
                                       :which-fn        (constantly (str fake-ext))
                                       :local-bin       (str local-bin)
                                       :download-fn     (fn [dest ver] (reset! downloaded [dest ver]) dest)})))
-        (is (= [(str local-bin) "0.1.2"] @downloaded))
+        (is (= [(str local-bin) "0.1.3"] @downloaded))
         (is (not (fs/exists? marker)) "tampered external PATH binary must not be executed")
         (reset! downloaded nil)
         (is (= (str good-ext)
                (cljs/resolve-binary! {:env             {}
-                                      :version         "0.1.2"
+                                      :version         "0.1.3"
                                       :platform-suffix "darwin-arm64"
                                       :pinned-digests  pins
                                       :which-fn        (constantly (str good-ext))
@@ -201,10 +201,10 @@
     (try
       (let [marker    (fs/file tmp "unsup-executed.marker")
             local-bin (write-executable! (fs/file tmp "local-cljs-ts")
-                                         (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.2'\n"))]
+                                         (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.3'\n"))]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unsupported platform"
                               (cljs/resolve-binary! {:env             {}
-                                                     :version         "0.1.2"
+                                                     :version         "0.1.3"
                                                      :platform-suffix "darwin-x86_64"
                                                      :which-fn        (constantly nil)
                                                      :local-bin       (str local-bin)})))
@@ -217,18 +217,18 @@
     (try
       (let [marker     (fs/file tmp "executed.marker")
             local-bin  (write-executable! (fs/file tmp "local-cljs-ts")
-                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.2'\n"))
+                                          (str "#!/bin/sh\ntouch " marker "\necho 'cljs_ts 0.1.3'\n"))
             downloaded (atom nil)]
         (is (= (str local-bin)
                (cljs/resolve-binary! {:env             {}
-                                      :version         "0.1.2"
+                                      :version         "0.1.3"
                                       :platform-suffix "darwin-arm64"
                                       :which-fn        (constantly (str local-bin))
                                       :local-bin       (str local-bin)
                                       :download-fn     (fn [dest ver]
                                                          (reset! downloaded [dest ver])
                                                          dest)})))
-        (is (= [(str local-bin) "0.1.2"] @downloaded))
+        (is (= [(str local-bin) "0.1.3"] @downloaded))
         (is (not (fs/exists? marker)) "tampered cached binary must not be executed"))
       (finally
         (fs/delete-tree tmp)))))
@@ -481,22 +481,37 @@
         (str "Expected ExceptionInfo for " (pr-str form)))))
 
 (deftest rspack-configs-share-cljs-output-excludes-test
-  (let [script (str "const assert = require('node:assert/strict');\n"
-                    "const { CLJS_OUTPUT_PATHS } = require('./frontend/build/shared/rspack/resolve-aliases');\n"
-                    "assert.equal(CLJS_OUTPUT_PATHS.length, 2);\n"
-                    "for (const f of ['./rspack.main.config.js', './rspack.static-viz.config.js',\n"
-                    "  './rspack.embedding-sdk-bundle.config.js', './rspack.embedding-sdk-package.config.js']) {\n"
-                    "  const mod = require(f);\n"
-                    "  const cfg = typeof mod === 'function' ? mod() : (Array.isArray(mod) ? mod[0] : mod);\n"
-                    "  const rule = cfg.module.rules.find((r) =>\n"
-                    "    r && r.exclude && r.test && String(r.test).includes('tsx'));\n"
-                    "  assert.ok(rule && Array.isArray(rule.exclude), f);\n"
-                    "  for (const p of CLJS_OUTPUT_PATHS) assert.ok(rule.exclude.includes(p), f + ' missing ' + p);\n"
-                    "  assert.ok(!rule.exclude.some((e) =>\n"
-                    "    e instanceof RegExp && e.test('/cljs-ts-mage/src/a.ts')), f);\n"
-                    "}\n")
-        {:keys [exit err]} (p/sh {:dir u/project-root-directory :continue true} "node" "-e" script)]
-    (is (zero? exit) err)))
+  (let [aliases-file (fs/file u/project-root-directory
+                              "frontend" "build" "shared" "rspack" "resolve-aliases.js")
+        aliases-src  (slurp aliases-file)
+        configs      ["rspack.main.config.js"
+                      "rspack.static-viz.config.js"
+                      "rspack.embedding-sdk-bundle.config.js"
+                      "rspack.embedding-sdk-package.config.js"]]
+    (is (str/includes? aliases-src "const CLJS_OUTPUT_PATHS = [CLJS_SRC_PATH, CLJS_SRC_PATH_DEV];"))
+    (doseq [config configs]
+      (let [src (slurp (fs/file u/project-root-directory config))]
+        (is (str/includes? src "CLJS_OUTPUT_PATHS") (str config " must import CLJS_OUTPUT_PATHS"))
+        (is (str/includes? src "...CLJS_OUTPUT_PATHS") (str config " must spread CLJS_OUTPUT_PATHS in exclude"))
+        (is (not (str/includes? src "/node_modules|cljs/"))
+            (str config " must not use broad /node_modules|cljs/ regex"))))
+    (when (fs/directory? (fs/file u/project-root-directory "node_modules" "@rspack" "core"))
+      (let [script (str "const assert = require('node:assert/strict');\n"
+                        "const { CLJS_OUTPUT_PATHS } = require('./frontend/build/shared/rspack/resolve-aliases');\n"
+                        "assert.equal(CLJS_OUTPUT_PATHS.length, 2);\n"
+                        "for (const f of ['./rspack.main.config.js', './rspack.static-viz.config.js',\n"
+                        "  './rspack.embedding-sdk-bundle.config.js', './rspack.embedding-sdk-package.config.js']) {\n"
+                        "  const mod = require(f);\n"
+                        "  const cfg = typeof mod === 'function' ? mod() : (Array.isArray(mod) ? mod[0] : mod);\n"
+                        "  const rule = cfg.module.rules.find((r) =>\n"
+                        "    r && r.exclude && r.test && String(r.test).includes('tsx'));\n"
+                        "  assert.ok(rule && Array.isArray(rule.exclude), f);\n"
+                        "  for (const p of CLJS_OUTPUT_PATHS) assert.ok(rule.exclude.includes(p), f);\n"
+                        "  assert.ok(!rule.exclude.some((e) =>\n"
+                        "    e instanceof RegExp && e.test('/cljs-ts-mage/src/a.ts')), f);\n"
+                        "}\n")
+            {:keys [exit err]} (p/sh {:dir u/project-root-directory :continue true} "node" "-e" script)]
+        (is (zero? exit) err)))))
 
 (deftest generated-node-test-runner-rejects-zero-tests-test
   (let [tmp (fs/create-temp-dir {:prefix "mage-cljs-zero-tests-"})]

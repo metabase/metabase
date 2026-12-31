@@ -16,7 +16,7 @@
 
 (def ^:private default-release-version
   "Pinned `cljs_ts` release version used when auto-downloading managed binaries."
-  "0.1.2")
+  "0.1.3")
 
 (def ^:private release-repo "stasgavrylov/cljs-ts")
 
@@ -25,13 +25,13 @@
 
 (def ^:private pinned-release-digests
   "Committed per-platform SHA-256 digests for pinned `cljs_ts` releases."
-  {"0.1.2"
-   {"darwin-arm64" {::tarball "da1267158cf9e535c1aa4e92df6e55eee7affd44bdad9ef396bc89f4cb4e2d16"
-                    ::binary  "7886556882dcb652d1246a60eb7bdd82c14648a4c2c9fd4ea843cb8c578cc614"}
-    "linux-x86_64" {::tarball "c132cf030720151a01665ca9cd0122f869fc75a4612213186ed8d7115aa7a186"
-                    ::binary  "0e53f56b3649b122d2b4dedb21dd1ae76fbddde31aaa4dd16e5102f02f1031bd"}
-    "linux-arm64"  {::tarball "b38c2480917dcd7ca212bed1779ae4d3972d8103fcff749a1047fde408810fa1"
-                    ::binary  "10f71f4ea9b91bea1f63684dccb635e0474c9797c53950ff95b447a0fb2c2bf5"}}})
+  {"0.1.3"
+   {"darwin-arm64" {::tarball "dc97a907c67388499961300835e0bd0b2cf7ff0f64ca0c43f40b195eb363d474"
+                    ::binary  "0ee79c8ec1c5cad4965310a7a72d2f88c0a4861b557884cf3f94d80eeae1780c"}
+    "linux-x86_64" {::tarball "3fe4d69ca4823bdb689abc08516fd4cd99172950d64f0bb640adfe5648d7680a"
+                    ::binary  "90dada1697280dd1249375bf1a9e84664d885e1b162c03895d63ad79ed402115"}
+    "linux-arm64"  {::tarball "2b55c20d041403e915959803577b6e4c51131d750a9a53ec5eb7b3c4e1bcb0e8"
+                    ::binary  "02619d241c4ddede452d46bff3591384d7d899b8491b2a19657b8f31a77e0e7d"}}})
 
 (defn- unsupported-platform-error [os-name os-arch]
   (ex-info (str "Unsupported platform for prebuilt cljs_ts binary: " os-name " / " os-arch)
@@ -92,7 +92,7 @@
     (throw (ex-info (str "Invalid cljs_ts version: " (pr-str version))
                     {::version      version
                      :mage/error    (str "Invalid CLJS_TS_VERSION " (pr-str version)
-                                         ". Expected semantic version such as 0.1.2.")
+                                         ". Expected semantic version such as 0.1.3.")
                      :babashka/exit 1})))
   version)
 
