@@ -1,0 +1,17 @@
+id: pr-91309-worktree-tables-page
+title: "#91309: [11 of 12] Add the worktree tables page"
+set: held-out
+source: >-
+  An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
+  items before reading any output of the skill on it.
+notes: >-
+  Held out: the skill is not edited to fit this case. The expected items come from the designer's list in
+  held-out-pr-91309.md.
+input:
+  kind: pr
+  pr: 91309
+  base: 2ef66c31a636ba1a5df1857c29fc327c3f673781
+  head: 1f53d491225f67c5a98d94d5169adeb3c6d3e151
+  screenshots: []
+expect: []
+reject: []

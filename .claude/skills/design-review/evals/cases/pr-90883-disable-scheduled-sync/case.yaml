@@ -1,0 +1,17 @@
+id: pr-90883-disable-scheduled-sync
+title: "#90883: Allow disabling scheduled metadata sync per database"
+set: held-out
+source: >-
+  An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
+  items before reading any output of the skill on it.
+notes: >-
+  Held out: the skill is not edited to fit this case. The expected items come from the designer's list in
+  held-out-pr-90883.md.
+input:
+  kind: pr
+  pr: 90883
+  base: 20ac13d6f4dd3d55b8f6fc13f5a702b2d8e62546
+  head: 0d51559b7f76aa08692ff4f35a14a46751eb9c78
+  screenshots: []
+expect: []
+reject: []

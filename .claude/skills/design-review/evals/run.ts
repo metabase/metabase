@@ -210,7 +210,8 @@ function lint(cases: Case[], skillText: string): string[] {
         at(`${item.id}: why is empty`);
       }
     }
-    if (c.expect.length + c.reject.length === 0) {
+    // A held-out case is reviewed before the designer's list of its problems becomes its items.
+    if (c.set !== "held-out" && c.expect.length + c.reject.length === 0) {
       at("a case needs at least one expect or reject item");
     }
   }
