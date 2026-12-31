@@ -19,6 +19,17 @@ on:
         required: false
         type: string
         default: '["ee", "oss"]'
+      backend-selection-base:
+        description: Exact base SHA for an eligible first attempt. Empty keeps original selection.
+        type: string
+        default: ""
+    outputs:
+      backend-selection-id:
+        description: Verified backend test selection artifact ID.
+        value: ${{ jobs.build.outputs.backend-selection-id }}
+      backend-selection-digest:
+        description: SHA-256 of the backend test selection file.
+        value: ${{ jobs.build.outputs.backend-selection-digest }}
 
 jobs:
   build:
@@ -28,7 +39,15 @@ jobs:
     strategy:
       matrix:
         edition: ${{ fromJSON(inputs.editions) }}
+    outputs:
+      backend-selection-id: ${{ steps.upload-selection.outcome == 'success' && steps.upload-selection.outputs.artifact-id || '' }}
+      backend-selection-digest: ${{ steps.upload-selection.outcome == 'success' && steps.selection.outputs.digest || '' }}
     steps:
+      - name: Record selection time budget
+        if: ${{ matrix.edition == 'ee' && inputs.backend-selection-base != '' && github.run_attempt == '1' }}
+        id: selection-start
+        continue-on-error: true
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Prepare front-end environment
         uses: ./.github/actions/prepare-frontend
@@ -52,3 +71,22 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
+      - name: Compute backend test selection
+        id: selection
+        if: ${{ steps.selection-start.outcome == 'success' }}
+        continue-on-error: true
+        run: timeout --kill-after=10s 110s bash .github/scripts/backend-test-selection.sh produce
+        env:
+          BACKEND_SELECTION_STARTED: ${{ steps.selection-start.outputs.started }}
+          BACKEND_SELECTION_BASE: ${{ inputs.backend-selection-base }}
+      - name: Upload backend test selection
+        id: upload-selection
+        if: ${{ steps.selection.outcome == 'success' && steps.selection.outputs.file != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-selection-${{ github.run_attempt }}
+          path: ${{ steps.selection.outputs.file }}
+          if-no-files-found: error
+          retention-days: 1

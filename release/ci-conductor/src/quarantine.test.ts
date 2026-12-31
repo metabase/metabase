@@ -7,6 +7,9 @@ import {
   mock,
   spyOn,
 } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type { NormalizedTest } from "./contract.ts";
 import * as retry from "./fetchWithRetry.ts";
@@ -14,6 +17,8 @@ import {
   type FailedTest,
   type GateResult,
   type QuarantineEntry,
+  type QuarantineReport,
+  applyQuarantineGate,
   checkQuarantineGate,
   compareFailedToQuarantine,
   fetchQuarantine,
@@ -654,5 +659,141 @@ describe("checkQuarantineGate", () => {
     const { result } = await withList({ tests: [] }, () => gate("e2e"));
 
     expect(result.shouldFail).toBe(true);
+  });
+
+  it("writes structured quarantine reports for enforcing, dry-run, suite-glob, and inconclusive branches without altering exitCode", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "quarantine-report-"));
+    const originalExitCode = process.exitCode;
+    const originalLog = console.log;
+    const originalError = console.error;
+    console.log = () => {};
+    console.error = () => {};
+    try {
+      const readReport = (name: string): QuarantineReport =>
+        JSON.parse(readFileSync(join(dir, name), "utf8"));
+
+      // 1. Enforcing mixed per-ID quarantined and unquarantined
+      process.exitCode = 0;
+      await withList(
+        {
+          tests: [quarantined("a", "metabase.a-test", "")],
+          suites: [],
+        },
+        () =>
+          applyQuarantineGate({
+            suite: "be-tests-mysql-9-ee",
+            failures: [
+              failed("a", "metabase.a-test", ""),
+              failed("b", "metabase.b-test", ""),
+            ],
+            baseUrl: "https://ci-conductor.example",
+            secret: "shh",
+            dryRun: false,
+            reportPath: join(dir, "enforcing.json"),
+          }),
+      );
+      expect(process.exitCode).toBe(1);
+      expect(readReport("enforcing.json")).toEqual({
+        schema: 1,
+        status: "evaluated",
+        suite: "be-tests-mysql-9-ee",
+        configured_enforce: true,
+        dry_run: false,
+        should_fail: true,
+        enforced: true,
+        inconclusive: false,
+        reason: "1 of 2 failure(s) are NOT quarantined",
+        suite_exempt_glob: null,
+        quarantined: [
+          { file_path: "", test_path: "metabase.a-test", test_name: "a" },
+        ],
+        unquarantined: [
+          { file_path: "", test_path: "metabase.b-test", test_name: "b" },
+        ],
+      });
+
+      // 2. Dry-run failure preserves configured_enforce=false, should_fail=true, enforced=false
+      process.exitCode = 0;
+      await withList({ tests: [], suites: [] }, () =>
+        applyQuarantineGate({
+          suite: "be-tests-java-25-ee",
+          failures: [failed("b", "metabase.b-test", "")],
+          baseUrl: "https://ci-conductor.example",
+          secret: "shh",
+          dryRun: true,
+          reportPath: join(dir, "dry-run.json"),
+        }),
+      );
+      expect(process.exitCode).toBe(0);
+      expect(readReport("dry-run.json")).toMatchObject({
+        configured_enforce: false,
+        dry_run: true,
+        should_fail: true,
+        enforced: false,
+        inconclusive: false,
+      });
+
+      // 3. Suite-level glob exemption
+      process.exitCode = 0;
+      await withList({ tests: [], suites: ["mysql-9"] }, () =>
+        applyQuarantineGate({
+          suite: "be-tests-mysql-9-ee",
+          failures: [failed("b", "metabase.b-test", "")],
+          baseUrl: "https://ci-conductor.example",
+          secret: "shh",
+          dryRun: false,
+          reportPath: join(dir, "suite-glob.json"),
+        }),
+      );
+      expect(process.exitCode).toBe(0);
+      expect(readReport("suite-glob.json")).toMatchObject({
+        should_fail: false,
+        enforced: false,
+        inconclusive: false,
+        suite_exempt_glob: "mysql-9",
+      });
+
+      // 4. Inconclusive (missing baseUrl)
+      process.exitCode = 0;
+      await applyQuarantineGate({
+        suite: "be-tests-mysql-9-ee",
+        failures: [failed("b", "metabase.b-test", "")],
+        baseUrl: undefined,
+        secret: undefined,
+        dryRun: false,
+        reportPath: join(dir, "inconclusive.json"),
+      });
+      expect(process.exitCode).toBe(1);
+      expect(readReport("inconclusive.json")).toMatchObject({
+        configured_enforce: true,
+        should_fail: true,
+        enforced: true,
+        inconclusive: true,
+        unquarantined: [
+          { file_path: "", test_path: "metabase.b-test", test_name: "b" },
+        ],
+      });
+
+      // 5. Unwritable report path does not throw or alter exitCode
+      const blocker = join(dir, "not-a-dir");
+      writeFileSync(blocker, "x");
+      process.exitCode = 0;
+      await withList({ tests: [], suites: ["mysql-9"] }, () =>
+        applyQuarantineGate({
+          suite: "be-tests-mysql-9-ee",
+          failures: [failed("b", "metabase.b-test", "")],
+          baseUrl: "https://ci-conductor.example",
+          secret: "shh",
+          dryRun: false,
+          reportPath: join(blocker, "child", "report.json"),
+        }),
+      );
+      expect(process.exitCode).toBe(0);
+    } finally {
+      console.log = originalLog;
+      console.error = originalError;
+      process.exitCode = originalExitCode;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -29,7 +29,31 @@ runs:
     - name: Fail incomplete test runs
       if: ${{ inputs.incomplete-run == 'true' }}
       shell: bash
+      env:
+        CI_CONDUCTOR_TEST_SUITE: ${{ inputs.test-suite }}
+        CONFIGURE_ENFORCE: ${{ inputs.enforce-quarantine == 'true' }}
       run: |
+        if [ -n "${CI_CONDUCTOR_QUARANTINE_REPORT_PATH:-}" ]; then
+          mkdir -p "$(dirname "$CI_CONDUCTOR_QUARANTINE_REPORT_PATH")" || true
+          tmp="${CI_CONDUCTOR_QUARANTINE_REPORT_PATH}.tmp.$$"
+          jq -n \
+            --arg suite "$CI_CONDUCTOR_TEST_SUITE" \
+            --argjson configured_enforce "$CONFIGURE_ENFORCE" \
+            '{
+              schema: 1,
+              status: "incomplete-run",
+              suite: $suite,
+              configured_enforce: $configured_enforce,
+              dry_run: ($configured_enforce | not),
+              should_fail: true,
+              enforced: true,
+              inconclusive: false,
+              reason: "incomplete test run",
+              suite_exempt_glob: null,
+              quarantined: [],
+              unquarantined: []
+            }' > "$tmp" && mv -f "$tmp" "$CI_CONDUCTOR_QUARANTINE_REPORT_PATH" || rm -f "$tmp"
+        fi
         echo '::error::The test run did not finish.'
         exit 1
     - name: Prepare CI Conductor

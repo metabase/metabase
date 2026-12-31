@@ -51,7 +51,8 @@
                       metabase.core.modules-test
                       metabase.core.kondo-ratchet-test
                       metabase.core.kondo-ratchet-check-test
-                      metabase.core.namespace-uniqueness-test])]]
+                      metabase.core.namespace-uniqueness-test
+                      dev.backend-test-selection-test])]]
              calls)))
     (testing "the failed suite is reported"
       (is (= ["migrations"] failed))
