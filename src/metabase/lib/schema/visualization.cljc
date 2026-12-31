@@ -16,24 +16,10 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.performance :as perf]))
 
-(defn- schema-validator
-  "A validator of the compiled `schema` that keeps the registry `schema` was compiled with."
-  [schema]
-  ;; Each compilation makes new schema objects, which aren't `=` to the ones before, so keying the registry cache by them
-  ;; would add entries on every compilation and never free their keys. A form is the same every time, but it means the
-  ;; same schema only in the default registry: serialization compiles these schemas with
-  ;; [[metabase.lib.schema.id/external-registry]].
-  (if (identical? (mc/-registry (mc/options schema)) mc/default-registry)
-    (mr/validator (mc/form schema))
-    #_{:clj-kondo/ignore [:discouraged-var]}
-    (mc/validator schema)))
-
 (defn- drop-invalid-settings
   "The interceptor of the settings map `schema` that drops the values that don't match the schemas of its entries."
   [schema _options]
-  (let [validators (into {}
-                         (map (fn [[k _props value-schema]] [k (schema-validator value-schema)]))
-                         (mc/children schema))]
+  (let [validators (into {} (map (fn [[k _props value-schema]] [k (mr/validator value-schema)])) (mc/children schema))]
     {:leave (fn [m]
               (if (map? m)
                 (reduce-kv (fn [m k valid?]
@@ -186,7 +172,7 @@
      legacy MBQL reference normalized by `key-schema`; nil for one that isn't valid."
      [key-schema]
      (let [decode (mc/decoder key-schema (mtx/transformer {:name :normalize}))
-           valid? (schema-validator key-schema)]
+           valid? (mr/validator key-schema)]
        (u.memo/fast-bounded
         (fn [k]
           (let [decoded (json/decode k)]

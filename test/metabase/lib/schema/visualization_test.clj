@@ -264,7 +264,9 @@
   (testing "compiling the normalizer again adds nothing to the validator cache (#91531)"
     (doseq [schema [::lib.schema.visualization/visualization-settings external-visualization-settings]]
       (testing (pr-str schema)
-        (let [compile-normalizer #(mc/decoder schema (mtx/transformer {:name :normalize}))]
+        ;; a `:ref` is only compiled when it first decodes a value
+        (let [compile-normalizer #((mc/decoder schema (mtx/transformer {:name :normalize}))
+                                   {:column_settings {"[\"name\",\"ID\"]" {:column_title "ID"}}})]
           (compile-normalizer)
           (is (= 0 (with-returning-cache-miss-count
                      (compile-normalizer)))))))))

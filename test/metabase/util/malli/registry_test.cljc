@@ -82,6 +82,34 @@
 (mr/def ::int
   :int)
 
+(mr/def ::id
+  :int)
+
+(mr/def ::exported-id
+  :string)
+
+(defn- compiled-id-schema
+  "`[:maybe ::id]`, compiled anew with `definitions` as its local registry."
+  [definitions]
+  (first (mc/children (mc/schema [:schema {:registry definitions} [:maybe ::id]]))))
+
+(deftest ^:parallel validator-compiled-schema-test
+  (testing "a compiled schema is validated by the definitions of the registry it was compiled with"
+    (are [expected schema] (= expected (map (mr/validator schema) [1 "a" :a nil]))
+      [true  false false true] (mc/schema [:maybe ::id])
+      [false true  false true] (compiled-id-schema {::id ::exported-id})
+      [false false true  true] (compiled-id-schema {::id :keyword})
+      [true  false false true] [:maybe ::id])))
+
+(deftest ^:parallel validator-compiled-schema-cache-test
+  (testing "compiling the same schema again adds nothing to the validator cache (#91531)"
+    (doseq [compile-schema [#(mc/schema [:maybe ::id])
+                            #(compiled-id-schema {::id ::exported-id})]]
+      (mr/validator (compile-schema))
+      (let [schema (compile-schema)]
+        (is (= 0 (with-returning-cache-miss-count
+                   (mr/validator schema))))))))
+
 (deftest ^:parallel explainer-test
   (is (= ["should be an integer"]
          (me/humanize (mr/explain ::int "1"))
