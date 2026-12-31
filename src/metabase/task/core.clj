@@ -11,6 +11,7 @@
   add-job-listener!
   add-trigger!
   add-trigger-listener!
+  await-running-jobs
   defjob
   defjob-type
   delete-all-triggers-of-job!

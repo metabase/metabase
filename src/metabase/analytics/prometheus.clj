@@ -365,10 +365,14 @@
   (global-system/mutable-component-handle ::system (constantly nil)))
 
 (defn setup!
-  "Start the prometheus metric collector and web-server. Port is optional, read from `MB_PROMETHEUS_SERVER_PORT`"
+  "Start the prometheus metric collector and web-server. Port is optional, read from `MB_PROMETHEUS_SERVER_PORT`.
+  A [[global-system/resume!]] can give another `:port`."
   ([] (setup! (parse (System/getenv "MB_PROMETHEUS_SERVER_PORT"))))
   ([port]
-   (global-system/start! system-component #(start-system! port) #(stop-system! %))
+   (global-system/start! system-component
+                         #(start-system! port)
+                         #(stop-system! %)
+                         {:resume (fn [_stopped-system settings] (start-system! (:port settings port)))})
    nil))
 
 (defn observe-initial-values

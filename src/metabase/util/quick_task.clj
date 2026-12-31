@@ -7,7 +7,8 @@
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.util.concurrent Callable Executors ExecutorService Future FutureTask ThreadFactory TimeUnit TimeoutException)))
+   (java.util.concurrent Callable Executors ExecutorService Future FutureTask ThreadFactory ThreadPoolExecutor TimeUnit
+                         TimeoutException)))
 
 (set! *warn-on-reflection* true)
 
@@ -107,3 +108,25 @@
   Returns the `Future` of the task."
   ^Future [^Callable f]
   (submit-task-on! @executor f))
+
+(defn await-idle
+  "Wait up to `timeout-ms` for every task of [[submit-task!]] to finish, with the tasks that those submit, and return
+  whether they did. Does not cover the executors that callers pass to [[submit-task-on!]]."
+  [timeout-ms]
+  (let [timer (u/start-timer)]
+    (loop []
+      (if-not (realized? executor)
+        true
+        (let [^ThreadPoolExecutor pool @executor
+              ;; it runs on the pool's only thread, so an empty queue then means that no task is left
+              idle? (.submit pool ^Callable #(.isEmpty (.getQueue pool)))
+              left  (- (long timeout-ms) (long (u/since-ms timer)))
+              state (try
+                      (.get idle? (max 0 left) TimeUnit/MILLISECONDS)
+                      (catch TimeoutException _
+                        (.cancel idle? false)
+                        ::timed-out))]
+          (cond
+            (= ::timed-out state) false
+            state                 true
+            :else                 (recur)))))))

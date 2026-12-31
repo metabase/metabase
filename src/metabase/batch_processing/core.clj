@@ -8,6 +8,7 @@
 (p/import-vars
  [metabase.batch-processing.impl
   flush!
+  flush-all!
   shutdown!
   start!
   submit!

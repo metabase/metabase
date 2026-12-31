@@ -497,6 +497,7 @@
    :api  #{metabase.batch-processing.core
            metabase.batch-processing.init}
    :uses #{app-db
+           global-system
            parameters.schema
            query-processor.cache-backend
            settings

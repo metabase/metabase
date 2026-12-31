@@ -1,12 +1,15 @@
 (ns metabase.core.core
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.tools.trace :as trace]
    [environ.core :as env]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
+   [metabase.api-keys.usage :as api-keys.usage]
    [metabase.api-routes.core :as api-routes]
    [metabase.app-db.core :as mdb]
+   [metabase.batch-processing.core :as batch-processing]
    [metabase.classloader.core :as classloader]
    [metabase.cloud-migration.core :as cloud-migration]
    [metabase.config.core :as config]
@@ -22,6 +25,7 @@
    [metabase.llm.startup :as llm.startup]
    [metabase.logger.core :as logger]
    [metabase.mcp.http-handler :as mcp.http-handler]
+   [metabase.mq.core :as mq]
    [metabase.notification.core :as notification]
    [metabase.oauth-server.api :as oauth-server.api]
    [metabase.plugins.core :as plugins]
@@ -29,6 +33,8 @@
    [metabase.queue-listener.core :as queue-listener]
    [metabase.sample-data.core :as sample-data]
    [metabase.search.embeddings.startup :as embeddings.startup]
+   [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.task.search-index :as search.task]
    [metabase.server.core :as server]
    [metabase.settings.core :as setting]
    [metabase.setup.core :as setup]
@@ -39,6 +45,7 @@
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.util.quick-task :as quick-task]
    [metabase.util.system-info :as u.system-info]
    [metabase.warehouses.models.database :as database])
   (:import
@@ -108,17 +115,44 @@
 ;; The halt orders only what it stops. While a step in [[shutdown-steps]] stops a component before the halt, that list's
 ;; order decides for it, so these edges take effect as steps move into the halt.
 (def ^:private system-dependencies
-  "Component key -> the keys of the components it uses, each of which [[global-system/halt!]] stops after it."
-  {:metabase.server.instance/server #{:metabase.analytics.prometheus/system
+  "Component key -> the keys of the components it uses, each of which [[global-system/halt!]] and
+  [[global-system/suspend!]] stop after it."
+  {;; requests record analytics events, schedule jobs and queue search updates
+   :metabase.server.instance/server #{:metabase.analytics.metaplow/workers
+                                      :metabase.app-db.connection/application-db
+                                      :metabase.analytics.prometheus/system
+                                      ::background-work
                                       :metabase.driver.sql-jdbc.connection/pools
+                                      :metabase.queue-listener.core/listeners
+                                      :metabase.task.impl/scheduler
                                       :metabase.tracing.core/otel-sdk}
-   :metabase.search.core/engine-refresh #{:metabase.analytics.prometheus/system}
-   ;; scheduled jobs run queries and record traces and metrics
+   ;; notifications run queries and record traces and metrics, and messages go to the scheduler, which must not name
+   ;; this in turn: a suspend lets the running jobs finish before it stops anything
+   ::background-work #{:metabase.analytics.metaplow/workers
+                       :metabase.analytics.prometheus/system
+                       :metabase.app-db.connection/application-db
+                       :metabase.driver.sql-jdbc.connection/pools
+                       :metabase.search.lease/coordination-pool
+                       :metabase.task.impl/scheduler
+                       :metabase.tracing.core/otel-sdk}
+   :metabase.search.core/engine-refresh #{:metabase.analytics.prometheus/system
+                                          :metabase.app-db.connection/application-db}
+   :metabase.search.lease/coordination-pool #{:metabase.app-db.connection/application-db}
+   :metabase.search.worktree/build-executor #{:metabase.app-db.connection/application-db}
+   :metabase.search.worktree/rebuild-executor #{:metabase.app-db.connection/application-db}
+   :metabase.change-log.numbering/numbering #{:metabase.app-db.connection/application-db}
+   :metabase.premium-features.token-check/refresher #{:metabase.app-db.connection/application-db}
+   ;; scrapes collect from the app DB
+   :metabase.analytics.prometheus/system #{:metabase.app-db.connection/application-db}
+   ;; scheduled jobs run queries, feed the queue listeners, and record traces and metrics
    :metabase.task.impl/scheduler    #{:metabase.analytics.prometheus/system
+                                      :metabase.app-db.connection/application-db
                                       :metabase.driver.sql-jdbc.connection/pools
+                                      :metabase.queue-listener.core/listeners
                                       :metabase.tracing.core/otel-sdk}
    ;; the field-value listener runs warehouse queries, and the search listener records traces and metrics
    :metabase.queue-listener.core/listeners #{:metabase.analytics.prometheus/system
+                                             :metabase.app-db.connection/application-db
                                              :metabase.driver.sql-jdbc.connection/pools
                                              :metabase.tracing.core/otel-sdk}
    ;; each send records metrics
@@ -212,7 +246,10 @@
   "General application shutdown function which should be called once at application shutdown."
   []
   (log/info "Metabase Shutting Down ...")
-  (let [failures (u/run-each! (for [[step thunk] (shutdown-steps)]
+  ;; the steps need components that a suspend stops
+  (let [steps    (when-not (global-system/suspended?)
+                   (shutdown-steps))
+        failures (u/run-each! (for [[step thunk] steps]
                                 [step (fn []
                                         (try
                                           (thunk)
@@ -222,6 +259,96 @@
     (if (seq failures)
       (log/warnf "Metabase Shutdown COMPLETE, with %d failed steps" (count failures))
       (log/info "Metabase Shutdown COMPLETE"))))
+
+(def ^:private running-work-timeout-ms (u/minutes->ms 1))
+
+(defn- finish-in-time!
+  "Call `thunk`, which finishes `what`. Throws if that takes over `timeout-ms`, or if `thunk` returns false."
+  [what timeout-ms thunk]
+  (let [result (future (thunk))]
+    (when (contains? #{false ::timed-out} (deref result timeout-ms ::timed-out))
+      (future-cancel result)
+      (throw (ex-info (format "Cannot suspend, because %s did not finish within %d ms" what timeout-ms) {})))))
+
+(defn- finish-background-work!
+  "Finish the work that Metabase has accepted and keeps only in memory, all of which needs the app DB.
+  Throws if any one kind takes over a minute.
+  Leaves out what runs on a `future` or on an executor of its own, such as a search index rebuild or an email about an
+  alert: those threads go on after a resume, but fail if they use the app DB before it."
+  []
+  (let [timeout-ms running-work-timeout-ms]
+    ;; each kind can add work of the kinds after it
+    (doseq [[what thunk] [["syncing databases"           #(quick-task/await-idle timeout-ms)]
+                          ["sending notifications"       #(notification/await-idle timeout-ms)]
+                          ["writing batches"             #(batch-processing/flush-all!)]
+                          ["recording API key usage"     #(api-keys.usage/flush-pending-writes!)]
+                          ["handling queued messages"    #(mq/await-idle! timeout-ms)]
+                          ;; stopping the queue listener drops the updates that it has taken and not yet applied
+                          ["updating the search index"   #(search.ingestion/await-pending-updates! timeout-ms)]]]
+      (finish-in-time! what timeout-ms thunk))))
+
+;; Holds nothing. It exists for its stop, which a suspend runs between those of the components that add background work
+;; and those of the components that the work uses. A shutdown has steps of its own for that work.
+(def ^:private background-work-component
+  (global-system/mutable-component-handle ::background-work (constantly nil)))
+
+(defn- finish-background-work-on-suspend! []
+  (global-system/ensure-started! background-work-component
+                                 (constantly true)
+                                 (fn [_] (finish-background-work!))
+                                 {:suspend-only? true}))
+
+(defn suspend!
+  "Stop the web server, the app DB pools and everything else the global system runs, until [[resume!]].
+  Loaded code, caches and an in-memory app DB stay in the process.
+  Scheduled jobs already running, database syncs, notifications, queued messages and search updates each get a minute to
+  finish first, and requests get MB_JETTY_STOP_TIMEOUT.
+  No endpoint or setting may call this.
+  Throws and leaves Metabase running if the system has halted, or if that work does not finish in time.
+  Work that a request adds after that gets another minute, once the web server has stopped. If it does not finish, or a
+  component fails to stop, this throws once the rest have stopped, and [[resume!]] can start them all again. By then no
+  component can start, so work that is the first to need one fails: send no requests during a suspend."
+  []
+  ;; checked first, since a refused suspend could not take the scheduler out of standby
+  (global-system/check-can-suspend!)
+  (log/info "Suspending Metabase ...")
+  (finish-in-time! "the first build of the search index" running-work-timeout-ms search.task/wait-for-init!)
+  ;; stopping the scheduler does not wait for running jobs
+  (task/standby-scheduler!)
+  (try
+    (finish-in-time! "running scheduled jobs" running-work-timeout-ms
+                     #(task/await-running-jobs running-work-timeout-ms))
+    ;; now, while the work can still start a component that it needs; the suspend does it again for the last requests
+    (finish-background-work!)
+    (catch Throwable e
+      (task/start-scheduler!)
+      (throw e)))
+  (global-system/suspend! system-dependencies)
+  (log/info "Metabase is suspended"))
+
+(def ^:private resume-option->component
+  {:web-server :metabase.server.instance/server
+   :app-db     :metabase.app-db.connection/application-db
+   :prometheus :metabase.analytics.prometheus/system})
+
+(defn resume!
+  "Start again what [[suspend!]] stopped, with the settings of this copy of the process. Options:
+
+  - `:web-server` is a map with the `:port` to listen on.
+  - `:app-db` is a map of `:mb-db-*` keys, such as `:mb-db-dbname`, that replace the environment variables of those
+    names. That app DB must be of the same type, and have the contents the suspended one had.
+  - `:prometheus` is a map with the `:port` to serve metrics on.
+
+  What an option leaves out comes from the environment, and not from an earlier resume.
+  If a start throws, Metabase is suspended again, and can be resumed with the same options or others."
+  [& [options]]
+  (when-let [unknown (seq (remove resume-option->component (keys options)))]
+    (throw (ex-info (str "Unknown resume options: " (pr-str unknown)) {:unknown unknown})))
+  (log/info "Resuming Metabase ...")
+  (global-system/resume! (set/rename-keys options resume-option->component))
+  ;; the metrics registry is a new one
+  (analytics.core/observe-initial-values)
+  (log/info "Metabase has resumed"))
 
 (defenterprise ensure-audit-db-installed!
   "OSS implementation of `audit-db/ensure-db-installed!`, which is an enterprise feature, so does nothing in the OSS
@@ -350,6 +477,7 @@
   (init-status/set-progress! 0.95)
   (task/start-scheduler!)
   (queue-listener/start-listeners!)
+  (finish-background-work-on-suspend!)
   (init-status/set-complete!)
   (log/info "Metabase Initialization COMPLETE"))
 

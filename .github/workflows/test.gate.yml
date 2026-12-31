@@ -19,6 +19,10 @@ name: Test gate
 # `ci:run-all` label. The top diffs against `diff-base`, the newest base-branch
 # commit its merge commit contains, so the whole stack decides what runs and not
 # just the top PR's own slice.
+#
+# `vars.CI_CRAC_ENABLED` turns the CRaC mode (`crac`) on for pull requests, except
+# those into release branches. While it is off, a branch can turn the mode on for
+# itself by adding its name to ON_FOR_BRANCHES.
 on:
   workflow_call:
     inputs:
@@ -63,6 +67,11 @@ on:
           stack, to the newest base-branch commit its merge commit contains. Callers that narrow by
           diff should diff the checkout against it when it is set.
         value: ${{ jobs.should-run.outputs.diff-base }}
+      crac:
+        description: >-
+          'true' when a job that makes or restores a CRaC image should do so, and should install the
+          CRaC JDK (the `crac-jdk` input of prepare-backend and prepare-jdk).
+        value: ${{ jobs.should-run.outputs.crac }}
 
 jobs:
   should-run:
@@ -75,7 +84,24 @@ jobs:
       diff-base: ${{ steps.diff-base.outputs.sha }}
       matched: ${{ steps.match.outputs.matched }}
       any: ${{ steps.match.outputs.any }}
+      crac: ${{ steps.crac.outputs.crac }}
     steps:
+      - name: Decide the CRaC mode
+        id: crac
+        env:
+          ENABLED: ${{ vars.CI_CRAC_ENABLED }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          # Head branches, separated by spaces.
+          ON_FOR_BRANCHES: ""
+        run: |
+          crac=false
+          if [[ "$EVENT" == pull_request && "$BASE_REF" != release-x.* ]] \
+            && [[ "$ENABLED" == true || " $ON_FOR_BRANCHES " == *" $HEAD_REF "* ]]; then
+            crac=true
+          fi
+          echo "crac=$crac" | tee -a "$GITHUB_OUTPUT"
       - name: Decide
         id: decide
         # Precedence matters for the conditions below.

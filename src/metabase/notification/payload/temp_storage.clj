@@ -41,6 +41,8 @@
 
 (defn- temp-file!
   []
+  ;; copies of one suspended process share this directory, and the first to exit can delete it
+  (.mkdirs ^File @temp-dir)
   (doto (File/createTempFile "notification-" ".npy" @temp-dir)
     (.deleteOnExit)))
 

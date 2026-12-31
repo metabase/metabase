@@ -7,6 +7,7 @@
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
+   [metabase.util.connection :as u.connection]
    [metabase.util.log :as log]
    [metabase.util.quick-task :as quick-task]
    [methodical.core :as methodical]
@@ -15,7 +16,9 @@
    [toucan2.jdbc.connection :as t2.jdbc.conn]
    [toucan2.pipeline :as t2.pipeline])
   (:import
-   (java.util.concurrent.locks ReentrantReadWriteLock)))
+   (com.mchange.v2.c3p0 PoolBackedDataSource)
+   (java.util.concurrent.locks ReentrantReadWriteLock)
+   (javax.sql DataSource)))
 
 (set! *warn-on-reflection* true)
 
@@ -107,11 +110,44 @@
     :lock        (ReentrantReadWriteLock.)
     :mariadb?    (atom (if (= db-type :mysql) nil false))}))
 
-;; A plain def, not a defonce, so reloading the protocol or the handle type leaves a handle that still works. The root,
-;; which owns the connection pool, is installed only the first time.
+;; A plain def, not a defonce, so reloading the protocol or the handle type leaves a handle that still works.
 (def ^:private application-db-component
-  (system/mutable-component-handle ::application-db
-                                   #(application-db mdb.env/db-type mdb.env/data-source :create-pool? true)))
+  (system/mutable-component-handle ::application-db (constantly nil)))
+
+(defn- close-h2-file!
+  "Close the H2 database that the unpooled `data-source` connects to if it is in a file, which H2 otherwise holds open
+  until the JVM exits."
+  [^DataSource data-source]
+  (with-open [conn (.getConnection data-source)
+              stmt (.createStatement conn)]
+    (when (with-open [rset (.executeQuery stmt "SELECT DATABASE_PATH()")]
+            (.next rset)
+            (.getString rset 1))
+      (.execute stmt "SHUTDOWN"))))
+
+(defn- close-application-db! [{:keys [db-type data-source quartz-data-source]}]
+  (connection-pool-setup/destroy-pools! (filterv #(instance? PoolBackedDataSource %) [quartz-data-source data-source]))
+  (when (= :h2 db-type)
+    (close-h2-file! (u.connection/unpooled-data-source data-source))))
+
+(defn- resume-application-db
+  "The closed `app-db` with new pools, on the database that [[mdb.env/data-source-with]] makes of `settings`.
+  It keeps its [[unique-identifier]], and so every cache, so that database must have the contents the closed one had."
+  [app-db settings]
+  (let [db-type     (:db-type app-db)
+        data-source (mdb.env/data-source-with settings)]
+    ;; making a pool only logs a warning when it cannot connect
+    (.close (.getConnection data-source))
+    (assoc app-db
+           :data-source        (connection-pool-setup/connection-pool-data-source db-type data-source)
+           :quartz-data-source (connection-pool-setup/quartz-connection-pool-data-source db-type data-source))))
+
+;; Reloading this namespace leaves a running app DB alone.
+;; A shutdown leaves it open, for whatever still runs until the process exits.
+(system/start! application-db-component
+               #(application-db mdb.env/db-type mdb.env/data-source :create-pool? true)
+               close-application-db!
+               {:resume resume-application-db, :suspend-only? true})
 
 (defn application-db-handle
   "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the application DB.
@@ -120,9 +156,10 @@
   application-db-component)
 
 (defn current-application-db
-  "The application DB currently visible to this thread."
+  "The application DB currently visible to this thread. Throws while the system is suspended."
   ^ApplicationDB []
-  @(application-db-handle))
+  (or @(application-db-handle)
+      (throw (ex-info "The application DB is closed, because the system is suspended" {}))))
 
 (defn do-with-application-db
   "Impl for [[with-application-db]]."
