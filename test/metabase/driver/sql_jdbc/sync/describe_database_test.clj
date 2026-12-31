@@ -180,7 +180,7 @@
   true)
 
 ;;; These drivers are tested separately because they take too long and flake in CI
-(doseq [driver [:bigquery-cloud-sdk :redshift :databricks]]
+(doseq [driver [:bigquery-cloud-sdk :redshift :databricks :athena]]
   (defmethod driver/database-supports? [driver ::database-schema-filtering-test]
     [_driver _feature _database]
     false))
