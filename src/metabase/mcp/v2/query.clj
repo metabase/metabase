@@ -266,11 +266,14 @@
    literal. Raw datetime/time values are the offender: the row carries a formatted string
    (millisecond precision at best, driver-dependent rendering), so a keyset predicate built from
    it can re-include or skip boundary rows. Plain dates and bucket-truncated values render
-   exactly and are safe."
+   exactly and are safe, whichever stage did the bucketing."
   [col]
   (and (isa? (:effective-type col) :type/Temporal)
        (not (isa? (:effective-type col) :type/Date))
-       (not (contains? exact-temporal-units (:unit (lib/temporal-bucket col))))))
+       ;; From page 2 on, an aggregated query's keys are columns of the stage [[next-page-query]] appended, and a
+       ;; column bucketed in an earlier stage carries its unit as `:inherited-temporal-unit`.
+       (not (contains? exact-temporal-units (or (:unit (lib/temporal-bucket col))
+                                                (:inherited-temporal-unit col))))))
 
 (defn- nullable-key-cols?
   "True when any column in `cols` can hold NULL — the condition that makes a keyset cursor lose rows.
