@@ -69,6 +69,7 @@ For detailed guidance on writing and reviewing code and documentation, see the s
 ## Frontend
 
 - **[analytics-events](.claude/skills/analytics-events/SKILL.md)** - Add product analytics events to track user interactions
+- **[design-review](.claude/skills/design-review/SKILL.md)** - Review a user-facing change from a product design standpoint: consistency, states, flow and feedback, modals, forms, placement, controls, data display and copy structure
 
 **Important**: When working with frontend code, read [frontend/AGENTS.md](frontend/AGENTS.md) for project-specific guidelines on component preferences, styling, testing requirements, and available scripts.
 
