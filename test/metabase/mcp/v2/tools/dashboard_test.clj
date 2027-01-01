@@ -63,7 +63,7 @@
         (is (pos-int? (:id result)))
         (is (= "Sales" (:name result)))
         (testing "concise projection keys only"
-          (is (= #{:id :name :description :tabs :parameters :dashcards}
+          (is (= #{:id :name :description :archived :tabs :parameters :dashcards}
                  (into #{} (keys result)))))))))
 
 (deftest create-collection-target-test

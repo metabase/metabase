@@ -299,11 +299,11 @@
                                (sort-by (juxt #(or (:row %) 0) #(or (:col %) 0)) (:dashcards dash))))))
 
 (def ^:private dashboard-concise-keys
-  [:id :name :description :tabs :parameters :dashcards])
+  [:id :name :description :archived :tabs :parameters :dashcards])
 
 (def ^:private dashboard-detailed-keys
   (into dashboard-concise-keys
-        [:entity_id :collection_id :creator_id :archived :created_at :updated_at :width
+        [:entity_id :collection_id :creator_id :created_at :updated_at :width
          :auto_apply_filters :cache_ttl :collection_position]))
 
 (def ^:private dashboard-sample

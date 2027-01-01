@@ -1522,11 +1522,13 @@
             the agent is not misled into treating it as live."
     (mt/with-temp [:model/Card       {card-id :id} {:name "Trashed Q" :archived true
                                                     :dataset_query (venues-query)}
+                   :model/Dashboard  {dash-id :id} {:name "Trashed Dash" :archived true}
                    :model/Collection {coll-id :id} {:name "Trashed Coll" :archived true}
                    :model/Document   {doc-id :id}  {:name "Trashed Doc" :archived true
                                                     :document {:type "doc" :content []}}]
       (mt/with-test-user :crowberto
         (doseq [[type id label] [["question"   card-id "Trashed Q"]
+                                 ["dashboard"  dash-id "Trashed Dash"]
                                  ["collection" coll-id "Trashed Coll"]
                                  ["document"   doc-id  "Trashed Doc"]]]
           (testing type
