@@ -11,6 +11,7 @@
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
    [metabase.query-processor.test :as qp]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
@@ -1175,6 +1176,110 @@
                    (map :display_name (mt/cols result))))
             (is (= [["Doohickey2" 42] ["Gadget2" 53] ["Gizmo2" 51] ["Widget2" 54]]
                    (mt/formatted-rows [str int] result)))))))))
+
+(defn- same-named-column
+  "The column among `cols` called `column-name`, ignoring case, in the main group of `query`: the custom column when
+  `custom?` is true, otherwise the column of the source."
+  [query cols column-name custom?]
+  (lib.tu.notebook/find-col-with-spec query cols
+                                      {:is-main-group true}
+                                      {:name          #(= (u/lower-case-en %) (u/lower-case-en column-name))
+                                       :is-calculated custom?}))
+
+(deftest ^:parallel custom-column-and-table-column-with-same-name-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :expressions :basic-aggregations :nested-queries)
+    (let [mp         (mt/metadata-provider)
+          price      (lib.metadata/field mp (mt/id :venues :price))
+          price-name (:name price)
+          venues     (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      (doseq [[source source-query] {"table"          venues
+                                     "previous stage" (-> venues
+                                                          (lib/with-fields [price])
+                                                          lib/append-stage)}
+              custom-name           (distinct [price-name (u/upper-case-en price-name) (u/lower-case-en price-name)])
+              :let [source-price (lib.tu.notebook/find-col-with-spec source-query
+                                                                     (lib/expressionable-columns source-query nil)
+                                                                     {:is-main-group true}
+                                                                     {:name price-name})
+                    base         (lib/expression source-query custom-name (lib/* source-price 10))
+                    breakout     (fn [query custom?]
+                                   (lib/breakout query (same-named-column query (lib/breakoutable-columns query)
+                                                                          price-name custom?)))
+                    aggregate    (fn [query f custom?]
+                                   (lib/aggregate query (f (same-named-column query (lib/visible-columns query)
+                                                                              price-name custom?))))]]
+        (testing (format "source = %s, custom column = %s, source column = %s"
+                         source (pr-str custom-name) (pr-str price-name))
+          (testing "both columns are breakouts and are aggregated"
+            (let [query (-> base
+                            (breakout true)
+                            (breakout false)
+                            (aggregate lib/sum true)
+                            (aggregate lib/sum false))]
+              (mt/with-native-query-testing-context query
+                (is (= [[10 1 220 22] [20 2 1180 118] [30 3 390 39] [40 4 240 24]]
+                       (mt/formatted-rows [int int int int] (qp/process-query query)))))))
+          (testing "the custom column is the breakout, the source column is aggregated"
+            (let [query (-> base (breakout true) (aggregate lib/max false))]
+              (mt/with-native-query-testing-context query
+                (is (= [[10 1] [20 2] [30 3] [40 4]]
+                       (mt/formatted-rows [int int] (qp/process-query query)))))))
+          (testing "the source column is the breakout, the custom column is aggregated"
+            (let [query (-> base (breakout false) (aggregate lib/max true))]
+              (mt/with-native-query-testing-context query
+                (is (= [[1 10] [2 20] [3 30] [4 40]]
+                       (mt/formatted-rows [int int] (qp/process-query query))))))))))))
+
+(deftest ^:parallel later-stage-with-same-named-custom-and-table-columns-test
+  (testing "a later stage reads the right one of two columns with the same name"
+    (mt/test-drivers (mt/normal-drivers-with-feature :expressions :basic-aggregations :nested-queries)
+      (let [mp         (mt/metadata-provider)
+            price      (lib.metadata/field mp (mt/id :venues :price))
+            price-name (:name price)
+            base       (as-> (lib/query mp (lib.metadata/table mp (mt/id :venues))) q
+                         (lib/expression q price-name (lib/* price 10))
+                         (lib/breakout q (same-named-column q (lib/breakoutable-columns q) price-name true))
+                         ;; an aggregation of the table column makes it the first column that the breakouts' source needs
+                         (lib/aggregate q (-> (same-named-column q (lib/visible-columns q) price-name false)
+                                              lib/sum
+                                              (lib/with-expression-name price-name))))
+            both       (lib/breakout base (same-named-column base (lib/breakoutable-columns base) price-name false))]
+        (doseq [[description query column-index minimum expected]
+                [["custom column, the only breakout" base 0 30 [[30 39] [40 24]]]
+                 ["aggregation, one breakout"        base 1 30 [[20 118] [30 39]]]
+                 ["custom column, both breakouts"    both 0 30 [[30 3 39] [40 4 24]]]
+                 ["table column, both breakouts"     both 1 3  [[30 3 39] [40 4 24]]]
+                 ["aggregation, both breakouts"      both 2 30 [[20 2 118] [30 3 39]]]]
+                :let [query  (lib/append-stage query)
+                      column (nth (lib/filterable-columns query) column-index)
+                      query  (-> query
+                                 (lib/filter (lib/>= column minimum))
+                                 (lib/order-by (first (lib/orderable-columns query))))]]
+          (testing (str "filter on the " description)
+            (mt/with-native-query-testing-context query
+              (is (= expected
+                     (mt/formatted-rows (repeat (count (first expected)) int) (qp/process-query query)))))))))))
+
+(deftest ^:parallel custom-column-and-joined-column-with-same-name-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :expressions :basic-aggregations :left-join)
+    (let [mp       (mt/metadata-provider)
+          venue-id (lib.metadata/field mp (mt/id :venues :id))
+          id-name  (:name venue-id)
+          query    (as-> (lib/query mp (lib.metadata/table mp (mt/id :venues))) q
+                     (lib.tu.notebook/add-join q
+                                               {:name (:name (lib.metadata/table mp (mt/id :categories)))}
+                                               {:name (:name (lib.metadata/field mp (mt/id :venues :category_id)))}
+                                               {:name (:name (lib.metadata/field mp (mt/id :categories :id)))})
+                     (lib/expression q id-name (lib/+ venue-id 1000))
+                     (lib/breakout q (same-named-column q (lib/breakoutable-columns q) id-name true))
+                     (lib/breakout q (lib.tu.notebook/find-col-with-spec q (lib/breakoutable-columns q)
+                                                                         {:is-from-join true}
+                                                                         {:name id-name}))
+                     (lib/aggregate q (lib/max (same-named-column q (lib/visible-columns q) id-name false)))
+                     (lib/limit q 3))]
+      (mt/with-native-query-testing-context query
+        (is (= [[1001 4 1] [1002 11 2] [1003 11 3]]
+               (mt/formatted-rows [int int int] (qp/process-query query))))))))
 
 (defmethod driver/database-supports? [::driver/driver ::fk-field-and-duplicate-names-test]
   [_driver _feature _database]
