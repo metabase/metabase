@@ -38,19 +38,29 @@ export const useGetCurrentResource = ({
 }) => {
   const dispatch = useDispatch();
 
-  const { loading: isDashboardLoading, error: dashboardLoadingError } =
-    useAsync(async () => {
-      if (!dashboardId) {
-        return;
-      }
+  const {
+    loading: isDashboardRequestLoading,
+    error: dashboardLoadingError,
+    value: settledDashboardId,
+  } = useAsync(async () => {
+    if (!dashboardId) {
+      return dashboardId;
+    }
 
-      await dispatch(
-        fetchDashboard({
-          dashId: dashboardId,
-          queryParams: {},
-        }),
-      );
-    }, [dashboardId, dispatch]);
+    await dispatch(
+      fetchDashboard({
+        dashId: dashboardId,
+        queryParams: {},
+      }),
+    );
+
+    return dashboardId;
+  }, [dashboardId, dispatch]);
+
+  // When the id changes, useAsync sets `loading` only after the first render with the new id
+  const isDashboardLoading =
+    isDashboardRequestLoading ||
+    (!dashboardLoadingError && settledDashboardId !== dashboardId);
   const dashboard = useSelector(getDashboardComplete);
 
   const {

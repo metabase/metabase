@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   setupCardEndpoints,
@@ -6,10 +7,12 @@ import {
   setupPropertiesEndpoints,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
-import { fireEvent, screen, waitFor } from "__support__/ui";
+import { fireEvent, screen, waitFor, within } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
 import * as Analytics from "metabase/analytics";
 import { PLUGIN_EMBEDDING_IFRAME_SDK_SETUP } from "metabase/plugins";
+import { defer } from "metabase/utils/promise";
+import type { RecentItem } from "metabase-types/api";
 import {
   createMockCard,
   createMockCardQueryMetadata,
@@ -38,6 +41,79 @@ describe("Embed flow > initial setup", () => {
       name: /Dashboard/,
     });
     expect(dashboardRadio).toBeChecked();
+  });
+});
+
+describe("Embed flow > default dashboard", () => {
+  beforeEach(() => {
+    PLUGIN_EMBEDDING_IFRAME_SDK_SETUP.isEnabled = jest.fn(() => true);
+  });
+
+  afterEach(() => {
+    PLUGIN_EMBEDDING_IFRAME_SDK_SETUP.isEnabled = () => false;
+  });
+
+  it.each([
+    { mode: "guest", isGuest: true },
+    { mode: "SSO", isGuest: false },
+  ])(
+    "loads the $mode preview once, after the slow recents (EMB-2678)",
+    async ({ isGuest }) => {
+      const recents = defer<{ recents: RecentItem[] }>();
+      fetchMock.get("path:/api/activity/recents", recents.promise);
+
+      const addedIframes: Node[] = [];
+      const addedPlaceholders: Node[] = [];
+      const observer = new MutationObserver((mutations) =>
+        mutations.forEach(({ addedNodes }) =>
+          addedNodes.forEach((node) => {
+            if (node instanceof HTMLIFrameElement) {
+              addedIframes.push(node);
+            } else if (node instanceof HTMLElement) {
+              addedPlaceholders.push(
+                ...within(node).queryAllByAltText("No results"),
+              );
+            }
+          }),
+        ),
+      );
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      setup({ modularEmbeddingEnabled: true, initialState: { isGuest } });
+
+      expect(
+        await screen.findByTestId("preview-loading-indicator"),
+      ).toBeInTheDocument();
+      const iframesBeforeRecents = addedIframes.length;
+
+      recents.resolve({ recents: [] });
+
+      expect(
+        await screen.findByTestId("iframe-embed-container"),
+      ).toBeInTheDocument();
+      await waitForRequestsToSettle();
+      observer.disconnect();
+
+      expect(iframesBeforeRecents).toBe(0);
+      expect(addedIframes).toHaveLength(1);
+      expect(addedPlaceholders).toHaveLength(0);
+    },
+  );
+
+  it("does not wait for the recents when a dashboard is preselected", async () => {
+    const recents = defer<{ recents: RecentItem[] }>();
+    fetchMock.get("path:/api/activity/recents", recents.promise);
+
+    setup({
+      modularEmbeddingEnabled: true,
+      initialState: { resourceType: "dashboard", resourceId: 1 },
+    });
+
+    expect(
+      await screen.findByTestId("iframe-embed-container"),
+    ).toBeInTheDocument();
+
+    recents.resolve({ recents: [] });
   });
 });
 

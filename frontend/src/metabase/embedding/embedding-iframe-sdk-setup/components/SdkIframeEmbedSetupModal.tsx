@@ -27,6 +27,7 @@ import type { SettingKey } from "metabase-types/api";
 import { useSdkIframeEmbedSetupContext } from "../context";
 import { useDataAppStatus } from "../data-apps/use-data-app-status";
 
+import { EmbedPreviewLoadingOverlay } from "./EmbedPreviewLoadingOverlay";
 import { SdkIframeEmbedPreview } from "./SdkIframeEmbedPreview";
 import S from "./SdkIframeEmbedSetup.module.css";
 import { SdkIframeEmbedSetupProvider } from "./SdkIframeEmbedSetupProvider";
@@ -42,6 +43,7 @@ export const SdkIframeEmbedSetupContent = () => {
     allowPreviewAndNavigation,
     isSimpleEmbedFeatureAvailable,
     isLoading,
+    isRecentsLoading,
     experience,
     resource,
     settings,
@@ -80,6 +82,9 @@ export const SdkIframeEmbedSetupContent = () => {
   const isMissingResource =
     isDataAppMissing ||
     (isQuestionOrDashboard && !isLoading && (!resource || resource.archived));
+
+  const isDefaultDashboardLoading =
+    experience === "dashboard" && !settings.dashboardId && isRecentsLoading;
 
   // Admins can't fix the empty preview by selecting something when
   // modular embedding is off, or when a data app opens on the code step.
@@ -177,6 +182,10 @@ export const SdkIframeEmbedSetupContent = () => {
           {allowPreviewAndNavigation && !isMissingResource ? (
             isSiteUrlMismatched ? (
               <SdkIframeEmbedSiteUrlMismatchError siteUrl={siteUrl} />
+            ) : isDefaultDashboardLoading ? (
+              <Card h="100%" pos="relative">
+                <EmbedPreviewLoadingOverlay isVisible />
+              </Card>
             ) : (
               <SdkIframeEmbedPreview />
             )
