@@ -41,6 +41,25 @@
           (is (= (mt/id :venues :price)
                  (params/param-target->field-id target card))))))))
 
+(deftest target-for-field-uses-the-parameter-section-test
+  (testing "a location filter made in the editor is a :string/= parameter in the \"location\" section"
+    (mt/with-temp [:model/Card card {:dataset_query (let [mp (mt/metadata-provider)]
+                                                      (lib/query mp (lib.metadata/table mp (mt/id :people))))}]
+      (let [target-for (fn [section-id field-name]
+                         (mapping-targets/target-for-field card
+                                                           (cond-> {:id "p1" :type "string/="}
+                                                             section-id (assoc :sectionId section-id))
+                                                           (mt/id :people field-name)))]
+        (testing "it takes address columns, and only those"
+          (is (= [:dimension [:field (mt/id :people :city) nil] {:stage-number 0}]
+                 (target-for "location" :city)))
+          (is (nil? (target-for "location" :name))))
+        (testing "in the \"string\" section, or without one, the same type takes the other text columns"
+          (is (some? (target-for "string" :name)))
+          (is (some? (target-for nil :name)))
+          (is (nil? (target-for "string" :city)))
+          (is (nil? (target-for nil :city))))))))
+
 (deftest target-for-field-returns-nil-when-absent-test
   (testing "GHY-4147: a field the card does not expose yields nil, so the caller can teach"
     (mt/with-temp [:model/Card card {:dataset_query (venues-query)}]

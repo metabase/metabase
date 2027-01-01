@@ -22,10 +22,13 @@
   (some-> card :dataset_query not-empty lib-be/normalize-query))
 
 (defn- parameter-family
-  "The part of a parameter type before the slash, e.g. `\"string\"` for `:string/=`, or nil."
-  [parameter-type]
-  (when parameter-type
-    (first (str/split (u/qualified-name parameter-type) #"/"))))
+  "The kind of column `parameter` filters, e.g. `\"string\"`, or nil. Mirrors the frontend's `getParameterType`: the
+   `:sectionId` when there is one, else the part of the type before the slash. The editor saves a location filter as
+   `:string/=` in the `\"location\"` section."
+  [{parameter-type :type, section-id :sectionId}]
+  (or (not-empty section-id)
+      (when parameter-type
+        (first (str/split (u/qualified-name parameter-type) #"/")))))
 
 (defn- types-allowed-together?
   "Guarded [[lib.schema.parameter/parameter-type-and-widget-type-allowed-together?]]: false rather than an exception
@@ -58,15 +61,15 @@
      :display-name (or (:display-name tag) (name tag-name))}))
 
 (defn- column-compatible?
-  "Whether `column` can back a parameter of `parameter-type`. Mirrors the frontend's
-   `isParameterCompatibleWithColumn`: the parameter's family decides which type of column it accepts."
-  [parameter-type column]
+  "Whether `column` can back `parameter`. Mirrors the frontend's `isParameterCompatibleWithColumn`: the parameter's
+   family decides which type of column it accepts."
+  [parameter column]
   (let [column-type (or (:effective-type column) (:base-type column))
         semantic    (:semantic-type column)
         id?         (or (isa? semantic :type/PK) (isa? semantic :type/FK))
         address?    (isa? semantic :type/Address)
         text?       (or (isa? column-type :type/Text) (isa? column-type :type/TextLike))]
-    (case (parameter-family parameter-type)
+    (case (parameter-family parameter)
       "date"          (isa? column-type :type/Temporal)
       "temporal-unit" (isa? column-type :type/Temporal)
       "id"            id?
@@ -92,7 +95,7 @@
   "Filterable columns of `card`'s query as dimension targets."
   [card parameter]
   (vec (for [col   (params/filterable-columns-for-query card -1)
-             :when (column-compatible? (:type parameter) col)]
+             :when (column-compatible? parameter col)]
          ;; `{:stage-number 0}` is not decoration — without it the target resolves wrong on multi-stage queries
          {:target       [:dimension (dimension-ref col) {:stage-number 0}]
           :column-name  (:name col)
