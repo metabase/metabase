@@ -1,60 +1,34 @@
-;; shadow-cljs configuration
+;; ClojureScript build manifest (consumed by `cljs_ts` via `./bin/mage cljs`)
 {:deps {:aliases [:cljs]}
-
- :nrepl
- {:middleware
-  [cider.nrepl/cider-middleware
-   cider.piggieback/wrap-cljs-repl
-   refactor-nrepl.middleware/wrap-refactor]
-  :port 50655}
 
  :builds
  {:app
-  {:target     :npm-module
-   :output-dir "target/cljs_release/"
-   :dev        {:output-dir "target/cljs_dev/"
-                :compiler-options {:reader-features #{:cljs-dev}}}
-   :release    {:compiler-options {;; Emit keyword constants without the full name and hash, see
-                                   ;; metabase.shadow.hooks/define-shadow-keyword-helpers.
-                                   :shadow-keywords true
-                                   ;; Emit vector literals as `PersistentVector.fromArray([...], true)`,
-                                   ;; see metabase.shadow.hooks/compact-vector-literals.
-                                   :metabase/compact-vector-literals true
-                                   ;; Emit only these keys in the metadata of `#'foo` Vars, see
-                                   ;; metabase.shadow.hooks/trim-var-meta.
-                                   :metabase/var-meta-keys #{:ns :name}
-                                   ;; Build these very common literals only once, see metabase.shadow.hooks/share-literals.
-                                   :metabase/shared-literals [{:optional true}
-                                                              {:closed true}
-                                                              [:maybe :string]
-                                                              [:maybe :boolean]]
-                                   }}
-   :build-hooks [(metabase.shadow.hooks/define-shadow-keyword-helpers)
-                 (metabase.shadow.hooks/compact-vector-literals)
-                 (metabase.shadow.hooks/trim-var-meta)
-                 (metabase.shadow.hooks/share-literals)]
+  {:target           :npm-module
+   :output-dir       "target/cljs_release/"
+   :dev              {:output-dir       "target/cljs_dev/"
+                      :compiler-options {:reader-features #{:cljs-dev}}}
    :compiler-options {:reader-features #{:cljs-release}
                       :source-map      true
                       :warnings        {:fn-deprecated false}}
-   :closure-defines {goog.debug.LOGGING_ENABLED true}
-   :entries    [metabase.dashboards.constants
-                metabase.lib.column-group
-                metabase.lib.js
-                metabase.lib.limit
-                metabase.transforms-inspector.js
-                metabase.lib.types.isa
-                metabase.lib-metric.js
-                metabase.parameters.shared
-                metabase.pivot.core
-                metabase.pivot.js
-                metabase.types.core
-                metabase.util.currency
-                metabase.util.devtools
-                metabase.util.formatting.constants
-                metabase.util.formatting.date
-                metabase.util.markdown.image
-                metabase.util.time
-                metabase.visualization-settings.dynamic-goal-settings]}
+   :closure-defines  {goog.debug.LOGGING_ENABLED true}
+   :entries          [metabase.dashboards.constants
+                      metabase.lib.column-group
+                      metabase.lib.js
+                      metabase.lib.limit
+                      metabase.transforms-inspector.js
+                      metabase.lib.types.isa
+                      metabase.lib-metric.js
+                      metabase.parameters.shared
+                      metabase.pivot.core
+                      metabase.pivot.js
+                      metabase.types.core
+                      metabase.util.currency
+                      metabase.util.devtools
+                      metabase.util.formatting.constants
+                      metabase.util.formatting.date
+                      metabase.util.markdown.image
+                      metabase.util.time
+                      metabase.visualization-settings.dynamic-goal-settings]}
 
   :test
   {:target           :node-test

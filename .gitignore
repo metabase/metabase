@@ -186,6 +186,8 @@ mise.local.toml
 llm-payloads
 
 /bin/bb
+/bin/cljs_ts
+/bin/.cljs_ts-cache/
 
 .aider*
 /config.yml

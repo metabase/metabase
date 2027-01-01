@@ -34,6 +34,7 @@
               ["./bin/mage alias print zsh" "Prints shell script to put into .zshrc for zsh users"]]
    :requires [[mage.alias :as alias]]
    :arg-schema [:or
+                [:tuple]
                 [:tuple [:enum {:name "shell-type"} "bash" "zsh" "fish"]]
                 [:tuple [:enum {:name "mode"} "install" "print"]
                  [:enum {:name "shell-type"} "bash" "zsh" "fish"]]]
@@ -150,6 +151,30 @@
    :examples [["./bin/mage start-maildev -h" "print help for start-maildev"]]
    :requires [[mage.start-maildev :as start-maildev]]
    :task (task! (start-maildev/start-maildev!))}
+
+  cljs
+  {:group "Local dev"
+   :doc "Compile, watch, or test ClojureScript using cljs_ts"
+   :examples [["./bin/mage cljs compile" "Compile dev CLJS + TypeScript declarations into target/cljs_dev"]
+              ["./bin/mage cljs compile --no-dts" "Compile dev CLJS without .d.ts declarations"]
+              ["./bin/mage cljs release" "Compile release CLJS + TypeScript declarations into target/cljs_release"]
+              ["./bin/mage cljs watch" "Watch CLJS sources and incrementally rebuild into target/cljs_dev"]
+              ["./bin/mage cljs test" "Compile and run the CLJS test suite under Node"]]
+   :arg-schema [:tuple [:enum {:name "action" :desc "One of: compile, release, watch, test"}
+                        "compile" "release" "watch" "test"]]
+   :strict-options? true
+   :options [[nil "--no-dts" "Skip emitting .d.ts TypeScript declaration files"]
+             [nil "--dts-out DIR" "Emit .d.ts files into DIR instead of the JS output directory"]
+             [nil "--no-source-map" "Disable Source Map v3 (.js.map) emission"]
+             ["-o" "--out DIR" "Override output directory (defaults to target/cljs_dev, target/cljs_release, or target/cljs_test)"]
+             ["-b" "--build ID" "Build ID in shadow-cljs.edn (defaults to app, or test for `test`)"]
+             [nil "--clean" "Delete existing files in the output directory before compiling"]
+             [nil "--timings" "Print compilation phase timings"]
+             [nil "--poll-ms MS" "Watch polling interval in milliseconds (watch only)" :parse-fn Long/parseLong]
+             [nil "--debounce-ms MS" "Watch debounce window in milliseconds (watch only)" :parse-fn Long/parseLong]
+             [nil "--max-cycles N" "Stop watch after N rebuild cycles (watch only)" :parse-fn Long/parseLong]]
+   :requires [[mage.cljs :as cljs]]
+   :task (task! (cljs/run! parsed))}
 
   docs-preview
   {:group "Local dev"

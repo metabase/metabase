@@ -1,0 +1,11 @@
+{:macro-paths ["cljs/macro-shims"]
+ :malli {:defn-namespaces [metabase.util.malli]
+         :registry-namespaces [metabase.util.malli.registry]}
+ :schema-registrars [metabase.lib.schema.mbql-clause/define-mbql-clause
+                     metabase.lib.schema.mbql-clause/define-tuple-mbql-clause
+                     metabase.lib.schema.mbql-clause/define-catn-mbql-clause
+                     metabase.lib.schema.mbql-clause/define-mbql-clause-with-schema-fn
+                     metabase.legacy-mbql.schema.helpers/defclause]
+ :open-unions [{:target :metabase.lib.schema.mbql-clause/clause
+                :member-ns "mbql.clause"}]
+ :opaque [metabase.lib.schema/query]}

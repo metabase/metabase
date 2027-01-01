@@ -9,6 +9,9 @@ const {
 const { BABEL_CONFIG } = require("./frontend/build/shared/rspack/babel-config");
 const { CSS_CONFIG } = require("./frontend/build/shared/rspack/css-config");
 const {
+  CLJS_OUTPUT_PATHS,
+} = require("./frontend/build/shared/rspack/resolve-aliases");
+const {
   SIDE_EFFECT_FREE_RULE,
 } = require("./frontend/build/shared/rspack/side-effect-free-modules");
 const {
@@ -66,7 +69,7 @@ const baseConfig = {
       SIDE_EFFECT_FREE_RULE,
       {
         test: /\.(tsx?|jsx?)$/,
-        exclude: /node_modules|cljs/,
+        exclude: [/node_modules/, ...CLJS_OUTPUT_PATHS],
         use: [
           {
             loader: "babel-loader",

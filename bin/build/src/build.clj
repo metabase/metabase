@@ -20,30 +20,42 @@
     "ee"  :ee
     nil   :oss))
 
+(def ^:private forwarded-frontend-env-vars
+  ["CLJS_TS_BIN" "CLJS_TS_VERSION"
+   "HTTPS_PROXY" "HTTP_PROXY" "NO_PROXY" "ALL_PROXY"
+   "https_proxy" "http_proxy" "no_proxy" "all_proxy"
+   "SSL_CERT_FILE" "CURL_CA_BUNDLE" "TMPDIR"])
+
+(defn- frontend-build-env [mb-edition]
+  (reduce (fn [env-map var-name]
+            (if-let [value (System/getenv var-name)]
+              (assoc env-map var-name value)
+              env-map))
+          {"PATH"                (env/env :path)
+           "HOME"                (env/env :user-home)
+           "WEBPACK_BUNDLE"      "production"
+           "MB_EDITION"          mb-edition
+           "EMIT_BUNDLE_STATS"   (or (env/env :emit-bundle-stats) "false")
+           "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}
+          forwarded-frontend-env-vars))
+
 (defn- build-frontend! [edition]
   {:pre [(#{:oss :ee} edition)]}
-  (let [mb-edition (case edition
-                     :ee "ee"
-                     :oss "oss")]
+  (let [mb-edition (case edition :ee "ee" :oss "oss")]
     (u/step (format "Build frontend with MB_EDITION=%s" mb-edition)
       (when-not (env/env :ci)
         (u/step "Run 'bun install' to download JavaScript dependencies"
           (u/sh {:dir u/project-root-directory} "bun" "install")))
       (u/step "Build frontend"
         (u/sh {:dir u/project-root-directory
-               :env {"PATH"       (env/env :path)
-                     "HOME"       (env/env :user-home)
-                     "WEBPACK_BUNDLE"   "production"
-                     "MB_EDITION" mb-edition
-                     "EMIT_BUNDLE_STATS" (or (env/env :emit-bundle-stats) "false")
-                     "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}}
+               :env (frontend-build-env mb-edition)}
               "bun" "run" "build-release"))
       (u/step "Build static viz"
         (u/sh {:dir u/project-root-directory
-               :env {"PATH"       (env/env :path)
-                     "HOME"       (env/env :user-home)
-                     "WEBPACK_BUNDLE"   "production"
-                     "MB_EDITION" mb-edition}}
+               :env {"PATH"           (env/env :path)
+                     "HOME"           (env/env :user-home)
+                     "WEBPACK_BUNDLE" "production"
+                     "MB_EDITION"     mb-edition}}
               "bun" "run" "build-release:static-viz"))
       (u/announce "Frontend built successfully."))))
 

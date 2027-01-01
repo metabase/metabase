@@ -31,8 +31,9 @@ const SDK_PACKAGE_SRC_PATH =
 const SDK_BUNDLE_SRC_PATH = ROOT_PATH + "/frontend/src/embedding-sdk-bundle";
 const SDK_SHARED_SRC_PATH = ROOT_PATH + "/frontend/src/embedding-sdk-shared";
 const TYPES_SRC_PATH = ROOT_PATH + "/frontend/src/metabase-types";
-const CLJS_SRC_PATH = ROOT_PATH + "/target/cljs_release";
-const CLJS_SRC_PATH_DEV = ROOT_PATH + "/target/cljs_dev";
+const CLJS_SRC_PATH = path.join(ROOT_PATH, "target", "cljs_release");
+const CLJS_SRC_PATH_DEV = path.join(ROOT_PATH, "target", "cljs_dev");
+const CLJS_OUTPUT_PATHS = [CLJS_SRC_PATH, CLJS_SRC_PATH_DEV];
 const TEST_SUPPORT_PATH = ROOT_PATH + "/frontend/test/__support__";
 const E2E_PATH = ROOT_PATH + "/e2e";
 
@@ -87,4 +88,10 @@ const RESOLVE_ALIASES = {
       : SRC_PATH + "/plugins/noop",
 };
 
-module.exports = { ENTERPRISE_SRC_PATH, RESOLVE_ALIASES };
+module.exports = {
+  CLJS_OUTPUT_PATHS,
+  CLJS_SRC_PATH,
+  CLJS_SRC_PATH_DEV,
+  ENTERPRISE_SRC_PATH,
+  RESOLVE_ALIASES,
+};

@@ -42,42 +42,51 @@
     :sequential (when-let [desc (-> arg-schema mc/children first :desc)]
                   {(name-arguments arg-schema) desc})))
 
-(defn- check-print-help [{:keys [options usage-fn arg-schema] :as current-task}]
-  (let [command-line-args *command-line-args*
-        summary (:summary (tools.cli/parse-opts *command-line-args* options))
-        usage-name (str "  " (:name current-task) (when-not (str/blank? summary) " [OPTIONS]"))]
-    (when (or (get (set command-line-args) "-h")
-              (get (set command-line-args) "--help"))
-      (println "Task Name:" (:name current-task))
-      (println (str "  "  (c/green (:doc current-task))))
-      (println "\nUsages:")
-      (if-not arg-schema
-        (println usage-name)
-        (let [arg-usages (name-arguments (mc/schema arg-schema))
-              argument-descriptions (desc-arguments arg-schema)]
-          (if (seq? arg-usages)
-            (doseq [arg-usage arg-usages]
-              (println (str usage-name " " arg-usage)))
-            (println (str usage-name " " arg-usages)))
-          (when (seq argument-descriptions)
-            (println "\nArguments:")
-            (doseq [[name desc] argument-descriptions]
-              (println (str "  " name ": " desc))))))
-      (when-not (str/blank? summary)
-        (println "\nOptions:")
-        (println summary))
-      (when-let [examples (:examples current-task)]
-        (println "\nExamples:")
-        (doseq [[cmd effect] examples]
-          (println "\n" cmd "\n -" (c/magenta effect))))
-      (when usage-fn
-        (println "\n"
-                 ;; usage-fn comes as data from bb.edn; eval makes it callable
-                 #_{:clj-kondo/ignore [:discouraged-var]}
-                 ((eval usage-fn) current-task)))
-      ;; u/exit's exit-exception would be swallowed by parse!'s catch-all; only a hard exit works here
-      #_{:clj-kondo/ignore [:discouraged-java-method]}
-      (System/exit 0))))
+(defn- print-arg-usages [usage-name arg-schema]
+  (if-not arg-schema
+    (println usage-name)
+    (let [arg-usages            (name-arguments (mc/schema arg-schema))
+          argument-descriptions (desc-arguments arg-schema)]
+      (if (seq? arg-usages)
+        (doseq [arg-usage arg-usages]
+          (println (str usage-name " " arg-usage)))
+        (println (str usage-name " " arg-usages)))
+      (when (seq argument-descriptions)
+        (println "\nArguments:")
+        (doseq [[argument-name desc] argument-descriptions]
+          (println (str "  " argument-name ": " desc)))))))
+
+(defn- print-task-help [{:keys [usage-fn arg-schema examples] :as current-task} summary]
+  (let [usage-name (str "  " (:name current-task) (when-not (str/blank? summary) " [OPTIONS]"))]
+    (println "Task Name:" (:name current-task))
+    (println (str "  " (c/green (:doc current-task))))
+    (println "\nUsages:")
+    (print-arg-usages usage-name arg-schema)
+    (when-not (str/blank? summary)
+      (println "\nOptions:")
+      (println summary))
+    (when examples
+      (println "\nExamples:")
+      (doseq [[cmd effect] examples]
+        (println "\n" cmd "\n -" (c/magenta effect))))
+    (when usage-fn
+      (println "\n"
+               ;; usage-fn comes as data from bb.edn; eval makes it callable
+               #_{:clj-kondo/ignore [:discouraged-var]}
+               ((eval usage-fn) current-task)))))
+
+(defn- check-print-help
+  ([current-task]
+   (check-print-help current-task 0))
+  ([{:keys [options] :as current-task} exit-code]
+   (let [command-line-args *command-line-args*
+         summary           (:summary (tools.cli/parse-opts command-line-args options))]
+     (when (or (get (set command-line-args) "-h")
+               (get (set command-line-args) "--help"))
+       (print-task-help current-task summary)
+       ;; u/exit's exit-exception would be swallowed by parse!'s catch-all; only a hard exit works here
+       #_{:clj-kondo/ignore [:discouraged-java-method]}
+       (System/exit exit-code)))))
 
 (defn- coerce-arguments [arg-schema current-task arguments]
   (if-not arg-schema
@@ -93,13 +102,13 @@
                               ". It should match: " (mc/form schema)
                               " got: " (pr-str value))))
             (binding [*command-line-args* ["-h"]]
-              (check-print-help current-task))
-            (System/exit 0))))))
+              (check-print-help current-task 1))
+            (System/exit 1))))))
 
-(defn- check-option-errors [option-errors *error-hit? summary]
+(defn- check-option-errors [option-errors *error-hit? summary strict-options?]
   (when option-errors
     (doseq [error-or-warning option-errors]
-      (if (str/starts-with? error-or-warning "Unknown option:")
+      (if (and (not strict-options?) (str/starts-with? error-or-warning "Unknown option:"))
         (println (c/yellow error-or-warning))
         (do (reset! *error-hit? true)
             (println (c/red error-or-warning)))))
@@ -108,7 +117,7 @@
       (println summary)
       ;; u/exit's exit-exception would be swallowed by parse!'s catch-all; only a hard exit works here
       #_{:clj-kondo/ignore [:discouraged-java-method]}
-      (System/exit 0))))
+      (System/exit 1))))
 
 (defn parse!
   "Options are pulled from the current task map in bb.edn.
@@ -122,7 +131,7 @@
   :property value]
 
   See: https://clojure.github.io/tools.cli/index.html#clojure.tools.cli/parse-opts"
-  [{:keys [options arg-schema] :as current-task}]
+  [{:keys [options arg-schema strict-options?] :as current-task}]
   (try
     (check-print-help current-task)
     (let [;; options are defined in bb.edn, as data,
@@ -132,7 +141,7 @@
           {:keys [summary]
            option-errors :errors
            :as parsed-opts} (tools.cli/parse-opts *command-line-args* options)
-          _ (check-option-errors option-errors *error-hit? summary)
+          _ (check-option-errors option-errors *error-hit? summary strict-options?)
           parsed (update parsed-opts :arguments (partial coerce-arguments arg-schema current-task))]
       (u/debug (c/green "UNPARSED: ") *command-line-args*)
       (u/debug (c/green "PARSED:   ") parsed)
