@@ -129,6 +129,31 @@
         (let [[rows-2 cols-2] (page-of page-2)]
           (is (some? (#'q/next-page-query page-2 cols-2 (nth rows-2 2)))))))))
 
+(deftest next-page-query-temporal-breakout-stays-continuable-test
+  ;; The appended stage of page 2 sees the bucketed breakout as a column of the previous stage, which carries its unit
+  ;; as `:inherited-temporal-unit` instead of a temporal bucket.
+  (mt/with-current-user (mt/user->id :rasta)
+    (let [by-month (-> (orders-query)
+                       (lib/aggregate (lib/count))
+                       (lib/breakout (lib/with-temporal-bucket
+                                       (lib.metadata/field (mp) (mt/id :orders :created_at))
+                                       :month))
+                       lib/prepare-for-serialization
+                       q/with-total-order)
+          page-of  (fn [serialized] (run-rows+cols (lib/query (mp) serialized)))
+          all-rows (first (page-of by-month))]
+      (testing "a count by month is paged to its last row, without gaps or repeats"
+        (is (= all-rows
+               (loop [query by-month, served []]
+                 (let [[rows cols] (page-of query)
+                       page        (into [] (take 5) rows)
+                       served      (into served page)]
+                   (if (<= (count rows) 5)
+                     served
+                     (if-let [next-page (#'q/next-page-query query cols (peek page))]
+                       (recur next-page served)
+                       (conj served ::no-cursor)))))))))))
+
 (deftest next-page-cursor-fan-out-join-test
   ;; The contract pinned here is "no silent gaps": whenever a cursor IS minted, following the
   ;; chain must serve exactly the unpaged result set — and when that can't be guaranteed, the
