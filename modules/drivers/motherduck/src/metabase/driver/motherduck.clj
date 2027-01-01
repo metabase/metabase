@@ -467,11 +467,10 @@
                   (map #(dissoc % :table-name)))
             (jdbc/result-set-seq rs)))))
 
-;; The inherited query reads pg_constraint, matching key columns with ANY(conkey). Read
-;; duckdb_constraints() instead. Its column lists are ordered, and unnesting both in one SELECT
-;; pairs them by position, so each column of a composite key maps to its referenced column. DuckDB
-;; only allows foreign keys within a schema, so the referenced table shares the referencing
-;; table's schema.
+;; The inherited query reads pg_constraint. Read duckdb_constraints() instead. Its column lists
+;; are ordered, and unnesting both in one SELECT pairs them by position, so each column of a
+;; composite key maps to its referenced column. DuckDB only allows foreign keys within a schema,
+;; so the referenced table shares the referencing table's schema.
 (defmethod sql-jdbc.sync/describe-fks-sql :motherduck
   [driver & {:keys [schema-names table-names]}]
   (sql/format {:select   [[:schema_name "fk-table-schema"]

@@ -1646,6 +1646,31 @@
                       (driver.u/lib-database (:id database))
                       (t2/select-one :model/Table :db_id (mt/id) :name "json_table")))))))))))
 
+(deftest describe-fks-composite-fk-test
+  (testing "Each FK column should be returned exactly once, paired by position with the column it references (#91459)"
+    (mt/test-driver :postgres
+      (tx/drop-if-exists-and-create-db! driver/*driver* "composite_fks_test")
+      (let [details (mt/dbdef->connection-details :postgres :db {:database-name "composite_fks_test"})]
+        (exec! (sql-jdbc.conn/connection-details->spec :postgres details)
+               ["CREATE TABLE parent (id BIGINT PRIMARY KEY, kind BIGINT NOT NULL,
+                                      UNIQUE (id, kind), UNIQUE (kind, id));"
+                "CREATE TABLE child (id BIGINT PRIMARY KEY, parent_id BIGINT, parent_kind BIGINT,
+                                     previous_id BIGINT REFERENCES child (id),
+                                     FOREIGN KEY (parent_id, parent_kind) REFERENCES parent (id, kind));"
+                "CREATE TABLE child_reversed_fk (p BIGINT, k BIGINT,
+                                                 FOREIGN KEY (k, p) REFERENCES parent (kind, id));"])
+        (mt/with-temp [:model/Database database {:engine :postgres, :details details}]
+          (is (= [["child"             "parent_id"   "parent" "id"]
+                  ["child"             "parent_kind" "parent" "kind"]
+                  ["child"             "previous_id" "child"  "id"]
+                  ["child_reversed_fk" "k"           "parent" "kind"]
+                  ["child_reversed_fk" "p"           "parent" "id"]]
+                 (->> (driver/describe-fks :postgres (driver.u/ensure-lib-database database)
+                                           {:schema-names ["public"]
+                                            :table-names  ["parent" "child" "child_reversed_fk"]})
+                      (into [] (map (juxt :fk-table-name :fk-column-name :pk-table-name :pk-column-name)))
+                      sort))))))))
+
 (defn- pretty-sql [s]
   (-> s
       (str/replace #"\"" "")
