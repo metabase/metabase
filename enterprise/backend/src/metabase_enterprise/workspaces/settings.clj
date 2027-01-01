@@ -16,6 +16,7 @@
   :feature        :workspaces
   :driver-feature :workspace
   :visibility     :public
+  ;; each instance chooses which of its databases workspaces can use
   :export?        false
   :database-local :only)
 
@@ -56,6 +57,7 @@
   :type           :string
   :encryption     :no
   :visibility     :admin
+  ;; it names a schema in this instance's warehouse, which another instance's transforms must not write to
   :export?        false
   :database-local :only)
 

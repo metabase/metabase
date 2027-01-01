@@ -25,6 +25,7 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.secrets.core :as secret]
    [metabase.serialization.core :as serialization]
+   [metabase.settings.core :refer [defsetting]]
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -1168,6 +1169,71 @@
       (is (= ["older" "newer"]
              (for [{:keys [id]} [older newer]]
                (:database-workspace-schema (t2/select-one-fn :settings :model/Database :id id))))))))
+
+(defsetting traveling-database-setting
+  "A Database-local setting that serialization carries"
+  :type           :boolean
+  :database-local :only
+  :export?        true
+  :encryption     :no)
+
+(defsetting instance-only-database-setting
+  "A Database-local setting that stays on its instance"
+  :type           :boolean
+  :database-local :only
+  :export?        false
+  :encryption     :no)
+
+(def ^:private local-database-settings
+  {:traveling-database-setting     false
+   :instance-only-database-setting false
+   :unknown-database-setting       false})
+
+(def ^:private imported-database-settings
+  {:traveling-database-setting     true
+   :instance-only-database-setting true
+   :unknown-database-setting       true})
+
+(deftest export-holds-only-exportable-database-settings-test
+  (mt/with-temp [:model/Database database {:engine :postgres, :settings local-database-settings}]
+    (is (= {:traveling-database-setting false}
+           (:settings (exported-database database))))))
+
+(deftest import-replaces-only-exportable-database-settings-test
+  (doseq [[message imported expected]
+          [["a file with settings"
+            imported-database-settings
+            {:traveling-database-setting     true
+             :instance-only-database-setting false
+             :unknown-database-setting       false}]
+           ["a file without settings"
+            nil
+            {:instance-only-database-setting false
+             :unknown-database-setting       false}]]]
+    (testing message
+      (mt/with-temp [:model/Database {db-id :id :as database} {:engine :postgres, :settings local-database-settings}]
+        (serialization/load :model/Database [(cond-> (dissoc (exported-database database) :settings)
+                                               imported (assoc :settings imported))])
+        (is (= expected
+               (t2/select-one-fn :settings :model/Database :id db-id)))))))
+
+(deftest import-creates-database-with-only-exportable-settings-test
+  (mt/with-model-cleanup [:model/Database]
+    (mt/with-temp [:model/Database template {:engine :postgres}]
+      (serialization/load :model/Database [(assoc (exported-database template)
+                                                  :name     "import-new-database-settings"
+                                                  :settings imported-database-settings)])
+      (is (= {:traveling-database-setting true}
+             (t2/select-one-fn :settings :model/Database :name "import-new-database-settings"))))))
+
+(deftest import-without-settings-keeps-those-of-analytics-database-test
+  (testing "the internal analytics Database keeps the columns that a file lacks, so all of its settings"
+    (mt/with-temp [:model/Database {db-id :id :as database} {:engine   :postgres
+                                                             :is_audit true
+                                                             :settings local-database-settings}]
+      (serialization/load :model/Database [(dissoc (exported-database database) :settings)])
+      (is (= local-database-settings
+             (t2/select-one-fn :settings :model/Database :id db-id))))))
 
 (deftest create-database-with-null-details-test
   (testing "Details should get a default value of {} if unspecified"

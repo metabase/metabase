@@ -24,4 +24,5 @@
   :default        false
   :type           :boolean
   :visibility     :public
-  :database-local :only)
+  :database-local :only
+  :export?        true)

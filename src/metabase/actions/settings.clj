@@ -52,7 +52,8 @@
                       [(when (routed? db) actions-db-routing-reason)]))
   :type             :boolean
   :visibility       :public
-  :database-local   :only)
+  :database-local   :only
+  :export?          true)
 
 (setting/defsetting database-enable-table-editing
   (i18n/deferred-tru "Whether the Database has table data editing enabled.")
@@ -72,4 +73,4 @@
   :type             :boolean
   :visibility       :public
   :database-local   :only
-  :export?          false)
+  :export?          true)

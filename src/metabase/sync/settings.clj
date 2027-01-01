@@ -27,7 +27,7 @@
   :database-local :only
   :visibility     :internal
   :default        []
-  :export?        false
+  :export?        true
   :encryption     :no)
 
 (defsetting auto-cruft-tables
@@ -36,7 +36,7 @@
   :type           :json
   :database-local :only
   :visibility     :internal
-  :export?        false
+  :export?        true
   :default        []
   :encryption     :no)
 

@@ -94,6 +94,7 @@
   csv-string-entries
   current-user-readable-visibilities
   custom-disabled-reasons!
+  database-value-exportable?
   db-stored-value
   default-value
   defsetting

@@ -25,7 +25,6 @@
      config-from-file-sync-databases
      custom-homepage
      custom-homepage-dashboard
-     database-enable-actions
      deprecation-notice-version
      dismissed-custom-dashboard-toast
      email-configured?
@@ -107,7 +106,6 @@
      openai-organization
      other-sso-enabled?
      password-complexity
-     persist-models-enabled
      persisted-model-refresh-cron-schedule
      premium-embedding-token
      prometheus-server-port

@@ -1781,6 +1781,28 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown setting"
                             (setting/unexportable-reason :no-such-setting))))))
 
+(defsetting exported-database-setting
+  "Marked :export?, and :internal, which only keeps a setting out of settings.yaml"
+  :type           :boolean
+  :database-local :only
+  :export?        true
+  :visibility     :internal)
+
+(defsetting local-database-setting
+  "A Database-local setting whose values stay on their instance"
+  :database-local :only
+  :export?        false
+  :encryption     :no)
+
+(deftest database-value-exportable?-test
+  (are [exportable? setting-name] (= exportable? (setting/database-value-exportable? setting-name))
+    true  :exported-database-setting
+    true  :unaggregated-query-row-limit
+    false :local-database-setting
+    ;; exported, but not Database-local
+    false :site-name
+    false :no-such-setting))
+
 (deftest exportable-settings-test
   (letfn [(exported-keys [] (into #{} (map :key) (setting/exportable-settings)))]
     (mt/with-temp-env-var-value! [mb-site-name nil]

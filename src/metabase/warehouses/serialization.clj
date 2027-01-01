@@ -1,10 +1,13 @@
 (ns metabase.warehouses.serialization
   "The SerDes of Databases."
   (:require
+   [clojure.string :as str]
+   [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features]
-   [metabase.warehouses.db :as warehouses.db]
+   [metabase.settings.core :as setting]
+   [metabase.util.log :as log]
    [metabase.warehouses.schema :as warehouses.schema]))
 
 (set! *warn-on-reflection* true)
@@ -26,33 +29,45 @@
   [_store _entities values _opts]
   (mapv (constantly false) values))
 
-(def ^:private instance-local-settings
-  "Database-local settings that hold names in this instance's warehouse, not content: an export leaves them out, and an
-  import keeps the values of the database it updates. A copied workspace schema would point the target's transforms
-  at another schema while its remap rows still point at the old one."
-  [:database-workspace-schema])
+(defn- exported-settings
+  "The `settings` of a Database that serialization carries."
+  [settings]
+  (m/filter-keys setting/database-value-exportable? settings))
+
+(defn- local-settings
+  "The `settings` of a Database that stay on its instance: those not marked `:export?`, and those that no setting is
+  registered for, like the ones of another version."
+  [settings]
+  (m/remove-keys setting/database-value-exportable? settings))
+
+(defn- warn-of-unknown-settings!
+  "Logs the names in the maps among `values` that no setting has, whose values an export leaves out."
+  [values]
+  (when-let [unknown (not-empty (into (sorted-set)
+                                      (comp (filter map?) (mapcat keys) (remove setting/registered?))
+                                      values))]
+    (log/warnf "Not exporting the values of unknown Database settings: %s" (str/join ", " (map name unknown)))))
 
 (defn- export-settings
-  "Exports the `:settings` of Databases without [[instance-local-settings]]."
+  "Exports the `:settings` of Databases without their [[local-settings]]."
   [_store _rows values _opts]
-  (mapv #(if (map? %) (not-empty (apply dissoc % instance-local-settings)) %) values))
+  (warn-of-unknown-settings! values)
+  (mapv #(if (map? %) (not-empty (exported-settings %)) %) values))
 
 (defn- import-settings
-  "Imports the `:settings` of Databases normalized by their schema, keeping the [[instance-local-settings]] of the
-  Databases they update, and the raw ciphertext of settings the model could not decrypt as it is."
-  [_store entities values _opts]
-  (let [name->target (warehouses.db/database-settings-by-name (into [] (keep :name) entities))]
-    (mapv (fn [{db-name :name} settings]
-            (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
-                  target   (name->target db-name)
-                  kept     (when (map? target) (select-keys target instance-local-settings))]
-              (if (or (nil? settings) (map? settings))
-                (not-empty (merge (apply dissoc settings instance-local-settings) kept))
-                settings)))
-          entities values)))
+  "Imports the `:settings` of Databases, normalized by their schema and without those an export leaves out.
+  Raw ciphertext, of settings the model could not decrypt, is imported as it is.
+  The [[local-settings]] of the Databases they update are added by [[before-load]]."
+  [_store _entities values _opts]
+  (mapv (fn [value]
+          (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] value)]
+            (if (map? settings)
+              (not-empty (exported-settings settings))
+              settings)))
+        values))
 
 (def settings-transform
-  "The serialization transform of the `:settings` of Databases, which leaves out [[instance-local-settings]]."
+  "The serialization transform of the `:settings` of Databases, which leaves out their [[local-settings]]."
   {:export export-settings
    :import import-settings})
 
@@ -103,7 +118,21 @@
     (:write_data_details row) (update :write_data_details driver/sanitize-db-details)
     (:admin_details row)      (update :admin_details driver/sanitize-db-details)))
 
+(defn- keep-local-settings
+  "The load `item` of a Database, keeping the [[local-settings]] of the Database it updates."
+  [{:keys [row local] :as item}]
+  (let [settings (:settings row)
+        kept     (when (map? (:settings local))
+                   (local-settings (:settings local)))]
+    (cond-> item
+      (and (seq kept) (or (nil? settings) (map? settings)))
+      (assoc-in [:row :settings] (merge settings kept)))))
+
 (defn before-load
-  "The Database load `items`, keeping the local values of the internal analytics Database's instance columns."
+  "The Database load `items`, keeping what belongs to this instance.
+  Each Database keeps the settings that an export leaves out.
+  The internal analytics Database also keeps the columns its entity lacks."
   [items]
-  (mapv keep-local-audit-columns items))
+  ;; Settings go first: the other step drops `:settings` from the row when the entity has none, which keeps them all.
+  ;; Adding the local settings after that would replace all of them with only those.
+  (mapv (comp keep-local-audit-columns keep-local-settings) items))
