@@ -48,6 +48,7 @@
     :starburst           "trino"
     :clickhouse          "clickhouse"
     :motherduck          "duckdb"
+    :quack               "duckdb"
     :druid-jdbc          "druid"
     :vertica             nil
     :h2                  nil
