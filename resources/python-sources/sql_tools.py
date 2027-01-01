@@ -12,7 +12,7 @@ import sqlglot.optimizer as optimizer
 from sqlglot import exp
 from sqlglot.dialects.clickhouse import ClickHouse
 from sqlglot.dialects.dialect import Dialect
-from sqlglot.errors import ParseError
+from sqlglot.errors import ParseError, TokenError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 # sqlglot (as of 28.6.0) renders every placeholder in ClickHouse's named-parameter
@@ -498,6 +498,283 @@ def add_insert_clause(sql: str, table_name: str, dialect: str = None) -> str:
         raise ValueError("SQL must be a SELECT statement")
 
     return exp.insert(ast, exp.to_table(table_name)).sql(dialect=dialect)
+
+
+class _JoinStepsUnsupported(Exception):
+    """A query `join_steps` refuses, with the reason it gives."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _set_args(node):
+    """The names of `node`'s arguments that hold a value."""
+    return {k for k, v in node.args.items() if v}
+
+
+def _effective_name(identifier, dialect):
+    """The name `identifier` resolves to in `dialect`, which folds an unquoted name and may keep a quoted one."""
+    # H2 has no sqlglot dialect, and it folds unquoted names up where sqlglot's default folds them down.
+    if dialect is None:
+        return identifier.name if identifier.quoted else identifier.name.upper()
+    return normalize_identifiers(identifier.copy(), dialect=dialect).name
+
+
+def _reads_cte(node, cte_names, dialect):
+    """Whether the table `node` is an unqualified name of one of the CTEs `cte_names`."""
+    return not node.db and not node.catalog and _effective_name(node.this, dialect) in cte_names
+
+
+def _join_step_source(node, cte_names, dialect):
+    """A FROM or JOIN source as its kind (`table`, `cte` or `derived`), its table parts or None, and its alias.
+
+    Anything that is not a plain named table is `derived`.
+    Raises `_JoinStepsUnsupported` for a nested join tree or a LATERAL or APPLY source.
+    """
+    # Step queries copy the node whole, so what it carries (a table hint, a PIVOT) stays in them.
+    if isinstance(node, exp.Lateral):
+        raise _JoinStepsUnsupported("unsupported-source")
+    # A join tree nested in a source would run in that source's step.
+    # In `JOIN b JOIN c ON ... ON ...`, the join to `c` hangs off `b`.
+    # A bracketed `JOIN (b JOIN c ON ...) ON ...` is a Subquery around something that is neither a query nor VALUES.
+    bracketed = isinstance(node, exp.Subquery) and not isinstance(node.this, (exp.Query, exp.Values))
+    if node.args.get("joins") or bracketed:
+        raise _JoinStepsUnsupported("nested-join")
+    if isinstance(node, exp.Table) and isinstance(node.this, exp.Identifier):
+        parts = table_parts(node)
+        if parts is not None:
+            if _reads_cte(node, cte_names, dialect):
+                return {"source": "cte", "table": None, "alias": node.alias_or_name}
+            return {"source": "table", "table": list(parts), "alias": node.alias_or_name}
+    return {"source": "derived", "table": None, "alias": node.alias_or_name}
+
+
+def _join_step_strategy(join):
+    """The join's strategy: `inner`, `left`, `right`, `full` or `cross`."""
+    side = (join.side or "").upper()
+    kind = (join.kind or "").upper()
+    method = (join.method or "").upper()
+    # A comma join has no side, kind, method or condition.
+    if kind == "CROSS" or not (side or kind or method or _set_args(join) & {"on", "using"}):
+        return "cross"
+    # A SEMI join keeps the left rows that found a match, so its one count is the matched rows, whatever its side.
+    if kind == "SEMI":
+        return "inner"
+    return {"LEFT": "left", "RIGHT": "right", "FULL": "full"}.get(side, "inner")
+
+
+def _unsupported_join(join):
+    """Whether `join` is of a type whose step counts would be wrong: a POSITIONAL, ANTI, ANY or Snowflake ASOF join."""
+    # DuckDB's POSITIONAL join pairs rows by position and pads the shorter side, so no condition tells its matches.
+    # An ANTI join keeps the left rows that found no match, so its one count would be read as the matched rows.
+    # ClickHouse's ANY join keeps one match per left row, but its INNER form keeps one row per key on both sides.
+    # Snowflake's ASOF join keeps unmatched left rows like a LEFT join, and has no INNER form to count its matches.
+    return (
+        (join.method or "").upper() == "POSITIONAL"
+        or (join.kind or "").upper() in ("ANTI", "ANY")
+        # sqlglot reads `INNER ANY JOIN` with ANY as the side.
+        or (join.side or "").upper() == "ANY"
+        or bool(join.args.get("match_condition"))
+    )
+
+
+def _inner_variant(join):
+    """A copy of the outer `join` made an INNER join."""
+    inner = join.copy()
+    inner.set("side", None)
+    if (inner.kind or "").upper() == "OUTER":
+        inner.set("kind", None)
+    return inner
+
+
+def _whole_query(stmt, dialect):
+    """The statement `stmt` without brackets around the whole of it, and the effective names of its CTEs.
+
+    The CTEs are those of every WITH clause on the brackets and the statement.
+    A trailing ORDER BY or LIMIT on the brackets is dropped with the rest of what is outside FROM and JOIN.
+    Raises `_JoinStepsUnsupported` for brackets with any other clause of their own.
+    """
+    withs = []
+    while isinstance(stmt, exp.Subquery) and not stmt.alias:
+        if _set_args(stmt) - {"this", "with_", "order", "limit", "offset"}:
+            raise _JoinStepsUnsupported("not-a-select")
+        if stmt.args.get("with_"):
+            withs.append(stmt.args["with_"])
+        stmt = stmt.this
+    if isinstance(stmt, exp.Select) and stmt.args.get("with_"):
+        withs.append(stmt.args["with_"])
+    return stmt, {_effective_name(cte.args["alias"].this, dialect) for with_ in withs for cte in with_.expressions}
+
+
+def _count_star():
+    """The select expression `COUNT(*) AS n`."""
+    return exp.alias_(exp.Count(this=exp.Star()), "n")
+
+
+def _select(expressions, from_, joins):
+    """The query `SELECT <expressions> FROM <from_> <joins>`."""
+    return exp.Select(expressions=expressions, from_=from_.copy(), joins=[j.copy() for j in joins])
+
+
+def _count_select(from_, joins):
+    """The query `SELECT COUNT(*) AS n FROM <from_> <joins>`."""
+    return _select([_count_star()], from_, joins)
+
+
+def _two_counts(first, second):
+    """Both one-row counts in one row: `SELECT w.n, m.n FROM (<first>) AS w CROSS JOIN (<second>) AS m`."""
+    # Each count is a derived table rather than a scalar subquery so the query has a FROM clause, which some databases
+    # (Oracle before 23c) require.
+    return exp.Select(
+        expressions=[exp.column("n", table="w"), exp.column("n", table="m")],
+        from_=exp.From(this=first.subquery("w")),
+        joins=[exp.Join(this=second.subquery("m"), kind="CROSS")],
+    )
+
+
+def _statement_refusal(stmt):
+    """Why the parsed statement `stmt` has no FROM and JOIN sources to describe, or None."""
+    if isinstance(stmt, exp.SetOperation):
+        return "set-operation"
+    if not isinstance(stmt, exp.Select):
+        return "not-a-select"
+    from_ = stmt.args.get("from_")
+    if from_ is None or from_.this is None:
+        return "no-from"
+    return None
+
+
+def _join_refusal(stmt):
+    """Why the SELECT `stmt`, whose sources can be described, cannot have the rows of its joins counted, or None."""
+    # Hive's `LATERAL VIEW` hangs off the SELECT, not a join.
+    if stmt.args.get("laterals"):
+        return "unsupported-join"
+    # ClickHouse's SETTINGS and T-SQL's OPTION can change what a join returns or whether it runs at all, and the step
+    # queries would leave them out.
+    if stmt.args.get("settings") or stmt.args.get("options"):
+        return "unsupported-join"
+    joins = stmt.args.get("joins") or []
+    kept = [stmt.args["from_"], *joins]
+    # A placeholder is a value the step queries would have to be handed again, and nothing passes them on. One in a
+    # clause the steps leave out does not matter.
+    if any(node.find(exp.Placeholder, exp.Parameter) for node in kept):
+        return "parameters"
+    # A sample in anything the steps keep would pick different rows in each step query.
+    if any(node.find(exp.TableSample) for node in kept):
+        return "unsupported-source"
+    if any(_unsupported_join(join) for join in joins):
+        return "unsupported-join"
+    # The condition of a comma or CROSS join, if it has one, is in WHERE, which the steps leave out, so its step would
+    # count the whole cross product.
+    if stmt.args.get("where") and any(_join_step_strategy(join) == "cross" for join in joins):
+        return "comma-join"
+    return None
+
+
+def _join_steps_result(stmt, result):
+    """The JSON of `result`, with `unlisted_joins` set if it lists no steps though the statement `stmt` has a join."""
+    if stmt is not None and not result.get("steps") and stmt.find(exp.Join):
+        result = dict(result, unlisted_joins=True)
+    return json.dumps(result)
+
+
+def join_steps(sql: str, dialect: str = None) -> str:
+    """
+    The row-count queries of each join in `sql`, a SELECT, taken one join at a time.
+
+    The FROM source and every join are described, each with the SQL of a query that counts its rows.
+    For the FROM source that is the source alone; for a join, the FROM source joined with every join up to and
+    including it.
+    The WHERE clause, the WITH clause and everything else outside FROM and JOIN are left out.
+
+    For a LEFT, RIGHT or FULL join, the step query returns two counts in one row: the rows of the chain as written,
+    and those where that last join found a match.
+    The second count comes from the same chain with that join made INNER.
+    Every other step query returns one count.
+
+    Returns a JSON object.
+    On success it is `{"status": "ok", "from": <source>, "base_sql": <sql>, "steps": [<step>, ...]}`.
+    A source is `{"source": "table" | "cte" | "derived", "table": [catalog, schema, table] or null, "alias": ...}`.
+    A step is a source with a `strategy` (`inner`, `left`, `right`, `full` or `cross`) and its `sql`.
+    Otherwise it is `{"status": "unsupported", "reason": ...}`, with one of these reasons: `unparseable`,
+    `set-operation`, `not-a-select`, `no-from`, `comma-join`, `unsupported-join`, `unsupported-source`, `nested-join`,
+    `parameters` and `non-table-source`.
+    A query refused after its sources are read still has its `from` and `steps`, without SQL.
+    One such reason is `non-table-source`, for a source that is a CTE or a derived table, or a join condition that reads
+    a CTE.
+    A result that lists no steps has `"unlisted_joins": true` if there is a join anywhere in the statement, such as
+    inside a CTE or a branch of a UNION.
+    Of several statements, only the first is read.
+
+    Examples:
+        join_steps("SELECT * FROM a LEFT JOIN b ON a.id = b.a_id WHERE a.x > 1")
+        => '{"status": "ok", "from": {"source": "table", "table": [null, null, "a"], "alias": "a"},
+             "base_sql": "SELECT COUNT(*) AS n FROM a",
+             "steps": [{"source": "table", "table": [null, null, "b"], "alias": "b", "strategy": "left",
+                        "sql": "SELECT w.n, m.n FROM (SELECT COUNT(*) AS n FROM a LEFT JOIN b ON a.id = b.a_id) AS w
+                                CROSS JOIN (SELECT COUNT(*) AS n FROM a JOIN b ON a.id = b.a_id) AS m"}]}'
+
+        join_steps("SELECT 1 UNION SELECT 2")
+        => '{"status": "unsupported", "reason": "set-operation"}'
+    """
+    stmt = None
+    try:
+        try:
+            stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
+        except (ParseError, TokenError):
+            raise _JoinStepsUnsupported("unparseable")
+        if not stmts:
+            raise _JoinStepsUnsupported("unparseable")
+        stmt = stmts[0]
+        query, cte_names = _whole_query(stmt, dialect)
+        reason = _statement_refusal(query)
+        if reason:
+            raise _JoinStepsUnsupported(reason)
+        from_ = query.args["from_"]
+        joins = query.args.get("joins") or []
+        from_source = _join_step_source(from_.this, cte_names, dialect)
+        sources = [
+            dict(_join_step_source(join.this, cte_names, dialect), strategy=_join_step_strategy(join)) for join in joins
+        ]
+        # A step that reads a CTE, even from a subquery in a join condition, would fail, since the WITH clause is left
+        # out. One that reads a derived table has no table to count against.
+        reads_cte = any(
+            isinstance(table.this, exp.Identifier) and _reads_cte(table, cte_names, dialect)
+            for node in [from_, *joins]
+            for table in node.find_all(exp.Table)
+        )
+        reason = _join_refusal(query) or (
+            "non-table-source"
+            if reads_cte or any(src["source"] != "table" for src in [from_source, *sources])
+            else None
+        )
+        if reason:
+            return _join_steps_result(
+                stmt, {"status": "unsupported", "reason": reason, "from": from_source, "steps": sources}
+            )
+        steps = []
+        for n, (join, source) in enumerate(zip(joins, sources), start=1):
+            strategy = source["strategy"]
+            chain = joins[:n]
+            if strategy not in ("left", "right", "full"):
+                step = _count_select(from_, chain)
+            else:
+                step = _two_counts(
+                    _count_select(from_, chain), _count_select(from_, chain[:-1] + [_inner_variant(join)])
+                )
+            steps.append(dict(source, sql=step.sql(dialect=dialect)))
+        return _join_steps_result(
+            stmt,
+            {
+                "status": "ok",
+                "from": from_source,
+                "base_sql": _count_select(from_, []).sql(dialect=dialect),
+                "steps": steps,
+            },
+        )
+    except _JoinStepsUnsupported as e:
+        return _join_steps_result(stmt, {"status": "unsupported", "reason": e.reason})
 
 
 def fold_keys(mapping):
