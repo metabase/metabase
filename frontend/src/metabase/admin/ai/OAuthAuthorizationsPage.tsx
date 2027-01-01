@@ -28,15 +28,15 @@ import {
   type TreeTableColumnDef,
   useTreeTableInstance,
 } from "metabase/ui";
-import type {
-  OAuthAuthorization,
-  OAuthClientEventType,
+import {
+  OAUTH_CLIENT_EVENT_TYPES,
+  type OAuthAuthorization,
+  type OAuthClientEventType,
 } from "metabase-types/api";
 
 import { useListOAuthAuthorizationsQuery } from "../settings/api/oauth";
 
 import {
-  OAUTH_EVENT_TYPES,
   OAUTH_PAGE_SIZE,
   getOAuthEventTypeLabel,
   isOAuthEventType,
@@ -51,6 +51,7 @@ const EVENT_COLORS: Record<OAuthClientEventType, BadgeColor> = {
   approved: "positive",
   denied: "negative",
   grant_revoked: "warning",
+  revoked: "warning",
 };
 
 type UrlState = {
@@ -101,7 +102,7 @@ export const OAuthAuthorizationsPage = () => {
   return (
     <SettingsPageWrapper
       title={t`Authorization logs`}
-      description={t`An audit log of MCP and Agent API client registrations, the authorization decisions users have approved or denied, and the access they have revoked.`}
+      description={t`An audit log of MCP and Agent API client registrations, the authorization decisions users have approved or denied, the access they have revoked, and the clients admins have revoked.`}
       h="100%"
       mih={0}
       w="100%"
@@ -112,7 +113,7 @@ export const OAuthAuthorizationsPage = () => {
       <Select
         data={[
           { value: ALL_EVENT_TYPES, label: t`All events` },
-          ...OAUTH_EVENT_TYPES.map((value) => ({
+          ...OAUTH_CLIENT_EVENT_TYPES.map((value) => ({
             value,
             label: getOAuthEventTypeLabel(value),
           })),
@@ -185,7 +186,11 @@ function getAuthorizationColumns(): TreeTableColumnDef<OAuthAuthorization>[] {
       cell: ({ row }) => {
         const { event_type } = row.original;
         return (
-          <Badge color={EVENT_COLORS[event_type]} variant="light">
+          <Badge
+            color={EVENT_COLORS[event_type]}
+            variant="light"
+            data-testid={`oauth-event-badge-${event_type}`}
+          >
             {getOAuthEventTypeLabel(event_type)}
           </Badge>
         );

@@ -108,6 +108,20 @@
               [:count     ms/IntGreaterThanOrEqualToZero]
               [:remaining ms/IntGreaterThanOrEqualToZero]]]])
 
+;; OAuth client events
+
+(mr/def :event/oauth-client-revoked
+  [:map {:closed true
+         :doc    "One object per revoked OAuthClient, with its count of tokens revoked and the users who held them."}
+   [:user-id ::lib.schema.id/user]
+   [:objects [:sequential [:map {:closed true}
+                           [:id      ::lib.schema.id/oauth-client]
+                           [:details [:map {:closed true}
+                                      [:client_id      :string]
+                                      [:client_name    [:maybe :string]]
+                                      [:tokens_revoked ms/IntGreaterThanOrEqualToZero]
+                                      [:user_ids       [:sequential ::lib.schema.id/user]]]]]]]])
+
 ;; table events
 
 (mr/def :event/table-read

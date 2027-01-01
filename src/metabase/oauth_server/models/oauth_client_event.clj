@@ -4,7 +4,8 @@
    A `registered` event is recorded when a client registers via `POST /oauth/register` (which is
    unauthenticated, so it has no `user_id`). A separate `approved` or `denied` event is recorded for
    each decision a user makes via `POST /oauth/authorize/decision`, stamped with the deciding user's
-   `user_id`. A `grant_revoked` event is recorded when a user revokes their own grant to a client.
+   `user_id`. A `grant_revoked` event is recorded when a user revokes their own grant to a client. A `revoked` event
+   is recorded when an admin revokes the client, stamped with that admin's `user_id`.
 
    The `grant_revoked` and `approved` rows are not only history: a user's latest of them for a client decides whether
    that grant's tokens work (`oauth-server.db/revocations-in-force`), so no retention or cleanup job may delete them."
@@ -14,6 +15,7 @@
    [metabase.oauth-server.db :as oauth-server.db]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -63,6 +65,17 @@
   [user-id   :- ::lib.schema.id/user
    client-id :- :string]
   (record-event! user-id client-id "grant_revoked"))
+
+(mu/defn record-revocations!
+  "Record a `revoked` event for each OAuthClient with a primary key in `oauth-client-ids`, revoked by `user-id`."
+  [oauth-client-ids :- [:sequential ms/PositiveInt]
+   user-id          :- ::lib.schema.id/user]
+  (when (seq oauth-client-ids)
+    (oauth-server.db/insert-client-events! (mapv (fn [oauth-client-id]
+                                                   {:oauth_client_id oauth-client-id
+                                                    :user_id         user-id
+                                                    :event_type      "revoked"})
+                                                 oauth-client-ids))))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
