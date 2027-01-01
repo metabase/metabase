@@ -4,17 +4,17 @@ import type { FunctionSchema } from "embedding-sdk-bundle/types/schema";
 
 import type { CollectionBrowserProps } from "./CollectionBrowser";
 
-const propsSchema: Yup.SchemaOf<CollectionBrowserProps> = Yup.object({
-  EmptyContentComponent: Yup.mixed(),
-  className: Yup.mixed(),
-  collectionId: Yup.mixed(),
-  onClick: Yup.mixed(),
-  pageSize: Yup.mixed(),
-  showDashboardQuestions: Yup.mixed(),
-  style: Yup.mixed(),
-  visibleColumns: Yup.mixed(),
-  visibleEntityTypes: Yup.mixed(),
-}).noUnknown();
+const propsSchema = Yup.object({
+  EmptyContentComponent: Yup.mixed<unknown>(),
+  className: Yup.mixed<unknown>(),
+  collectionId: Yup.mixed<unknown>(),
+  onClick: Yup.mixed<unknown>(),
+  pageSize: Yup.mixed<unknown>(),
+  showDashboardQuestions: Yup.mixed<unknown>(),
+  style: Yup.mixed<unknown>(),
+  visibleColumns: Yup.mixed<unknown>(),
+  visibleEntityTypes: Yup.mixed<unknown>(),
+} satisfies Record<keyof CollectionBrowserProps, Yup.AnySchema>).noUnknown();
 
 export const collectionBrowserPropsSchema: FunctionSchema = {
   input: [propsSchema],
