@@ -47,8 +47,8 @@
                           #(Executors/newSingleThreadExecutor (u/thread-factory "search-index-rebuild-%d"))
                           #(.shutdownNow ^ExecutorService %)))
 
-;; The ids of the worktrees whose indexes this node is building, under `:building`, and under `:retry-at` the time, as
-;; of `System/nanoTime`, before which it requests no build of each worktree whose last build failed or found the lock
+;; The ids of the worktrees whose indexes this node is building, under `:building`, and under `:retry-at` the deadline,
+;; from `u/deadline-in`, before which it requests no build of each worktree whose last build failed or found the lock
 ;; held. Without the delay, every search in such a worktree would request the build again.
 ;; Under `:failures`, the number of builds of each worktree that have failed in a row, which double its delay, so a
 ;; failure that lasts costs a few builds an hour rather than one each 30 seconds. `:retry-at` can't hold the count,
@@ -58,9 +58,9 @@
 (def ^:private builds-component
   (system/mutable-component-handle ::builds (constantly {:building #{}, :retry-at {}, :failures {}, :rebuild-queued #{}})))
 
-(def ^:private build-retry-delay-ns (long (* 30 #_seconds 1e9)))
+(def ^:private build-retry-delay-ms (u/seconds->ms 30))
 
-(def ^:private max-build-retry-delay-ns (long (* 60 #_minutes 60 #_seconds 1e9)))
+(def ^:private max-build-retry-delay-ms (u/minutes->ms 60))
 
 (defn- build-lock
   "The cluster lock that builds of the index of the worktree with `worktree-id` take.
@@ -113,22 +113,23 @@
           report)))))
 
 (defn- claimable?
-  "Whether the state `builds` lets this node start a build of the worktree with `worktree-id` at `now-ns`: it is not
+  "Whether the state `builds` lets this node start a build of the worktree with `worktree-id` now: it is not
   building it, and the delay after its last failed build has passed."
-  [{:keys [building retry-at]} worktree-id now-ns]
+  [{:keys [building retry-at]} worktree-id]
   (and (not (contains? building worktree-id))
-       (not (some-> (get retry-at worktree-id) (> now-ns)))))
+       (u/deadline-passed? (get retry-at worktree-id))))
 
 (defn- claim-build!
   "Claim the build of the worktree with `worktree-id`, and return whether this call claimed it."
   [worktree-id]
-  (let [now-ns (System/nanoTime)
-        [old]  (mc/swap-vals! builds-component
-                              #(cond-> %
-                                 (claimable? % worktree-id now-ns)
-                                 (-> (update :building conj worktree-id)
-                                     (update :retry-at dissoc worktree-id))))]
-    (claimable? old worktree-id now-ns)))
+  (let [[old new] (mc/swap-vals! builds-component
+                                 #(cond-> %
+                                    (claimable? % worktree-id)
+                                    (-> (update :building conj worktree-id)
+                                        (update :retry-at dissoc worktree-id))))]
+    ;; compares the states, since the deadline can pass between the swap and a second `claimable?`
+    (and (contains? (:building new) worktree-id)
+         (not (contains? (:building old) worktree-id)))))
 
 (defn- queue-rebuild!
   "Mark a rebuild of the worktree with `worktree-id` queued, and return whether none was queued already."
@@ -154,15 +155,15 @@
             (fn [builds]
               (let [builds   (update builds :building disj worktree-id)
                     failures (inc (get-in builds [:failures worktree-id] 0))
-                    retry-at #(assoc-in %1 [:retry-at worktree-id] (+ (System/nanoTime) %2))]
+                    retry-at #(assoc-in %1 [:retry-at worktree-id] (u/deadline-in %2))]
                 (case outcome
                   :built     (update builds :failures dissoc worktree-id)
                   :failed    (-> builds
                                  (assoc-in [:failures worktree-id] failures)
                                  ;; the shift is capped, since a long one would wrap around to a negative delay
-                                 (retry-at (min max-build-retry-delay-ns
-                                                (* build-retry-delay-ns (bit-shift-left 1 (min (dec failures) 16))))))
-                  :lock-held (retry-at builds build-retry-delay-ns)
+                                 (retry-at (min max-build-retry-delay-ms
+                                                (* build-retry-delay-ms (bit-shift-left 1 (min (dec failures) 16))))))
+                  :lock-held (retry-at builds build-retry-delay-ms)
                   :not-run   builds)))))
 
 (defn request-index-build!

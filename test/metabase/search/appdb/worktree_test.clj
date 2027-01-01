@@ -1029,7 +1029,7 @@
                 (mdb/with-worktree-scope worktree-id
                   (some-> (search.worktree/request-index-build!) deref)
                   (let [again (search.worktree/request-index-build!)]
-                    (mc/swap! handle update :retry-at dissoc worktree-id)
+                    (mc/swap! handle assoc-in [:retry-at worktree-id] (u/deadline-in 0))
                     (some-> (search.worktree/request-index-build!) deref)
                     (testing (str "a build that " failure " is not requested again until its delay has passed")
                       (is (= {:again nil, :builds 2}
@@ -1039,24 +1039,24 @@
   (let [handle      @#'search.worktree/builds-component
         release!    #'search.worktree/release-build!
         worktree-id 1
-        ;; the delay before the next build, to the nearest second, after `outcomes`
+        ;; the delay in milliseconds before the next build, after `outcomes`
         delay-after (fn [& outcomes]
-                      (mc/with-bindings {handle {:building #{}, :retry-at {}, :failures {}}}
-                        (run! #(release! worktree-id %) outcomes)
-                        (when-let [retry-at (get-in @handle [:retry-at worktree-id])]
-                          (Math/round (double (/ (- retry-at (System/nanoTime)) 1e9))))))]
+                      (mt/with-dynamic-fn-redefs [u/deadline-in identity]
+                        (mc/with-bindings {handle {:building #{}, :retry-at {}, :failures {}}}
+                          (run! #(release! worktree-id %) outcomes)
+                          (get-in @handle [:retry-at worktree-id]))))]
     (testing "each failure in a row doubles the delay before the next build, up to an hour"
-      (is (= {:one 30, :two 60, :three 120, :cap 3600}
+      (is (= {:one 30000, :two 60000, :three 120000, :cap 3600000}
              {:one   (delay-after :failed)
               :two   (delay-after :failed :failed)
               :three (delay-after :failed :failed :failed)
               :cap   (apply delay-after (repeat 8 :failed))})))
     (testing "a build that finds the lock held waits 30 seconds, and leaves the count of failures alone"
-      (is (= {:lock-held 30, :then-failed 60}
+      (is (= {:lock-held 30000, :then-failed 60000}
              {:lock-held   (delay-after :lock-held)
               :then-failed (delay-after :failed :lock-held :failed)})))
     (testing "a build that serves the worktree clears the count of failures"
-      (is (= 30 (delay-after :failed :failed :built :failed))))))
+      (is (= 30000 (delay-after :failed :failed :built :failed))))))
 
 (deftest ^:synchronized unserving-builds-wait-before-another-request-test
   (when config/ee-available?
