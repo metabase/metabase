@@ -177,17 +177,25 @@
                      (if (and (:agent-error? (ex-data e))
                               (not (can-show-repair-details? token-scopes)))
                        (common/throw-teaching-error
-                        (message/msg ["Could not resolve the inline query. Check its column names and types."]))
+                        (message/msg ["Could not resolve the inline query. Check its column names and types."])
+                        {::common/error-category :invalid-query})
                        (throw e))))]
     (when-not (= (:database query) (:database repaired))
       (common/throw-teaching-error
-       (message/msg ["The inline query's database must match the first stage's source."])))
+       (message/msg ["The inline query's database must match the first stage's source."])
+       {::common/error-category :invalid-query}))
     repaired))
 
 (defn- resolve-inline-query
   "Return normalized, schema-valid MBQL 5 for an inline query.
    Throw a teaching error for invalid input."
   [query token-scopes]
+  ;; `ensure-pmbql-type` can only fill in stages that are maps.
+  (when-let [stages (:stages query)]
+    (when-not (and (sequential? stages) (every? map? stages))
+      (common/throw-teaching-error
+       (message/msg ["Invalid inline query. `stages` must be an array of objects."])
+       {::common/error-category :invalid-query})))
   (let [typed    (ensure-pmbql-type query)
         ;; Skip agent repairs for stored definitions so they round-trip without rewrites.
         resolved (if (needs-by-name-field-types? typed)
@@ -198,11 +206,13 @@
                        (common/throw-teaching-error
                         (if-let [text (common/exception-message e)]
                           (message/msg ["Invalid inline query. %s"] text)
-                          (message/msg ["Invalid inline query."]))))))]
+                          (message/msg ["Invalid inline query."]))
+                        {::common/error-category :invalid-query}))))]
     (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
       (common/throw-teaching-error
        (message/msg ["Invalid inline query. %s"]
-                    (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))))
+                    (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))
+       {::common/error-category :invalid-query}))
     resolved))
 
 (defn- native-query-on-database?

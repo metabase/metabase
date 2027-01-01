@@ -1,0 +1,47 @@
+## Record what went wrong in a failed MCP tool call. The JSON-RPC error_code answers -32602 for almost every caller
+## mistake, so usage analytics could not tell a schema miss from a query the database rejected.
+
+databaseChangeLog:
+  - changeSet:
+      id: hhu56x
+      author: crisptrutski
+      comment: Add mcp_tool_call_log.error_category
+      changes:
+        - addColumn:
+            tableName: mcp_tool_call_log
+            columns:
+              - column:
+                  name: error_category
+                  type: varchar(32)
+                  remarks: Why a failed tool call failed, finer than error_code, e.g. query_failed
+
+  - changeSet:
+      id: k8mcp2
+      author: crisptrutski
+      comment: Updated view v_mcp_tool_calls v2 - add error_category
+      changes:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/mcp_tool_calls/v2/postgres-mcp_tool_calls.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/mcp_tool_calls/v2/mysql-mcp_tool_calls.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/mcp_tool_calls/v2/h2-mcp_tool_calls.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/mcp_tool_calls/v1/postgres-mcp_tool_calls.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/mcp_tool_calls/v1/mysql-mcp_tool_calls.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/mcp_tool_calls/v1/h2-mcp_tool_calls.sql
+            relativeToChangelogFile: true

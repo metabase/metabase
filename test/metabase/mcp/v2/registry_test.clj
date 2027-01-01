@@ -190,6 +190,7 @@
           (is (= "test_echo" (:tool-name r)))
           (is (= "success" (:status r)))
           (is (nil? (:error-code r)))
+          (is (nil? (:error-category r)))
           (is (nil? (:error-message r))))))
     (testing "scope denied → status \"error\", invalid-request code"
       (let [records (capture-usage-records! #(registry/call-tool #{"agent:metadata:read"} nil "test_echo" {}))]
@@ -198,6 +199,7 @@
           (is (= "test_echo" (:tool-name r)))
           (is (= "error" (:status r)))
           (is (= common/error-code-invalid-request (:error-code r)))
+          (is (= "insufficient_scope" (:error-category r)))
           (is (str/starts-with? (:error-message r) "Insufficient scope to call tool: \"test_echo\".")))))
     (testing "unknown tool → status \"error\", method-not-found code"
       (let [records (capture-usage-records! #(registry/call-tool v2.tu/all-scopes nil "does_not_exist" {}))]
@@ -206,6 +208,7 @@
           (is (= "does_not_exist" (:tool-name r)))
           (is (= "error" (:status r)))
           (is (= common/error-code-method-not-found (:error-code r)))
+          (is (= "unknown_tool" (:error-category r)))
           (is (= "Unknown tool: \"does_not_exist\"" (:error-message r))))))
     (testing "validation failure → status \"error\", invalid-params code"
       (let [records (capture-usage-records!
@@ -215,7 +218,32 @@
           (is (= "test_echo" (:tool-name r)))
           (is (= "error" (:status r)))
           (is (= common/error-code-invalid-params (:error-code r)))
-          (is (some? (:error-message r))))))))
+          (is (= "invalid_arguments" (:error-category r)))
+          (is (some? (:error-message r))))))
+    (testing "handler teaching errors → their category, under the same invalid-params code"
+      (doseq [[ex-data' category] [[{:status-code 400}                         "invalid_usage"]
+                                   [{:status-code 404}                         "not_found"]
+                                   [{:status-code 400 :agent-error? true}      "invalid_query"]
+                                   [{:status-code 400
+                                     ::common/error-category :query-failed}    "query_failed"]]]
+        (testing (pr-str ex-data')
+          (let [records (mt/with-dynamic-fn-redefs [v2.tu/test-echo (fn [_ _] (throw (ex-info "Nope." ex-data')))]
+                          (capture-usage-records!
+                           #(registry/call-tool #{"agent:content:read"} nil "test_echo" {})))]
+            (is (= [["error" common/error-code-invalid-params category]]
+                   (map (juxt :status :error-code :error-category) records)))))))
+    (testing "an internal failure → internal_error"
+      (let [records (mt/with-dynamic-fn-redefs [v2.tu/test-echo (fn [_ _] (throw (NullPointerException.)))]
+                      (capture-usage-records!
+                       #(registry/call-tool #{"agent:content:read"} nil "test_echo" {})))]
+        (is (= [["error" common/error-code-internal "internal_error"]]
+               (map (juxt :status :error-code :error-category) records)))))
+    (testing "the category never reaches the client"
+      (let [outcome (registry/call-tool v2.tu/all-scopes nil "does_not_exist" {})]
+        (is (not (contains? (:error outcome) :category))))
+      (let [outcome (mt/with-dynamic-fn-redefs [v2.tu/test-echo (fn [_ _] (throw (ex-info "Nope." {:status-code 404})))]
+                      (registry/call-tool #{"agent:content:read"} nil "test_echo" {}))]
+        (is (not (contains? (:result outcome) ::common/error-category)))))))
 
 ;; not ^:parallel: re-registers a tool in the shared registry
 (deftest registration-survives-a-namespace-reload-test
