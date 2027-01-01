@@ -466,8 +466,9 @@
     :optional [:created_at :updated_at :name :description :entity_type :active :db_id :display_name :schema
                :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
-               :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-               :transform_target]}))
+               :archived_at :is_writable :data_authority :data_source :owner_email :owner_user_id
+               :transform_target]
+    :optional-not-nil [:data_layer]}))
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."
@@ -477,8 +478,9 @@
     :optional [:created_at :updated_at :description :entity_type :active :display_name :schema :points_of_interest
                :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
-               :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-               :transform_target]}))
+               :archived_at :is_writable :data_authority :data_source :owner_email :owner_user_id
+               :transform_target]
+    :optional-not-nil [:data_layer]}))
 
 (mr/def ::external-dimension
   "A Dimension as serialization writes it, with portable references in place of ids."
