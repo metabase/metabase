@@ -1,80 +1,85 @@
-import { type JSX, useId } from "react";
+import { useElementSize } from "@mantine/hooks";
+import type { JSX } from "react";
 
-import { ChartSkeletonImage } from "metabase/visualizations/components/skeletons/ChartSkeleton/ChartSkeletonImage";
+import { Skeleton } from "metabase/ui";
+
+import S from "./TableSkeleton.module.css";
 
 const COLUMN_WIDTHS = [110, 150, 96, 176, 132];
-const TILE_WIDTH = COLUMN_WIDTHS.reduce((sum, width) => sum + width, 0);
-const COLUMNS = COLUMN_WIDTHS.map((width, index) => ({
-  width,
-  x: COLUMN_WIDTHS.slice(0, index).reduce((sum, w) => sum + w, 0),
-}));
-
 const ROW_HEIGHT = 27;
-const HEADER_PILL_HEIGHT = 11;
-const HEADER_PILL_RADIUS = 5.5;
-const CELL_HEIGHT = 10;
+
 const HEADER_PILL_PADDING = 65;
 const CELL_PADDING = 35;
 
+/**
+ * As many columns as reach across the given width, cycling through the
+ * typical widths; the last one may overflow, and is clipped.
+ */
+function getColumnWidths(width: number) {
+  const widths: number[] = [];
+  for (let total = 0; total < width; ) {
+    const columnWidth = COLUMN_WIDTHS[widths.length % COLUMN_WIDTHS.length];
+    widths.push(columnWidth);
+    total += columnWidth;
+  }
+  return widths;
+}
+
+// A dashboard can show dozens of these at once, so it only draws the cells
+// that fit
 const TableSkeleton = (): JSX.Element => {
-  const id = useId();
-  const headerPatternId = `table-skeleton-header-${id}`;
-  const bodyPatternId = `table-skeleton-body-${id}`;
+  const { ref, width, height } = useElementSize();
+  const columnWidths = getColumnWidths(width);
+  const rowCount = Math.ceil(height / ROW_HEIGHT);
 
   return (
-    <ChartSkeletonImage w="100%" mt="xl">
-      <defs>
-        <pattern
-          id={headerPatternId}
-          width={TILE_WIDTH}
-          height={ROW_HEIGHT}
-          patternUnits="userSpaceOnUse"
-        >
-          {COLUMNS.map(({ x, width }, index) => (
-            <rect
-              key={index}
-              x={x}
-              width={width - HEADER_PILL_PADDING}
-              height={HEADER_PILL_HEIGHT}
-              rx={HEADER_PILL_RADIUS}
-              fill="currentColor"
-            />
-          ))}
-        </pattern>
-        <pattern
-          id={bodyPatternId}
-          width={TILE_WIDTH}
-          height={ROW_HEIGHT}
-          patternUnits="userSpaceOnUse"
-        >
-          {COLUMNS.map(({ x, width }, index) => (
-            <rect
-              key={index}
-              x={x}
-              width={width - CELL_PADDING}
-              height={CELL_HEIGHT}
-              fill="currentColor"
-            />
-          ))}
-        </pattern>
-      </defs>
-      <rect
-        x="0"
-        y="0"
-        width="100%"
-        height={ROW_HEIGHT}
-        fill={`url(#${headerPatternId})`}
-      />
-      <rect
-        x="0"
-        y={ROW_HEIGHT}
-        width="100%"
-        height="100%"
-        fill={`url(#${bodyPatternId})`}
-      />
-    </ChartSkeletonImage>
+    <div ref={ref} className={S.root}>
+      {rowCount > 0 && (
+        <TableSkeletonRow
+          isHeader
+          columnWidths={columnWidths}
+          cellPadding={HEADER_PILL_PADDING}
+          cellHeight={11}
+        />
+      )}
+      {Array.from({ length: rowCount - 1 }, (_, index) => (
+        <TableSkeletonRow
+          key={index}
+          columnWidths={columnWidths}
+          cellPadding={CELL_PADDING}
+          cellHeight={10}
+        />
+      ))}
+    </div>
   );
 };
+
+type TableSkeletonRowProps = {
+  isHeader?: boolean;
+  columnWidths: number[];
+  cellPadding: number;
+  cellHeight: number;
+};
+
+const TableSkeletonRow = ({
+  isHeader = false,
+  columnWidths,
+  cellPadding,
+  cellHeight,
+}: TableSkeletonRowProps) => (
+  <div className={S.row}>
+    {columnWidths.map((width, index) => (
+      <div key={index} className={S.cell} style={{ width }}>
+        <Skeleton
+          w={width - cellPadding}
+          h={cellHeight}
+          radius={isHeader ? "xl" : 0}
+          animate
+        />
+      </div>
+    ))}
+  </div>
+);
 
 // eslint-disable-next-line import/no-default-export -- deprecated usage
 export default TableSkeleton;

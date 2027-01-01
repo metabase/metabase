@@ -5,12 +5,14 @@ import * as testingLibrary from "@testing-library/react";
 import fetchMockModule from "fetch-mock";
 
 import { resetRouterForTests } from "metabase/router/navigator";
+import * as skeletonMemory from "metabase/utils/skeleton-memory";
 
 // Imports compile to lazy requires (see jest.base.conf.js). Resolve these at
 // the top level, so a spec that calls jest.resetModules() cannot make the
 // hooks below load a fresh copy once the run has started.
 const { cleanup, configure } = testingLibrary;
 const fetchMock = fetchMockModule;
+const { forgetSkeletonMemory } = skeletonMemory;
 
 // The first render of a heavy component in a worker loads its modules inside
 // the waitFor window: 1.5s to 2.5s on a cold worker here, more on a CI runner.
@@ -104,6 +106,10 @@ afterEach(async () => {
   delete window.MetabaseBootstrap;
   // Wait for any pending fetch requests to complete
   await fetchMock.callHistory.flush();
+
+  // Skeletons draw a page as the signed-in user last saw it, so what one test
+  // rendered would otherwise change the next test's loading state.
+  forgetSkeletonMemory();
 
   // Fail the test if there were any unmocked routes
   const calls = fetchMock.callHistory.calls();

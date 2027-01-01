@@ -1,3 +1,5 @@
+import fetchMock from "fetch-mock";
+
 import {
   setupCollectionByIdEndpoint,
   setupDatabaseEndpoints,
@@ -236,6 +238,14 @@ describe("InfoText", () => {
       );
     });
 
+    it("should list users to name the last editor", async () => {
+      await setup();
+
+      expect(
+        fetchMock.callHistory.calls("path:/api/user/recipients"),
+      ).toHaveLength(1);
+    });
+
     it("should show 'you' as the last editor when the current user last edited the item", async () => {
       await setup({
         resultProps: {
@@ -290,6 +300,22 @@ describe("InfoText", () => {
       expect(screen.getByTestId("revision-history-text")).toHaveTextContent(
         `Updated ${LAST_EDITED_DURATION}`,
       );
+    });
+
+    it("should list users only when the result names one", async () => {
+      await setup({
+        resultProps: {
+          last_editor_id: null,
+          creator_id: null,
+        },
+      });
+
+      expect(screen.getByTestId("revision-history-text")).toHaveTextContent(
+        `Updated ${LAST_EDITED_DURATION}`,
+      );
+      expect(
+        fetchMock.callHistory.calls("path:/api/user/recipients"),
+      ).toHaveLength(0);
     });
   });
 

@@ -19,7 +19,7 @@ describe("DelayedLoadingAndErrorWrapper", () => {
         jest.useRealTimers();
       });
 
-      it("should display a delayed loader only once the delay has passed", () => {
+      it("should display the delayed loader inside the loading skeleton only once the delay has passed", () => {
         render(
           <DelayedLoadingAndErrorWrapper
             loader={<div data-testid="loader"></div>}
@@ -31,15 +31,16 @@ describe("DelayedLoadingAndErrorWrapper", () => {
 
         expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
         expect(screen.queryByTestId("loader")).not.toBeInTheDocument();
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
         act(() => {
           jest.advanceTimersByTime(100);
         });
 
-        expect(screen.getByTestId("loader")).toBeInTheDocument();
-        expect(
-          screen.queryByTestId("loading-indicator"),
-        ).not.toBeInTheDocument();
+        expect(screen.getByTestId("loading-indicator")).toContainElement(
+          screen.getByTestId("loader"),
+        );
+        expect(screen.getByRole("status")).toHaveTextContent("Loading...");
       });
     });
 

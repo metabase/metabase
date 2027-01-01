@@ -1199,7 +1199,7 @@ describe("CollectionItemsTable", () => {
   it("announces that the items are loading", async () => {
     const { releaseItems } = setup({ holdItems: true });
 
-    expect(await screen.findByRole("status")).toHaveTextContent("Loading…");
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading...");
 
     await act(async () => {
       releaseItems();

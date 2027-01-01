@@ -1,7 +1,7 @@
 import { t } from "ttag";
 import { isNull } from "underscore";
 
-import { useListUserRecipientsQuery } from "metabase/api";
+import { skipToken, useListUserRecipientsQuery } from "metabase/api";
 import { LastEditInfoLabel } from "metabase/common/components/LastEditInfoLabel";
 import { dayjs } from "metabase/dayjs";
 import { Text, Tooltip } from "metabase/ui";
@@ -34,19 +34,6 @@ export const InfoTextEditedInfo = ({
   result: SearchResult;
   isCompact?: boolean;
 }) => {
-  const { isLoading, data, error } = useListUserRecipientsQuery();
-
-  const users = data?.data ?? [];
-
-  if (isLoading) {
-    return (
-      <>
-        {InfoTextSeparator}
-        <LoadingText />
-      </>
-    );
-  }
-
   const isUpdated =
     isNotNull(result.last_edited_at) &&
     !dayjs(result.last_edited_at).isSame(result.created_at, "seconds");
@@ -62,6 +49,22 @@ export const InfoTextEditedInfo = ({
         timestamp: result.created_at,
         userId: result.creator_id,
       };
+
+  // Users are only listed to name the one who made the change
+  const { isLoading, data, error } = useListUserRecipientsQuery(
+    isNull(userId) ? skipToken : undefined,
+  );
+
+  const users = data?.data ?? [];
+
+  if (isLoading) {
+    return (
+      <>
+        {InfoTextSeparator}
+        <LoadingText />
+      </>
+    );
+  }
 
   if (error || (isNull(timestamp) && isNull(userId))) {
     return null;

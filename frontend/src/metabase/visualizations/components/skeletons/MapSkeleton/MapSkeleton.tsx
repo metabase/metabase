@@ -1,13 +1,11 @@
 import type { JSX } from "react";
 
 import mapImage from "assets/img/map.svg?url";
-import { ChartSkeletonImage } from "metabase/visualizations/components/skeletons/ChartSkeleton/ChartSkeletonImage";
+import { ChartSkeletonShape } from "metabase/visualizations/components/skeletons/ChartSkeleton/ChartSkeletonShape";
 
 const MapSkeleton = (): JSX.Element => {
   return (
-    <ChartSkeletonImage viewBox="0 0 242 157" preserveAspectRatio="xMidYMid">
-      <use xlinkHref={mapImage} />
-    </ChartSkeletonImage>
+    <ChartSkeletonShape maskImage={`url("${mapImage}")`} maskSize="contain" />
   );
 };
 

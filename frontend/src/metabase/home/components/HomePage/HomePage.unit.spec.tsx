@@ -82,12 +82,10 @@ describe("HomePage", () => {
     await waitFor(() =>
       expect(fetchMock.callHistory.called("path:/api/dashboard/10")).toBe(true),
     );
-    const loadingHeading = screen.queryByRole("heading", {
-      name: "Loading...",
-    });
+    const loadingStatus = screen.queryByRole("status");
     const homePage = screen.queryByTestId("home-page");
     dashboardRequest.resolve(createMockDashboard({ id: 10, archived: false }));
-    expect(loadingHeading).toBeInTheDocument();
+    expect(loadingStatus).toHaveTextContent("Loading...");
     expect(homePage).not.toBeInTheDocument();
 
     await waitForLoaderToBeRemoved();

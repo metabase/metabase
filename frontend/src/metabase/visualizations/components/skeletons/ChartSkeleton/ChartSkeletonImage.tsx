@@ -1,22 +1,41 @@
-import cx from "classnames";
-import type { ComponentPropsWithoutRef } from "react";
+import { type ReactNode, useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
-import { Box, type BoxProps } from "metabase/ui";
+import type { BoxProps } from "metabase/ui";
 
-import S from "./ChartSkeleton.module.css";
+import { ChartSkeletonShape } from "./ChartSkeletonShape";
 
-export type ChartSkeletonImageProps = BoxProps &
-  Omit<ComponentPropsWithoutRef<"svg">, keyof BoxProps>;
+type ChartSkeletonImageProps = BoxProps & {
+  /** SVG shapes, in the units of `viewBox`. Only their coverage is used. */
+  children: ReactNode;
+  viewBox: string;
+  preserveAspectRatio: string;
+  /** What the shapes are filled with unless they say otherwise. */
+  fill?: string;
+};
 
+/** Draws a chart skeleton from SVG shapes. */
 export const ChartSkeletonImage = ({
-  className,
+  children,
+  viewBox,
+  preserveAspectRatio,
+  fill,
   ...props
-}: ChartSkeletonImageProps) => (
-  <Box
-    component="svg"
-    className={cx(S.animated, className)}
-    flex="1 1 0"
-    xmlns="http://www.w3.org/2000/svg"
-    {...props}
-  />
-);
+}: ChartSkeletonImageProps) => {
+  // A skeleton's shapes never change, so they're only turned into an image once
+  const [maskImage] = useState(() => {
+    const svg = renderToStaticMarkup(
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox={viewBox}
+        preserveAspectRatio={preserveAspectRatio}
+        fill={fill}
+      >
+        {children}
+      </svg>,
+    );
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+  });
+
+  return <ChartSkeletonShape maskImage={maskImage} {...props} />;
+};
