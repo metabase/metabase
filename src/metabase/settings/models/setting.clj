@@ -651,7 +651,7 @@
             ;; perhaps another process initialized this setting while we were waiting for the lock
             (read-setting setting)
             (when init
-              (when-let [init-value (init)]
+              (when-some [init-value (init)]
                 (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true))))
           (finally
             (.unlock init-lock)))))))
@@ -1110,10 +1110,12 @@
                  (partial set-value-of-type! setting-type setting)
                  setter)]
     (if (should-audit? setting)
-      (let [audit-value-fn #(condp = audit
-                              :no-value nil
-                              :raw-value (get-raw-value setting)
-                              :getter (getter))
+      ;; read with initialization disabled: initializing calls this function, so a read that initializes recurses
+      (let [audit-value-fn #(binding [*disable-init* true]
+                              (condp = audit
+                                :no-value nil
+                                :raw-value (get-raw-value setting)
+                                :getter (getter)))
             previous-value (audit-value-fn)]
         (u/prog1 (setter new-value)
           (audit-setting-change! setting previous-value (audit-value-fn))))
@@ -1328,8 +1330,11 @@
         (throw (ex-info (tru "Setting {0} uses :enabled-for-db?, but is not limited to only database-local values"
                              setting-name)
                         {:setting setting})))
-      (when-let [deprecated-name (:deprecated-name setting)]
-        (swap! settings-by-deprecated-name assoc (name deprecated-name) setting-name))
+      ;; a redefinition may drop or change its deprecated name, so drop the alias it had before
+      (swap! settings-by-deprecated-name
+             (fn [aliases]
+               (cond-> (m/remove-vals #{setting-name} aliases)
+                 (:deprecated-name setting) (assoc (name (:deprecated-name setting)) setting-name))))
       (swap! registered-settings assoc setting-name <>))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
