@@ -202,6 +202,8 @@ const CONTENT_DIAGNOSTICS_UPSELL_TITLE =
   "Find and clean up stale content without hunting it down";
 const SESSION_MANAGEMENT_UPSELL_DESCRIPTION =
   /See who is signed in to your Metabase. Revoke individual sessions/;
+const OAUTH_CLIENTS_UPSELL_TITLE =
+  "See which programs can act as your users, and cut one off";
 
 type SetupOpts = {
   initialRoute: string;
@@ -264,7 +266,7 @@ describe("monitor routes", () => {
   it("resolves every lazy page", async () => {
     const loaders = lazyLoaders(getMonitorRoutes());
 
-    expect(loaders).toHaveLength(19);
+    expect(loaders).toHaveLength(21);
 
     for (const load of loaders) {
       expect((await load()).Component).toBeDefined();
@@ -413,6 +415,54 @@ describe("monitor routes", () => {
           ).not.toBeInTheDocument();
           expect(
             screen.queryByTestId("sessions-table"),
+          ).not.toBeInTheDocument();
+        },
+      );
+    });
+
+    describe("OAuth clients", () => {
+      /** Initializes the OAuth client management plugin with or without its token feature */
+      const setupOAuthClientManagement = ({
+        hasFeature,
+      }: {
+        hasFeature: boolean;
+      }) => {
+        hasPremiumFeature.mockImplementation(
+          (feature) => hasFeature || feature !== "session-management",
+        );
+      };
+
+      it("shows the upsell to an admin whose token lacks the session-management feature", async () => {
+        setupOAuthClientManagement({ hasFeature: false });
+
+        setup({ initialRoute: Urls.monitorOAuthClients() });
+
+        expect(
+          await screen.findByText(OAUTH_CLIENTS_UPSELL_TITLE),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByTestId("oauth-clients-page"),
+        ).not.toBeInTheDocument();
+      });
+
+      it.each([{ hasFeature: true }, { hasFeature: false }])(
+        "blocks the OAuth clients route when its guard denies (feature: $hasFeature)",
+        async ({ hasFeature }) => {
+          setupOAuthClientManagement({ hasFeature });
+
+          setup({
+            initialRoute: Urls.monitorOAuthClients(),
+            deny: ["CanAccessSessionManagement"],
+          });
+
+          expect(
+            await screen.findByTestId("unauthorized-marker"),
+          ).toBeInTheDocument();
+          expect(
+            screen.queryByTestId("oauth-clients-page"),
+          ).not.toBeInTheDocument();
+          expect(
+            screen.queryByText(OAUTH_CLIENTS_UPSELL_TITLE),
           ).not.toBeInTheDocument();
         },
       );
