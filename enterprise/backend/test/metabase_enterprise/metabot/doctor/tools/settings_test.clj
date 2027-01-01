@@ -105,7 +105,7 @@
     (testing "an environment variable, also when the call names the setting by its environment variable"
       (mt/with-temp-env-var-value! [mb-site-url "https://metabase.example.com"]
         (is (= (str "- site-url = \"https://metabase.example.com\"; set by the environment variable MB_SITE_URL on "
-                    "this node, so it cannot be changed in Admin settings")
+                    "this node, so it cannot be changed in Admin settings, and the value saved in Metabase is not used")
                (plain-line :site-url)))
         (is (str/starts-with? (line (settings-out {:keys ["MB_SITE_URL"]}) "site-url") (plain-line :site-url))))))
   (testing "the environment variable of the deprecated name of a setting finds the setting"

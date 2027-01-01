@@ -101,6 +101,7 @@
   env-var-name
   env-var-source
   env-var-value
+  explain
   exportable-settings
   get
   get-raw-value

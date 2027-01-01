@@ -347,11 +347,16 @@
                                              "MB_SCIM_ENABLED on this node"))))))
   (testing "it says when Metabase does not use the value of the environment variable"
     (mt/with-premium-features #{:sso-saml}
-      (mt/with-temp-env-var-value! [mb-saml-enabled "true"]
-        (is (str/includes? (status-out) (str "- SAML: off (set by the environment variable MB_SAML_ENABLED on this "
-                                             "node, so it cannot be changed in Admin settings; the stored value is "
-                                             "true, but Metabase computes the value in effect from it and from other "
-                                             "settings), not set up")))))))
+      (doseq [[saved note] {nil     ""
+                            "false" ", and the value saved in Metabase is not used"}]
+        (testing (str "with the saved value " (pr-str saved))
+          (mt/with-temporary-raw-setting-values [saml-enabled saved]
+            (mt/with-temp-env-var-value! [mb-saml-enabled "true"]
+              (is (str/includes? (status-out)
+                                 (str "- SAML: off (set by the environment variable MB_SAML_ENABLED on this node, so "
+                                      "it cannot be changed in Admin settings" note "; the stored value is true, but "
+                                      "Metabase computes the value in effect from it and from other settings), not "
+                                      "set up"))))))))))
 
 (deftest sign-in-status-license-test
   (testing "a method whose feature the license does not have is not shown as a method that nobody set up"
