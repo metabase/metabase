@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import type { ReactNode } from "react";
 import { c, jt, t } from "ttag";
 

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
@@ -158,15 +157,17 @@ export function DatasetsList({
       }
 
       return allRecents
-        .filter((maybeCard) =>
-          ["card", "dataset", "metric"].includes(maybeCard.model),
+        .filter(
+          (item) =>
+            item.model === "card" ||
+            item.model === "dataset" ||
+            item.model === "metric",
         )
         .map((card) => ({
           ...createDataSource("card", card.id, card.name),
-          display: card.display,
-          result_metadata: card.result_metadata,
-          moderated_status:
-            "moderated_status" in card ? card.moderated_status : null,
+          display: card.display ?? null,
+          result_metadata: card.result_metadata ?? undefined,
+          moderated_status: card.moderated_status,
           notRecommended: false,
         }));
     }

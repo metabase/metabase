@@ -16,7 +16,7 @@ interface CompatibilityParameters {
     computedSettings: ComputedVisualizationSettings;
   };
   targetDataset: {
-    fields: Field[];
+    fields: DatasetColumn[] | Field[];
   };
   datasets: Record<string, Dataset>;
 }

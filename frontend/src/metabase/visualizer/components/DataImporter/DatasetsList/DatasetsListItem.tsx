@@ -3,6 +3,7 @@ import { t } from "ttag";
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { Box, Button, Ellipsified, Flex, Icon, Tooltip } from "metabase/ui";
 import type {
+  DatasetColumn,
   Field,
   ModerationReviewStatus,
   VisualizationDisplay,
@@ -14,7 +15,7 @@ import S from "./DatasetsListItem.module.css";
 export type Item = VisualizerDataSource & {
   notRecommended?: boolean;
   display: VisualizationDisplay | null;
-  result_metadata?: Field[];
+  result_metadata?: DatasetColumn[] | Field[];
   moderated_status?: ModerationReviewStatus;
 };
 

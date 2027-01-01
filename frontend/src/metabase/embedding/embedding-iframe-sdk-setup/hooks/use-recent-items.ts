@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useCallback, useMemo, useState } from "react";
 import { match } from "ts-pattern";
 import _ from "underscore";
