@@ -1,12 +1,13 @@
 import { popover } from "e2e/support/helpers/e2e-ui-elements-helpers";
 import { color as getColor } from "metabase/ui/colors";
-import {
-  CHART_STYLE,
-  GOAL_LINE_DASH,
-  TREND_LINE_WIDTH,
-} from "metabase/viz-core";
 
 import { isFixedPositionElementVisible } from "./e2e-element-visibility-helpers";
+
+// Kept in sync with `metabase/viz-core` by `e2e-visual-tests-helpers.unit.spec.ts`
+// so Cypress bundles do not pull ECharts and CLJS through the `viz-core` barrel.
+export const E2E_GOAL_LINE_DASH = [2, 2];
+export const E2E_TREND_LINE_WIDTH = 1.15;
+export const E2E_TIMELINE_EVENT_SELECTION_LINE_WIDTH = 2;
 
 export function ensureChartIsActive() {
   cy.findAllByTestId("debounced-frame-root").each(($el) => {
@@ -34,7 +35,7 @@ export function ensureEchartsContainerHasSvg() {
 
 export function goalLine() {
   return echartsContainer().find(
-    `path[stroke-dasharray='${GOAL_LINE_DASH.join(",")}']`,
+    `path[stroke-dasharray='${E2E_GOAL_LINE_DASH.join(",")}']`,
   );
 }
 
@@ -45,7 +46,7 @@ export function goalLineMarker() {
 export function trendLine() {
   // Goal marker rings share the stroke width, but only line series use bevel joins.
   return echartsContainer().find(
-    `path[stroke-width='${TREND_LINE_WIDTH}'][stroke-linejoin='bevel']`,
+    `path[stroke-width='${E2E_TREND_LINE_WIDTH}'][stroke-linejoin='bevel']`,
   );
 }
 
@@ -54,7 +55,7 @@ export function timelineEventChip(label) {
 }
 
 export function timelineEventMarkerLine() {
-  const lineWidth = CHART_STYLE.timelineEvents.selectionLineWidth;
+  const lineWidth = E2E_TIMELINE_EVENT_SELECTION_LINE_WIDTH;
   return echartsContainer()
     .find(`path[stroke-width='${lineWidth}'][fill='none']`)
     .filter((_, element) => {

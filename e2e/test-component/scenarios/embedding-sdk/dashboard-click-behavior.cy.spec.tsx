@@ -13,7 +13,7 @@ import {
 } from "e2e/support/helpers";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
@@ -25,7 +25,7 @@ const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
 
 describe("scenarios > embedding-sdk > dashboard-click-behavior", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     // Create a question with custom column that returns a url as a string
     H.createQuestion({

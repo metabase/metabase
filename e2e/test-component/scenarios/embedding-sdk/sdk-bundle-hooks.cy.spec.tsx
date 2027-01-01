@@ -25,7 +25,7 @@ import {
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
 
@@ -37,7 +37,7 @@ describe("scenarios > embedding-sdk > sdk-bundle public hooks", () => {
       "dashcardQuery",
     );
 
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     cy.signOut();
 

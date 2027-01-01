@@ -11,6 +11,7 @@ export function snapshot(name) {
  * "setup" |
  * "without-models" |
  * "default" |
+ * "embedding-sdk" |
  * "mongo-5" |
  * "postgres-12" |
  * "postgres-writable" |
@@ -18,8 +19,9 @@ export function snapshot(name) {
  * "mysql-writable" |
  * (string & {})
  * } name - A built-in snapshot, or one saved with `snapshot()`
+ * @param {{ premiumEmbeddingToken?: string }} [options]
  */
-export function restore(name = "default") {
+export function restore(name = "default", options) {
   cy.log("Restore Data Set");
 
   // automatically reset the data db if this is a test that uses a writable db
@@ -34,6 +36,32 @@ export function restore(name = "default") {
     url: "/api/testing/reset-throttlers",
     failOnStatusCode: false,
   });
+
+  const premiumEmbeddingToken = options?.premiumEmbeddingToken;
+
+  if (premiumEmbeddingToken) {
+    // Use `log: false` and `failOnStatusCode: false` so Cypress never prints the
+    // request body (or captures it in failure screenshots/videos) on restore errors.
+    return cy
+      .request({
+        method: "POST",
+        url: `/api/testing/restore/${name}`,
+        body: { premium_embedding_token: premiumEmbeddingToken },
+        log: false,
+        failOnStatusCode: false,
+        timeout: 60_000,
+      })
+      .then((response) => {
+        if (response.status >= 200 && response.status < 300) {
+          return cy.wrap(response, { log: false });
+        }
+
+        throw new Error(
+          `Failed to restore snapshot "${name}": ` +
+            `${response.status} ${JSON.stringify(response.body)}`,
+        );
+      });
+  }
 
   return cy.request({
     method: "POST",

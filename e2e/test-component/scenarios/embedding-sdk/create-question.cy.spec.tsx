@@ -16,7 +16,7 @@ import {
 } from "e2e/support/helpers";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import { createLibraryWithTable } from "e2e/support/test-library-data";
 import { defer } from "metabase/utils/promise";
@@ -26,7 +26,7 @@ const { H } = cy;
 
 describe("scenarios > embedding-sdk > interactive-question > creating a question", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
   });
 
   it("can create a question via the InteractiveQuestion component", () => {

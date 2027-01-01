@@ -27,7 +27,7 @@ import {
   mountSdkContent,
   mountSdkContentAndAssertNoKnownErrors,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 const { H } = cy;
 
@@ -37,7 +37,7 @@ type InteractiveQuestionProps = ComponentProps<typeof InteractiveQuestion>;
 
 describe("scenarios > embedding-sdk > interactive-question", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     createQuestion({
       name: "47563",

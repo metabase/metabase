@@ -14,7 +14,7 @@ import {
   mountInteractiveQuestion,
   mountSdkContent,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { TemplateTags } from "metabase-types/api";
 import { createMockParameter } from "metabase-types/api/mocks";
@@ -84,7 +84,7 @@ const NATIVE_QUESTION: NativeQuestionDetails = {
 };
 
 const setup = () => {
-  signInAsAdminAndEnableEmbeddingSdk();
+  restoreAndSignInAsAdminWithEmbeddingSdk();
   createNativeQuestion(NATIVE_QUESTION, { wrapId: true });
   cy.signOut();
   mockAuthProviderAndJwtSignIn();

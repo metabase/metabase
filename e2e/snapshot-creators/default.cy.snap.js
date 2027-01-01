@@ -12,11 +12,13 @@ import {
   activateToken,
   createQuestion,
   createQuestionAndDashboard,
+  deleteToken,
   restore,
   snapshot,
   updateSetting,
   withSampleDatabase,
 } from "e2e/support/helpers";
+import { enableJwtAuth } from "e2e/support/helpers/e2e-jwt-helpers";
 
 const {
   STATIC_ORDERS_ID,
@@ -69,6 +71,20 @@ describe("snapshots", () => {
         "e2e/support/cypress_sample_instance_data.json",
         instanceData,
       );
+
+      if (IS_ENTERPRISE) {
+        restore("default");
+        cy.signInAsAdmin();
+        activateToken("bleeding-edge");
+        enableJwtAuth();
+        cy.request("PUT", "/api/setting", {
+          "enable-embedding-sdk": true,
+          "embedding-app-origins-sdk": "http://localhost:*",
+        });
+        // Clear the secret token before snapshotting so public CI snapshot artifacts never store it.
+        deleteToken().its("status").should("be.within", 200, 299);
+        snapshot("embedding-sdk");
+      }
 
       restore("blank");
     });

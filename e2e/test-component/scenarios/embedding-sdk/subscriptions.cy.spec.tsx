@@ -13,7 +13,7 @@ import {
 import { createDashboard, getTextCardDetails } from "e2e/support/helpers";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { DashboardParameterMapping } from "metabase-types/api";
 
@@ -21,7 +21,7 @@ const { PRODUCTS } = SAMPLE_DATABASE;
 
 describe("scenarios > embedding-sdk > subscriptions", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     const parameter = {
       id: "1b9cd9f1",

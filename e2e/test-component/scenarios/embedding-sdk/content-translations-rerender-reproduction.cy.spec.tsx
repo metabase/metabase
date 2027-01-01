@@ -6,12 +6,12 @@ import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 
 describe("scenarios > embedding-sdk > content-translations-rerender-reproduction", () => {
   const setupEditor = () => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     uploadTranslationDictionaryViaAPI([
       // Table translations

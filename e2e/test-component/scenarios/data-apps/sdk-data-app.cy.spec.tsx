@@ -8,7 +8,7 @@ import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-tes
 import {
   getSignedJwtForUser,
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 import type { MetabaseEmbeddingSessionToken } from "metabase/embedding-sdk/types/refresh-token";
 import { defer } from "metabase/utils/promise";
@@ -21,7 +21,7 @@ describe("scenarios > embedding-sdk > data app component", () => {
   let removeSessionListener = () => {};
 
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
     H.updateSetting("enable-embedding-modular", true);
     H.createEmbeddedDataApp().as("app");
 

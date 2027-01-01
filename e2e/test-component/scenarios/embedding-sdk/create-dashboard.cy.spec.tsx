@@ -2,13 +2,13 @@ import { CreateDashboardModal } from "@metabase/embedding-sdk-react";
 
 const { H } = cy;
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 describe("scenarios > embedding-sdk > create-dashboard modal", () => {
   describe("personal collection", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       cy.signOut();
       mockAuthProviderAndJwtSignIn();
 
@@ -67,7 +67,7 @@ describe("scenarios > embedding-sdk > create-dashboard modal", () => {
 
   describe("root collection", () => {
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
       cy.signOut();
       mockAuthProviderAndJwtSignIn();
 

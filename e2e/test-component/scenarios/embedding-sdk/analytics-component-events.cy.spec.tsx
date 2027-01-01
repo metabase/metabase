@@ -12,7 +12,7 @@ import {
   mountSdkContent,
   mountStaticQuestion,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
@@ -68,7 +68,7 @@ const findEventByComponent = (events: SdkEventData[], component: string) =>
 
 describe("scenarios > embedding-sdk > analytics — per-mount component events", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     createQuestion({
       name: "Analytics events test question",

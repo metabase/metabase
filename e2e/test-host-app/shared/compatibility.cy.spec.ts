@@ -1,6 +1,6 @@
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 
 const TIMEOUT_MS = 40000;
@@ -28,7 +28,7 @@ function visitTaskRunsQuestion(locale: string) {
 
 describe(SUITE_TITLE, () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
     mockAuthProviderAndJwtSignIn();
   });
 

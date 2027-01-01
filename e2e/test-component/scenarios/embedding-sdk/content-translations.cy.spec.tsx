@@ -17,7 +17,7 @@ import {
 } from "e2e/support/helpers/embedding-sdk-component-testing";
 import {
   mockAuthProviderAndJwtSignIn,
-  signInAsAdminAndEnableEmbeddingSdk,
+  restoreAndSignInAsAdminWithEmbeddingSdk,
 } from "e2e/support/helpers/embedding-sdk-testing";
 import type { Card } from "metabase-types/api";
 
@@ -36,7 +36,7 @@ describe("scenarios > embedding-sdk > content-translations", () => {
 
   describe("question", () => {
     const setup = ({ display }: { display?: Card["display"] } = {}) => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       createQuestion({
         name: "Question Embed SDK",
@@ -98,7 +98,7 @@ describe("scenarios > embedding-sdk > content-translations", () => {
 
   describe("editor", () => {
     const setupEditor = () => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       uploadTranslationDictionaryViaAPI([
         // Table translations
@@ -632,7 +632,7 @@ describe("scenarios > embedding-sdk > content-translations", () => {
 
   describe("RTL locale (Arabic)", () => {
     const setupArabicEditor = () => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       uploadTranslationDictionaryViaAPI([
         // Table translations
@@ -755,7 +755,7 @@ describe("scenarios > embedding-sdk > content-translations", () => {
 
   describe("collection browser", () => {
     it("should translate collection names, item names, and descriptions", () => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       cy.request("POST", "/api/collection", {
         name: "Test Collection",

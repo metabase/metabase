@@ -7,7 +7,7 @@ import {
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import { createMockParameter } from "metabase-types/api/mocks";
 
@@ -42,7 +42,7 @@ describe("scenarios > embedding-sdk > React 19 crash regression tests", () => {
     });
 
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       H.createQuestion({
         name: "Products Question",
@@ -116,7 +116,7 @@ describe("scenarios > embedding-sdk > React 19 crash regression tests", () => {
       "I AM AN EXTREMELY LONG LABEL THAT SHOULD OVERFLOW THE SVG BOUNDARIES";
 
     beforeEach(() => {
-      signInAsAdminAndEnableEmbeddingSdk();
+      restoreAndSignInAsAdminWithEmbeddingSdk();
 
       // Create a gauge question with segments that have very long labels
       H.createQuestion({

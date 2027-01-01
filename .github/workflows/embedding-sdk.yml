@@ -28,7 +28,7 @@ jobs:
     with:
       filters: >-
         frontend_sources embedding_documentation embedding_sdk_components
-        embedding_sdk_host_sample_apps
+        embedding_sdk_backward_compatibility embedding_sdk_host_sample_apps
 
   embedding-sdk-cli-snippets-type-check:
     needs: [gate, runners]
@@ -121,6 +121,7 @@ jobs:
     uses: ./.github/workflows/embedding-sdk-component-tests.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      run-backward-compatibility: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_sdk_backward_compatibility') }}
     secrets: inherit
 
   not-required-embedding-sdk-apps-compatibility-tests:

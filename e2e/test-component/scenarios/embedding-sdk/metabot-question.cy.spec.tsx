@@ -8,7 +8,7 @@ import {
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 const { ORDERS, ORDERS_ID } = SAMPLE_DATABASE;
@@ -66,7 +66,7 @@ const metabotRetryResponse = H.createMetabotSSEBody(
 
 describe("scenarios > embedding-sdk > metabot-question", () => {
   const setup = (response: string) => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
     H.setupAnthropicLlmProvider();
 
     H.mockMetabotResponse({
@@ -380,7 +380,7 @@ describe("scenarios > embedding-sdk > metabot-question", () => {
 
 describe("scenarios > embedding-sdk > metabot-question > enablement", () => {
   it("should show an error when embedded-metabot-enabled? is false", () => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
     H.setupAnthropicLlmProvider();
 
     cy.log("Disable embedded metabot");

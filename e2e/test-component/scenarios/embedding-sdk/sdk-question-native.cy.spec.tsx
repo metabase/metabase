@@ -12,7 +12,7 @@ import {
   mountInteractiveQuestion,
   mountSdkContent,
 } from "e2e/support/helpers/embedding-sdk-component-testing";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { DatasetColumn, TemplateTags } from "metabase-types/api";
 import { createMockParameter } from "metabase-types/api/mocks";
@@ -21,7 +21,7 @@ const { H } = cy;
 const { ORDERS, ORDERS_ID, PRODUCTS } = SAMPLE_DATABASE;
 
 const setup = ({ question }: { question: NativeQuestionDetails }) => {
-  signInAsAdminAndEnableEmbeddingSdk();
+  restoreAndSignInAsAdminWithEmbeddingSdk();
 
   createNativeQuestion(question, { wrapId: true });
 

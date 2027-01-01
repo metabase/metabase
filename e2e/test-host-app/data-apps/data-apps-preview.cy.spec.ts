@@ -17,7 +17,7 @@ import {
   tearDownDataAppDevServer,
   visitDataAppDevApp,
 } from "e2e/support/helpers/e2e-data-app-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 
 const TIMEOUT_MS = 40000;
 
@@ -30,7 +30,7 @@ const DIAGNOSTICS_URL = `${CLIENT_HOST}${DATA_APP_DEV_DIAGNOSTICS_PATH}`;
 
 describe("Embedding SDK: data-app dev preview", () => {
   before(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
     setUpDataAppDevServer({ clientHost: CLIENT_HOST, tableId: ORDERS_ID });
   });
 

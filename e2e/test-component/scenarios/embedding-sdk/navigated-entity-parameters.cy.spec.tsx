@@ -8,7 +8,7 @@ import { useState } from "react";
 import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import { getSdkRoot } from "e2e/support/helpers/e2e-embedding-sdk-helpers";
 import { mountSdkContent } from "e2e/support/helpers/embedding-sdk-component-testing/component-embedding-sdk-helpers";
-import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
+import { restoreAndSignInAsAdminWithEmbeddingSdk } from "e2e/support/helpers/embedding-sdk-testing";
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 import type { Parameter, TemplateTags } from "metabase-types/api";
 import {
@@ -87,7 +87,7 @@ const HostWritingOnInitialState = ({
 
 describe("scenarios > embedding-sdk > navigated entity parameters", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     H.createDashboard({
       name: "Target Dashboard",
@@ -226,7 +226,7 @@ const SQL_TARGET_TEMPLATE_TAGS: TemplateTags = {
 
 describe("scenarios > embedding-sdk > navigated entity parameters > SQL question targets", () => {
   beforeEach(() => {
-    signInAsAdminAndEnableEmbeddingSdk();
+    restoreAndSignInAsAdminWithEmbeddingSdk();
 
     H.createNativeQuestion({
       name: "SQL Target Question",
