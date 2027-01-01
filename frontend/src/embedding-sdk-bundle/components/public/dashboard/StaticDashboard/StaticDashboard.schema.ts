@@ -1,39 +1,38 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import * as Yup from "yup";
 
 import type { FunctionSchema } from "embedding-sdk-bundle/types/schema";
 
 import type { StaticDashboardProps } from "./StaticDashboard";
 
-const propsSchema: Yup.SchemaOf<StaticDashboardProps> = Yup.object({
-  children: Yup.mixed().optional(),
-  className: Yup.mixed().optional(),
-  dashboardId: Yup.mixed().when("token", {
+const propsSchema = Yup.object({
+  children: Yup.mixed<unknown>(),
+  className: Yup.mixed<unknown>(),
+  dashboardId: Yup.mixed<unknown>().when("token", {
     is: (token: unknown) => token !== undefined,
-    then: (schema) => schema.optional(),
+    then: (schema) => schema.notRequired(),
     otherwise: (schema) => schema.required(),
   }),
-  token: Yup.mixed().optional(),
-  hiddenParameters: Yup.mixed().optional(),
-  initialParameters: Yup.mixed().optional(),
-  parameters: Yup.mixed().optional(),
-  onParametersChange: Yup.mixed().optional(),
-  onLoad: Yup.mixed().optional(),
-  onLoadWithoutCards: Yup.mixed().optional(),
+  token: Yup.mixed<unknown>(),
+  hiddenParameters: Yup.mixed<unknown>(),
+  initialParameters: Yup.mixed<unknown>(),
+  parameters: Yup.mixed<unknown>(),
+  onParametersChange: Yup.mixed<unknown>(),
+  onLoad: Yup.mixed<unknown>(),
+  onLoadWithoutCards: Yup.mixed<unknown>(),
   plugins: Yup.object({
-    mapQuestionClickActions: Yup.mixed().optional(),
-    dashboard: Yup.mixed().optional(),
+    mapQuestionClickActions: Yup.mixed<unknown>(),
+    dashboard: Yup.mixed<unknown>(),
   })
     .optional()
     .noUnknown(),
-  style: Yup.mixed().optional(),
-  autoRefreshInterval: Yup.mixed().optional(),
-  withCardTitle: Yup.mixed().optional(),
-  withDownloads: Yup.mixed().optional(),
-  withSubscriptions: Yup.mixed().optional(),
-  withTitle: Yup.mixed().optional(),
-  onVisualizationChange: Yup.mixed().optional(),
-}).noUnknown();
+  style: Yup.mixed<unknown>(),
+  autoRefreshInterval: Yup.mixed<unknown>(),
+  withCardTitle: Yup.mixed<unknown>(),
+  withDownloads: Yup.mixed<unknown>(),
+  withSubscriptions: Yup.mixed<unknown>(),
+  withTitle: Yup.mixed<unknown>(),
+  onVisualizationChange: Yup.mixed<unknown>(),
+} satisfies Record<keyof StaticDashboardProps, Yup.AnySchema>).noUnknown();
 
 export const staticDashboardSchema: FunctionSchema = {
   input: [propsSchema],
