@@ -73,6 +73,8 @@ type Input =
       pr?: number;
       base: string;
       head: string;
+      /** What the diff covers, when it is more than the pull request's own commits. */
+      scope?: string;
       screenshots?: Screenshot[];
     }
   | {
@@ -439,6 +441,9 @@ async function prepare(
       `- The diff against the base is in \`${INPUT_DIR}/change.diff\`.`,
       `- The pull request's title and description are in \`${INPUT_DIR}/pr.md\`. Read every image it links to.`,
     );
+    if (input.scope) {
+      lines.push(`- ${input.scope}`);
+    }
   } else {
     lines.push(
       "Review one screen as it stands in this checkout, as if a change had just added the whole screen.",

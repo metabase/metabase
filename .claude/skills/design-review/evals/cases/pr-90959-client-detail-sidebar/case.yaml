@@ -7,12 +7,16 @@ source: >-
 notes: >-
   Held out for two runs, the first with no screenshots and the second with the six the designer then supplied. The
   skill has learned from the case since. The expected items marked blind come from the designer's list in
-  held-out-pr-90959.md.
+  held-out-pr-90959.md. The pull request is the sixth of a stack, and the designer reviewed the feature as the
+  screenshots show it, so the base is where the stack leaves master and the diff covers all six.
 input:
   kind: pr
   pr: 90959
-  base: f7d970861178033038f8ddcada86f8a1740d030c
+  base: e835b6a587f20c54058785a10fdd288c137158b5
   head: fcb91cc7a65d612b2e76d55ab30f58b1323f5a6e
+  scope: >-
+    This pull request is the sixth of a stack. The diff covers the whole stack up to and including it, and all of
+    that is under review: the OAuth clients page, its list and filters, and the detail sidebar.
   screenshots:
     - file: active-empty.png
       caption: the Active tab of /monitor/oauth-clients with no clients.
