@@ -1,6 +1,6 @@
 ---
 name: design-review
-description: Review a user-facing change from a product design standpoint, the way a product designer would review a PR. Checks consistency with neighboring pages, visual economy (repeated indicators, needless lines, alignment, weight), empty and loading states, what the user sees after each action, modals and dialogs, forms and settings, placement of actions, choice of control, data display, and the structure of UI copy. Use when reviewing a pull request, branch, or diff that changes what users see, or when asked for a design review of a screen.
+description: Review a user-facing change from a product design standpoint, the way a product designer would review a PR. Checks consistency with neighboring pages, visual economy (repeated indicators, needless lines, alignment, weight), how tables and text fit (truncation, row height, text size), empty and loading states, what the user sees after each action, modals and dialogs, forms and settings, placement of actions, choice of control, data display, and the structure of UI copy. Use when reviewing a pull request, branch, or diff that changes what users see, or when asked for a design review of a screen.
 allowed-tools: Read, Grep, Bash, Glob, Skill
 metadata:
   metareview:
@@ -21,7 +21,8 @@ lint, type-check and code review, because every part it uses is valid on its own
 
 Out of scope, because other checks own them:
 
-- Color tokens, `metabase/ui` components, and spacing values.
+- Color tokens, `metabase/ui` components, and spacing values. Which token a gap uses is out of scope; whether text
+  is cut off, crowded or out of scale with its neighbors is in scope.
 - How a shared component looks in its own states (hover, selected, focus). That is the component's concern.
 - Accessibility, performance and code quality: the [`typescript-review`](../typescript-review/SKILL.md) skill.
 - Tone, personality, brand voice, and wording that is too technical for its reader. Neither flag a playful line nor
@@ -37,28 +38,41 @@ case, and a design is not a finding for serving the usual case better than the e
 
 1. **Find the screens.** List each screen and region the change renders. When the change is one of a stack of PRs,
    review the screen at the top of the stack; if only a fragment is visible, say so in the report.
-2. **Classify each screen** as generic, bespoke or unlisted ([Kinds of screen](#kinds-of-screen)). This decides
+2. **Look at each screenshot before you read the code of its screen.** The code tells you what was meant, and
+   after reading it you will see the screenshot as the author did. For each screenshot, write down what is wrong
+   with it as a picture, before you know why:
+   - text cut off with an ellipsis, and what was lost;
+   - text that is smaller, larger or lighter than its neighbors in the same role;
+   - lines of text crowded against an edge or against each other, or spaced too far apart;
+   - text that belongs to no control and no section;
+   - two fills that are nearly the same;
+   - a region that always reads the same, whatever the item;
+   - a component that looks borrowed from another kind of view.
+
+   Each entry becomes a finding under a principle below, or one sentence under "needs a designer". Carry the list
+   to the report: an entry you noted here and then dropped needs a reason.
+3. **Classify each screen** as generic, bespoke or unlisted ([Kinds of screen](#kinds-of-screen)). This decides
    which principles apply.
-3. **List the states of each screen.** Nothing exists yet, a search matched nothing, loading, error, long content,
+4. **List the states of each screen.** Nothing exists yet, a search matched nothing, loading, error, long content,
    and each condition that blocks the user (permission, a setting turned off, read-only). Find what renders in each.
-4. **Walk each action.** For each action the change adds (a click, a submit, a task that runs in the background),
+5. **Walk each action.** For each action the change adds (a click, a submit, a task that runs in the background),
    trace its handlers and say what the user sees next: when it succeeds, when it fails, when it finishes after the
    user has closed its modal, and when it leaves nothing to do. Most design faults in a new flow are here, not in
    any one state.
-5. **Name the level of each control.** For each control the change adds: does it belong to the page, a list, a
+6. **Name the level of each control.** For each control the change adds: does it belong to the page, a list, a
    card, a sidebar or a row, and what does it act on?
-6. **List what each screen draws.** For each region, from a screenshot or from the layout code, list every line,
+7. **List what each screen draws.** For each region, from a screenshot or from the layout code, list every line,
    divider, icon, badge, count and label. For each one, name what it tells the user that nothing else in the view
    does. Then compare the controls that sit side by side, and look along each row for things out of line. The
    [Visual economy](#visual-economy) principles depend on this list; a review that skips it finds faults of flow
    and wording only.
-7. **Apply the principles from the diff.** Each one has a "From the diff" check.
-8. **Look at the rendered screen when an instance is already running.** Do not start one. Drive it with the
+8. **Apply the principles from the diff.** Each one has a "From the diff" check.
+9. **Look at the rendered screen when an instance is already running.** Do not start one. Drive it with the
    [`playwright-mcp-metabase`](../playwright-mcp-metabase/SKILL.md) skill, or read screenshots attached to the PR.
-   Visit every state from step 3, in light and dark mode, and perform every action from step 4. Screenshots show
+   Visit every state from step 4, in light and dark mode, and perform every action from step 5. Screenshots show
    states and not what follows an action. Each principle with a "Rendered" check needs this step; without it,
    report those principles as not checked.
-9. **Report** ([Report](#report)).
+10. **Report** ([Report](#report)).
 
 A list built by hand from stacked rows, in place of the section's table component, usually produces several findings
 at once: no columns, values out of line, an empty state made of a fake row. Check for it early.
@@ -102,6 +116,17 @@ tabs are one role, whatever they switch.
 When a change adds a shared component for a pattern, or edits a page that still has an older form of it, the older
 form is a finding.
 
+#### A list of like items is a list, not a table of attributes
+
+The attributes table, a column of field names beside a column of values, is for the fields of one thing: "Client
+ID", "Registered", "Last used". A list of items of one kind (the users of a client, the events of its activity)
+uses a list component, such as the "Broken dependents" list in the detail pane of
+`/monitor/dependency-diagnostics/broken`.
+
+- **From the diff:** A label-and-value component whose labels come from data, such as a user's name or an event's
+  type, and not from a fixed set of field names.
+- **Rendered:** Read down the left column. Names of fields are right; names of people or events are a list.
+
 ### Surfaces
 
 #### A card or filter has a different fill from what it sits on (Generic)
@@ -120,6 +145,15 @@ transparent. On the secondary background, a card or filter is the primary backgr
   rule is about two fills that are the same token.
 - **Bespoke screens:** report as a question. In the notebook editor, a bordered button takes the tint of the block
   it sits in, on purpose.
+
+#### Two fills side by side match or clearly differ
+
+Severity: nit. Two gray regions on one screen whose fills are nearly the same, such as an `Alert` above a stack of
+gray cards, look like a mistake. Use the same token for both, or a fill that is plainly different.
+
+- **From the diff:** Two containers on one screen with different background tokens from the same family of light
+  grays. An `Alert` variant placed on a page of filled cards is the usual case.
+- **Rendered:** Look for two neighboring regions whose fills differ by a shade.
 
 ### Visual economy
 
@@ -146,6 +180,17 @@ diff below shows the change.
   "PostgreSQL". Not every user knows the logo.
 - **Not a finding:** A form field in error that shows it several ways: a red border, a red label and a message that
   explains the error.
+
+#### A value that never varies is not shown
+
+A row, a well or a badge that reads the same for every item tells the user nothing. A "Body" section with a well
+that only ever says "JSON" is a finding: remove the well, and let the section's description say it once if it
+needs saying.
+
+- **From the diff:** A region whose content is a literal string or a constant, not a field of the item, in a view
+  that otherwise shows the item's fields.
+- **Rendered:** Ask whether the region could read differently for another item. If not, it should go.
+- **Not a finding:** A heading, a label or a description.
 
 #### A line marks a structure that is really there
 
@@ -233,10 +278,15 @@ When the user cannot take the action, the text says why and the button leads to 
 the user can do unblocks it, there is no button. There is also no button when the list fills from outside the app
 and the user has no action to take here, as with a list of apps connected to their account.
 
+An empty state that is only a heading ("No active clients") is a finding, including on a list that fills from
+outside the app. It needs a line that says what the list holds and how items come to appear in it.
+
 - **From the diff:** List each condition that makes the create action unavailable and check that the empty state
   has a branch for it. An empty state that says nothing exists ("No actions yet") to a user who lacks permission to
-  see what exists is a finding.
-- **Rendered:** Open the empty list as an admin, as a non-admin, and with the prerequisite turned off.
+  see what exists is a finding. Read the props of each empty state the change renders: a title with no message is a
+  finding.
+- **Rendered:** Open the empty list as an admin, as a non-admin, and with the prerequisite turned off. Read the
+  empty state as someone who has never seen the page: does it say what will appear here, and how?
 
 #### Loading is a skeleton, not a spinner
 
@@ -459,6 +509,17 @@ Saving follows one of two patterns:
 - **Not a finding:** Saved values shown read-only for reference, such as an integration's connection details, even
   when the only way to change one is to clear them all.
 
+#### A field's helper text is the field's own description
+
+On every kind of screen, including a filter popover. Text that explains a field is passed to the field's
+`description` prop. A separate `Text` placed under the field takes whatever size and line spacing it is given, and
+ends up looser or larger than the helper text of every other field.
+
+- **From the diff:** A `Text` rendered directly after an input or a `Select` that explains that field, above all
+  one with its own `lh`, `size` or margin.
+- **Rendered:** Compare the helper text with the helper text of another field in the app. Lines spaced further
+  apart than body text are a finding.
+
 ### Controls
 
 #### Nothing looks clickable that is not
@@ -590,6 +651,55 @@ does not need one.
 
 - **Not a finding:** In a master-detail layout, a search that covers only the selected item's list. A master-detail
   layout with no search at all, over a list with no small bound, is a finding.
+
+#### Text that explains a page sits in its empty state or an alert (Generic)
+
+A line such as "Revoked clients are kept on record." does not sit bare on the page between the tabs and the
+content. What a page is for is said in its empty state. A note the user needs once is a dismissible `Alert`.
+
+- **From the diff:** A `Text` rendered directly in the page layout, outside any section, card or field, above all
+  one that appears on one tab only and pushes the content down.
+- **Rendered:** Look for a line of text between the page header or tabs and the first control, belonging to
+  neither.
+- **Not a finding:** The description under a settings page's title, or under a section heading.
+
+### Tables
+
+These apply to every kind of screen. Judge them from a screenshot that shows the usual content. An unusually long
+name is an edge case; a date, a URL or a list of scopes is the usual content.
+
+#### A table shows its main columns in full
+
+A column the user came to the table for is not cut off with an ellipsis. When the table already scrolls sideways,
+truncating a column saves nothing, and every column shows its full content. A date is never truncated.
+
+A column that holds a list and would run long shows a count ("5 scopes") when a details panel lists the items.
+
+- **From the diff:** `truncate`, `lineClamp`, `text-overflow: ellipsis`, or a fixed or maximum width on a column, in
+  a table that has horizontal scroll or whose details panel does not repeat the value.
+- **Rendered:** Find each cell that ends in "…". Name what was cut off and whether the user can read it anywhere
+  else on the screen.
+- **Not a finding:** A secondary column truncated in a table that must fit its container, when the full value is in
+  the row's details.
+
+#### A table row is tall enough for its text
+
+A cell with two lines of text has at least 16px of space above the first line and below the second. A row at the
+height made for one line crowds them. Make the row taller, or split the cell into two columns.
+
+- **From the diff:** A cell that stacks two `Text` elements (a name over an id) in a table whose row height is the
+  default or a fixed value.
+- **Rendered:** Compare the gap between a two-line cell's text and the row's borders with the gap in a one-line
+  row.
+
+#### Cells of one table share one text size
+
+A value that stands for "nothing" ("Never used", "None", "—") is the same size as the real values in its column and
+in the other columns. It may be a lighter color.
+
+- **From the diff:** A `size` or `fz` on the `Text` of one branch of a cell that the other branch, or the other
+  columns, do not have.
+- **Rendered:** Look down each column for a value smaller or larger than those above and below it.
 
 ### Cards
 
@@ -788,6 +898,16 @@ options", not "Sync options".
 - **Not a finding:** An empty state's helper line, or the description on an action row of a settings page.
 - **Not a finding:** A button that reads as the status of a running task ("Generating field metadata…") and opens
   that task's progress.
+
+#### A description is a complete sentence
+
+Helper text and section descriptions can be read alone. "How long to wait for the response, up to 30s. Without one,
+the service's." ends in a fragment: its last sentence has no verb and leans on the one before for its noun. Write
+"If none is set, the service's timeout applies."
+
+- **From the diff:** Read the last sentence of each description the change adds. One that ends in a possessive, or
+  has no verb, is a finding.
+- **Not a finding:** A first sentence that takes the heading as its subject ("Sent as JSON." under "Body").
 
 #### Sentence case everywhere
 
