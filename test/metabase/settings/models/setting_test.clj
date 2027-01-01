@@ -1448,6 +1448,32 @@
            :feature    :test-feature
            :encryption :when-encryption-key-set)))))
 
+(deftest unsafe-secret-test
+  (let [register! (fn [options]
+                    (setting/register-setting! (merge {:name        :test-unsafe-secret
+                                                       :namespace   'metabase.settings.models.setting-test
+                                                       :description (constantly "A secret")
+                                                       :sensitive?  true}
+                                                      options)))]
+    (try
+      (testing "a sensitive setting can't be readable by people who aren't admins, exported or stored in plaintext"
+        (doseq [[options message] {{:visibility :public}                  #"has :visibility :public"
+                                   {:visibility :authenticated}           #"has :visibility :authenticated"
+                                   {:visibility :admin-write-public-read} #"has :visibility :admin-write-public-read"
+                                   {:visibility :admin-write-authed-read} #"has :visibility :admin-write-authed-read"
+                                   {:export? true}                        #"has :export\? true"
+                                   {:encryption :no}                      #"has :encryption :no"}]
+          (testing options
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo message (register! options)))
+            (is (not (setting/registered? :test-unsafe-secret)) "and it isn't registered"))))
+      (testing "the other visibilities are fine"
+        (doseq [visibility [:admin :settings-manager :internal]]
+          (is (= visibility (:visibility (register! {:visibility visibility}))))))
+      (testing "the same options are fine for a setting that isn't sensitive"
+        (is (some? (register! {:sensitive? false, :visibility :public, :export? true, :encryption :no}))))
+      (finally
+        (swap! setting/registered-settings dissoc :test-unsafe-secret)))))
+
 (deftest validate-settable-ex-data-test
   (testing "Settings that can't be written report a status code, so the API doesn't surface them as a 500"
     (testing "premium feature not available"

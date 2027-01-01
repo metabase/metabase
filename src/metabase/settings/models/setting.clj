@@ -1247,6 +1247,23 @@
 ;;; |                                               register-setting!                                                |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn- check-secret-is-safe
+  "Throw if `setting` is `:sensitive?` and another of its options would expose the value or store it in plaintext."
+  [{setting-name :name, :keys [sensitive? visibility export? encryption], :as setting}]
+  ;; not i18n'ed because this is supposed to be developer-facing only.
+  (when sensitive?
+    (when-let [problem (cond
+                         (contains? authenticated-readable-visibilities visibility)
+                         (format "has :visibility %s, which lets people who aren't admins read it" visibility)
+
+                         export?
+                         "has :export? true, which would write it to serialization files"
+
+                         (= encryption :no)
+                         "has :encryption :no, which would store it in plaintext")]
+      (throw (ex-info (format "Setting %s is :sensitive? but %s" setting-name problem)
+                      {:setting (dissoc setting :on-change :getter :setter)})))))
+
 (defn register-setting!
   "Register a new Setting with a map of [[SettingDefinition]] attributes. Returns the map it was passed. This is used
   internally by [[defsetting]]; you shouldn't need to use it yourself."
@@ -1328,6 +1345,7 @@
         (throw (ex-info (tru "Setting {0} uses :enabled-for-db?, but is not limited to only database-local values"
                              setting-name)
                         {:setting setting})))
+      (check-secret-is-safe <>)
       (when-let [deprecated-name (:deprecated-name setting)]
         (swap! settings-by-deprecated-name assoc (name deprecated-name) setting-name))
       (swap! registered-settings assoc setting-name <>))))
