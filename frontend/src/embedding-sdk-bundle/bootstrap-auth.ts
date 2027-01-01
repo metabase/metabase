@@ -118,7 +118,8 @@ function startJwtAuth(authConfig: any) {
 
   const startedAtMs = performance.now();
   const initMarks: SdkInitMarks = {};
-  setAuthState({ status: "in-progress", startedAtMs });
+  const inProgressState: SdkAuthState = { status: "in-progress", startedAtMs };
+  setAuthState(inProgressState);
 
   performFullAuthFlow({
     metabaseInstanceUrl: authConfig.metabaseInstanceUrl,
@@ -137,6 +138,10 @@ function startJwtAuth(authConfig: any) {
     },
   })
     .then((result) => {
+      // This state was cleared or replaced while we waited, so the result is stale
+      if (getAuthState() !== inProgressState) {
+        return;
+      }
       if (result === null) {
         // Non-JWT auth method (e.g. SAML) — fall back to normal auth
         setAuthState({ status: "skipped" });
@@ -157,6 +162,9 @@ function startJwtAuth(authConfig: any) {
     })
     .catch((error) => {
       console.error("SDK Bootstrap Auth: Auth failed:", error);
+      if (getAuthState() !== inProgressState) {
+        return;
+      }
       setAuthState({ status: "error", error, startedAtMs });
     });
 }
