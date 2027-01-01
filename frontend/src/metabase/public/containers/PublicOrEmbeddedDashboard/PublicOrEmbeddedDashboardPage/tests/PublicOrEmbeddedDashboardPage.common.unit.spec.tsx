@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupLastDownloadFormatEndpoints } from "__support__/server-mocks";
@@ -85,6 +86,21 @@ describe("PublicOrEmbeddedDashboardPage", () => {
 
     expect(screen.getByText("Tab 1")).toBeInTheDocument();
     expect(screen.getByText("Tab 2")).toBeInTheDocument();
+  });
+
+  it("anchors the PDF tooltip to the floating download button when the title is hidden (metabase#89790)", async () => {
+    await setupCommon({
+      dashboard: { width: "fixed" },
+      hash: { titled: "false", downloads: "true" },
+      numberOfTabs: 2,
+    });
+
+    const button = screen.getByRole("button", { name: "Download as PDF" });
+    await userEvent.hover(button);
+    const tooltip = await screen.findByRole("tooltip", {
+      name: "Download as PDF",
+    });
+    expect(button).toHaveAttribute("aria-describedby", tooltip.id);
   });
 
   it("should display the header if title is enabled and there is only one tab", async () => {
