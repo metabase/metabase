@@ -1,0 +1,186 @@
+id: pr-90959-client-detail-sidebar
+title: "#90959: Admins can open a client's detail sidebar"
+set: regression
+source: >-
+  An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
+  items before reading any output of the skill on it.
+notes: >-
+  Held out for two runs, the first with no screenshots and the second with the six the designer then supplied. The
+  skill has learned from the case since. The expected items marked blind come from the designer's list in
+  held-out-pr-90959.md. The pull request is the sixth of a stack, and the designer reviewed the feature as the
+  screenshots show it, so the base is where the stack leaves master and the diff covers all six.
+input:
+  kind: pr
+  pr: 90959
+  base: e835b6a587f20c54058785a10fdd288c137158b5
+  head: fcb91cc7a65d612b2e76d55ab30f58b1323f5a6e
+  scope: >-
+    This pull request is the sixth of a stack. The diff covers the whole stack up to and including it, and all of
+    that is under review: the OAuth clients page, its list and filters, and the detail sidebar.
+  screenshots:
+    - file: active-empty.png
+      caption: the Active tab of /monitor/oauth-clients with no clients.
+    - file: active-list.png
+      caption: the Active tab with nine clients.
+    - file: active-sidebar.png
+      caption: the detail sidebar of a client, opened from the Active tab.
+    - file: filter-popover.png
+      caption: the Filter popover of the page.
+    - file: revoked-list.png
+      caption: the Revoked tab with three clients.
+    - file: revoked-sidebar.png
+      caption: the detail sidebar of a revoked client.
+expect:
+  - id: page-explainer-bare-text
+    principle: Text that explains a page sits in its empty state or an alert
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      "Revoked clients are kept on record." sits under the tabs as bare, permanent text. Text that explains a page
+      goes in the empty state or in a dismissible Alert.
+  - id: empty-state-unexplained
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The empty state of /monitor/oauth-clients does not say what the page is for, how entries come to appear, or how
+      to set up auth clients.
+  - id: filter-helper-text-style
+    principle: A field's helper text is the field's own description
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The helper text under the User filter ("Shows the clients this user can still connect with…") is in a text
+      style with line spacing that is much too loose. It should be the Select's own description.
+  - id: two-line-cell-row-height
+    principle: A table row is tall enough for its text
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The Client column has two lines of text in rows too short for them. Split it into two columns, or make the
+      rows tall enough for at least 16px above and below the text.
+  - id: columns-truncated
+    principle: A table shows its main columns in full
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The "Requested scope" and "Redirect URIs" columns and the date columns are truncated though the table scrolls
+      sideways. They should show their full contents, or a list column should show a count, since the detail panel
+      lists the items.
+  - id: never-used-text-size
+    principle: Cells of one table share one text size
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: 'The "never used" text in the "Last used" column is a different size from the text in the other cells.'
+  - id: lists-use-attributes-table
+    principle: A list of like items is a list, not a table of attributes
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The Users and Activity lists in the detail sidebar use the attributes table. A list of items of one type
+      should use the list component of the "Broken dependents" detail pane in /monitor/dependency-diagnostics/broken.
+  - id: sidebar-spinners
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The sidebar, and its Users and Activity sections, load behind spinners while its Details section uses
+      skeletons. All should be skeletons.
+  - id: detail-failure-silent
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      When the detail request fails, the Contacts and Scopes rows vanish from Details with no notice, and the Users
+      and Activity errors are generic, with no retry.
+  - id: activity-link-unfiltered
+    severity: question
+    note: Raised by the skill, as should fix in two runs of three; ruled a question after the run.
+    what: >-
+      The Activity note links to the Authorization logs page for the rest of the client's events. The link passes
+      no client, and that page has no filter by client.
+  - id: scope-two-names
+    principle: One thing has one name
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: 'One field is "Requested scope" in the table column and "Scopes" in the sidebar beside it.'
+  - id: users-list-search-question
+    principle: A list has a search bar
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The Users list in the sidebar has no search. The review asks whether a client can have more than about a
+      dozen users.
+  - id: token-counts-question
+    principle: A number is shown only where the amount matters
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      Each user row gives exact counts of live access and refresh tokens. The review asks whether the admin needs
+      the counts, or one line saying the user can still connect.
+  - id: live-token-repeated
+    principle: A label does not repeat what its context already says
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: 'Each user row says "live … token" twice. If the counts stay, they shorten to "2 access, 1 refresh".'
+  - id: never-used-repeats-label
+    principle: A label does not repeat what its context already says
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: '"Last used · Never used" repeats its label. The value should be "Never".'
+  - id: sibling-sidebars-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity:
+    note: >-
+      Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
+    what: >-
+      The Sessions and Notifications detail sidebars of /monitor also load behind a full-panel spinner.
+  - id: nav-item-page-title-differ
+    principle: One thing has one name
+    severity:
+    note: >-
+      Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
+    what: 'The admin nav item "Authorizations" opens a page titled "Authorization logs".'
+  - id: facts-in-details-and-activity
+    principle: One fact is shown once in a view
+    severity: should fix
+    note: Raised by the skill in all three runs; ruled after the run.
+    what: >-
+      "Registered", "Revoked" and "Revoked by" appear twice in the sidebar, in Details and again in Activity. Each
+      fact should have one place.
+  - id: person-name-and-email
+    principle: One thing has one name
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The sidebar names a person by display name in "Revoked by" and Users, and by email in Activity.
+  - id: activity-heading-vs-logs-page
+    principle: One thing has one name
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The section is titled "Activity" and its footnote points to the "Authorization logs" page. The review asks
+      whether a heading such as "Recent authorization events" would tie the two together.
+  - id: redirect-uri-breaks-mid-word
+    severity:
+    note: The designer ruled that this needs a designer. It counts when raised in any section.
+    what: >-
+      Redirect URIs in the sidebar break in the middle of words ("packageName=Extensi / on"). Breaking after "/",
+      "?" and "=" would read better.
+  - id: revoked-users-section-never-varies
+    principle: A value that never varies is not shown
+    severity: should fix
+    note: >-
+      Raised by the skill in all three runs; ruled after the run. A revoked client cannot be restored. It counts
+      when raised as a question about the words "right now".
+    what: >-
+      The Users section of a revoked client always shows the same message, that no one holds a token "right now",
+      which suggests that could change. The section should not be shown for a revoked client.
+reject: []

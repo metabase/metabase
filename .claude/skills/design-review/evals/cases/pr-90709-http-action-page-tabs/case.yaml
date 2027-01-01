@@ -1,0 +1,200 @@
+id: pr-90709-http-action-page-tabs
+title: "#90709: HTTP actions 14 of 25: HTTP action page: Definition and Dependencies tabs"
+set: regression
+source: >-
+  An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
+  items before reading any output of the skill on it.
+notes: >-
+  Held out for two runs, the first with no screenshots and the second with the three the designer then supplied.
+  The skill has learned from the case since. The expected items marked blind come from the designer's list in
+  held-out-pr-90709.md.
+input:
+  kind: pr
+  pr: 90709
+  base: cd61a0fd254bba74134535e34efa4a2c93fe8132
+  head: 4975a70aa80f51ebde523832afd8c5840034380e
+  screenshots:
+    - file: definition-top.png
+      caption: the Definition tab of an HTTP action's page, from the page header down to the Headers section.
+    - file: definition-bottom.png
+      caption: the rest of the Definition tab, from the Body section down to the Variables section.
+    - file: dependencies.png
+      caption: >-
+        the Dependencies tab. The graph is blank because a bug in this build crashes the page when it loads the
+        graph's nodes; the blank graph is not part of the design.
+expect:
+  - id: page-wrong-form
+    severity: should fix
+    note: "Kind: design"
+    blind: true
+    what: >-
+      The page at /data-studio/actions/:id takes the pattern of the side column of the Metric and Published Tables
+      detail pages and stretches it to a full-width page. It needs a redesign, or should be a side panel.
+  - id: alert-fill-near-card-fill
+    principle: Two fills side by side match or clearly differ
+    severity: nit
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The Alert variant used has a fill close to that of the gray cards on the page without being the same.
+  - id: sentence-fragment
+    principle: A description is a complete sentence
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: "\"Without one, the service's.\" is a fragment, not a complete sentence."
+  - id: body-json-well
+    principle: A value that never varies is not shown
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: 'The "Body" section has a well that only ever says "JSON" beside an icon, which serves no purpose.'
+  - id: page-loads-behind-spinners
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The page loads behind two or three spinners in a row. It should show the header at once and one skeleton of
+      the section cards.
+  - id: missing-service-red-error
+    principle: A missing prerequisite is a prompt with a way forward, not an error
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      A missing service is shown as a red error alert that does not name the service or give a way forward. It
+      should be a warning that names the service and links to Services.
+  - id: one-icon-two-meanings
+    principle: An icon means one thing on a screen
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      One icon stands for two things on the screen: the document icon for a description and for the body type, and
+      the globe for the service and for the base URL.
+  - id: connector-line-no-chain
+    principle: A line marks a structure that is really there
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The connector line of the card joins items that are not a chain: the service's name and its description, the
+      method and the URL.
+  - id: service-value-two-badges
+    principle: One thing has one name
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      A value the service supplies is badged "From the service" in one section and "Default in use" in another, and
+      "Default" means Metabase's fallback in the Timeout section and the service's value in the Variables section.
+  - id: secrets-state-failure-silent
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      When the request for the state of the secrets or variables fails, nothing shows it: the badges never appear,
+      as if still loading. The section should show an error, with a retry.
+  - id: archived-banner-no-restore-path
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The archived banner does not say where or how to restore the action, and says "restored" where the Data
+      actions list says "Unarchive".
+  - id: managed-in-git-alert-heavy
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The "Managed in git" alert is always present and heavy, and stacks with the archived banner. The review asks
+      whether it could be a small label in the header.
+  - id: services-failure-whole-page
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      If the list of services fails to load, the whole page becomes an error, not only the Service section.
+  - id: no-headers-placeholder-row
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: 'The "No headers of its own" placeholder row reads like a real item of the list.'
+  - id: empty-section-full-size
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      An empty section takes as much room as a filled one. The review asks whether empty sections should collapse
+      to one line or be left out.
+  - id: section-description-restates-heading
+    principle: A label does not repeat what its context already says
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The descriptions of the Secrets and Variables sections open by restating the section heading ("The secrets
+      the request uses…").
+  - id: row-icon-off-first-line
+    principle: Things in a row line up
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      When a value wraps to two lines, its row icon centers on both lines and does not line up with the first.
+  - id: sibling-pages-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity:
+    note: >-
+      Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
+    what: >-
+      The sibling action pages, and the dispatcher in front of this page, also load behind a centered full-page
+      spinner.
+  - id: title-icon-is-services-glyph
+    principle: An icon means one thing on a screen
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The icon beside the page title is the network glyph that the sidebar uses for "Services", not the bolt it
+      uses for "Data actions".
+  - id: page-title-has-icon
+    principle: A page title is text
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: The page title has an icon beside it. A page title should be text.
+  - id: helper-text-on-most-sections
+    principle: Button labels are short, active verbs; helper text is rare
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      Six of the nine sections carry helper text, and the descriptions of Secrets and Variables are long and
+      explain template syntax. The ones that restate what the rows show should be cut.
+  - id: sections-differ-from-sibling-action-pages
+    principle: Same role, same control, within a section
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The sections are gray cards with no border, where the other action pages use a section title with a white
+      bordered card.
+  - id: name-value-rows-not-columns
+    principle: Rows of a name and a value line up in columns
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      Header and parameter rows put the value straight after the name, so the values do not line up. They should
+      be a table with Name, Value and Source columns.
+  - id: timeout-description-restates-heading
+    principle: A label does not repeat what its context already says
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: 'The Timeout description opens with "How long to wait for the response", which restates "Timeout".'
+  - id: code-style-padding-offsets-values
+    principle: Things in a row line up
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      In the Request card, the padding of the code style pushes the URL and the path a few pixels to the right of
+      "POST" above them.
+reject:
+  - id: gray-on-gray-cards
+    what: The gray cards that hold the page's sections flagged for sitting gray on gray.
+    why: >-
+      It is an established pattern for supporting information in the side margin of the Metric and Published Tables
+      detail pages.
+  - id: row-icons-repeat-heading
+    what: >-
+      The icon on every row of Headers, Query parameters, Secrets and Variables flagged for repeating what the
+      section heading says.
+    why: >-
+      Row and list items may repeat the icon of their kind, to say what kind of thing they are and for visual
+      interest.

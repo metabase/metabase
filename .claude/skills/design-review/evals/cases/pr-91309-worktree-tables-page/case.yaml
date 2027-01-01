@@ -1,0 +1,96 @@
+id: pr-91309-worktree-tables-page
+title: "#91309: [11 of 12] Add the worktree tables page"
+set: held-out
+source: >-
+  An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
+  items before reading any output of the skill on it.
+notes: >-
+  Held out: the skill is not edited to fit this case. The expected items come from the designer's list in
+  held-out-pr-91309.md.
+input:
+  kind: pr
+  pr: 91309
+  base: 2ef66c31a636ba1a5df1857c29fc327c3f673781
+  head: 1f53d491225f67c5a98d94d5169adeb3c6d3e151
+  screenshots: []
+expect:
+  - id: replacement-table-truncated
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The "Replacement table" column is truncated though the table scrolls sideways. It is the crucial information
+      in this table and should be shown in full.
+  - id: empty-state-text-too-long
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The text in the empty state of the "Worktree tables" tab is too long. It should be three lines at most, and
+      ideally two.
+  - id: empty-state-destinations-not-links
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    note: "Kind: review"
+    blind: true
+    what: >-
+      The empty state tells the user where to go to use the feature, and the pages it names are not links.
+  - id: failed-load-replaces-page
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      A failed load replaces the whole page, with its breadcrumb, tabs and search, by a generic error with no
+      retry.
+  - id: one-empty-message-every-case
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      One empty-state message covers every empty case. In the main app, and in a worktree where the setting is
+      already on, it tells the user to turn on a setting that will not fill the list.
+  - id: worktree-or-replacement-tables
+    principle: One thing has one name
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The tables are "worktree tables" in the tab and "replacement tables" in the list. The review asks whether a
+      worktree table is the replacement table, or the pair.
+  - id: output-table-three-names
+    principle: One thing has one name
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The output table is "Original table" in the column header, "target table" in the empty state and "Output
+      table" on the Transforms tab.
+  - id: rows-look-clickable
+    principle: Nothing looks clickable that is not
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: Rows highlight on hover and can be selected, and clicking one does nothing.
+  - id: table-names-not-monospace
+    principle: Same role, same control, within a section
+    severity: nit
+    note: Raised by the skill as should fix; ruled a nit after the run.
+    what: Table names are in body text here and in monospace on the Transforms page.
+  - id: tab-always-empty-in-main-app
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      In the main app the page is always empty. The review asks whether the tab should show only inside a worktree.
+  - id: sibling-lists-whole-page-error
+    principle: Success is a toast; a failure is shown where it happened
+    severity:
+    note: >-
+      Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
+    what: >-
+      The Jobs and Transforms list pages also replace the whole page with an error when a request fails.
+  - id: sibling-empty-states-no-next-step
+    principle: An empty state says what the thing is and gives the next step
+    severity:
+    note: >-
+      Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
+    what: >-
+      The empty states of the sibling tabs ("No jobs yet", "No transforms yet") give no next step.
+reject: []
