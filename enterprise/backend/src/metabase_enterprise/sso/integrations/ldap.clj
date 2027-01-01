@@ -14,23 +14,25 @@
   [:merge sso/LDAPUserInfo
    [:map [:attributes [:maybe [:map-of :string :any]]]]])
 
-(defn- syncable-user-attributes
-  "Directory attributes to sync onto the user. Only attributes named in the allowlist are kept, so an
-  empty allowlist syncs nothing; `:objectclass` and the configured blacklist are always dropped.
-  Surviving attributes are normalized by
-  [[metabase-enterprise.sso.integrations.sso-utils/stringify-valid-attributes]]."
-  [m]
+(defn- allowed-attribute-names
+  "The lower-case names of the directory attributes to sync, or nil when attribute sync is off."
+  []
   (when (ee.sso.settings/ldap-sync-user-attributes)
-    (let [allowlist (set (map u/lower-case-en (ee.sso.settings/ldap-sync-user-attributes-allowlist)))
-          blocked   (into #{:objectclass}
-                          (map (comp keyword u/lower-case-en))
-                          (ee.sso.settings/ldap-sync-user-attributes-blacklist))]
-      (->> m
-           (remove (fn [[k _]]
-                     (let [k-lower (u/lower-case-en (name k))]
-                       (or (contains? blocked (keyword k-lower))
-                           (not (contains? allowlist k-lower))))))
-           sso-utils/stringify-valid-attributes))))
+    (let [blocked (into #{"objectclass"} (map u/lower-case-en) (ee.sso.settings/ldap-sync-user-attributes-blacklist))]
+      (into #{} (comp (map u/lower-case-en) (remove blocked)) (ee.sso.settings/ldap-sync-user-attributes-allowlist)))))
+
+(defenterprise-schema lookup-policy :- sso/LDAPLookupPolicy
+  "The configured group membership filter, and the directory attributes that the attribute sync settings allow."
+  :feature :sso-ldap
+  []
+  {:membership-filter (ee.sso.settings/ldap-group-membership-filter)
+   :sync-attributes   (allowed-attribute-names)})
+
+(defn- syncable-user-attributes [allowed attributes]
+  (when allowed
+    (->> attributes
+         (filter (fn [[k _]] (contains? allowed (u/lower-case-en (name k)))))
+         sso-utils/stringify-valid-attributes)))
 
 (defenterprise-schema find-user :- [:maybe EEUserInfo]
   "Get user information for the supplied username."
@@ -43,8 +45,8 @@
                           ldap-connection
                           result
                           settings
-                          (ee.sso.settings/ldap-group-membership-filter))]
-      (assoc user-info :attributes (syncable-user-attributes result)))))
+                          (:membership-filter settings))]
+      (assoc user-info :attributes (syncable-user-attributes (:sync-attributes settings) result)))))
 
 (defenterprise check-provision-ldap
   "Throw if creating new users from ldap is disallowed."

@@ -72,7 +72,8 @@
            ;; directory is back; admin/remove needs no re-auth), never an unhandled 500
            (try
              (when-let [user-email (mfa.db/user-email user-id)]
-               (when-let [user-info (sso/find-user user-email)]
+               ;; Recheck enablement in the same grouped read as the directory lookup.
+               (when-let [user-info (sso/ldap-directory-user user-email)]
                  (sso/verify-password user-info password)))
              (catch Exception e
                (log/warnf "LDAP re-auth failed because the directory is unreachable: %s" (ex-message e))

@@ -9,9 +9,58 @@
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [toucan2.core :as t2]))
+   [metabase.test.util :as tu]
+   [toucan2.core :as t2])
+  (:import
+   (com.unboundid.ldap.sdk LDAPConnectionPool)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
+
+(deftest membership-filter-follows-connection-test
+  (mt/with-premium-features #{:sso-ldap}
+    (ldap.test/with-ldap-server!
+      (mt/with-temp-env-var-value! [mb-ldap-group-membership-filter nil]
+        (mt/with-temporary-setting-values [ldap-group-membership-filter "memberUid={uid}"]
+          (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
+            (mt/with-dynamic-fn-redefs
+              [ldap/do-with-ldap-connection (fn [options f]
+                                              (tu/on-other-thread
+                                               #(mt/with-premium-features #{:sso-ldap}
+                                                  (sso-settings/ldap-group-membership-filter! "(member={dn})")))
+                                              (connect options f))]
+              (is (= ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
+                     (:groups (ldap/find-user "sbrown20")))))
+            (is (= "(member={dn})" (sso-settings/ldap-group-membership-filter)))))))))
+
+(deftest find-user-uses-the-given-settings-test
+  (testing "a lookup with explicit settings ignores the current ones"
+    (mt/with-premium-features #{:sso-ldap}
+      (ldap.test/with-ldap-server!
+        (let [settings (mt/with-temporary-setting-values [ldap-group-membership-filter        "memberUid={uid}"
+                                                          ldap-sync-user-attributes           true
+                                                          ldap-sync-user-attributes-allowlist ["uid"]]
+                         (ldap/ldap-settings))]
+          (mt/with-temporary-setting-values [ldap-group-membership-filter        "(member={dn})"
+                                             ldap-sync-user-attributes-allowlist ["mail"]
+                                             ldap-user-base                      "dc=example,dc=com"]
+            (with-open [conn ^LDAPConnectionPool (#'ldap/get-connection)]
+              (is (=? {:groups     ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]
+                       :attributes {"uid" "sbrown20"}}
+                      (ldap/find-user conn "sbrown20" settings))))))))))
+
+(deftest lookup-policy-needs-the-feature-test
+  (testing "without the :sso-ldap feature, a lookup uses the default group filter and syncs no attributes"
+    (mt/with-premium-features #{:sso-ldap}
+      (mt/with-temporary-setting-values [ldap-group-membership-filter        "memberUid={uid}"
+                                         ldap-sync-user-attributes           true
+                                         ldap-sync-user-attributes-allowlist ["uid"]]
+        (is (=? {:membership-filter "memberUid={uid}", :sync-attributes #{"uid"}}
+                (ldap/ldap-settings)))
+        (mt/with-premium-features #{}
+          (is (=? {:membership-filter "(member={dn})", :sync-attributes nil}
+                  (ldap/ldap-settings))))))))
 
 (deftest find-test
   ;; No attribute allowlist is configured, so `:attributes` is empty for every user.
@@ -67,13 +116,32 @@
                   :groups ["cn=Engineering,ou=Groups,dc=metabase,dc=com"]}
                  (ldap/find-user "sally.brown@metabase.com"))))))))
 
+(defn- sync-current-attributes [attributes]
+  (#'ee.ldap/syncable-user-attributes (#'ee.ldap/allowed-attribute-names) attributes))
+
+(deftest attribute-policy-follows-connection-test
+  (mt/with-premium-features #{:sso-ldap}
+    (ldap.test/with-ldap-server!
+      (mt/with-temp-env-var-value! [mb-ldap-sync-user-attributes-allowlist nil]
+        (mt/with-temporary-setting-values [ldap-sync-user-attributes true
+                                           ldap-sync-user-attributes-allowlist ["uid"]]
+          (let [connect (mt/original-fn #'ldap/do-with-ldap-connection)]
+            (mt/with-dynamic-fn-redefs
+              [ldap/do-with-ldap-connection (fn [options f]
+                                              (tu/on-other-thread
+                                               #(mt/with-premium-features #{:sso-ldap}
+                                                  (sso-settings/ldap-sync-user-attributes-allowlist! ["mail"])))
+                                              (connect options f))]
+              (is (= {"uid" "lucky"} (:attributes (ldap/find-user "lucky")))))
+            (is (= {"mail" "lucky@metabase.com"} (:attributes (ldap/find-user "lucky"))))))))))
+
 (deftest syncable-user-attributes-test
   (testing "with an empty allowlist no attributes are synced"
     (mt/with-temporary-setting-values [ldap-sync-user-attributes           true
                                        ldap-sync-user-attributes-blacklist ["userPassword" "dn" "distinguishedName"]
                                        ldap-sync-user-attributes-allowlist []]
       (is (= {}
-             (#'ee.ldap/syncable-user-attributes
+             (sync-current-attributes
               {:objectclass ["top" "person"] :mail "a@b.com" :extra "x" :role "admin"})))))
   (testing "allowlisted directory attributes are filtered and normalized like SAML/JWT attributes"
     (mt/with-temporary-setting-values [ldap-sync-user-attributes           true
@@ -81,22 +149,22 @@
                                        ldap-sync-user-attributes-allowlist ["mail" "extra" "userPassword"]]
       (testing "objectclass and blacklisted keys are dropped (blacklist match is case-insensitive)"
         (is (= {"mail" "a@b.com" "extra" "x"}
-               (#'ee.ldap/syncable-user-attributes
+               (sync-current-attributes
                 {:objectclass ["top" "person"] :userpassword "secret" :mail "a@b.com" :extra "x"})))))
     (mt/with-temporary-setting-values [ldap-sync-user-attributes           true
                                        ldap-sync-user-attributes-allowlist ["multi" "single" "blank" "nested" "@reserved"]]
       (testing "multi-value attributes are joined; nil/map values are dropped; @-prefixed keys are reserved"
         (is (= {"multi" "a,b" "single" "s"}
-               (#'ee.ldap/syncable-user-attributes
+               (sync-current-attributes
                 {:multi ["a" "b"] :single "s" :blank nil :nested {:k 1} (keyword "@reserved") "x"}))))))
   (testing "an allowlist restricts syncing to named keys (allowlist match is case-insensitive)"
     (mt/with-temporary-setting-values [ldap-sync-user-attributes           true
                                        ldap-sync-user-attributes-allowlist ["Mail"]]
       (is (= {"mail" "a@b.com"}
-             (#'ee.ldap/syncable-user-attributes {:mail "a@b.com" :other "nope"})))))
+             (sync-current-attributes {:mail "a@b.com" :other "nope"})))))
   (testing "when attribute sync is disabled nothing is returned"
     (mt/with-temporary-setting-values [ldap-sync-user-attributes false]
-      (is (nil? (#'ee.ldap/syncable-user-attributes {:mail "a@b.com"}))))))
+      (is (nil? (sync-current-attributes {:mail "a@b.com"}))))))
 
 (deftest attribute-sync-test
   (mt/with-premium-features #{:sso-ldap}

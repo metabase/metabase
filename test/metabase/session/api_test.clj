@@ -1325,8 +1325,17 @@
     (ldap.test/with-ldap-server!
       (mt/with-temporary-setting-values [mfa-enforcement :off]
         (try
-          (is (malli= SessionResponse
-                      (mt/client :post 200 "session" {:username "sbrown20", :password "1234"})))
+          (let [lookups (atom 0)
+                lookup  (mt/original-fn #'ldap/find-user)]
+            (mt/with-dynamic-fn-redefs [ldap/find-user (fn
+                                                         ([username]
+                                                          (swap! lookups inc)
+                                                          (lookup username))
+                                                         ([conn username settings]
+                                                          (lookup conn username settings)))]
+              (is (malli= SessionResponse
+                          (mt/client :post 200 "session" {:username "sbrown20", :password "1234"})))
+              (is (= 1 @lookups) "throttling and password verification use the same lookup")))
           (finally
             (t2/delete! :model/User :email "sally.brown@metabase.com")))))))
 

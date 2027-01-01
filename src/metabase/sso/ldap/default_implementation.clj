@@ -22,10 +22,17 @@
    [:email      ms/Email]
    [:groups     [:maybe [:sequential ms/NonBlankString]]]])
 
+(def LDAPLookupPolicy
+  "The parts of [[LDAPSettings]] that [[lookup-policy]] returns."
+  [:map {:closed true}
+   [:membership-filter ms/NonBlankString]
+   [:sync-attributes   [:maybe [:set :string]]]])
+
 (def LDAPSettings
   "Options passed to LDAP integration implementations. These are just the various LDAP Settings from
   [[metabase.sso.ldap]], packaged up as a single map so implementations don't need to fetch Setting values directly."
   [:map {:closed true}
+   [:timeout-seconds      {:optional true} number?]
    [:first-name-attribute ms/NonBlankString]
    [:last-name-attribute  ms/NonBlankString]
    [:email-attribute      ms/NonBlankString]
@@ -33,6 +40,8 @@
    [:user-base            ms/NonBlankString]
    [:user-filter          ms/NonBlankString]
    [:group-base           [:maybe ms/NonBlankString]]
+   [:membership-filter    ms/NonBlankString]
+   [:sync-attributes      {:optional true} [:maybe [:set :string]]]
    [:group-mappings       [:maybe [:map-of (ms/InstanceOfClass DN) [:sequential ms/PositiveInt]]]]])
 
 ;;; --------------------------------------------------- find-user ----------------------------------------------------
@@ -40,8 +49,13 @@
 (def ^:private filter-placeholder
   "{login}")
 
-(def ^:private group-membership-filter
-  "(member={dn})")
+(defenterprise-schema lookup-policy :- LDAPLookupPolicy
+  "The parts of [[LDAPSettings]] that only the Enterprise version can configure: the filter that finds a user's groups,
+  and the lower-case names of the directory attributes to sync, or nil to sync none."
+  metabase-enterprise.sso.integrations.ldap
+  []
+  {:membership-filter "(member={dn})"
+   :sync-attributes   nil})
 
 (mu/defn search :- [:maybe :map]
   "Search for a LDAP user with `username`."
@@ -115,7 +129,7 @@
    username        :- ms/NonBlankString
    settings        :- LDAPSettings]
   (when-let [result (search ldap-connection username settings)]
-    (ldap-search-result->user-info ldap-connection result settings group-membership-filter)))
+    (ldap-search-result->user-info ldap-connection result settings (:membership-filter settings))))
 
 ;;; --------------------------------------------- fetch-or-create-user! ----------------------------------------------
 

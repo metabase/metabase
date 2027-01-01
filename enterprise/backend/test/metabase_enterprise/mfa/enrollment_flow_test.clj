@@ -97,11 +97,11 @@
     (mt/with-temp [:model/User {user-id :id, email :email} {}]
       ;; temp users get a password identity; simulate an LDAP-only user by proving dispatch order:
       ;; when the local hash fails, the LDAP branch decides.
-      (mt/with-dynamic-fn-redefs [sso/ldap-enabled    (constantly true)
-                                  sso/find-user       (fn [username] (when (= username email) {:dn "uid=x"}))
+      (mt/with-dynamic-fn-redefs [sso/ldap-enabled        (constantly true)
+                                  sso/ldap-directory-user (fn [username] (when (= username email) {:dn "uid=x"}))
                                   ;; simulate a directory that accepts anonymous (empty-password) binds
-                                  sso/verify-password (fn [_user-info password]
-                                                        (or (= password "directory-pw") (empty? password)))]
+                                  sso/verify-password     (fn [_user-info password]
+                                                            (or (= password "directory-pw") (empty? password)))]
         (is (true? (#'mfa.management/verify-user-password user-id "directory-pw")))
         (is (false? (#'mfa.management/verify-user-password user-id "wrong")))
         (testing "blank passwords never reach the bind — an empty bind is an anonymous bind"

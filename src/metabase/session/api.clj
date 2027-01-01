@@ -101,14 +101,14 @@
   [username    :- ms/NonBlankString
    password    :- ms/NonBlankString
    device-info :- request/DeviceInfo]
-  (when-let [{:keys [dn]} (sso/ldap-directory-user username)]
+  (when-let [{:keys [dn] :as directory-user} (sso/ldap-directory-user username)]
     (call-with-failure-throttling
      [[(login-throttlers :ldap-account) (u/lower-case-en dn)]]
      (fn []
-       (let [result (auth-identity/login! :provider/ldap
-                                          {:username username
-                                           :password password
-                                           :device-info device-info})]
+       ;; Carry the server lookup as metadata so no request field can supply a directory entry.
+       (let [request (with-meta {:username username :password password :device-info device-info}
+                                {:ldap/directory-user directory-user})
+             result  (auth-identity/login! :provider/ldap request)]
          (cond
            ;; Fallback when the ldap operation fails
            (contains? #{:ldap-error :server-error} (:error result))
