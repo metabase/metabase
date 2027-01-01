@@ -653,13 +653,48 @@
      [:= :root_collection_type nil]
      [:not= :root_collection_type collection/instance-analytics-collection-type]]))
 
+(defn- with-collection-scope
+  "Return `search-context` with its `:collection-id` filter, if any, resolved under `::collection-scope-ids` to the IDs
+  of that Collection and its descendants.
+  A context that already holds them is returned unchanged, so every arm of a search shares one app DB lookup."
+  [search-context]
+  (let [collection-id (get-in search-context [:filters :collection-id])]
+    (cond-> search-context
+      (and collection-id (not (contains? search-context ::collection-scope-ids)))
+      (assoc ::collection-scope-ids (semantic-search.db/collection-and-descendant-ids collection-id)))))
+
+(defn- collection-scope-filter
+  "WHERE condition keeping the documents in the `:collection-id` Collection or below it, or nil without that filter.
+  Documents without a Collection never match, nor do tables without the `:library` feature, as in the appdb engine."
+  [search-context]
+  ;; One array literal, so the statement does not grow a parameter per Collection. It is `bigint[]` because a
+  ;; requested ID can exceed the `int` range, and must then match nothing rather than fail the cast.
+  (when-let [ids (::collection-scope-ids (with-collection-scope search-context))]
+    (let [id-array [:cast [:inline (str "{" (str/join "," (sort ids)) "}")] [:raw "bigint[]"]]
+          in-scope [:= :collection_id [:any id-array]]]
+      (if (premium-features/has-feature? :library)
+        in-scope
+        [:and in-scope [:not= :model [:inline "table"]]]))))
+
+(defn- collection-scope-pred
+  "Predicate keeping the documents that [[collection-scope-filter]] keeps, or nil without a `:collection-id` filter."
+  [search-context]
+  (when-let [ids (::collection-scope-ids (with-collection-scope search-context))]
+    (let [tables? (premium-features/has-feature? :library)]
+      (fn [{:keys [model collection_id]}]
+        (and (contains? ids collection_id)
+             (or tables? (not= "table" model)))))))
+
 (defn- filter-conditions
-  "Named predicates for structural filters in semantic search. Collection hierarchy is checked after hydration."
+  "Named predicates for structural filters in semantic search.
+  The `:collection-id` filter is applied here by Collection ID, and again after hydration by
+  [[apply-collection-id-filter]]."
   [{:keys [models], :as search-context}]
   (concat
    (keep (fn [[k clause]] (when clause [k clause]))
          [[:personal-collection (personal-collection-filter search-context)]
           [:analytics-cards (analytics-cards-filter search-context)]
+          [:collection-scope (collection-scope-filter search-context)]
           [:curated (when (get-in search-context [:filters :curated])
                       (collections.curation/curated-index-honeysql identity (collections.curation/official-signals)))]
           [:models (cond
@@ -838,6 +873,19 @@
   [search-context]
   (or (get-in search-context [:vector-search :strategy])
       (semantic-settings/semantic-search-vector-strategy)))
+
+(defn- with-scoped-strategy
+  "Return `search-context` set to the `:brute-force` strategy when it is collection-scoped and selects plain `:hnsw`."
+  [search-context]
+  ;; Plain `:hnsw` filters only after taking its nearest candidates, so documents outside the Collection could crowd
+  ;; out every match inside it. The iterative strategies filter as they scan, so they keep looking past those documents,
+  ;; though the scan is approximate and stops at `hnsw.max_scan_tuples`. The exact scan is the default strategy's cost:
+  ;; it computes the distance only for the rows in scope, but with no index on `collection_id` it still reads the whole
+  ;; table.
+  (cond-> search-context
+    (and (contains? search-context ::collection-scope-ids)
+         (= :hnsw (vector-search-strategy search-context)))
+    (assoc-in [:vector-search :strategy] :brute-force)))
 
 (def ^:private iterative-strategy->guc
   "Iterative vector-search strategies mapped to pgvector's `hnsw.iterative_scan` GUC value.
@@ -1061,36 +1109,23 @@
     (analytics/inc! :metabase-search/semantic-permission-filter-ms time-ms)
     result))
 
-(defn- filter-by-collection-id
-  "Filter documents by collection and all descendant collections."
-  [docs collection-id]
-  (let [collection-ids (keep :collection_id docs)
-        collections-map (when (seq collection-ids)
-                          (u/index-by :id (semantic-search.db/collection-locations collection-ids)))]
-    (filterv (fn [doc]
-               (let [doc-collection-id (:collection_id doc)]
-                 (or (= doc-collection-id collection-id)
-                     (when doc-collection-id
-                       (when-let [collection (get collections-map doc-collection-id)]
-                         (str/includes? (:location collection) (str "/" collection-id "/")))))))
-             docs)))
-
 (defn- apply-collection-id-filter
-  "Apply collection ID filtering with logging."
+  "The `docs` in the collection scope of `search-context`, or all of them without a `:collection-id` filter."
   [search-context docs]
-  (let [collection-id (get-in search-context [:filters :collection-id])]
-    (if (nil? collection-id)
-      docs
-      (let [timer (u/start-timer)
-            filtered-docs (filter-by-collection-id docs collection-id)
-            time-ms (u/since-ms timer)]
-        (log/debug "Collection filter" {:collection-id collection-id
-                                        :before        (count docs)
-                                        :after         (count filtered-docs)
-                                        :dropped       (- (count docs) (count filtered-docs))
-                                        :time_ms       time-ms})
-        (analytics/inc! :metabase-search/semantic-collection-id-filter-ms time-ms)
-        filtered-docs))))
+  (if-let [in-scope? (collection-scope-pred search-context)]
+    (let [timer         (u/start-timer)
+          filtered-docs (filterv in-scope? docs)
+          dropped       (- (count docs) (count filtered-docs))]
+      ;; The SQL already applied the scope, so a drop means that an arm of the query lost its filter, or that an index
+      ;; row's `legacy_input` disagrees with its columns.
+      (when (pos? dropped)
+        (log/warn "Semantic search returned documents outside its collection scope"
+                  {:collection-id (get-in search-context [:filters :collection-id])
+                   :before        (count docs)
+                   :dropped       dropped}))
+      (analytics/inc! :metabase-search/semantic-collection-id-filter-ms (u/since-ms timer))
+      filtered-docs)
+    docs))
 
 (def ^:private default-vector-k
   "How many vector hits `:floor` tops a search up to when the search context names no `:vector-k`."
@@ -1271,10 +1306,13 @@
         search-string (:search-string search-context)]
     (if (str/blank? search-string)
       {:results [] :raw-count 0}
-      (let [index-name  (schema-qualified-index-name index (hnsw-index-name index))
-            index-state (when (contains? search.config/hnsw-index-backed-strategies
-                                         (vector-search-strategy search-context))
-                          (semantic.util/index-state db index-name))
+      (let [timer          (u/start-timer)
+            search-context (-> search-context with-collection-scope with-scoped-strategy)
+            collection-scope-time-ms (u/since-ms timer)
+            index-name     (schema-qualified-index-name index (hnsw-index-name index))
+            index-state    (when (contains? search.config/hnsw-index-backed-strategies
+                                            (vector-search-strategy search-context))
+                             (semantic.util/index-state db index-name))
             search-context (cond-> search-context
                              (= :building index-state) (assoc-in [:vector-search :strategy] :brute-force))]
         ;; `[:vector-search :allow-missing-index?]` is a deliberate opt-out for callers that want the inner
@@ -1289,7 +1327,7 @@
                                "maintenance pass; retry shortly.")
                           {:table-name (:table-name index)
                            :strategy   (vector-search-strategy search-context)})))
-        (let [timer (u/start-timer)
+        (let [embedding-timer (u/start-timer)
 
               ;; Warm the pool concurrently with the embedding round-trip: the pool holds zero idle
               ;; connections by default (see semantic-search.db.datasource), so the first search after an
@@ -1302,7 +1340,7 @@
                           (embedding/get-embedding embedding-model
                                                    (embedding/prefix-search-query embedding-model search-string)
                                                    {:type :query :record-tokens? true}))
-              embedding-time-ms (u/since-ms timer)
+              embedding-time-ms (u/since-ms embedding-timer)
 
               db-timer (u/start-timer)
               weights (search.config/weights search-context)
@@ -1360,6 +1398,7 @@
                      {:search-string-length (count search-string)
                       :raw-results-count (count raw-results)
                       :final-results-count (count final-results)
+                      :collection-scope-time-ms collection-scope-time-ms
                       :embedding-time-ms embedding-time-ms
                       :db-query-time-ms db-query-time-ms
                       :filter-time-ms filter-time-ms
@@ -1372,7 +1411,8 @@
           (when (explain? search-context)
             (log/info "Semantic search time waterfall"
                       (time-waterfall total-time-ms
-                                      [[:embedding embedding-time-ms]
+                                      [[:collection-scope collection-scope-time-ms]
+                                       [:embedding embedding-time-ms]
                                        [:distance-scan (:inner-ms vector-scan)]
                                        [:db-query db-query-time-ms]
                                        [:perm-filter filter-time-ms]
@@ -1419,7 +1459,8 @@
         (not (search.impl/check-result-permissions search-context doc)))
     :permissions
 
-    (empty? (apply-collection-id-filter search-context [doc]))
+    (when-let [in-scope? (collection-scope-pred search-context)]
+      (not (in-scope? doc)))
     :collection
 
     :else
@@ -1445,7 +1486,8 @@
   every engine-owned stage. Under `:floor`, `:needs-ranked-search` defers the verdict on a far hit to the ranked
   search."
   [db index search-context model id]
-  (let [table (keyword (:table-name index))
+  (let [search-context (-> search-context with-collection-scope with-scoped-strategy)
+        table (keyword (:table-name index))
         row   (jdbc/execute-one! db (sql-format-quoted
                                      {:select [:model :model_id :legacy_input]
                                       :from   [table]

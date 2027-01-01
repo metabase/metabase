@@ -964,6 +964,53 @@
         (testing "handles empty input"
           (is (= [] (#'semantic.index/filter-read-permitted []))))))))
 
+(deftest ^:synchronized collection-scope-filter-tables-test
+  (testing "The SQL condition and the check on the results keep the same documents, and tables only with :library"
+    (mt/with-premium-features #{:semantic-search}
+      (with-open [_ (semantic.tu/open-temp-index!)]
+        (mt/with-temp [:model/Collection {scope-id :id}   {}
+                       :model/Collection {child-id :id}   {:location (str "/" scope-id "/")}
+                       :model/Collection {outside-id :id} {}]
+          (let [card     (first (semantic.tu/mock-documents))
+                placed   (fn [id model collection-id]
+                           (assoc card :id id, :model model, :collection_id collection-id))
+                docs     [(placed 1 "card" scope-id)
+                          (placed 2 "table" scope-id)
+                          (placed 3 "card" child-id)
+                          (placed 4 "card" outside-id)
+                          (placed 5 "card" nil)]
+                context  {:filters {:collection-id scope-id}}
+                sql-kept (fn []
+                           (->> (jdbc/execute! (semantic.env/get-pgvector-datasource!)
+                                               (semantic.index/sql-format-quoted
+                                                {:select   [:model_id]
+                                                 :from     [(keyword (:table-name semantic.tu/mock-index))]
+                                                 :where    (#'semantic.index/collection-scope-filter context)
+                                                 :order-by [:model_id]})
+                                               {:builder-fn jdbc.rs/as-unqualified-lower-maps})
+                                (mapv (comp parse-long :model_id))))
+                kept     (fn []
+                           (mapv :id (#'semantic.index/apply-collection-id-filter context docs)))]
+            (semantic.tu/upsert-index! docs)
+            (mt/with-premium-features #{:semantic-search :library}
+              (is (= [1 2 3] (sql-kept) (kept))))
+            (is (= [1 3] (sql-kept) (kept)))))))))
+
+(deftest collection-scope-resolved-once-test
+  (testing "The SQL condition and the check on the results share the Collections resolved at the start of the search"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temp [:model/Collection {scope-id :id} {}
+                     :model/Collection {child-id :id} {:location (str "/" scope-id "/")}]
+        (let [context   {:filters {:collection-id scope-id}}
+              resolved  (#'semantic.index/with-collection-scope context)
+              docs      [{:id 1, :model "card", :collection_id child-id}]
+              condition (#'semantic.index/collection-scope-filter resolved)]
+          (t2/update! :model/Collection :id child-id {:location "/"})
+          (is (= condition (#'semantic.index/collection-scope-filter resolved)))
+          (is (= docs (#'semantic.index/apply-collection-id-filter resolved docs)))
+          (testing "a new search sees the move"
+            (is (= [] (#'semantic.index/apply-collection-id-filter context docs)))))))))
+
 (deftest ^:synchronized analytics-cards-filter-test
   (testing "Cards in the audit app's collections are dropped in SQL, so they cannot take the slots under the results limit"
     (mt/with-premium-features #{:semantic-search :audit-app}

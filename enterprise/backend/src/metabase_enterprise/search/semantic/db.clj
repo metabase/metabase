@@ -23,6 +23,12 @@
   [root-id :- ms/PositiveInt]
   (t2/select-pks-set :model/Collection :location [:like (str "/" root-id "/%")]))
 
+(mu/defn collection-and-descendant-ids
+  "The IDs of the Collection with `collection-id` and of every Collection below it, at any depth."
+  [collection-id :- ms/PositiveInt]
+  (into #{collection-id}
+        (t2/select-pks-set :model/Collection :location [:like (str "%/" collection-id "/%")])))
+
 (mu/defn published-final-table-ids-reducible
   "Reducible `:id` rows of the active Tables that are published at the `final` data layer."
   []
@@ -63,11 +69,6 @@
                                   :id [:in %]
                                   :personal_owner_id [:not= nil])
                       collection-ids))
-
-(mu/defn collection-locations
-  "The ID and location of the raw collection rows with `collection-ids`."
-  [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (mdb/select-batched #(t2/select [(t2/table-name :model/Collection) :id :location] :id [:in %]) collection-ids))
 
 (mu/defn instances
   "The instances of `modelable` with `ids`.
