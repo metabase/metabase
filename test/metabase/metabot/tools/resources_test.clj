@@ -17,6 +17,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools :as metabot.tools]
+   [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.field-stats :as field-stats]
@@ -1575,6 +1576,42 @@
           (testing "errors when the user can't read the parent table"
             (mt/with-dynamic-fn-redefs [mi/can-read? (constantly false)]
               (is (error? (read-uris {:uris [(str "metabase://segment/" segment-id)]}))))))))))
+
+(defn- query-from-link-text
+  "A notebook query built only from `output`, the text of one measure or segment read by its own link: the source
+  table from its attributes, and the clause from its sentence. Nil when the text gives no clause."
+  [output]
+  (when-let [[_ clause stage-key] (re-find #"on the base table, put `(\[.*?\])` in `(\w+)`" output)]
+    (let [attribute #(second (re-find (re-pattern (str " " % "=\"([^\"]*)\"")) output))]
+      {:lib/type "mbql/query"
+       :stages   [{:lib/type           "mbql.stage/mbql"
+                   :source-table       (into [(attribute "database_name")]
+                                             (str/split (attribute "base_table_fully_qualified_name") #"\."))
+                   (keyword stage-key) [(-> clause
+                                            (str/replace "<portable_entity_id>" (attribute "portable_entity_id"))
+                                            json/decode+kw)]}]})))
+
+(deftest link-text-of-measure-and-segment-is-enough-to-query-it-test
+  (mt/test-drivers #{:h2}
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [orders (mt/id :orders)
+            total  (mt/id :orders :total)]
+        (mt/with-temp [:model/Measure {measure-id :id}
+                       {:name       "Order Revenue"
+                        :creator_id (mt/user->id :crowberto)
+                        :definition (measure-definition orders total)}
+                       :model/Segment {segment-id :id}
+                       {:name       "Big Orders"
+                        :definition (segment-definition orders total 100)}]
+          (are [uri stage-key clause] (=? {:stages [{:source-table orders
+                                                     stage-key     [clause]}]}
+                                          (some-> (read-uris {:uris [uri]})
+                                                  :output
+                                                  query-from-link-text
+                                                  construct/execute-representations-query
+                                                  (get-in [:structured-output :query])))
+            (str "metabase://measure/" measure-id) :aggregation [:measure {} measure-id]
+            (str "metabase://segment/" segment-id) :filters     [:segment {} segment-id]))))))
 
 (deftest read-measure-and-segment-on-inactive-table-test
   (mt/test-drivers #{:h2}

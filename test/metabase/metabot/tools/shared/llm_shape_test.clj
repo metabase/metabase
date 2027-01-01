@@ -364,6 +364,39 @@
       (is (not (str/includes? xml "### Measures")))
       (is (not (str/includes? xml "### Segments"))))))
 
+(deftest ^:parallel table->xml-measure-and-segment-clauses-test
+  (testing "a table shows how to reference its measures and segments, so the model needs no other skill for it"
+    (let [table       {:id 10 :name "order_facts" :database_id 1 :database_engine "postgres"}
+          measure     {:id 1 :name "Total Net Revenue" :portable-entity-id "eptF6hh2Aiu6DIY2kdT6F"}
+          segment     {:id 2 :name "Q4 Orders" :portable-entity-id "Xagv1NMQROhFqne5Z3l3N"}
+          measure-use "put `[\"measure\", {}, \"<portable_entity_id>\"]` in `aggregation`"
+          segment-use "put `[\"segment\", {}, \"<portable_entity_id>\"]` in `filters`"]
+      (are [entities measure? segment?] (let [xml (llm-shape/table->xml (merge table entities))]
+                                          (and (= measure? (str/includes? xml measure-use))
+                                               (= segment? (str/includes? xml segment-use))))
+        {:measures [measure] :segments [segment]} true  true
+        {:measures [measure]}                     true  false
+        {:segments [segment]}                     false true
+        {}                                        false false))))
+
+(deftest ^:parallel measure-and-segment-clause-is-given-once-test
+  (doseq [[clause list-key ->xml] [[#"\[\"measure\", \{\}, \"<portable_entity_id>\"\]" :measures llm-shape/measure->xml]
+                                   [#"\[\"segment\", \{\}, \"<portable_entity_id>\"\]" :segments llm-shape/segment->xml]]]
+    (let [entity      {:id 1 :name "First" :portable-entity-id "eptF6hh2Aiu6DIY2kdT6F"}
+          occurrences #(count (re-seq clause %))]
+      (testing (str (name list-key) ": read by its own link, the text gives the clause")
+        (is (= 1 (occurrences (->xml (assoc entity
+                                            :database_name "DB"
+                                            :base_table_portable_fk ["DB" "PUBLIC" "ORDERS"]))))))
+      (testing (str (name list-key) ": in a table's list, the clause stands once above the items")
+        (is (= 1 (occurrences (llm-shape/table->xml
+                               {:id 10 :name "orders" :database_id 1 :database_engine "postgres"
+                                list-key [entity (assoc entity :id 2 :name "Second")]})))))
+      (testing (str (name list-key) ": in a model's list, no item gives the clause")
+        (is (= 0 (occurrences (llm-shape/model->xml
+                               {:id 5 :name "Orders" :database_id 1 :database_engine "postgres"
+                                list-key [entity (assoc entity :id 2 :name "Second")]}))))))))
+
 (deftest ^:parallel model->xml-test
   (testing "formats model with all attributes matching Python"
     (let [model {:id 5

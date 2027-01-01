@@ -3,7 +3,8 @@
 {{measure_description|safe}}{% endif %}{% if measure_definition %}
 <definition>
 {{measure_definition|safe}}
-</definition>{% endif %}
+</definition>{% endif %}{% if measure_base_table_fqn %}
+In a notebook query on the base table, put `["measure", {}, "<portable_entity_id>"]` in `aggregation`.{% endif %}
 </measure>
 {% endif %}
 {% if is_segment %}
@@ -11,7 +12,8 @@
 {{segment_description|safe}}{% endif %}{% if segment_definition %}
 <definition>
 {{segment_definition|safe}}
-</definition>{% endif %}
+</definition>{% endif %}{% if segment_base_table_fqn %}
+In a notebook query on the base table, put `["segment", {}, "<portable_entity_id>"]` in `filters`.{% endif %}
 </segment>
 {% endif %}
 {% if is_field %}
@@ -92,7 +94,7 @@ Foreign key fields from related tables. Usage patterns:
 ### Measures (Pre-defined Aggregation Formulas)
 
 The following pre-defined MEASURES (NOT metrics!) are available for this table.
-These are aggregation formulas defined on this table. Use them instead of creating custom aggregations when available.
+These are aggregation formulas defined on this table. Use them instead of creating custom aggregations when available. In a notebook query, put `["measure", {}, "<portable_entity_id>"]` in `aggregation`.
 
 {{table_measures_xml|safe}}
 {% endif %}
@@ -101,7 +103,7 @@ These are aggregation formulas defined on this table. Use them instead of creati
 ### Segments (Pre-defined Filter Conditions)
 
 The following pre-defined SEGMENTS are available for this table.
-These are business-defined filter conditions. Use them instead of creating custom filters when available.
+These are business-defined filter conditions. Use them instead of creating custom filters when available. In a notebook query, put `["segment", {}, "<portable_entity_id>"]` in `filters`.
 
 {{table_segments_xml|safe}}
 {% endif %}

@@ -379,7 +379,8 @@
   "Format a measure for LLM consumption.
    Nested table/model measures carry only definition fields; a standalone drill-in
    (read_resource) also carries `:database_name` / `:base_table_portable_fk` so the LLM knows the
-   table to query the measure against."
+   table to query the measure against, and gets the clause that references it. A table's list gives that
+   clause once, above its measures."
   [{:keys [id name display-name description definition definition-description
            portable-entity-id portable_entity_id] :as m}]
   (render-llm-template
@@ -397,7 +398,8 @@
   "Format a segment for LLM consumption.
    Nested table/model segments carry only definition fields; a standalone drill-in
    (read_resource) also carries `:database_name` / `:base_table_portable_fk` so the LLM knows the
-   table to query the segment against."
+   table to query the segment against, and gets the clause that references it. A table's list gives that
+   clause once, above its segments."
   [{:keys [id name display-name description definition definition-description
            portable-entity-id portable_entity_id] :as m}]
   (render-llm-template
