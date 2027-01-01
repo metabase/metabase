@@ -16,6 +16,7 @@ describe("eventColumns", () => {
       "ip_address",
       "status",
       "duration_ms",
+      "error_category",
       "error_type",
       "error_message",
     ]);
@@ -33,7 +34,8 @@ describe("eventColumns", () => {
     const withoutPii = keys(true, false);
     expect(withoutPii).not.toContain("ip_address");
     expect(withoutPii).not.toContain("error_message");
-    // error_type (non-PII) is always surfaced, unlike error_message
+    // error_category and error_type (non-PII) are always surfaced, unlike error_message
+    expect(withoutPii).toContain("error_category");
     expect(withoutPii).toContain("error_type");
   });
 
