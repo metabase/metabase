@@ -431,13 +431,23 @@ function multiply(a: number | bigint, b: number) {
   }
 }
 
+const compactNumberFormatters = new Map<number, Intl.NumberFormat>();
+
 function compactNumber(value: number, decimals: number): string {
-  const numberFormat = new Intl.NumberFormat("en", {
-    notation: "compact",
-    useGrouping: false,
-    maximumFractionDigits: decimals,
-    minimumFractionDigits: decimals,
-  });
+  let numberFormat = compactNumberFormatters.get(decimals);
+  if (!numberFormat) {
+    numberFormat = new Intl.NumberFormat("en", {
+      notation: "compact",
+      useGrouping: false,
+      maximumFractionDigits: decimals,
+      minimumFractionDigits: decimals,
+    });
+    // Intl bounds the digit count but also accepts fractional inputs.
+    if (Number.isInteger(decimals)) {
+      compactNumberFormatters.set(decimals, numberFormat);
+    }
+  }
+
   let formatted = numberFormat.format(value);
   // Match legacy casing for thousands
   if (formatted.endsWith("K")) {
