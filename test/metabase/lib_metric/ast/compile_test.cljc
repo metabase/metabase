@@ -177,13 +177,13 @@
                                {:node/type :filter/string
                                 :operator  :contains
                                 :dimension dim-ref-1
-                                :value     "foo"
+                                :values    ["foo" "bar"]
                                 :options   {:case-sensitive false}})
         result          (ast.compile/compile-to-mbql ast-with-filter)
-        filter          (first (get-in result [:stages 0 :filters]))]
-    (is (= :contains (first filter)))
-    (is (= false (get-in filter [1 :case-sensitive])))
-    (is (= "foo" (nth filter 3)))))
+        filter-clause   (first (get-in result [:stages 0 :filters]))]
+    (is (= :contains (first filter-clause)))
+    (is (= false (get-in filter-clause [1 :case-sensitive])))
+    (is (= ["foo" "bar"] (drop 3 filter-clause)))))
 
 (deftest ^:parallel compile-null-filter-test
   (let [ast-with-filter (assoc sample-ast :filter

@@ -184,13 +184,13 @@
   (let [dim-ref {:node/type :ast/dimension-ref :dimension-id uuid-1}]
     (testing "valid string filters"
       (are [node] (nil? (me/humanize (mr/explain ::ast.schema/filter-string node)))
-        {:node/type :filter/string :operator :contains :dimension dim-ref :value "foo"}
-        {:node/type :filter/string :operator :starts-with :dimension dim-ref :value "bar"}
-        {:node/type :filter/string :operator :ends-with :dimension dim-ref :value "baz"}
+        {:node/type :filter/string :operator :contains :dimension dim-ref :values ["foo"]}
+        {:node/type :filter/string :operator :starts-with :dimension dim-ref :values ["bar" "baz"]}
+        {:node/type :filter/string :operator :ends-with :dimension dim-ref :values ["baz"]}
         {:node/type :filter/string
          :operator  :does-not-contain
          :dimension dim-ref
-         :value     "qux"
+         :values    ["qux"]
          :options   {:case-sensitive false}}))
     (testing "invalid string filters"
       (testing "non-string value"
@@ -198,7 +198,13 @@
                                             {:node/type :filter/string
                                              :operator  :contains
                                              :dimension dim-ref
-                                             :value     123}))))))))
+                                             :values    ["foo" 123]})))))
+      (testing "no values"
+        (is (some? (me/humanize (mr/explain ::ast.schema/filter-string
+                                            {:node/type :filter/string
+                                             :operator  :contains
+                                             :dimension dim-ref
+                                             :values    []}))))))))
 
 (deftest ^:parallel filter-null-test
   (let [dim-ref {:node/type :ast/dimension-ref :dimension-id uuid-1}]

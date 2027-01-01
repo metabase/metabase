@@ -170,11 +170,11 @@
 
         ;; String filters
         (operators/string-op? operator)
-        (let [[dimension-ref value] args]
+        (let [[dimension-ref & values] args]
           {:node/type :filter/string
            :operator  operator
            :dimension (dimension-ref-or-expression dimension-ref)
-           :value     value
+           :values    (vec values)
            :options   (perf/select-keys opts [:case-sensitive])})
 
         ;; Null filters

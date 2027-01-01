@@ -251,10 +251,10 @@
 (deftest ^:parallel mbql-filter->ast-filter-string-test
   (testing "converts string filters"
     (doseq [op [:contains :starts-with :ends-with :does-not-contain]]
-      (let [result (ast.build/mbql-filter->ast-filter [op {} [:dimension {} uuid-1] "test"])]
+      (let [result (ast.build/mbql-filter->ast-filter [op {} [:dimension {} uuid-1] "test" "other"])]
         (is (= :filter/string (:node/type result)))
         (is (= op (:operator result)))
-        (is (= "test" (:value result)))))))
+        (is (= ["test" "other"] (:values result)))))))
 
 (deftest ^:parallel mbql-filter->ast-filter-null-test
   (testing "converts null filters"

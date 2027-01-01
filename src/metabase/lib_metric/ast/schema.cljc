@@ -153,7 +153,7 @@
    [:node/type [:= :filter/string]]
    [:operator [:enum :contains :starts-with :ends-with :does-not-contain]]
    [:dimension ::dimension-or-expression]
-   [:value string?]
+   [:values [:sequential {:min 1} string?]]
    [:options {:optional true} [:map {:closed true} [:case-sensitive {:optional true} [:maybe boolean?]]]]])
 
 (mr/def ::filter-null

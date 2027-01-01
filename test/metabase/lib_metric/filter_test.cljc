@@ -668,6 +668,22 @@
       (is (= :contains (:operator parts)))
       (is (= {:case-sensitive false} (:options parts))))))
 
+(deftest ^:parallel string-filter-multiple-values-round-trip-test
+  (testing "string operators with options keep every value through string-filter-clause and string-filter-parts"
+    (doseq [op      [:contains :does-not-contain :starts-with :ends-with]
+            options [{} {:case-sensitive false}]
+            values  [["a"] ["a" "b"]]]
+      (testing (pr-str op options values)
+        (let [parts {:operator op :dimension mock-string-dim :values values :options options}
+              clause (lib-metric.filter/string-filter-clause parts)
+              [tag opts dimension & args] clause]
+          (is (= op tag))
+          (is (= options (dissoc opts :lib/uuid)))
+          (is (= [:dimension {} (:id mock-string-dim)] dimension))
+          (is (= values args))
+          (is (= {:operator op :values values :options options}
+                 (dissoc (lib-metric.filter/string-filter-parts mock-definition clause) :dimension))))))))
+
 (deftest ^:parallel string-filter-parts-empty-test
   (testing "string-filter-parts extracts is-empty parts"
     (let [clause [:is-empty {} [:dimension {} "00000000-0000-0000-0000-000000000001"]]

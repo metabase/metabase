@@ -208,6 +208,29 @@
           (is (= "completed" (:status response)))
           (is (= 2 (first-result response))))))))
 
+(deftest dataset-string-multiple-values-filter-test
+  (testing "POST /api/metric/dataset applies every value of a string filter"
+    (mt/with-temp [:model/Card metric {:name          "Test Metric"
+                                       :type          :metric
+                                       :dataset_query (let [mp (mt/metadata-provider)]
+                                                        (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                            (lib/aggregate (lib/count))))}]
+      (let [name-dim (find-dimension-by-name (hydrate-metric (:id metric)) "NAME")]
+        (is (some? name-dim))
+        (doseq [[expected op options values] [[4 :contains {} ["Burger" "Grill"]]
+                                              [4 :contains {:case-sensitive false} ["burger" "grill"]]
+                                              [0 :contains {:case-sensitive true} ["burger" "grill"]]
+                                              [5 :does-not-contain {} ["a" "e"]]
+                                              [11 :starts-with {} ["The" "Red"]]
+                                              [4 :ends-with {} ["Grill" "Bar"]]]]
+          (testing (pr-str op options values)
+            (is (= expected
+                   (first-result (dataset-request
+                                  {:expression [:metric {:lib/uuid "a"} (:id metric)]
+                                   :filters    [{:lib/uuid "a"
+                                                 :filter   (into [op options [:dimension {} (:id name-dim)]]
+                                                                 values)}]}))))))))))
+
 (deftest dataset-string-is-empty-filter-test
   (testing "POST /api/metric/dataset with string is-empty filter"
     (mt/with-temp [:model/Card metric {:name          "Test Metric"
