@@ -66,6 +66,7 @@ export const PaletteContainer = ({
 
   const {
     searchRequestId,
+    searchFulfilledAt,
     searchResults,
     liveSearchTerm,
     debouncedSearchTerm,
@@ -105,6 +106,7 @@ export const PaletteContainer = ({
           align="stretch"
           locationQuery={locationQuery}
           searchRequestId={searchRequestId}
+          searchFulfilledAt={searchFulfilledAt}
           searchResults={searchResults}
           liveSearchTerm={liveSearchTerm}
           debouncedSearchTerm={debouncedSearchTerm}

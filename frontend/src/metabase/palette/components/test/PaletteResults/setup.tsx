@@ -17,8 +17,11 @@ import {
   createMockState,
 } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
+import { Api } from "metabase/api";
+import { listTag } from "metabase/api/tags";
 import { PaletteModals } from "metabase/palette/components/PaletteModals";
 import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
+import { useDispatch } from "metabase/redux";
 import { Route, useLocation } from "metabase/router";
 import { parseSearchQuery } from "metabase/utils/browser";
 import type {
@@ -56,6 +59,7 @@ const TestComponent = ({
   const locationQuery = parseSearchQuery(location.search);
   const {
     searchRequestId,
+    searchFulfilledAt,
     searchResults,
     liveSearchTerm,
     debouncedSearchTerm,
@@ -65,6 +69,7 @@ const TestComponent = ({
   });
 
   const { query } = useKBar();
+  const dispatch = useDispatch();
 
   useEffect(() => {
     query.setVisualState(VisualState.showing);
@@ -75,6 +80,18 @@ const TestComponent = ({
 
   return (
     <>
+      <button
+        aria-label="Search for dashboard"
+        onClick={() => query.setSearch("dashboard")}
+      />
+      <button
+        aria-label="Search for ques"
+        onClick={() => query.setSearch("ques")}
+      />
+      <button
+        aria-label="Invalidate search results"
+        onClick={() => dispatch(Api.util.invalidateTags([listTag("card")]))}
+      />
       <button
         aria-label="Hide palette"
         onClick={() => query.setVisualState(VisualState.hidden)}
@@ -87,6 +104,7 @@ const TestComponent = ({
       <PaletteResults
         locationQuery={locationQuery}
         searchRequestId={searchRequestId}
+        searchFulfilledAt={searchFulfilledAt}
         searchResults={searchResults}
         liveSearchTerm={liveSearchTerm}
         debouncedSearchTerm={debouncedSearchTerm}

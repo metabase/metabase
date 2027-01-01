@@ -1,5 +1,5 @@
 import { VisualState, useKBar, useMatches } from "kbar";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useKeyPressEvent } from "react-use";
 import { t } from "ttag";
 
@@ -22,6 +22,7 @@ import {
 import type { SearchQuery } from "metabase/utils/browser";
 import type { SearchResponse } from "metabase-types/api";
 
+import { trackPaletteResultsDisplayed } from "../analytics";
 import type { PaletteActionImpl } from "../types";
 import { navigateActionIndex, processResults } from "../utils";
 
@@ -83,6 +84,7 @@ const FullSearchCTA = ({
 type Props = Omit<StackProps, "children"> & {
   locationQuery: SearchQuery;
   searchRequestId?: string;
+  searchFulfilledAt?: number;
   searchResults?: SearchResponse;
   liveSearchTerm: string;
   debouncedSearchTerm: string;
@@ -91,13 +93,16 @@ type Props = Omit<StackProps, "children"> & {
 export const PaletteResults = ({
   locationQuery,
   searchRequestId,
+  searchFulfilledAt,
   searchResults,
   liveSearchTerm,
   debouncedSearchTerm,
   ...props
 }: Props) => {
   // Used for finding actions within the list
-  const { query } = useKBar();
+  const { query, visible } = useKBar((state) => ({
+    visible: state.visualState !== VisualState.hidden,
+  }));
 
   const { results } = useMatches();
 
@@ -110,6 +115,69 @@ export const PaletteResults = ({
       ),
     [results, liveSearchTerm],
   );
+
+  // When the user last changed the input, until its results are reported.
+  const startedAt = useRef<number | null>(null);
+  const settledAt = useRef(0);
+  const displayedRequest = useRef<string | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    startedAt.current = Date.now();
+  }, [liveSearchTerm, visible]);
+
+  useLayoutEffect(() => {
+    settledAt.current = Date.now();
+  }, [debouncedSearchTerm]);
+
+  useLayoutEffect(() => {
+    if (
+      !visible ||
+      !liveSearchTerm ||
+      liveSearchTerm !== debouncedSearchTerm ||
+      !searchRequestId ||
+      // Cached results show briefly before the request that replaces them.
+      !searchFulfilledAt ||
+      searchFulfilledAt < settledAt.current
+    ) {
+      return;
+    }
+
+    // KBar registers actions after the response arrives. Wait for the matching rows or
+    // the explicit empty state, excluding local actions and the previous request's rows.
+    const page = processedResults.filter(
+      (item) =>
+        typeof item !== "string" &&
+        item.extra?.searchRequestId === searchRequestId,
+    );
+    if (page.length === 0) {
+      return;
+    }
+
+    const waitedSince = startedAt.current;
+    startedAt.current = null;
+    const alreadyDisplayed = displayedRequest.current === searchRequestId;
+    displayedRequest.current = searchRequestId;
+    // The user did not wait for a background refetch, or for rows that return when an edit is undone.
+    if (waitedSince === null || alreadyDisplayed) {
+      return;
+    }
+
+    const count = page.filter(
+      (item) => typeof item !== "string" && !item.disabled,
+    ).length;
+    trackPaletteResultsDisplayed(
+      searchRequestId,
+      count,
+      Date.now() - waitedSince,
+    );
+  }, [
+    visible,
+    liveSearchTerm,
+    debouncedSearchTerm,
+    searchRequestId,
+    searchFulfilledAt,
+    processedResults,
+  ]);
 
   useEffect(() => {
     if (processedResults[0] === t`Results`) {

@@ -49,6 +49,19 @@ describe("trackFulfilledSearch", () => {
     jest.clearAllMocks();
   });
 
+  it("counts returned rows independently of the requested limit", async () => {
+    const response = createMockSearchResults({
+      items: [],
+      options: { limit: 20 },
+    });
+    trackFulfilledSearch(makeRequest(), response, 10, "req-1");
+    await flushMicrotasks();
+    expect(mockTrackSchemaEvent).toHaveBeenCalledWith(
+      "search",
+      expect.objectContaining({ request_id: "req-1", page_results: 0 }),
+    );
+  });
+
   it("tracks a non-document search immediately", async () => {
     trackFulfilledSearch(makeRequest(), makeResponse(), 10, "req-1");
 
