@@ -12,11 +12,16 @@ import { formatRowCount } from "metabase/common/utils/format-row-count";
 import { getRowCountMessage } from "metabase/common/utils/get-row-count-message";
 import CS from "metabase/css/core/index.css";
 import { connect } from "metabase/redux";
+import { useSetting } from "metabase/settings";
 import { Box, Popover, UnstyledButton } from "metabase/ui";
 import type { Limit } from "metabase-lib";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import { HARD_ROW_LIMIT } from "metabase-lib/v1/queries/utils";
+import {
+  DEFAULT_AGGREGATED_ROW_LIMIT,
+  DEFAULT_PIVOT_MAX_RESULT_ROWS,
+  HARD_ROW_LIMIT,
+} from "metabase-lib/v1/queries/utils";
 import type { Dataset } from "metabase-types/api";
 
 import { setLimit } from "../../../actions";
@@ -77,6 +82,14 @@ function QuestionRowCountInner({
   );
   const { isEditable, isNative } = Lib.queryDisplayInfo(question.query());
   const formatNumber = useNumberFormatter();
+  const pivotMaxResultRows = useSetting("pivot-max-result-rows");
+  const aggregatedQueryRowLimit = useSetting("aggregated-query-row-limit");
+  const unaggregatedQueryRowLimit = useSetting("unaggregated-query-row-limit");
+  const maxRows = getMaxRows(question, {
+    pivotMaxResultRows,
+    aggregatedQueryRowLimit,
+    unaggregatedQueryRowLimit,
+  });
   const message = useMemo(() => {
     if (result == null) {
       return "";
@@ -85,9 +98,9 @@ function QuestionRowCountInner({
       return isResultDirty ? "" : getRowCountMessage(result, formatNumber);
     }
     return isResultDirty
-      ? getLimitMessage(question, result, formatNumber)
+      ? getLimitMessage(question, result, formatNumber, maxRows)
       : getRowCountMessage(result, formatNumber);
-  }, [question, result, isResultDirty, isNative, formatNumber]);
+  }, [question, result, isResultDirty, isNative, formatNumber, maxRows]);
 
   const handleLimitChange = (limit: number | null) => {
     onChangeLimit(limit !== null && limit > 0 ? limit : null);
@@ -132,6 +145,7 @@ function QuestionRowCountInner({
         <LimitPopover
           className={CS.p2}
           limit={limit}
+          maxRows={maxRows}
           onChangeLimit={handleLimitChange}
           onClose={close}
         />
@@ -171,14 +185,47 @@ function RowCountLabel({
   );
 }
 
+function hasAggregatedOutput(query: Lib.Query): boolean {
+  for (
+    let stageIndex = Lib.stageCount(query) - 1;
+    stageIndex >= 0;
+    stageIndex--
+  ) {
+    if (Lib.aggregations(query, stageIndex).length > 0) {
+      return true;
+    }
+    if (Lib.joins(query, stageIndex).length > 0) {
+      return false;
+    }
+  }
+  return false;
+}
+
+type MaxRowsSettings = {
+  pivotMaxResultRows: number | undefined;
+  aggregatedQueryRowLimit: number | null | undefined;
+  unaggregatedQueryRowLimit: number | null | undefined;
+};
+
+function getMaxRows(question: Question, settings: MaxRowsSettings): number {
+  if (question.display() === "pivot") {
+    return settings.pivotMaxResultRows ?? DEFAULT_PIVOT_MAX_RESULT_ROWS;
+  }
+  if (hasAggregatedOutput(question.query())) {
+    return settings.aggregatedQueryRowLimit ?? DEFAULT_AGGREGATED_ROW_LIMIT;
+  }
+  return settings.unaggregatedQueryRowLimit ?? HARD_ROW_LIMIT;
+}
+
 function getLimitMessage(
   question: Question,
   result: Dataset,
   formatNumber: NumberFormatter,
+  maxRows: number,
 ): string {
   const limit = Lib.currentLimit(question.query(), -1);
   const isValidLimit =
-    typeof limit === "number" && limit > 0 && limit < HARD_ROW_LIMIT;
+    typeof limit === "number" && limit > 0 && limit < maxRows;
 
   if (isValidLimit) {
     return t`Show ${formatRowCount(limit, formatNumber)}`;
@@ -189,11 +236,11 @@ function getLimitMessage(
 
   if (hasValidRowCount) {
     // The query has been altered but we might still have the old result set,
-    // so show that instead of a generic HARD_ROW_LIMIT
+    // so show that instead of a generic maximum
     return t`Showing ${formatRowCount(result.row_count, formatNumber)}`;
   }
 
-  return t`Showing first ${formatRowCount(HARD_ROW_LIMIT, formatNumber)} rows`;
+  return t`Showing first ${formatRowCount(maxRows, formatNumber)} rows`;
 }
 
 const ConnectedQuestionRowCount = connect(
