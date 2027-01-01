@@ -128,7 +128,7 @@ Credentials:
 - **API key** (required). [Where do I find this?](https://openrouter.ai/keys) You can also set it with the environment variable `MB_LLM_OPENROUTER_API_KEY`.
 - **API base URL** (advanced). Defaults to `https://openrouter.ai/api`. You can also set it with the environment variable `MB_LLM_OPENROUTER_API_BASE_URL`.
 
-OpenRouter can send requests for the same model to different endpoints. For some models, such as Mistral 5 Flash, one of those endpoints keeps your prompts and may use them for training. Prompts can include your questions, table metadata, and query results. OpenRouter only uses these endpoints if your account allows providers that train on your data. To keep your prompts away from them, turn that off in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy). See [AI privacy](./privacy.md).
+OpenRouter can send requests for the same model to different endpoints. For some models, such as Mistral 5 Flash, one of those endpoints keeps your prompts and may use them for training. Prompts can include your questions, table metadata, and query results (see [AI privacy](./privacy.md)). OpenRouter only uses these endpoints if your account allows providers that train on your data. To keep your prompts off training endpoints, turn off providers that train on your data in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy).
 
 ## Mistral
 
@@ -140,6 +140,8 @@ Supported models:
 
 | Model              | Model ID             | Context window (tokens) |
 | ------------------ | -------------------- | ----------------------- |
+| Mistral 5 Flash    | `mistral-5-flash`    | 1,048,576               |
+| Mistral Large 4    | `mistral-large-4-0`  | 1,048,576               |
 | Mistral Medium 3.5 | `mistral-medium-3-5` | 262,144                 |
 
 Credentials:
