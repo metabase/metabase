@@ -2,8 +2,10 @@
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
-import { useListRecentsQuery, useSearchQuery } from "metabase/api";
+import { useListRecentsQuery } from "metabase/api";
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { useSettledSearch } from "metabase/common/hooks/use-settled-search";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Box, Flex, Skeleton } from "metabase/ui";
 import {
@@ -117,24 +119,29 @@ export function DatasetsList({
       },
     );
 
-  const { data: visualizationSearchResult, isFetching: isSearchFetching } =
-    useSearchQuery(
-      {
-        q: search.length > 0 ? search : undefined,
-        limit: search.length > 0 ? SEARCH_LIMIT : NO_QUERY_SEARCH_LIMIT,
-        models: ["card", "dataset", "metric"],
-        include_dashboard_questions: true,
-        include_metadata: true,
-        context: "data-picker",
-      },
-      {
-        skip: muted,
-        refetchOnMountOrArgChange: true,
-      },
-    );
+  const {
+    data: visualizationSearchResult,
+    error: searchError,
+    isFetching: isSearchFetching,
+  } = useSettledSearch(
+    {
+      q: search.length > 0 ? search : undefined,
+      limit: search.length > 0 ? SEARCH_LIMIT : NO_QUERY_SEARCH_LIMIT,
+      models: ["card", "dataset", "metric"],
+      include_dashboard_questions: true,
+      include_metadata: true,
+      context: "data-picker",
+    },
+    {
+      skip: muted,
+      refetchOnMountOrArgChange: true,
+    },
+  );
+
+  const isShowingRecents = !search && dataSources.length === 0;
 
   const debouncedIsFetching = useDebouncedValue(
-    isSearchFetching || isListRecentsFetching,
+    isShowingRecents ? isListRecentsFetching : isSearchFetching,
     300, // Adjust debounce duration as needed
     (_lastValue, newValue) => newValue === true, // We want instant updates when loading ends
   );
@@ -152,7 +159,7 @@ export function DatasetsList({
   );
 
   const items: Item[] | undefined = useMemo(() => {
-    if (!search && dataSources.length === 0) {
+    if (isShowingRecents) {
       if (!allRecents) {
         return;
       }
@@ -228,7 +235,7 @@ export function DatasetsList({
     datasets,
     allRecents,
     search,
-    dataSources.length,
+    isShowingRecents,
   ]);
 
   if (muted) {
@@ -250,6 +257,9 @@ export function DatasetsList({
           <Skeleton height={30} mt={6} radius="xs" />
           <Skeleton height={30} mt={6} radius="xs" />
         </>
+      )}
+      {!isShowingRecents && searchError != null && !debouncedIsFetching && (
+        <Box m="auto">{getSearchErrorMessage(searchError)}</Box>
       )}
       {items && items.length === 0 && (
         <Box m="auto">{t`No compatible results`}</Box>

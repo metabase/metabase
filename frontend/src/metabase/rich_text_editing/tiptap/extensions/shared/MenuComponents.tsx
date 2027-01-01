@@ -1,9 +1,17 @@
-import type { DOMAttributes, MouseEvent } from "react";
+import type { DOMAttributes, MouseEvent, ReactNode } from "react";
 import { t } from "ttag";
 
 import { EntityIcon } from "metabase/common/components/EntityIcon";
 import type { SuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/types";
-import { Avatar, Group, Icon, Stack, Text, UnstyledButton } from "metabase/ui";
+import {
+  Avatar,
+  Box,
+  Group,
+  Icon,
+  Stack,
+  Text,
+  UnstyledButton,
+} from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import type { IconName } from "metabase-types/api";
 
@@ -72,6 +80,14 @@ export const MenuItemComponent = ({
       )}
     </Group>
   </UnstyledButton>
+);
+
+export const MenuMessage = ({ children }: { children: ReactNode }) => (
+  <Box p="sm" ta="center">
+    <Text size="md" c="text-secondary">
+      {children}
+    </Text>
+  </Box>
 );
 
 export const SearchResultsFooter = ({

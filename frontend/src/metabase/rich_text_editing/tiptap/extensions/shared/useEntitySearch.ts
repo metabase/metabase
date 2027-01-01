@@ -1,11 +1,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useMemo } from "react";
 
-import {
-  useListMentionsQuery,
-  useListRecentsQuery,
-  useSearchQuery,
-} from "metabase/api";
+import { useListMentionsQuery, useListRecentsQuery } from "metabase/api";
+import { useSettledSearch } from "metabase/common/hooks/use-settled-search";
 import type { MenuItem } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import type {
   MentionableUser,
@@ -47,6 +44,7 @@ interface UseEntitySearchOptions {
 interface UseEntitySearchResult {
   menuItems: MenuItem[];
   isLoading: boolean;
+  searchError: unknown;
   searchResults: SearchResult[];
 }
 
@@ -78,7 +76,11 @@ export function useEntitySearch({
     [recents, shouldFetchRecents, searchModels],
   );
 
-  const { data: searchResponse, isLoading: isSearchLoading } = useSearchQuery(
+  const {
+    data: searchResponse,
+    error: searchError,
+    isLoading: isSearchLoading,
+  } = useSettledSearch(
     {
       q: query,
       models: searchModels.filter(
@@ -149,6 +151,7 @@ export function useEntitySearch({
   return {
     menuItems,
     isLoading: shouldFetchRecents ? isRecentsLoading : isSearchLoading,
+    searchError,
     searchResults,
   };
 }

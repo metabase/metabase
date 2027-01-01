@@ -7,6 +7,7 @@ import {
   setupCardEndpoints,
   setupCollectionItemsEndpoint,
   setupSchemaTablesNotFoundEndpoint,
+  setupSearchErrorEndpoint,
   setupTableEndpoints,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
@@ -495,6 +496,23 @@ describe("MiniPicker", () => {
           name: "Pemberley",
         }),
       );
+    });
+
+    it("shows why a search failed, instead of the results of an earlier one", async () => {
+      await setup({ forceSearch: true, showSearchInput: true });
+      expect(await screen.findByText("Lucas")).toBeInTheDocument();
+
+      setupSearchErrorEndpoint({
+        status: 503,
+        message: "Search is unavailable in this worktree.",
+      });
+      await userEvent.type(screen.getByPlaceholderText("Search…"), "luc");
+
+      expect(
+        await screen.findByText("Search is unavailable in this worktree."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No search results")).not.toBeInTheDocument();
+      expect(screen.queryByText("Lucas")).not.toBeInTheDocument();
     });
 
     it("passes the local search input query to searchParams callbacks", async () => {

@@ -1,10 +1,12 @@
 import { t } from "ttag";
 
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { QuestionPickerModal } from "metabase/common/components/Pickers";
 import type { MenuItem } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import {
   CreateNewQuestionFooter,
   MenuItemComponent,
+  MenuMessage,
   SearchResultsFooter,
 } from "metabase/rich_text_editing/tiptap/extensions/shared/MenuComponents";
 import type {
@@ -24,6 +26,7 @@ interface EntitySearchSectionProps {
   onItemSelect: (index: number) => void;
   onFooterClick: () => void;
   query: string;
+  searchError: unknown;
   searchResults: SearchResult[];
   modal: SuggestionPickerModalType;
   viewMode: SuggestionPickerViewMode;
@@ -42,6 +45,7 @@ export function EntitySearchSection({
   onItemSelect,
   onFooterClick,
   query,
+  searchError,
   searchResults,
   modal,
   viewMode,
@@ -54,7 +58,8 @@ export function EntitySearchSection({
   onTriggerCreateNew,
 }: EntitySearchSectionProps) {
   const hasNoItems = menuItems.length === 0 && searchResults.length === 0;
-  const shouldShowNoResults = query.length > 0 && hasNoItems;
+  const hasSearchError = searchError != null;
+  const shouldShowNoResults = query.length > 0 && hasNoItems && !hasSearchError;
 
   const browseAllItemIndex = getBrowseAllItemIndex(
     menuItems.length,
@@ -88,13 +93,15 @@ export function EntitySearchSection({
         />
       ))}
 
-      {shouldShowNoResults ? (
-        <Box p="sm" ta="center">
-          <Text size="md" c="text-secondary">{t`No results found`}</Text>
-        </Box>
+      {hasSearchError ? (
+        <MenuMessage>{getSearchErrorMessage(searchError)}</MenuMessage>
       ) : null}
 
-      {(shouldShowNoResults || !hasNoItems) &&
+      {shouldShowNoResults ? (
+        <MenuMessage>{t`No results found`}</MenuMessage>
+      ) : null}
+
+      {(hasSearchError || shouldShowNoResults || !hasNoItems) &&
         (canCreateNewQuestion || canBrowseAll) && <Divider my="sm" mx="sm" />}
 
       {canCreateNewQuestion && (

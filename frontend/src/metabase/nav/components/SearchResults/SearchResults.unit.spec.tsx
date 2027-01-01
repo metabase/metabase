@@ -9,11 +9,15 @@ import {
   setupUserRecipientsEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
   renderWithProviders,
   screen,
   waitForLoaderToBeRemoved,
 } from "__support__/ui";
+import { Api } from "metabase/api";
+import { listTag } from "metabase/api/tags";
 import { Route } from "metabase/router";
+import * as constants from "metabase/utils/constants";
 import { checkNotNull } from "metabase/utils/types";
 import type { SearchResult } from "metabase-types/api";
 import {
@@ -25,8 +29,9 @@ import {
 import { SearchResults } from "./SearchResults";
 
 // Every test here waits out the real search debounce, which is 500ms of idling
-// per test and nothing else. The debounce has no behaviour these tests assert.
+// per test and nothing else. The test that asserts the debounce restores it.
 jest.mock("metabase/utils/constants", () => ({
+  __esModule: true,
   ...jest.requireActual("metabase/utils/constants"),
   SEARCH_DEBOUNCE_DURATION: 0,
 }));
@@ -101,7 +106,45 @@ const setup = async ({
   };
 };
 
+const setupWithInput = async () => {
+  setupUserRecipientsEndpoint({ users: [createMockUser()] });
+  setupSearchEndpoints(TEST_SEARCH_RESULTS);
+  setupCollectionByIdEndpoint({ collections: [createMockCollection()] });
+  const onEntitySelect = jest.fn<void, [SearchResult]>();
+
+  function SearchResultsWithInput() {
+    const [searchText, setSearchText] = useState("test");
+    return (
+      <>
+        <input
+          aria-label="Search"
+          value={searchText}
+          onChange={(event) => setSearchText(event.target.value)}
+        />
+        <SearchResults
+          searchText={searchText}
+          context="search-bar"
+          onEntitySelect={onEntitySelect}
+        />
+      </>
+    );
+  }
+
+  const { store } = renderWithProviders(
+    <Route path="*" element={<SearchResultsWithInput />} />,
+    { withRouter: true },
+  );
+  expect(await screen.findByText("Test 0")).toBeInTheDocument();
+
+  return { onEntitySelect, store };
+};
+
 describe("SearchResults", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
   it("should display the empty state when no results are found", async () => {
     await setup({ searchResults: [] });
 
@@ -120,34 +163,7 @@ describe("SearchResults", () => {
   });
 
   it("should not let the keyboard select the results of an earlier search once a search fails", async () => {
-    setupUserRecipientsEndpoint({ users: [createMockUser()] });
-    setupSearchEndpoints(TEST_SEARCH_RESULTS);
-    setupCollectionByIdEndpoint({ collections: [createMockCollection()] });
-    const onEntitySelect = jest.fn();
-
-    function SearchResultsWithInput() {
-      const [searchText, setSearchText] = useState("test");
-      return (
-        <>
-          <input
-            aria-label="Search"
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-          />
-          <SearchResults
-            searchText={searchText}
-            context="search-bar"
-            onEntitySelect={onEntitySelect}
-          />
-        </>
-      );
-    }
-
-    renderWithProviders(
-      <Route path="*" element={<SearchResultsWithInput />} />,
-      { withRouter: true },
-    );
-    expect(await screen.findByText("Test 0")).toBeInTheDocument();
+    const { onEntitySelect } = await setupWithInput();
 
     setupSearchErrorEndpoint({
       status: 503,
@@ -161,6 +177,61 @@ describe("SearchResults", () => {
     expect(screen.queryByText("Test 0")).not.toBeInTheDocument();
 
     await userEvent.keyboard("{arrowdown}{enter}");
+
+    expect(onEntitySelect).not.toHaveBeenCalled();
+
+    await userEvent.type(screen.getByLabelText("Search"), "{backspace}");
+    await waitForLoaderToBeRemoved();
+    expect(
+      screen.getByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+
+    await userEvent.keyboard("{arrowdown}{enter}");
+
+    expect(onEntitySelect).not.toHaveBeenCalled();
+  });
+
+  it("should not let the keyboard select the previous results while a new search is debounced", async () => {
+    const { onEntitySelect } = await setupWithInput();
+    // With the clock stopped, the debounce is pending until `findBy` waits.
+    jest.replaceProperty(constants, "SEARCH_DEBOUNCE_DURATION", 500);
+    jest.useFakeTimers();
+    const user = userEvent.setup({ delay: null });
+
+    await user.type(screen.getByLabelText("Search"), " 1");
+    await user.keyboard("{arrowdown}{enter}");
+
+    expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
+    expect(onEntitySelect).not.toHaveBeenCalled();
+
+    expect(await screen.findByText("Test 1")).toBeInTheDocument();
+    await user.keyboard("{arrowdown}{enter}");
+
+    expect(onEntitySelect).toHaveBeenCalledTimes(1);
+    expect(onEntitySelect).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Test 1" }),
+    );
+  });
+
+  it("should not let the keyboard select a row while the same search is refetched, or keep the old selection after it", async () => {
+    const { onEntitySelect, store } = await setupWithInput();
+    await userEvent.keyboard("{arrowdown}{arrowdown}{arrowdown}");
+
+    setupSearchEndpoints(TEST_SEARCH_RESULTS.slice(0, 1), 300);
+    act(() => {
+      store.dispatch(Api.util.invalidateTags([listTag("card")]));
+    });
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    await userEvent.keyboard("{enter}");
+
+    expect(onEntitySelect).not.toHaveBeenCalled();
+
+    expect(await screen.findByText("Test 0")).toBeInTheDocument();
+    expect(screen.getByTestId("search-result-item")).toHaveAttribute(
+      "data-is-selected",
+      "false",
+    );
+    await userEvent.keyboard("{enter}");
 
     expect(onEntitySelect).not.toHaveBeenCalled();
   });

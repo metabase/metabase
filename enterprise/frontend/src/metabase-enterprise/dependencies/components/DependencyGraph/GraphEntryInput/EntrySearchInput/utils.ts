@@ -1,5 +1,6 @@
 import { t } from "ttag";
 
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import type {
   CardType,
   DependencyId,
@@ -13,7 +14,7 @@ import type {
 import { getDependencyType, getNodeIconWithType } from "../../../../utils";
 import { SEARCH_MODEL_TO_GROUP_TYPE } from "../constants";
 
-import { BROWSE_OPTION_VALUE } from "./constants";
+import { BROWSE_OPTION_VALUE, SEARCH_ERROR_OPTION_VALUE } from "./constants";
 import type { EntrySelectOption } from "./types";
 
 function getItemDependencyId(id: SearchResultId): DependencyId {
@@ -97,15 +98,36 @@ function getBrowseOption(): EntrySelectOption {
   };
 }
 
-export function getSelectOptions(
-  searchResults: SearchResult[],
-  recentItems: RecentItem[],
-  searchModels: SearchModel[],
-  isSearchEnabled: boolean,
-): EntrySelectOption[] {
-  const options = isSearchEnabled
-    ? getSearchOptions(searchResults)
-    : getRecentOptions(recentItems, searchModels);
+function getSearchErrorOption(searchError: unknown): EntrySelectOption {
+  return {
+    type: "search-error",
+    value: SEARCH_ERROR_OPTION_VALUE,
+    label: getSearchErrorMessage(searchError),
+    icon: "warning",
+    disabled: true,
+  };
+}
 
-  return [...options, getBrowseOption()];
+type SelectOptionsOpts = {
+  searchResults: SearchResult[];
+  searchError: unknown;
+  recentItems: RecentItem[];
+  searchModels: SearchModel[];
+  isSearchEnabled: boolean;
+};
+
+export function getSelectOptions({
+  searchResults,
+  searchError,
+  recentItems,
+  searchModels,
+  isSearchEnabled,
+}: SelectOptionsOpts): EntrySelectOption[] {
+  if (!isSearchEnabled) {
+    return [...getRecentOptions(recentItems, searchModels), getBrowseOption()];
+  }
+
+  return searchError != null
+    ? [getSearchErrorOption(searchError), getBrowseOption()]
+    : [...getSearchOptions(searchResults), getBrowseOption()];
 }

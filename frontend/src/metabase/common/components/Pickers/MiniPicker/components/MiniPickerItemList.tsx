@@ -10,11 +10,12 @@ import {
   useListDatabaseSchemaTablesQuery,
   useListDatabaseSchemasQuery,
   useListDatabasesQuery,
-  useSearchQuery,
 } from "metabase/api";
+import { getSearchErrorMessage } from "metabase/api/utils/errors";
 import { getCollectionItemsOptions } from "metabase/common/components/Pickers/utils";
 import { VirtualizedList } from "metabase/common/components/VirtualizedList";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
+import { useSettledSearch } from "metabase/common/hooks/use-settled-search";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import type { LibrarySubCollectionType } from "metabase/plugins/oss/library";
 import { useSelector } from "metabase/redux";
@@ -531,7 +532,11 @@ function SearchItemList({ query: externalQuery }: { query: string }) {
     [effectiveQuery, models, searchParams],
   );
 
-  const { data: searchResponse, isFetching } = useSearchQuery(searchQueryArgs);
+  const {
+    data: searchResponse,
+    error,
+    isFetching,
+  } = useSettledSearch(searchQueryArgs);
 
   const isSearching =
     isFetching || (!hasCachedResults && query !== debouncedQuery);
@@ -563,11 +568,11 @@ function SearchItemList({ query: externalQuery }: { query: string }) {
       <ItemList>
         {!isSearching && searchResults.length === 0 && (
           <Box>
-            <Text
-              px="lg"
-              py="sm"
-              c="text-secondary"
-            >{t`No search results`}</Text>
+            <Text px="lg" py="sm" c="text-secondary">
+              {error != null
+                ? getSearchErrorMessage(error)
+                : t`No search results`}
+            </Text>
           </Box>
         )}
         {isSearching && <MiniPickerListLoader />}

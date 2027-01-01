@@ -8,6 +8,7 @@ import {
   setupListMentionsEndpoint,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
+  setupSearchErrorEndpoint,
 } from "__support__/server-mocks";
 import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
@@ -81,9 +82,10 @@ interface SetupProps extends Partial<MentionSuggestionProps> {
   searchItems?: typeof SEARCH_ITEMS;
   recentItems?: typeof RECENT_ITEMS;
   mentionableUsers?: MentionableUser[];
+  searchErrorMessage?: string;
 }
 
-const setup = (props: SetupProps = {}) => {
+const setup = ({ searchErrorMessage, ...props }: SetupProps = {}) => {
   const command = jest.fn();
   const ref = createRef<BareSuggestionRendererRef>();
 
@@ -106,6 +108,9 @@ const setup = (props: SetupProps = {}) => {
   } as unknown as Editor;
 
   setupSearchEndpoints(props.searchItems ?? SEARCH_ITEMS);
+  if (searchErrorMessage !== undefined) {
+    setupSearchErrorEndpoint({ status: 503, message: searchErrorMessage });
+  }
   setupRecentViewsEndpoints(props.recentItems ?? RECENT_ITEMS);
   setupListMentionsEndpoint(props.mentionableUsers ?? []);
 
@@ -272,8 +277,35 @@ describe("MentionSuggestion", () => {
     expect(models).toEqual(["card", "dashboard", "table"]);
   });
 
+  it("shows why a search failed, and still offers 'Browse all'", async () => {
+    setup({
+      query: "ord",
+      searchErrorMessage: "Search is unavailable in this worktree.",
+    });
+
+    expect(
+      await screen.findByText("Search is unavailable in this worktree."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No results found")).not.toBeInTheDocument();
+    await expectOptionToBePresent(/Browse all/);
+  });
+
   describe("users", () => {
     const USER_SEARCH_MODELS: SetupProps["searchModels"] = ["card", "user"];
+
+    it("lists matching users next to the reason a search failed", async () => {
+      setup({
+        query: "bobby",
+        searchModels: USER_SEARCH_MODELS,
+        mentionableUsers: MENTIONABLE_USERS,
+        searchErrorMessage: "Search is unavailable in this worktree.",
+      });
+
+      await expectOptionToBePresent(/Bobby Tables/);
+      expect(
+        await screen.findByText("Search is unavailable in this worktree."),
+      ).toBeInTheDocument();
+    });
 
     it("matches users case-insensitively", async () => {
       setup({
