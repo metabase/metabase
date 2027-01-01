@@ -16,9 +16,8 @@
 (def ^:private default-findings
   "Opening findings with the scenario and result memberships needed to validate each claim."
   [{:case  "english-stopword-only"
-    :text  (str "MySQL keeps `the` as a searchable word. "
-                "PostgreSQL's English config drops it and returns nothing.")
-    :holds {:appdb-mysql {:A true}, :appdb-postgres :none}}
+    :text  "MySQL and PostgreSQL both complete the lone prefix `the` to Theater."
+    :holds {:appdb-mysql {:B true}, :appdb-postgres {:B true}}}
    {:case  "cjk-prefix"
     :text  (str "MySQL and PostgreSQL find Chinese word prefixes, but miss the internal occurrence in "
                 "\"历史订单\" that in-place finds.")
@@ -32,9 +31,8 @@
                 "opposite of what was asked.")
     :holds {:appdb-postgres {:A true}}}
    {:case  "or-only-operator"
-    :text  (str "Typing `or` on the way to \"orders\" finds nothing on PostgreSQL, while in-place and H2 "
-                "also match \"Store locations\".")
-    :holds {:appdb-postgres :none, :in-place {:C true}, :appdb-h2 {:C true}}}
+    :text  "Typing `or` finds Orders on PostgreSQL. In-place and H2 also match Store locations."
+    :holds {:appdb-postgres {:B true :C false}, :in-place {:C true}, :appdb-h2 {:C true}}}
    {:case  "or-branch-prefix"
     :text  "The query `cust or rev` misses \"Customers\" on PostgreSQL, which completes only the last word as a prefix."
     :holds {:appdb-postgres {:A false}}}

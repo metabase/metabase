@@ -37,6 +37,19 @@
   [conn table entries since]
   (search.db/postgres-batch-upsert! conn table entries since))
 
+(defn- query-source [term]
+  (let [language (search.util/tsv-language)
+        expr     [:lift (search.util/to-tsquery-expr term)]
+        query    [:to_tsquery [:literal language] expr]]
+    ;; A language dictionary can discard the entire prefix as a stop word. Only retry a single
+    ;; unquoted word, against the unstemmed terms we already index at weight D.
+    (if (and (not= language "simple") (re-matches #"[\p{L}\p{N}_]+" (str/trim (or term ""))))
+      (let [prefix [:case
+                    [:= [:cast query :text] ""] [:to_tsquery [:literal "simple"] expr]
+                    :else query]]
+        [^:allow-subquery {:select [[prefix :query]]} :parsed])
+      [query :query])))
+
 (defmethod specialization/base-query :postgres
   [active-table search-term search-ctx select-items]
   {:select select-items
@@ -44,9 +57,7 @@
    ;; Using a join allows us to share the query expression between our SELECT and WHERE clauses.
    ;; the text-search config name is a `regconfig`, not a value: as a `?` parameter Postgres cannot resolve the
    ;; overload, so it has to be a real SQL literal
-   :join   [[[:to_tsquery [:literal (search.util/tsv-language)]
-              [:lift (search.util/to-tsquery-expr search-term)]]
-             :query] [:= 1 1]]
+   :join   [(query-source search-term) [:= 1 1]]
    :where  (if (str/blank? search-term)
              [:= [:inline 1] [:inline 1]]
              [honey.sql.pg-ops/atat

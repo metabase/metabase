@@ -449,7 +449,7 @@
   :expect {:in-place       [:A :B :C]
            :appdb-h2       [:A :B :C]
            :appdb-mysql    [:A :B]
-           :appdb-postgres []
+           :appdb-postgres [:A :B]
            :semantic       {:keyword [], :vector [:A]}}}
  {:id     "simple-stopword-only"
   :focus  "same stopword-only query with simple configuration"
@@ -836,10 +836,7 @@
            :appdb-postgres []
            :semantic       {:keyword [], :vector [:A :B :C]}}}
  {:id     "or-only-operator"
-  :focus  "operator-only or is literal for substring engines but empty for tsquery"
-  :note
-  ["PostgreSQL sees only an operator, so it has no searchable lexeme, even when \"or\" is the start"
-   "of \"orders\". Literal substring engines still find \"or\", including its occurrences inside words."]
+  :focus  "a lone or completes orders while substring engines also match store"
   :config "simple"
   :query  "or"
   :docs   {:A {:name "Refunds or returns"}
@@ -848,9 +845,9 @@
            :D {:name "Revenue"}}
   :expect {:in-place       [:A :B :C]
            :appdb-h2       [:A :B :C]
-           :appdb-mysql    []
-           :appdb-postgres []
-           :semantic       {:keyword [], :vector [:B]}}}
+           :appdb-mysql    [:A :B]
+           :appdb-postgres [:A :B]
+           :semantic       {:keyword [:A :B], :vector [:B]}}}
  ;; Controls: "or" and "and" as words in ordinary titles.
  ;; No document contains the word inside a longer word; see or-only-operator for that trap.
  {:id     "or-word-control"
@@ -862,9 +859,9 @@
            :C {:name "Paid or trial users"}}
   :expect {:in-place       [:A :C]
            :appdb-h2       [:A :C]
-           :appdb-mysql    []
-           :appdb-postgres []
-           :semantic       {:keyword [], :vector []}}}
+           :appdb-mysql    [:A :C]
+           :appdb-postgres [:A :C]
+           :semantic       {:keyword [:A :C], :vector []}}}
  {:id     "and-word-control"
   :focus  "control: and as a literal word"
   :config "simple"
@@ -874,9 +871,9 @@
            :C {:name "Salt and pepper grinders"}}
   :expect {:in-place       [:A :C]
            :appdb-h2       [:A :C]
-           :appdb-mysql    []
-           :appdb-postgres []
-           :semantic       {:keyword [], :vector [:A]}}}
+           :appdb-mysql    [:A :C]
+           :appdb-postgres [:A :C]
+           :semantic       {:keyword [:A :C], :vector [:A]}}}
  ;; Quoting the word makes PostgreSQL search for it instead of parsing an operator.
  ;; Substring engines search for the quote marks too, so they find nothing.
  ;; "and" behaves the same way.
@@ -964,7 +961,7 @@
  {:id     "operator-empty-agreement"
   :focus  "operator-only query without a literal occurrence"
   :note
-  ["PostgreSQL discards the operator; the substring engines find no literal."]
+  ["Every engine searches for the lone operator as a word but finds no match."]
   :config "simple"
   :query  "or"
   :docs   {:A {:name "Revenue"}
@@ -978,7 +975,7 @@
  {:id     "unmatched-term"
   :focus  "ordinary term absent from every document"
   :note
-  ["Unlike operator-empty-agreement, every engine searches for a term but finds no match."]
+  ["As in operator-empty-agreement, every engine searches for a term but finds no match."]
   :config "simple"
   :query  "inventory"
   :docs   {:A {:name "Revenue"}

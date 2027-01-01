@@ -2,6 +2,7 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.search.appdb.index-test]}}}}}}
   (:require
    [clojure.core.memoize :as memoize]
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
@@ -508,8 +509,9 @@
       (testing "We get results for both terms"
         (is (= 3 (index-hits "satisfaction")))
         (is (<= 1 (index-hits "user"))))
+      (testing "A lone operator is a prefix"
+        (is (set/subset? #{"Nobody Expects Organi" "Organization Reference"} (index-names "or"))))
       (testing "But stop words are skipped"
-        (is (= 0 (index-hits "or")))
         ;; stop words depend on a dictionary
         (is (= #_0 3 (index-hits "its the satisfaction of it"))))
       (testing "We can combine the individual results"
