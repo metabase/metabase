@@ -88,10 +88,10 @@
 (deftest ^:parallel native-joins-that-cannot-be-counted-explain-why-test
   (mt/test-driver :h2
     (doseq [[reason joins sql]
-            [[:non-table-source
-              [{:alias "C", :strategy :left-join}]
-              (str "WITH c AS (SELECT ID FROM PRODUCTS) "
-                   "SELECT o.ID FROM ORDERS o LEFT JOIN c ON c.ID = o.PRODUCT_ID")]
+            [[:unsupported-with
+              [{:alias "O", :strategy :inner-join}]
+              (str "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) "
+                   "SELECT o.ID FROM c JOIN ORDERS o ON o.ID = c.n LIMIT 5")]
              [:joins-in-subqueries
               []
               (str "WITH c AS (SELECT o.ID FROM ORDERS o JOIN PRODUCTS p ON p.ID = o.PRODUCT_ID) "
@@ -122,9 +122,24 @@
     (is (nil? (join-analysis-lens (native-ctx "SELECT ID FROM ORDERS WHERE ID IN (SELECT ID FROM PRODUCTS)"))))
     (is (nil? (join-analysis-lens (native-ctx "SELECT ID FROM ORDERS UNION ALL SELECT ID FROM PRODUCTS"))))))
 
-(deftest ^:parallel unresolved-table-refusal-test
+(deftest ^:parallel native-joins-without-a-known-table-have-cards-test
   (mt/test-driver :h2
-    (testing "joins that sql-tools can count are refused when Metabase does not know one of the tables"
-      (is (=? {:unavailable {:reason :unresolved-table, :joins [{:alias "X", :strategy :inner-join}]}}
-              (join-analysis-lens
-               (native-ctx "SELECT o.ID FROM ORDERS o JOIN NOT_SYNCED x ON x.ID = o.PRODUCT_ID")))))))
+    (testing "a source with no table id is counted, and only its table's own row count is missing"
+      (doseq [[source sql]
+              {"a CTE"
+               "WITH c AS (SELECT ID FROM PRODUCTS) SELECT o.ID FROM ORDERS o LEFT JOIN c ON c.ID = o.PRODUCT_ID"
+
+               "a subquery"
+               "SELECT o.ID FROM ORDERS o LEFT JOIN (SELECT ID FROM PRODUCTS) c ON c.ID = o.PRODUCT_ID"
+
+               "a table Metabase has not synced"
+               "SELECT o.ID FROM ORDERS o LEFT JOIN NOT_SYNCED c ON c.ID = o.PRODUCT_ID"}]
+        (testing source
+          (let [lens (join-analysis-lens (native-ctx sql))]
+            (is (= ["base-count" "join-step-1"] (map :id (:cards lens))))
+            (is (not (contains? lens :unavailable))))))
+      (testing "a CTE in FROM"
+        (is (= ["base-count" "join-step-1" "table-1-count"]
+               (map :id (:cards (join-analysis-lens
+                                 (native-ctx (str "WITH c AS (SELECT ID FROM PRODUCTS) "
+                                                  "SELECT o.ID FROM c JOIN ORDERS o ON c.ID = o.PRODUCT_ID")))))))))))

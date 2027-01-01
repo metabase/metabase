@@ -60,7 +60,7 @@ export const JoinAnalysisSection = ({ cards }: JoinAnalysisSectionProps) => {
         id: card.id,
         card,
         tableCard,
-        joinAlias: card.metadata.join_alias?.toString() ?? t`Unknown`,
+        joinAlias: card.metadata.join_alias?.toString() || t`Unknown`,
         joinStrategy: card.metadata.join_strategy?.toString() ?? "left-join",
         alerts,
         severity: alerts.length > 0 ? getMaxSeverity(alerts) : null,

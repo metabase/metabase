@@ -77,8 +77,7 @@
 
 (defn- base-count-card
   [ctx params]
-  (let [{:keys [source-type from-table-id db-id]} ctx
-        source-table-id from-table-id]
+  (let [{:keys [source-type from-table-id db-id]} ctx]
     {:id         (lens.core/make-card-id "base-count" params)
      :section_id "join-stats"
      :title      (tru "Base Row Count")
@@ -87,8 +86,9 @@
      (case source-type
        :mbql   (-> (:preprocessed-query (:mbql-context ctx)) (query-util/bare-query-with-n-joins 0) make-count-query)
        :native (native-count-query db-id (:from-count-sql (:native-context ctx))))
-     :metadata {:dedup_key [:table_count source-table-id]
-                :card_type :base_count}}))
+     ;; A native query's FROM source may be a CTE or a subquery, which has no table id.
+     :metadata (cond-> {:card_type :base_count}
+                 from-table-id (assoc :dedup_key [:table_count from-table-id]))}))
 
 (defn- join-step-card
   [ctx step params]
@@ -152,9 +152,6 @@
   "What to tell the user about joins that cannot be counted for `reason`."
   [reason]
   (case reason
-    :non-table-source
-    (tru "One of these joins reads a CTE or a subquery. Joins can only be counted when every one of them reads a database table.")
-
     :joins-in-subqueries
     (tru "The joins in this query are inside a CTE or a subquery. Only joins in the main query can be counted.")
 
@@ -176,8 +173,8 @@
     :parameters
     (tru "The joins in this query use a parameter, so they can''t be counted separately.")
 
-    :unresolved-table
-    (tru "One of the joined tables couldn''t be found in Metabase. If it exists in your database, try syncing the database schema.")
+    :unsupported-with
+    (tru "This query has several WITH clauses, or a recursive one together with a LIMIT, so its joins can''t be counted separately.")
 
     (tru "The joins in this query can''t be counted.")))
 
@@ -185,10 +182,10 @@
   [_ ctx]
   (or (some? (join-refusal ctx))
       (and (:has-joins? ctx)
-           (pos-int? (:from-table-id ctx))
-           (every? #(pos-int? (:source-table %)) (get-join-structure ctx))
-           (or (some? (:mbql-context ctx))
-               (some? (:from-count-sql (:native-context ctx)))))))
+           (if (:mbql-context ctx)
+             (and (pos-int? (:from-table-id ctx))
+                  (every? #(pos-int? (:source-table %)) (get-join-structure ctx)))
+             (some? (:from-count-sql (:native-context ctx)))))))
 
 (defmethod lens.core/lens-metadata :join-analysis
   [_ ctx]
