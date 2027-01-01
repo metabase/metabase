@@ -53,24 +53,27 @@
    (java.io File)
    (java.sql Connection DatabaseMetaData PreparedStatement SQLException SQLTimeoutException SQLTransientConnectionException)
    (java.util Properties)
-   (org.mariadb.jdbc UrlParser)))
+   (org.mariadb.jdbc Configuration)
+   (org.mariadb.jdbc.export SslMode)))
 
 (set! *warn-on-reflection* true)
 
 (deftest ssl-cert-path-must-be-readable-test
-  ;; the "Server SSL certificate chain" field takes inline PEM, a `classpath:` resource, or a path to a file on the
-  ;; Metabase host -- and a path has to be somewhere `readable-paths` allows
+  ;; the "Server SSL certificate chain" field takes inline PEM or a path to a file on the Metabase host -- and a path
+  ;; has to be somewhere `readable-paths` allows
   (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
     (let [details {:host "h" :port 3306 :dbname "db" :user "u" :ssl true}
           spec    #(sql-jdbc.conn/connection-details->spec :mysql (merge details %))]
       (testing "a certificate path outside the allowed directories is refused"
-        (doseq [cert ["/etc/server-ca.pem" "/allowed-dir/../etc/server-ca.pem"]]
+        (doseq [cert ["/etc/server-ca.pem"
+                      "/allowed-dir/../etc/server-ca.pem"
+                      ;; the client reads this as a file name
+                      "classpath:server-ca.pem"]]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
                                 (spec {:ssl-cert cert}))
               cert)))
-      (testing "inline PEM, a classpath resource, an allowed path, or a certificate SSL does not use, are accepted"
+      (testing "inline PEM, an allowed path, or a certificate SSL does not use, are accepted"
         (doseq [extra [{:ssl-cert "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----"}
-                       {:ssl-cert "classpath:server-ca.pem"}
                        {:ssl-cert "/allowed-dir/server-ca.pem"}
                        {:ssl false :ssl-cert "/etc/server-ca.pem"}]]
           (is (map? (spec extra)) (pr-str extra)))))))
@@ -432,9 +435,14 @@
     (is (=? {:useSSL false}
             (sql-jdbc.conn/connection-details->spec :mysql sample-connection-details)))))
 
+(def ^:private url-options
+  "permitMysqlScheme=true&nullCatalogMeansCurrent=true&readOnlyPropagatesToServer=false")
+
 (deftest ^:parallel connection-spec-test-3
   (testing "Connections that are `:ssl false` but with `useSSL` in the additional options should be treated as SSL (see #9629)"
-    (is (=? {:useSSL true, :subname "//localhost:3306/my_db?useSSL=true&trustServerCertificate=true&allowLocalInfile=false"}
+    (is (=? {:useSSL  true
+             :subname (str "//localhost:3306/my_db?" url-options
+                           "&useSSL=true&trustServerCertificate=true&permitRedirect=false&allowLocalInfile=false")}
             (sql-jdbc.conn/connection-details->spec :mysql
                                                     (assoc sample-connection-details
                                                            :ssl false
@@ -443,7 +451,8 @@
 (deftest ^:parallel connection-spec-test-4
   (testing "A program_name specified in additional-options is not overwritten by us"
     (let [conn-attrs "connectionAttributes=program_name:my_custom_value"]
-      (is (=? {:subname (str "//localhost:3306/my_db?" conn-attrs "&allowLocalInfile=false")
+      (is (=? {:subname (str "//localhost:3306/my_db?" url-options "&" conn-attrs
+                             "&permitRedirect=false&allowLocalInfile=false")
                :useSSL false
                ;; because program_name was in additional-options, we shouldn't use emit :connectionAttributes
                :connectionAttributes (symbol "nil #_\"key is not present.\"")}
@@ -451,15 +460,53 @@
                :mysql
                (assoc sample-connection-details :additional-options conn-attrs)))))))
 
-(defn- spec->allow-local-infile?
-  "Whether the MariaDB JDBC driver would let a server ask `spec`'s connection to read a file off the Metabase host.
-  Asks the driver's own URL parser rather than eyeballing the connection string, because URL parameters and connection
-  `Properties` do not carry equal weight and the last duplicate URL parameter wins."
-  [{:keys [subprotocol subname] :as spec}]
+(defn- spec->client-config
+  "The configuration the MariaDB client parses from `spec`.
+  Asks the client rather than reading the connection string, because URL parameters override connection `Properties`
+  and the last duplicate URL parameter wins."
+  ^Configuration [{:keys [subprotocol subname] :as spec}]
   (let [props (Properties.)]
     (doseq [[k v] (dissoc spec :classname :subprotocol :subname)]
       (.setProperty props (name k) (str v)))
-    (.-allowLocalInfile (.getOptions (UrlParser/parse (str "jdbc:" subprotocol ":" subname) props)))))
+    (Configuration/parse (str "jdbc:" subprotocol ":" subname) props)))
+
+(deftest ^:parallel unsupported-ssl-mode-is-ignored-test
+  (testing "the client refuses the modes of other clients, so `:ssl` decides, as it did with the 2.x client"
+    (are [expected ssl? additional-options]
+         (= expected
+            (.sslMode (spec->client-config
+                       (sql-jdbc.conn/connection-details->spec
+                        :mysql
+                        (assoc sample-connection-details :ssl ssl? :additional-options additional-options)))))
+      SslMode/DISABLE false "sslMode=PREFERRED"
+      SslMode/DISABLE false "tinyInt1isBit=false&sslmode=preferred"
+      SslMode/DISABLE false "sslMode=require"
+      SslMode/DISABLE false "sslMode= prefer &tinyInt1isBit=false"
+      SslMode/TRUST   true  "sslMode=PREFERRED&trustServerCertificate=true"
+      SslMode/TRUST   false "sslMode=trust"
+      SslMode/TRUST   false "sslMode=REQUIRED")))
+
+(deftest ^:parallel collation-option-wins-test
+  (testing "we don't set the collation of a connection whose options do"
+    (are [ours? details]
+         (= ours? (str/includes? (:initSql (sql-jdbc.conn/connection-details->spec
+                                            :mysql
+                                            (merge sample-connection-details details))
+                                           "")
+                                 "collation_connection"))
+      true  {}
+      true  {:additional-options "tinyInt1isBit=false"}
+      true  {:additional-options "connectionAttributes=program_name:collation-check"}
+      false {:additional-options "tinyInt1isBit=false&connectionCollation=utf8mb4_bin"}
+      false {:additional-options "sessionVariables=collation_connection=utf8mb4_bin"}
+      false {:additional-options "initSql=SET @a=1"}
+      false {:connectionCollation "utf8mb4_bin"}
+      false {:initSql "SET @a=1"})))
+
+(defn- spec->allow-local-infile?
+  "Whether the MariaDB client would let a server ask `spec`'s connection to read a file off the Metabase host."
+  [spec]
+  (.allowLocalInfile (spec->client-config spec)))
 
 (deftest ^:parallel local-infile-always-disabled-test
   (testing "connections never honor `LOAD DATA LOCAL INFILE`"
@@ -474,6 +521,17 @@
       ;; the driver lets a later duplicate win, so ours has to be appended after whatever the user wrote
       "allowLocalInfile=false&allowLocalInfile=true")))
 
+(deftest ^:parallel server-redirects-always-disabled-test
+  (testing "the server can't send a connection to another host, whatever the additional options say"
+    (are [additional-options] (false? (.permitRedirect
+                                       (spec->client-config
+                                        (sql-jdbc.conn/connection-details->spec
+                                         :mysql
+                                         (assoc sample-connection-details :additional-options additional-options)))))
+      nil
+      "permitRedirect=true"
+      "useSSL=true&permitRedirect=true")))
+
 (deftest ^:parallel validate-db-details-rejects-dangerous-additional-options-test
   (testing "MySQL inherits the shared SQL-JDBC denylist: socketFactory et al. are rejected"
     (doseq [opt ["socketFactory=evil.SocketFactory"
@@ -481,7 +539,10 @@
                  "hostnameverifier=evil.Verifier"
                  ;; the driver's own denylist still applies too
                  "autoDeserialize=true"
-                 "allowLoadLocalInfile=true"]]
+                 "allowLoadLocalInfile=true"
+                 ;; the client reads option names in any case, so another spelling can beat the one we append
+                 "permitRedirect=true"
+                 "PERMITREDIRECT=true"]]
       (testing opt
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo #"dangerous"
@@ -525,14 +586,55 @@
             (jdbc/execute! spec "DROP TABLE IF EXISTS local_infile_loot")
             (.delete temp-file)))))))
 
-(deftest ^:parallel local-infile-enabled-for-uploads-test
-  (testing "the dedicated connection uploads bulk-load through is the one exception"
-    (is (true? (spec->allow-local-infile?
-                (#'mysql/set-local-infile
-                 (sql-jdbc.conn/connection-details->spec
-                  :mysql
-                  (assoc sample-connection-details :additional-options "allowLocalInfile=false"))
-                 true))))))
+(deftest ^:parallel bulk-load-spec-test
+  (let [spec   (sql-jdbc.conn/connection-details->spec
+                :mysql
+                (assoc sample-connection-details :additional-options "allowLocalInfile=false&useCompression=true"))
+        config (spec->client-config (#'mysql/bulk-load-spec spec))]
+    (testing "the dedicated connection uploads bulk-load through is the one that allows local infile"
+      (is (true? (.allowLocalInfile config))))
+    (testing "it does not compress, unlike other connections"
+      (is (true? (.useCompression (spec->client-config spec))))
+      (is (false? (.useCompression config))))))
+
+(deftest primary-keys-of-table-in-other-database-test
+  (testing "The keys of a table qualified with a database come from that database"
+    (mt/test-driver :mysql
+      (let [spec         (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+            primary-keys #(#'mysql.actions/primary-keys :mysql spec %)]
+        (try
+          (jdbc/execute! spec ["CREATE DATABASE primary_keys_other"])
+          (jdbc/execute! spec ["CREATE TABLE primary_keys_other.primary_keys_table (other_id INT PRIMARY KEY)"])
+          (jdbc/execute! spec ["CREATE TABLE primary_keys_table (id INT PRIMARY KEY)"])
+          (is (= ["id"] (primary-keys ["primary_keys_table"])))
+          (is (= ["other_id"] (primary-keys ["primary_keys_other" "primary_keys_table"])))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS primary_keys_table"])
+            (jdbc/execute! spec ["DROP DATABASE IF EXISTS primary_keys_other"])))))))
+
+(deftest write-query-that-returns-rows-test
+  (testing "A write query can call a procedure that returns rows"
+    (mt/test-driver :mysql
+      (let [spec  (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+            write (fn [sql & [params]]
+                    (qp.store/with-metadata-provider (mt/id)
+                      (driver/execute-write-query! :mysql (cond-> (lib/native-query (mt/metadata-provider) sql)
+                                                            params (assoc-in [:stages 0 :params] params)))))]
+        (try
+          (jdbc/execute! spec ["CREATE TABLE write_query_rows (a INT)"])
+          (jdbc/execute! spec [(str "CREATE PROCEDURE write_query_proc() "
+                                    "BEGIN INSERT INTO write_query_rows VALUES (1); SELECT 1; END")])
+          (jdbc/execute! spec [(str "CREATE PROCEDURE write_query_param_proc(IN x INT) "
+                                    "BEGIN INSERT INTO write_query_rows VALUES (x); SELECT x; END")])
+          (is (= {:rows-affected 0} (write "CALL write_query_proc()")))
+          (testing "with parameters, which makes it a prepared statement"
+            (is (= {:rows-affected 0} (write "CALL write_query_param_proc(?)" [4]))))
+          (is (= {:rows-affected 2} (write "INSERT INTO write_query_rows VALUES (2), (3)")))
+          (is (= [1 2 3 4] (map :a (jdbc/query spec ["SELECT a FROM write_query_rows ORDER BY a"]))))
+          (finally
+            (jdbc/execute! spec ["DROP PROCEDURE IF EXISTS write_query_proc"])
+            (jdbc/execute! spec ["DROP PROCEDURE IF EXISTS write_query_param_proc"])
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS write_query_rows"])))))))
 
 (deftest read-timediffs-test
   (mt/test-driver :mysql
@@ -545,6 +647,12 @@
                  {:interval "25 HOUR"
                   :expected "25:00:00"
                   :message  "Durations outside the valid range of `LocalTime` should come back as Strings"}
+                 {:interval "24 HOUR"
+                  :expected "24:00:00"
+                  :message  "The first duration that is not a time of day should come back as a String"}
+                 {:interval "100 HOUR"
+                  :expected "100:00:00"
+                  :message  "Durations with three-digit hours should come back as Strings"}
                  {:interval "1 HOUR"
                   :expected #t "01:00:00"
                   :message  "A `timediff()` result within the valid range should still come back as a `LocalTime`"}]]
@@ -764,6 +872,155 @@
                        (lib/with-fields [int-field str-field])
                        (qp/process-query)
                        (mt/rows))))))))))
+
+(deftest json-value-is-text-test
+  (testing "The value of a JSON column is read as text, not as bytes"
+    (mt/test-driver :mysql
+      (let [sql  "SELECT j FROM json_value_is_text"
+            json "{\"a\": 1}"
+            db   (lib.metadata/database (mt/metadata-provider))
+            spec (sql-jdbc.conn/db->pooled-connection-spec db)]
+        (try
+          (jdbc/execute! spec ["CREATE TABLE json_value_is_text (j JSON, b VARBINARY(2))"])
+          (jdbc/execute! spec ["INSERT INTO json_value_is_text VALUES (?, X'0102')" json])
+          (testing "by a native query"
+            (is (= [[json]]
+                   (mt/rows (qp/process-query (lib/native-query (mt/metadata-provider) sql))))))
+          (testing "by clojure.java.jdbc, as in row actions"
+            (is (= [{:j json}]
+                   (jdbc/query spec [sql]))))
+          (testing "on a connection of a data test"
+            (is (= [[json]]
+                   (:rows (qp.store/with-metadata-provider (mt/id)
+                            (driver/do-with-test-connection
+                             :mysql db
+                             #(driver/query-on-connection :mysql % [sql] {:max-rows 10})))))))
+          (testing "other binary values stay bytes"
+            (is (bytes? (:b (first (jdbc/query spec ["SELECT b FROM json_value_is_text"]))))))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS json_value_is_text"])))))))
+
+(deftest row-limit-is-not-applied-by-the-client-test
+  (testing "the client would read the rest of the result at its row limit, so only a server that applies it gets one"
+    (mt/test-driver :mysql
+      (sql-jdbc.execute/do-with-connection-with-options
+       :mysql (mt/id) nil
+       (fn [^Connection conn]
+         (let [sql      "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3"
+               row-count (fn [^java.sql.ResultSet rs]
+                           (loop [n 0]
+                             (if (.next rs) (recur (inc n)) n)))
+               expected (if (mysql/mariadb? (mt/db)) 2 3)]
+           (with-open [stmt (doto (.createStatement conn) (.setMaxRows 2))
+                       rs   (sql-jdbc.execute/execute-statement! :mysql stmt sql)]
+             (is (= expected (row-count rs))))
+           (with-open [stmt (doto (.prepareStatement conn sql) (.setMaxRows 2))
+                       rs   (sql-jdbc.execute/execute-prepared-statement! :mysql stmt)]
+             (is (= expected (row-count rs))))))))))
+
+(defn- do-with-column-table
+  "Call `f` with a connection spec while the table `column_types` exists with one column, `c`, of `column-type`."
+  [column-type f]
+  (let [spec (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))]
+    (try
+      (jdbc/execute! spec [(format "CREATE TABLE column_types (c %s)" column-type)])
+      (f spec)
+      (finally
+        (jdbc/execute! spec ["DROP TABLE IF EXISTS column_types"])))))
+
+(defn- run-native [sql]
+  (qp/process-query (lib/native-query (mt/metadata-provider) sql)))
+
+(deftest tinyint-1-is-boolean-test
+  (testing "TINYINT(1) is a Boolean even when there are no values to tell from"
+    (mt/test-driver :mysql
+      (do-with-column-table
+       "TINYINT(1)"
+       (fn [_spec]
+         (is (=? [{:base_type :type/Boolean, :database_type "BIT"}]
+                 (mt/cols (run-native "SELECT c FROM column_types")))))))))
+
+(deftest year-is-a-number-test
+  (testing "YEAR is a number, and the year 0 is a value"
+    (mt/test-driver :mysql
+      (do-with-column-table
+       "YEAR"
+       (fn [spec]
+         (jdbc/execute! spec ["INSERT INTO column_types (c) VALUES (0), (2020), (NULL)"])
+         (is (= [[nil] [0] [2020]]
+                (mt/rows (run-native "SELECT c FROM column_types ORDER BY c")))))))))
+
+(deftest mariadb-uuid-is-text-test
+  (mt/test-driver :mysql
+    (when (and (mysql/mariadb? (mt/db))
+               (driver.u/semantic-version-gte (get-in (mt/db) [:dbms_version :semantic-version]) [10 7]))
+      (let [sql "SELECT * FROM (SELECT CAST('123e4567-e89b-12d3-a456-426614174000' AS UUID) AS u) t"]
+        (testing "a MariaDB UUID is text"
+          (is (=? {:data {:rows [["123e4567-e89b-12d3-a456-426614174000"]]
+                          :cols [{:base_type :type/Text}]}}
+                  (run-native sql))))
+        (testing "even when there are no values to tell from"
+          (is (=? [{:base_type :type/Text}]
+                  (mt/cols (run-native (str sql " WHERE 1 = 0"))))))))))
+
+(deftest write-on-a-read-only-connection-test
+  (testing "read-only is a hint to the client, so a native query that writes still runs"
+    (mt/test-driver :mysql
+      (do-with-column-table
+       "INT"
+       (fn [spec]
+         (sql-jdbc.execute/do-with-connection-with-options
+          :mysql (mt/id) {:write? false}
+          (fn [^Connection conn]
+            (is (.isReadOnly conn))
+            (with-open [stmt (.createStatement conn)]
+              (.execute stmt "INSERT INTO column_types VALUES (1)"))
+            (when-not (.getAutoCommit conn)
+              (.commit conn))))
+         (is (= [{:c 1}]
+                (jdbc/query spec ["SELECT c FROM column_types"]))))))))
+
+(deftest connection-collation-test
+  (mt/test-driver :mysql
+    (if (mysql/mariadb? (mt/db))
+      (testing "a MariaDB connection keeps the collation that the server gives it"
+        (let [spec      (sql-jdbc.conn/connection-details->spec :mysql (:details (mt/db)))
+              collation #(jdbc/query % ["SELECT @@collation_connection AS c"])]
+          (is (= (collation (dissoc spec :initSql))
+                 (collation spec)))))
+      (testing "text can be combined with a column in the collation that connections had with the 2.x client"
+        (do-with-column-table
+         "VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+         (fn [spec]
+           (jdbc/execute! spec ["INSERT INTO column_types VALUES ('a')"])
+           (are [sql] (= [["a"]] (mt/rows (run-native sql)))
+             "SELECT c FROM column_types WHERE c = CAST('a' AS CHAR)"
+             "SELECT c FROM column_types UNION SELECT CAST('a' AS CHAR)")))))))
+
+(deftest late-procedure-error-fails-the-write-test
+  (testing "an error after a result larger than the fetch size fails the write, and the connection still works"
+    (mt/test-driver :mysql
+      (let [db   (lib.metadata/database (mt/metadata-provider))
+            spec (sql-jdbc.conn/db->pooled-connection-spec db)
+            sql  "CALL late_error()"
+            rows (str/join " UNION ALL " (repeat 11 "SELECT 1 AS i"))]
+        (try
+          (jdbc/execute! spec [(str "CREATE PROCEDURE late_error() BEGIN"
+                                    " SELECT a.i FROM (" rows ") a, (" rows ") b, (" rows ") c;"
+                                    " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'late error';"
+                                    " END")])
+          (sql-jdbc.execute/do-with-connection-with-options
+           :mysql db {:write? true}
+           (fn [^Connection conn]
+             (doseq [prepared? [false true]]
+               (testing (str "prepared? " prepared?)
+                 (with-open [stmt (if prepared? (.prepareStatement conn sql) (.createStatement conn))]
+                   (.setFetchSize stmt 500)
+                   (is (thrown-with-msg? SQLException #"late error"
+                                         (sql-jdbc.execute/execute-update! :mysql stmt sql))))
+                 (is (= [{:ok 1}] (jdbc/query {:connection conn} ["SELECT 1 AS ok"])))))))
+          (finally
+            (jdbc/execute! spec ["DROP PROCEDURE IF EXISTS late_error"])))))))
 
 (tx/defdataset json-datetime-test
   [["json_datetime_test"
@@ -1620,7 +1877,7 @@
         (jdbc/execute! spec ["CREATE DATABASE IF NOT EXISTS row_count_estimates_other"])
         (jdbc/execute! spec ["CREATE TABLE IF NOT EXISTS row_count_estimates_other.venues (id INT PRIMARY KEY)"])
         (jdbc/execute! spec ["INSERT IGNORE INTO row_count_estimates_other.venues VALUES (1), (2), (3)"])
-        (jdbc/execute! spec ["ANALYZE TABLE row_count_estimates_other.venues"])
+        (jdbc/query spec ["ANALYZE TABLE row_count_estimates_other.venues"])
         (let [venues (m/find-first (comp #{"venues"} :name)
                                    (into [] (:tables (driver/describe-database :mysql database))))]
           (testing "premise: the estimate of venues in the synced database is not 3"
@@ -1660,7 +1917,7 @@
           (jdbc/execute! spec ["INSERT INTO row_count_versioned VALUES (1, 1), (2, 2), (3, 3)"])
           (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
           (jdbc/execute! spec ["UPDATE row_count_versioned SET v = v + 1"])
-          (jdbc/execute! spec ["ANALYZE TABLE row_count_versioned"])
+          (jdbc/query spec ["ANALYZE TABLE row_count_versioned"])
           (let [table (m/find-first (comp #{"row_count_versioned"} :name)
                                     (into [] (:tables (driver/describe-database :mysql database))))]
             (testing "premise: the catalog counts the history rows of the table"

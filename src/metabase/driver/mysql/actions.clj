@@ -184,15 +184,16 @@
   (thunk))
 
 (defn- primary-keys [driver jdbc-spec table-components]
-  (let [schema (when (next table-components) (first table-components))
-        table  (last table-components)]
+  ;; A MySQL database is a JDBC catalog, and the MariaDB client ignores the schema argument.
+  (let [db-name (when (next table-components) (first table-components))
+        table   (last table-components)]
     (sql-jdbc.execute/do-with-connection-with-options
      driver
      jdbc-spec
      nil
      (fn [^java.sql.Connection conn]
        (let [metadata (.getMetaData conn)]
-         (with-open [rset (.getPrimaryKeys metadata nil schema table)]
+         (with-open [rset (.getPrimaryKeys metadata db-name nil table)]
            (loop [acc []]
              (if-not (.next rset)
                acc

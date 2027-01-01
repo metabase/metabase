@@ -156,6 +156,8 @@
   ;; On PostgreSQL, bound textless sorts with a SQL LIMIT, which turns the full sort into a top-N heapsort. The JDBC
   ;; `:max-rows` cap only limits the rows returned: the server still sorts every match. A SQL LIMIT can produce a
   ;; slower join plan for keyword searches, so those keep the JDBC cap alone.
+  ;; On a MySQL server the client applies the JDBC cap itself, after the server sends every match, so always add a SQL
+  ;; LIMIT. MariaDB servers apply the cap, and the LIMIT does no harm there.
   (when (pos? search.config/*db-max-results*)
     (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
                          (appdb.query/base-filtered-query index-table search-ctx search-string
@@ -164,8 +166,11 @@
                                                              #(keyword (str "search_index." (name %)))
                                                              counted)
                                                             :is_curated]]))
-                 restriction                                            (sql.helpers/where restriction)
-                 (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit (search.config/db-fetch-limit)))
+                 restriction                   (sql.helpers/where restriction)
+                 (case (mdb/db-type)
+                   :mysql    true
+                   :postgres (nil? search-string)
+                   :h2       false)            (assoc :limit (search.config/db-fetch-limit)))
                :max-rows (search.config/db-fetch-limit))))
 
 (mu/defn distinct-model-rows
@@ -334,8 +339,7 @@
                            :values                  [(mapv #(->value % (get entry %)) columns)]
                            :on-duplicate-key-update on-duplicate}))]
       (t2/with-connection [^Connection conn conn]
-        ;; The driver sends 100 statements at a time by default. With `autoReconnect` on, a connection lost during a
-        ;; larger batch can leave it waiting for a reply that never comes.
+        ;; The client sends a whole batch before it reads the replies, so bound how many statements are in flight.
         (next.jdbc/execute-batch! conn (ffirst statements) (map rest statements) {:batch-size 100})))))
 
 (mu/defn index-keys :- [:set [:tuple :string :string]]

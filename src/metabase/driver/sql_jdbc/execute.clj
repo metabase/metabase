@@ -1044,6 +1044,21 @@
 ;;; |                                                 Actions Stuff                                                  |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defmulti execute-update!
+  "Execute a write on `stmt`, a plain statement for `sql` or a prepared statement, and return the number of rows it
+  affected.
+  An implementation that accepts statements that return rows may return 0 for them, even if they changed data.
+  The default is `.executeUpdate`, and whether that accepts a statement that returns rows depends on the JDBC driver."
+  {:added "0.67.0", :arglists '([driver ^java.sql.Statement stmt ^String sql])}
+  driver/dispatch-on-initialized-driver
+  :hierarchy #'driver/hierarchy)
+
+(defmethod execute-update! :sql-jdbc
+  [_driver ^Statement stmt ^String sql]
+  (if (instance? PreparedStatement stmt)
+    (.executeUpdate ^PreparedStatement stmt)
+    (.executeUpdate stmt sql)))
+
 (mu/defmethod driver/execute-write-query! :sql-jdbc
   [driver                                    :- :keyword
    {[{sql :native, :keys [params]}] :stages} :- ::lib.schema/native-only-query]
@@ -1056,9 +1071,7 @@
       :session-timezone (driver-api/report-timezone-id-if-supported driver (driver-api/database (driver-api/metadata-provider)))}
      (fn [^Connection conn]
        (with-open [stmt (statement-or-prepared-statement driver conn sql params nil)]
-         {:rows-affected (if (instance? PreparedStatement stmt)
-                           (.executeUpdate ^PreparedStatement stmt)
-                           (.executeUpdate stmt sql))})))
+         {:rows-affected (execute-update! driver stmt sql)})))
     (catch Throwable e
       (throw (ex-info (tru "Error executing write query: {0}" (ex-message e))
                       {:sql sql, :params params, :type driver-api/qp.error-type.invalid-query}
@@ -1071,9 +1084,7 @@
 (defn- create-and-execute-statement!
   [driver conn sql params]
   (with-open [stmt (statement-or-prepared-statement driver conn sql params (driver-api/canceled-chan))]
-    {:rows-affected (if (instance? PreparedStatement stmt)
-                      (.executeUpdate ^PreparedStatement stmt)
-                      (.executeUpdate stmt sql))}))
+    {:rows-affected (execute-update! driver stmt sql)}))
 
 (defmethod driver/do-with-test-connection :sql-jdbc
   [driver database f]

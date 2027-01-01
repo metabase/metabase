@@ -114,6 +114,11 @@
    (let [s     (cond-> s
                  (str/starts-with? s "postgres:")   (str/replace-first #"^postgres:" "postgresql:")
                  (not (str/starts-with? s "jdbc:")) (str/replace-first #"^" "jdbc:"))
+         _     (when (str/starts-with? s "jdbc:mysql:aurora:")
+                 (log/warn "The aurora mode in MB_DB_CONNECTION_URI is no longer supported, so Metabase connects to the"
+                           "first host that answers. Use jdbc:mysql:// with the cluster's writer endpoint."))
+         ;; the MariaDB client 3.x has no `aurora` mode
+         s     (str/replace-first s #"^jdbc:mysql:aurora:" "jdbc:mysql:")
          ;; Even tho they're invalid we need to handle strings like `postgres://user:password@host:port` for legacy
          ;; reasons. (I think this is also how some places like Heroku ship them in order to make our lives hard) So
          ;; strip those out with the absolute minimum of parsing we can get away with and then pass them in separately
@@ -131,6 +136,9 @@
                          (when (seq password)
                            {:password password}))]
                  [s nil])
+         ;; after the credentials are removed, because a password can contain a `?`
+         s     (cond-> s
+                 (str/starts-with? s "jdbc:mysql:") mdb.spec/update-mysql-url-options)
          ;; these can't be i18n'ed because the app DB isn't set up yet
          _     (when (and (:user m) (seq username))
                  (log/error "Connection string contains a username, but MB_DB_USER is specified. MB_DB_USER will be used."))
@@ -167,7 +175,8 @@
   (let [{:keys [subprotocol subname], :as spec} (mdb.spec/spec db-type (set/rename-keys details {:dbname :db}))
         _                                       (assert subprotocol)
         _                                       (assert subname)
-        url                                     (format "jdbc:%s:%s" subprotocol subname)
+        url                                     (cond-> (format "jdbc:%s:%s" subprotocol subname)
+                                                  (= db-type :mysql) mdb.spec/add-mysql-app-db-url-options)
         properties                              (some-> (not-empty (dissoc spec :classname :subprotocol :subname))
                                                         remove-shadowed-azure-managed-identity-client-id
                                                         connection-pool/map->properties)]

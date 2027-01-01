@@ -53,7 +53,7 @@
                          (mdb/query (cond-> qry sql-limit? (assoc :limit 50)) :max-rows 50)))
                 (pr-str {:insertion-order insertion-order, :sql-limit? sql-limit?}))))))))
 
-(deftest postgres-textless-search-bounds-the-sql-sort-test
+(deftest search-row-cap-sql-limit-test
   (search.tu/with-temp-index-table
     (insert-entities! (for [entity-id (range 1 101)]
                         {:model "card", :id entity-id, :name "candidate cap"}))
@@ -69,5 +69,9 @@
               ;; One row past the cap, which shows whether the cap cut the result short.
               (is (= 38 (count (db/scored-search-rows (index/active-table) ctx text {:model [:inline 1]}
                                                       (collections.curation/official-signals) nil)))))
-            (is (= [(when (and (nil? text) (= :postgres (mdb/db-type))) 38)] (mapv :limit @observed))
+            (is (= [(case (mdb/db-type)
+                      :mysql    38
+                      :postgres (when (nil? text) 38)
+                      :h2       nil)]
+                   (mapv :limit @observed))
                 (pr-str {:search-string text, :app-db-type (mdb/db-type)}))))))))

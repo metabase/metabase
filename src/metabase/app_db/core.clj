@@ -91,6 +91,7 @@
   quote-for-application-db]
  [mdb.spec
   make-subname
+  remove-unsupported-ssl-mode
   spec]
  [metabase.app-db.query
   compile

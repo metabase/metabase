@@ -194,8 +194,8 @@
   org.jsoup/jsoup                           {:mvn/version "1.23.2"}             ; required by hickory
   org.liquibase/liquibase-core              {:mvn/version "4.33.0"              ; migration management (Java lib)
                                              :exclusions  [ch.qos.logback/logback-classic]}
-  org.mariadb.jdbc/mariadb-java-client      ^:antq/exclude                      ; 3.x only support jdbc:mariadb, so using 2.x for now
-  {:mvn/version "2.7.15"}             ; MySQL/MariaDB driver
+  org.mariadb.jdbc/mariadb-java-client      ^:antq/exclude                      ; 4.x verifies TLS certificates by default
+  {:mvn/version "3.5.11"}             ; MySQL/MariaDB driver
   org.mindrot/jbcrypt                       {:mvn/version "0.4"}                ; Crypto library
   org.ow2.asm/asm                           {:mvn/version "9.11.1"}
   org.postgresql/postgresql                 {:mvn/version "42.7.15"}            ; Postgres driver

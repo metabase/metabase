@@ -43,7 +43,7 @@
   (:import
    (java.io File)
    (java.net MalformedURLException URL URLDecoder)
-   (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException Statement Types)
+   (java.sql Connection DatabaseMetaData PreparedStatement ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
    (java.time.format DateTimeFormatter)
    (java.util.regex Pattern)))
@@ -65,8 +65,10 @@
 
 (defmethod driver/non-host-parameters :mysql
   [_driver]
-  ["disableSslHostnameVerification" "localSocketAddress" "serverRsaPublicKeyFile" "serverTimezone"
-   "tcpNoDelay" "trustServerCertificate" "useServerPrepStmts"])
+  ;; `permitRedirect` lets the server name another host to connect to, so [[sql-jdbc.conn/connection-details->spec]]
+  ;; always turns it off.
+  ["disableSslHostnameVerification" "localSocketAddress" "permitRedirect" "readOnlyPropagatesToServer"
+   "serverRsaPublicKeyFile" "serverTimezone" "tcpNoDelay" "trustServerCertificate" "useServerPrepStmts"])
 
 (def ^:private ^:const min-supported-mysql-version 5.7)
 (def ^:private ^:const min-supported-mariadb-version 10.2)
@@ -239,6 +241,8 @@
   (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
         [;; Lets the server read local files with `LOAD DATA LOCAL INFILE`
          "allowLocalInfile"
+         ;; Lets the server send the connection to another host
+         "permitRedirect"
          ;; Lets the server read local files with `LOAD DATA LOCAL INFILE`
          "allowLoadLocalInfile"
          ;; Lets `LOAD DATA LOCAL INFILE` fetch URLs
@@ -759,13 +763,7 @@
 
 (def ^:private default-connection-args
   "Map of args for the MySQL/MariaDB JDBC connection string."
-  {;; 0000-00-00 dates are valid in MySQL; convert these to `null` when they come back because they're illegal in Java
-   :zeroDateTimeBehavior "convertToNull"
-   ;; Force UTF-8 encoding of results
-   :useUnicode           true
-   :characterEncoding    "UTF8"
-   :characterSetResults  "UTF8"
-   ;; GZIP compress packets sent between Metabase server and MySQL/MariaDB database
+  {;; GZIP compress packets sent between Metabase server and MySQL/MariaDB database
    :useCompression       true
    ;; record transaction isolation level and auto-commit locally, and avoid hitting the DB if we do something like
    ;; `.setTransactionIsolation()` to something we previously set it to. Since we do this every time we run a
@@ -773,17 +771,7 @@
    ;; removing that overhead. See also
    ;; https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-performance-extensions.html#cj-conn-prop_useLocalSessionState
    ;; and #44507
-   :useLocalSessionState true
-   ;; A `nil` catalog passed to `DatabaseMetaData.getTables` must mean "the current (bound) database",
-   ;; NOT "every database the user has privileges on". `active-tables` (and `describe-database` generally)
-   ;; relies on this: it passes `nil` for the catalog and trusts the driver to scope results to the
-   ;; connected DB. This is the MariaDB 2.x default, but pin it explicitly so that (a) the contract is
-   ;; documented where the next person bumping the driver will see it, and (b) a future driver upgrade
-   ;; can't silently flip the default to `false` and widen sync to sibling databases — Connector/J 8.x,
-   ;; for instance, defaults this to `false`. Pinning `true` is also why we must pass `nil` rather than
-   ;; `(.getCatalog conn)`: on Vitess/PlanetScale replica connections getCatalog returns the routing-
-   ;; qualified `<db>@replica`, which never matches the bare `TABLE_SCHEMA`. See #75929.
-   :nullCatalogMeansCurrent true})
+   :useLocalSessionState true})
 
 (defn- maybe-add-program-name-option [jdbc-spec additional-options-map]
   ;; connectionAttributes (if multiple) are separated by commas, so values that contain spaces are OK, so long as they
@@ -797,6 +785,27 @@
         (set-prog-nm-fn))
       (set-prog-nm-fn)))) ; additional-options did not contain connectionAttributes at all; set it
 
+(def ^:private set-mysql-collation-sql
+  "SQL that gives a connection to MySQL 8+ the collation that the MariaDB client 2.x gave it.
+  That is the server's own, unless it is one of the `0900` collations that MySQL 8 added.
+
+  On a connection with a `0900` collation, `CAST(x AS CHAR)` can't be compared, or combined in a `UNION`, with a column
+  in the `utf8mb4_unicode_ci` collation."
+  ;; Only MySQL 8+ runs what is in the comment. MariaDB skips it, and needs a statement to be left. A failure here
+  ;; fails the connection, so that statement has to be one that every server accepts: a new connection has autocommit
+  ;; on already.
+  (str "SET autocommit = 1 /*!80000 , collation_connection = IF("
+       "@@collation_server LIKE 'utf8mb4%' AND @@collation_server NOT LIKE '%0900%',"
+       " @@collation_server, 'utf8mb4_unicode_ci') */"))
+
+(defn- maybe-set-collation [jdbc-spec additional-options]
+  (cond-> jdbc-spec
+    ;; `collation_connection` can be in `sessionVariables`. An `initSql` in the options would replace ours anyway.
+    (not (or (some jdbc-spec [:connectionCollation :initSql])
+             (some->> additional-options
+                      (re-find #"(?i)(?:^|&)(?:connectionCollation|initSql)=|collation_connection"))))
+    (assoc :initSql set-mysql-collation-sql)))
+
 (defn- set-local-infile
   "Pin `allowLocalInfile` to `allowed?` on `spec`'s connection string.
 
@@ -804,6 +813,14 @@
   duplicate parameter override an earlier one, so this only wins if it comes after `:additional-options`."
   [spec allowed?]
   (sql-jdbc.common/handle-additional-options spec {:additional-options (str "allowLocalInfile=" allowed?)}))
+
+(defn- bulk-load-spec
+  "A copy of the connection `spec` that can run `LOAD DATA LOCAL INFILE`.
+  Compression is off because the MariaDB client hangs, or drops the connection, when it sends the file compressed."
+  [spec]
+  (-> spec
+      (set-local-infile true)
+      (sql-jdbc.common/handle-additional-options {:additional-options "useCompression=false"})))
 
 (defn- ssl-cert-url-local-path
   "The local path a `file:` URL reads, or nil if `url` reads from somewhere else. A `file:` URL naming any host but
@@ -815,13 +832,13 @@
     (URLDecoder/decode (str/replace (.getPath url) "+" "%2B") "UTF-8")))
 
 (defn- ensure-ssl-cert-readable!
-  "Throw unless `readable-paths` allows what the client reads for `ssl-cert`. Mirrors the client's own reading of
-  `serverSslCert`: inline PEM only when it starts with exactly `-----BEGIN CERTIFICATE-----`, a classpath resource
-  with `classpath:`, then a URL if it parses as one, and only otherwise a file on the Metabase host. A `file:` URL
-  reads its local path; any other URL reads from outside the allowlist, so is allowed only if every path is."
+  "Throw unless `readable-paths` allows what the client reads for `ssl-cert`: an inline PEM certificate, a URL, or a
+  file on the Metabase host.
+  A `file:` URL reads its local path. Any other URL reads from outside the allowlist, so is allowed only if every path
+  is."
   [^String ssl-cert]
-  (when-not (or (str/starts-with? ssl-cert "-----BEGIN CERTIFICATE-----")
-                (str/starts-with? ssl-cert "classpath:"))
+  ;; Stricter than the client, which takes anything that starts with `-----` as PEM.
+  (when-not (str/starts-with? ssl-cert "-----BEGIN CERTIFICATE-----")
     (if-let [url (try (URL. ssl-cert) (catch MalformedURLException _ nil))]
       (when-not (driver-api/readable-path? (or (ssl-cert-url-local-path url) "/"))
         (throw (ex-info (tru "Reading from path is disallowed: {0}" ssl-cert)
@@ -864,12 +881,19 @@
                              :wrapperPlugins "iam")
                       (dissoc :auth-provider :use-auth-provider))
 
+                     additional-options
+                     (update :additional-options driver-api/remove-unsupported-ssl-mode)
+
                      true
                      (-> (set/rename-keys {:dbname :db})
                          (dissoc :ssl)))]
        (-> (driver-api/spec :mysql details)
            (maybe-add-program-name-option addl-opts-map)
+           (maybe-set-collation additional-options)
            (sql-jdbc.common/handle-additional-options details)
+           ;; after `:additional-options`, so that ours wins over the same spelling. Other spellings are refused by
+           ;; `driver/disallowed-connection-parameters`.
+           (sql-jdbc.common/handle-additional-options {:additional-options "permitRedirect=false"})
            (set-local-infile false))))))
 
 (defn- bound-schema-name
@@ -896,9 +920,9 @@
 
 (defmethod sql-jdbc.sync/active-tables :mysql
   [driver conn & args]
-  ;; Pass `nil` for the catalog filter (the default). Our MySQL/MariaDB JDBC driver defaults to
-  ;; `nullCatalogMeansCurrent=true`, so a `nil` catalog already scopes `getTables()` to the connection's
-  ;; current (bound) database — it does NOT enumerate every DB the user can read.
+  ;; Pass `nil` for the catalog filter (the default). The connection URL sets `nullCatalogMeansCurrent=true` (see
+  ;; [[metabase.app-db.spec/add-mysql-url-options]]), so a `nil` catalog scopes `getTables()` to the connection's
+  ;; current (bound) database. Without that option it would list every database the user can read.
   ;;
   ;; Do NOT pass `(.getCatalog conn)` here. On PlanetScale/Vitess connections made with *replica*
   ;; credentials (or any `<db>@replica`-targeted connection), `SELECT DATABASE()` — which backs
@@ -970,19 +994,77 @@
 ;;
 ;; There is currently no way to tell whether the column is the result of a `timediff()` call (i.e., a duration) or a
 ;; normal `LocalTime` -- JDBC doesn't have interval/duration type enums. `java.time.LocalTime`only accepts values of
-;; hour between 0 and 23 (inclusive). The MariaDB JDBC driver's implementations of `(.getObject rs i
-;; java.time.LocalTime)` will throw Exceptions in these cases.
+;; hour between 0 and 23 (inclusive), so those values must come back as their string representations instead.
 ;;
-;; Thus we should attempt to fetch temporal results the normal way and fall back to string representations for cases
-;; where the values are unparseable.
+;; The MariaDB client does not reject those values: `(.getObject rs i java.time.LocalTime)` returns them modulo 24
+;; hours, so `25:00:00` becomes `01:00`. Check the string first, and only read a `LocalTime` when it is a time of day.
 (defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/TIME]
   [driver ^ResultSet rs rsmeta ^Integer i]
   (let [parent-thunk ((get-method sql-jdbc.execute/read-column-thunk [:sql-jdbc Types/TIME]) driver rs rsmeta i)]
     (fn read-time-thunk []
-      (try
-        (parent-thunk)
-        (catch Throwable _
-          (.getString rs i))))))
+      (when-let [s (.getString rs i)]
+        ;; negative, or 24 hours and up
+        (if (re-find #"^-|^(?:2[4-9]|[3-9]\d|\d{3,}):" s)
+          s
+          (parent-thunk))))))
+
+;; The MariaDB client returns a MySQL `JSON` value as a byte array from `.getObject`.
+(defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/LONGVARCHAR]
+  [_driver ^ResultSet rs _rsmeta ^Integer i]
+  (fn read-long-text-thunk []
+    (.getString rs i)))
+
+;; The type of a MariaDB `UUID`, which [[sql-jdbc.execute/db-type-name]] calls a `CHAR`.
+(defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/OTHER]
+  [_driver ^ResultSet rs _rsmeta ^Integer i]
+  (fn read-uuid-thunk []
+    (.getString rs i)))
+
+(defn- json-bytes->str [value]
+  (if (bytes? value)
+    (String. ^bytes value "UTF-8")
+    value))
+
+(defmethod driver/query-on-connection :mysql
+  [driver conn query opts]
+  (let [{:keys [columns], :as result} ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts)
+        json?                         (mapv #(= "JSON" (:database_type %)) columns)]
+    (update result :rows (fn [rows]
+                           (mapv (fn [row]
+                                   (mapv #(if %1 (json-bytes->str %2) %2) json? row))
+                                 rows)))))
+
+(defn- drop-client-side-row-limit!
+  "Clear the max rows of `stmt` if the MariaDB client would apply it itself, which it does on a MySQL server.
+  At the limit it reads the rest of the result before it returns, however large that is. Without it, the query processor
+  stops at the same number of rows and cancels the statement."
+  [^Statement stmt]
+  (when-not (mariadb-connection? (.getConnection stmt))
+    (.setMaxRows stmt 0)))
+
+(defmethod sql-jdbc.execute/execute-statement! :mysql
+  [driver stmt sql]
+  (drop-client-side-row-limit! stmt)
+  ((get-method sql-jdbc.execute/execute-statement! :sql-jdbc) driver stmt sql))
+
+(defmethod sql-jdbc.execute/execute-prepared-statement! :mysql
+  [driver stmt]
+  (drop-client-side-row-limit! stmt)
+  ((get-method sql-jdbc.execute/execute-prepared-statement! :sql-jdbc) driver stmt))
+
+;; The MariaDB client's `.executeUpdate` throws when the statement returns rows, as a `CALL` can, and by then its writes
+;; are done.
+(defmethod sql-jdbc.execute/execute-update! :mysql
+  [_driver ^Statement stmt ^String sql]
+  ;; Read all the results before returning. With a fetch size the client stops partway through a large one, and an
+  ;; error from a later statement of a procedure only comes up when the connection is next used.
+  (.setFetchSize stmt 0)
+  (let [returned-rows? (if (instance? PreparedStatement stmt)
+                         (.execute ^PreparedStatement stmt)
+                         (.execute stmt sql))]
+    (if returned-rows?
+      0
+      (max 0 (.getUpdateCount stmt)))))
 
 ;; Mysql 8.1+ returns results of YEAR(..) function having a YEAR type. In Mysql 8.0.33, return value of that function
 ;; has an integral type. Let's make the returned values consistent over mysql versions.
@@ -990,9 +1072,11 @@
 (defmethod sql-jdbc.execute/read-column-thunk [:mysql Types/DATE]
   [driver ^ResultSet rs ^ResultSetMetaData rsmeta ^Integer i]
   (if (= "YEAR" (.getColumnTypeName rsmeta i))
-    (fn read-time-thunk []
-      (when-let [x (.getObject rs i)]
-        (.getYear (.toLocalDate ^java.sql.Date x))))
+    ;; `.getObject` makes a date of the year, and throws for the year 0
+    (fn read-year-thunk []
+      (let [year (.getInt rs i)]
+        (when-not (.wasNull rs)
+          year)))
     (let [parent-thunk ((get-method sql-jdbc.execute/read-column-thunk [:sql-jdbc Types/DATE]) driver rs rsmeta i)]
       parent-thunk)))
 
@@ -1188,13 +1272,13 @@
             (doseq [value (interpose \newline tsvs)]
               (.write writer (str value))))
           ;; Bulk-loading needs a connection that will service `LOAD DATA LOCAL INFILE`, which the pooled connections
-          ;; refuse (see [[set-local-infile]]), so open a dedicated unpooled one for this statement. That is safe here
+          ;; refuse (see [[bulk-load-spec]]), so open a dedicated unpooled one for this statement. That is safe here
           ;; where it is not for user-supplied SQL: the driver only sends the server the file named in the statement,
           ;; and this statement names the temp file we just wrote.
           (driver-api/with-metadata-provider db-id
             (let [details (driver.conn/effective-details (driver-api/database (driver-api/metadata-provider)))]
               (sql-jdbc.conn/with-connection-spec-for-testing-connection [spec [driver details]]
-                (jdbc/execute! (set-local-infile spec true) sql)))))
+                (jdbc/execute! (bulk-load-spec spec) sql)))))
         (finally
           (.delete temp-file))))))
 
@@ -1456,7 +1540,8 @@
 
 ;; Override db-type-name to handle tinyint(1) as boolean
 ;; During sync, tinyint(1) is mapped to BIT (boolean) unless tinyInt1isBit=false is set
-;; We need to do the same during query execution to ensure type consistency
+;; We need to do the same during query execution to ensure type consistency. The MariaDB client calls a tinyint(1)
+;; BOOLEAN, or TINYINT if its own tinyInt1isBit is false.
 (defmethod sql-jdbc.execute/db-type-name :mysql
   [_driver ^ResultSetMetaData rsmeta column-index]
   (let [db (try
@@ -1467,10 +1552,17 @@
         precision    (try
                        (.getPrecision rsmeta column-index)
                        (catch Throwable _ nil))]
-    (if (and (= "TINYINT" db-type-name)
-             (= precision 1)
-             tiny-int-1-is-bit?)
+    (cond
+      (and (contains? #{"BOOLEAN" "TINYINT"} db-type-name)
+           (= precision 1)
+           tiny-int-1-is-bit?)
       "BIT"
+
+      ;; MariaDB's type, read as a string
+      (= "uuid" db-type-name)
+      "CHAR"
+
+      :else
       db-type-name)))
 
 (defmethod driver/extra-info :mysql

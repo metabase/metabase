@@ -187,6 +187,7 @@
                     (rollback [_ _savepoint] (throw (ex-info "Rollback error" {})))
                     (setAutoCommit [_ _])
                     (getAutoCommit [_] true)
+                    (isWrapperFor [_ _] false)
                     (setSavepoint [_])
                     (commit [_]))]
     (binding [t2.connection/*current-connectable* mock-conn]
@@ -462,6 +463,7 @@
                       (commit [_] (swap! calls conj :commit))
                       (setAutoCommit [_ v] (reset! auto? v))
                       (getAutoCommit [_] @auto?)
+                      (isWrapperFor [_ _] false)
                       (setSavepoint [_]))]
       (binding [t2.connection/*current-connectable* mock-conn]
         (let [e (is (thrown? Exception
@@ -491,6 +493,7 @@
                           (commit [_] (swap! calls conj :commit))
                           (setAutoCommit [_ v] (reset! auto? v))
                           (getAutoCommit [_] @auto?)
+                          (isWrapperFor [_ _] false)
                           (setSavepoint [_]))]
           (binding [t2.connection/*current-connectable* mock-conn]
             (let [e (is (thrown? Exception
@@ -511,6 +514,7 @@
                       (rollback [_])
                       (setAutoCommit [_ _])
                       (getAutoCommit [_] true)
+                      (isWrapperFor [_ _] false)
                       (setSavepoint [_])
                       (commit [_]))]
       (binding [t2.connection/*current-connectable* mock-conn]
@@ -536,6 +540,7 @@
     (commit [_] (swap! calls conj :commit))
     (setAutoCommit [_ _])
     (getAutoCommit [_] true)
+    (isWrapperFor [_ _] false)
     (setSavepoint [_])))
 
 (deftest failed-rollback-only-rollback-throws-in-tests-test
@@ -569,6 +574,7 @@
                       (rollback [_])
                       (setAutoCommit [_ _])
                       (getAutoCommit [_] true)
+                      (isWrapperFor [_ _] false)
                       (setSavepoint [_])
                       (commit [_]))]
       (binding [t2.connection/*current-connectable* mock-conn]
@@ -590,6 +596,7 @@
                            ;; Simulate setAutoCommit(true) failing in the finally block
                            (throw (ex-info (str "setAutoCommit failed, hiding " msg) {}))))
                        (getAutoCommit [_] true)
+                       (isWrapperFor [_ _] false)
                        (setSavepoint [_])
                        (commit [_]))]
       (binding [t2.connection/*current-connectable* mock-conn]
@@ -608,6 +615,7 @@
     (reify Connection
       (setAutoCommit [_ v] (reset! auto? v))
       (getAutoCommit [_] @auto?)
+      (isWrapperFor [_ _] false)
       (setSavepoint [_]
         (let [n (swap! sp-count inc)]
           (swap! calls conj [:set n])
@@ -1056,3 +1064,40 @@
      (fn [_calls]
        (mdb.connection/record-mariadb! true)
        (is (false? (mdb.connection/mariadb?)))))))
+
+(defn- query-string
+  "The one string that `sql` returns on `conn`."
+  [^Connection conn ^String sql]
+  (with-open [stmt (.createStatement conn)
+              rs   (.executeQuery stmt sql)]
+    (.next rs)
+    (.getString rs 1)))
+
+(deftest savepoint-while-another-thread-queries-test
+  (testing "threads that share a transaction's connection each get the reply to their own statement"
+    (when (= :mysql (mdb.connection/db-type))
+      (let [result (future
+                     (t2/with-transaction [conn]
+                       (let [slow-query (future (query-string conn "SELECT 'slow', SLEEP(0.5)"))]
+                         ;; let the slow query start
+                         (Thread/sleep 200)
+                         (let [nested (t2/with-transaction [nested-conn conn]
+                                        (query-string nested-conn "SELECT 'nested'"))]
+                           [@slow-query nested]))))]
+        (is (= ["slow" "nested"]
+               (deref result 10000 :timed-out)))
+        (future-cancel result)))))
+
+(deftest stale-savepoint-does-not-roll-back-a-later-one-test
+  (testing "a scope that outlives its transaction can't roll back the writes of the next one on the same connection"
+    (when (= :mysql (mdb.connection/db-type))
+      (t2/with-connection [conn]
+        (let [stale-savepoint (t2/with-transaction [_ conn]
+                                (#'mdb.connection/create-savepoint! conn))
+              email           (mt/random-email)]
+          (t2/with-transaction [_ conn {:rollback-only true}]
+            (#'mdb.connection/create-savepoint! conn)
+            (t2/insert! :conn conn :model/User {:email email, :password "password"})
+            (is (thrown-with-msg? SQLException #"SAVEPOINT .* does not exist"
+                                  (#'mdb.connection/rollback-savepoint! conn stale-savepoint)))
+            (is (true? (t2/exists? :conn conn :model/User :email email)))))))))
