@@ -34,7 +34,14 @@ const createColorVars = ({
     forceDynamicBrandRamp,
   });
 
-  return Object.entries(theme.colors)
+  // Gauges saved before v66 can reference these variables directly.
+  // Keep the aliases tied to the active palette, including SDK overrides.
+  return Object.entries({
+    ...theme.colors,
+    error: "var(--mb-color-feedback-negative)",
+    warning: "var(--mb-color-feedback-warning)",
+    success: "var(--mb-color-feedback-positive)",
+  })
     .map(([name, value]) => `--mb-color-${name}: ${value};`)
     .join("\n");
 };
