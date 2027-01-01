@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { Children, type ReactNode, useState } from "react";
 
 import { Markdown } from "metabase/common/components/Markdown";

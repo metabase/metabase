@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
+/* eslint-disable @typescript-eslint/no-unsafe-argument -- FIXME: any-typed values */
 import type {
   Dataset,
   DatasetColumn,
@@ -39,6 +39,9 @@ export const getVisualizationColumns = (
 
     const metricColumnName = settings["funnel.metric"];
     const dimensionColumnName = settings["funnel.dimension"];
+    if (metricColumnName == null || dimensionColumnName == null) {
+      return [];
+    }
 
     return [
       createMetricColumn(metricColumnName, mainDataset?.data.cols[0].base_type),

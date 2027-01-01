@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import React from "react";
 
@@ -36,7 +35,7 @@ function FunnelComponent(props: VisualizationProps) {
 
   const groupedRawSeries = groupRawSeriesMetrics(
     rawSeries,
-    settings["funnel.dimension"],
+    settings["funnel.dimension"] ?? undefined,
   );
 
   const renderingContext = useBrowserRenderingContext({ fontFamily });

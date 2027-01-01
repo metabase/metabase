@@ -63,6 +63,7 @@ describe("DashboardChartSettings", () => {
       click_behavior: {
         type: "link",
         linkType: "url",
+        linkTemplate: "/",
       },
     });
 
@@ -81,6 +82,7 @@ describe("DashboardChartSettings", () => {
       click_behavior: {
         type: "link",
         linkType: "url",
+        linkTemplate: "/",
       },
     });
   });

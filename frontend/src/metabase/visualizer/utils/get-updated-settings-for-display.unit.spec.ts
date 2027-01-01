@@ -284,6 +284,19 @@ describe("updateSettingsForDisplay", () => {
   });
 
   describe("funnel → pie", () => {
+    it("should leave the pie fields unset when the funnel fields are null", () => {
+      const result = getUpdatedSettingsForDisplay(
+        columnValuesMapping,
+        columns,
+        { "funnel.metric": null, "funnel.dimension": null },
+        "funnel",
+        "pie",
+      );
+
+      expect(result?.settings["pie.metric"]).toBeUndefined();
+      expect(result?.settings["pie.dimension"]).toBeUndefined();
+    });
+
     it("should turn funnel metric and dimensions settings into pie ones", () => {
       const result = getUpdatedSettingsForDisplay(
         columnValuesMapping,

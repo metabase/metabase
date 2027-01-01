@@ -47,7 +47,7 @@ export function getRegionValues(
   rows: RowValue[][],
   dimensionIndex: number,
   metricIndex: number,
-  region: string | undefined,
+  region: string | null | undefined,
 ): Record<string, number> {
   const valuesMap: Record<string, number> = {};
   for (const row of rows) {

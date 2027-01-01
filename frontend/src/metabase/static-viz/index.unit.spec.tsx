@@ -1,4 +1,9 @@
-import type { Card, CardDisplayType, RawSeries } from "metabase-types/api";
+import type {
+  Card,
+  CardDisplayType,
+  RawSeries,
+  VisualizationSettings,
+} from "metabase-types/api";
 import type { ColorSettings } from "metabase-types/api/color-settings";
 import { createMockCard } from "metabase-types/api/mocks/card";
 import {
@@ -308,7 +313,9 @@ describe("static viz colour settings", () => {
               "sankey.source": "Source",
               "sankey.target": "Target",
               "sankey.value": "Amount",
-              "sankey.edge_color": payload,
+              "sankey.edge_color":
+                // Stored settings are not validated, so a card can hold any string
+                payload as VisualizationSettings["sankey.edge_color"],
               "graph.other_category_color": payload,
             },
           }),

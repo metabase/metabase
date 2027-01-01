@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { isNotNull } from "metabase/utils/types";
 import { formatValue } from "metabase/value-formatting";
 import type { TransformSeries } from "metabase/visualizations/components/TransformedVisualization";
@@ -47,7 +46,7 @@ export const funnelToBarTransform: TransformSeries = (rawSeries, settings) => {
           "card.title": settings["card.title"] || card.name,
           "graph.tooltip_type": "default",
           "stackable.stack_type": "stacked" as const,
-          "graph.dimensions": [settings["funnel.dimension"]],
+          "graph.dimensions": [settings["funnel.dimension"]].filter(isNotNull),
           "graph.metrics": [name],
           "graph.y_axis.auto_split": false,
           "graph.y_axis.title_text": cols[metricIndex].display_name,

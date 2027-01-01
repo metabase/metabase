@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import {
   DndContext,
   type DragEndEvent,
@@ -81,7 +80,9 @@ export function FunnelHorizontalWell({ style, ...props }: FlexProps) {
   };
 
   const handleRemove = () => {
-    dispatch(removeColumn({ name: settings["funnel.dimension"] }));
+    if (dimension) {
+      dispatch(removeColumn({ name: dimension.name }));
+    }
   };
 
   return (

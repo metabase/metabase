@@ -1,6 +1,6 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { t } from "ttag";
 
+import { color } from "metabase/ui/colors";
 import { checkNumber } from "metabase/utils/types";
 import { isEmpty } from "metabase/utils/validate";
 import type { AggregationType, DatasetColumn } from "metabase-types/api";
@@ -65,7 +65,7 @@ export const createOtherGroupSeriesModel = (
   return {
     name,
     dataKey: OTHER_DATA_KEY,
-    color: settings["graph.other_category_color"],
+    color: settings["graph.other_category_color"] ?? color("text-disabled"),
     visible: isVisible,
     column,
     columnIndex,

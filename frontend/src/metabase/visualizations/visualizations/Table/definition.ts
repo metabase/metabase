@@ -111,7 +111,7 @@ export const TABLE_DEFINITION = {
       widget: "numberInput",
       default: 1,
       isValid: (_series: Series, settings: VisualizationSettings) =>
-        settings["table.freeze_columns_count"] >= 1,
+        (settings["table.freeze_columns_count"] ?? 0) >= 1,
       getHidden: (series: Series, settings: ComputedVisualizationSettings) =>
         !settings["table.freeze_columns"] || isPivoted(series, settings),
       readDependencies: ["table.freeze_columns", "table.pivot"],
@@ -142,7 +142,7 @@ export const TABLE_DEFINITION = {
       widget: "numberInput",
       default: 1,
       isValid: (_series: Series, settings: VisualizationSettings) =>
-        settings["table.freeze_rows_count"] >= 1,
+        (settings["table.freeze_rows_count"] ?? 0) >= 1,
       getHidden: (series: Series, settings: ComputedVisualizationSettings) =>
         !settings["table.freeze_rows"] || isPivoted(series, settings),
       readDependencies: ["table.freeze_rows", "table.pivot"],

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import _ from "underscore";
 
 import { isNotNull } from "metabase/utils/types";
@@ -260,8 +259,8 @@ const funnelToPie = (
     columnValuesMapping,
     settings: {
       ...otherSettings,
-      "pie.metric": metric,
-      "pie.dimension": dimension,
+      "pie.metric": metric ?? undefined,
+      "pie.dimension": dimension ?? undefined,
     },
   };
 };

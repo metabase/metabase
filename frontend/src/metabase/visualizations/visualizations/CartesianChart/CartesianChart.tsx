@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import type { EChartsType } from "echarts/core";
 import React, {
   type MouseEvent,
@@ -246,7 +245,7 @@ function CartesianChartInner(props: VisualizationProps) {
     >
       {showTitle && (
         <LegendCaption
-          title={settings["card.title"] ?? card.name}
+          title={settings["card.title"] ?? card.name ?? ""}
           description={description}
           icon={headerIcon}
           actionButtons={actionButtons}

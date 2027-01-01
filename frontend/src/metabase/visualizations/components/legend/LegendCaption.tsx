@@ -29,7 +29,7 @@ const HREF_PLACEHOLDER = "#";
 interface LegendCaptionProps {
   className?: string;
   title: string;
-  description?: string;
+  description?: string | null;
   getHref?: () => string | undefined;
   icon?: IconProps | null;
   actionButtons?: React.ReactNode;

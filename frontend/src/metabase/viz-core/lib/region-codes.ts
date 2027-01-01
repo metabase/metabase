@@ -14,7 +14,10 @@ const stateNamesMap = new Map(
  *
  * Currently transforms US state names to state codes for the "us_states" region map, and just lowercases all others.
  */
-export function getCanonicalRowKey(key: RowValue, region?: string): string {
+export function getCanonicalRowKey(
+  key: RowValue,
+  region?: string | null,
+): string {
   const normalizedKey = String(key).toLowerCase();
   // State names and codes don't overlap, so for us_states (which expects codes) we map any name to its code.
   if (region === "us_states" && stateNamesMap.has(normalizedKey)) {

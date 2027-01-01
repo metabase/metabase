@@ -138,17 +138,14 @@ export function getLinkTargets(settings?: VisualizationSettings) {
     .map(mapLinkedEntityToEntityQuery);
 }
 
-function hasLinkedQuestionOrDashboard({
-  type,
-  linkType,
-}: {
-  type?: ClickBehavior["type"];
-  linkType?: EntityCustomDestinationClickBehavior["linkType"];
-} = {}) {
-  if (type === "link") {
-    return linkType === "question" || linkType === "dashboard";
-  }
-  return false;
+function hasLinkedQuestionOrDashboard(
+  clickBehavior: ClickBehavior | undefined,
+): clickBehavior is EntityCustomDestinationClickBehavior {
+  return (
+    clickBehavior?.type === "link" &&
+    (clickBehavior.linkType === "question" ||
+      clickBehavior.linkType === "dashboard")
+  );
 }
 
 function mapLinkedEntityToEntityQuery(

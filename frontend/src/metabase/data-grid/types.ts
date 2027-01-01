@@ -121,7 +121,7 @@ export interface ColumnOptions<TRow extends RowData, TValue = unknown> {
   enableResizing?: boolean;
 
   /** Function to determine background color for cells */
-  getBackgroundColor?: (value: TValue, rowIndex: number) => string;
+  getBackgroundColor?: (value: TValue, rowIndex: number) => string | undefined;
 
   /** Function to format cell values for display */
   formatter?: CellFormatter<TValue>;
@@ -144,7 +144,7 @@ export interface RowIdColumnOptions {
   variant: RowIdVariant;
 
   /** Function to determine background color for the ID cells */
-  getBackgroundColor?: (rowIndex: number) => string;
+  getBackgroundColor?: (rowIndex: number) => string | undefined;
 }
 
 export interface DataGridTheme {

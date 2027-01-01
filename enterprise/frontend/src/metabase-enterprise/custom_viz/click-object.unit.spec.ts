@@ -1,11 +1,14 @@
 import type { ClickObject } from "metabase/visualizations/types";
+import type { VisualizationSettings } from "metabase-types/api";
 import { createMockColumn } from "metabase-types/api/mocks";
 
 import { type PluginClickObject, toHostClickObject } from "./click-object";
 
 describe("toHostClickObject", () => {
   const column = createMockColumn({ name: "count" });
-  const settings = { click_behavior: { type: "crossfilter" } };
+  const settings: VisualizationSettings = {
+    click_behavior: { type: "crossfilter" },
+  };
 
   it("keeps the documented click fields", () => {
     const element = document.createElement("div");

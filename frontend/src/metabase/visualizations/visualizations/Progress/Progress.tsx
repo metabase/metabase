@@ -1,10 +1,10 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import cx from "classnames";
 import { type MouseEvent, useCallback, useEffect, useRef } from "react";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
 import { Flex, Icon } from "metabase/ui";
+import { color } from "metabase/ui/colors";
 import { assignLazily } from "metabase/utils/merge-lazily";
 import { checkNotNull } from "metabase/utils/types";
 import { formatValue } from "metabase/value-formatting";
@@ -72,7 +72,7 @@ function ProgressComponent(props: VisualizationProps) {
   const metrics = calculateProgressMetrics(value, goal);
   const { hasValidValue, hasValidGoal, barPercent, arrowPercent } = metrics;
 
-  const mainColor = settings["progress.color"];
+  const mainColor = settings["progress.color"] ?? color("accent1");
   const colors = getProgressColors(mainColor, value, goal);
   const progressColor = colors.foreground;
   const restColor = colors.background;

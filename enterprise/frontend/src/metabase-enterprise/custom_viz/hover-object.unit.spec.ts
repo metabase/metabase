@@ -1,10 +1,13 @@
+import type { VisualizationSettings } from "metabase-types/api";
 import { createMockColumn } from "metabase-types/api/mocks";
 
 import { type PluginHoverObject, toHostHoverObject } from "./hover-object";
 
 describe("toHostHoverObject", () => {
   const column = createMockColumn({ name: "count" });
-  const settings = { click_behavior: { type: "crossfilter" } };
+  const settings: VisualizationSettings = {
+    click_behavior: { type: "crossfilter" },
+  };
 
   it("keeps the documented hover fields with the host settings", () => {
     const element = document.createElement("div");
