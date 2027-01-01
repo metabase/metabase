@@ -26,13 +26,25 @@ export function updateStartOfWeek(
 MetabaseSettings.on("start-of-week", updateStartOfWeek);
 
 function setLanguage(translationsObject: LocaleDataWithLanguage): void {
-  const locale = translationsObject.headers.language;
-  addMsgIds(translationsObject);
-
-  // add and set locale with ttag
-  addLocale(locale, translationsObject);
+  const locale = addTtagLocale(translationsObject);
   // eslint-disable-next-line react-hooks/rules-of-hooks
   useLocale(locale);
+}
+
+// Registers a catalogue with ttag and returns its locale name.
+//
+// When the catalogue has a `language` header, ttag ignores its `Plural-Forms` header and picks
+// plural forms with the rule the `plural-forms` package bundles for that language. Our
+// catalogues list their forms in the order of their own `Plural-Forms` header, and for some
+// languages the two disagree: Slovenian catalogues list "one, two, few, other", the bundled rule
+// puts "other" first, so every Slovenian plural came out one form off ("1 vrstice", "5 vrstica").
+// Hand ttag the catalogue without `language`, so the header the translations were written
+// against decides. The original object keeps `language` for `siteLocale`.
+function addTtagLocale(translationsObject: LocaleDataWithLanguage): string {
+  const { language, ...headers } = translationsObject.headers;
+  addMsgIds(translationsObject);
+  addLocale(language, { ...translationsObject, headers });
+  return language;
 }
 
 const ARABIC_LOCALES = ["ar", "ar-sa"];
@@ -158,8 +170,7 @@ export function siteLocale(): string | undefined {
 export function registerSiteLocalization(
   translationsObject: LocaleDataWithLanguage,
 ): void {
-  addMsgIds(translationsObject);
-  addLocale(translationsObject.headers.language, translationsObject);
+  addTtagLocale(translationsObject);
   window.MetabaseSiteLocalization = translationsObject;
 }
 
