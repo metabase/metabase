@@ -4,11 +4,13 @@
    that can be analyzed with JDK Mission Control or other JFR tools."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.config.core :as config]
+   [metabase.global-system.system :as global-system]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
-   (java.nio.file Files Path)
+   (java.nio.file Files LinkOption Path)
    (java.nio.file.attribute FileAttribute)
    (java.time LocalDateTime)
    (java.time.format DateTimeFormatter)
@@ -38,6 +40,15 @@
        (.format (LocalDateTime/now) timestamp-formatter)
        ".jfr"))
 
+(defn- unused-output-file
+  "The path in `dir-path` for a new timestamped JFR file, numbered if one from the same second exists."
+  ^Path [^Path dir-path]
+  (let [filename (generate-timestamped-filename)
+        base     (str/replace filename #"\.jfr$" "")]
+    (->> (cons filename (map #(str base "-" % ".jfr") (iterate inc 2)))
+         (map (fn [^String candidate] (.resolve dir-path candidate)))
+         (m/find-first (fn [^Path path] (not (Files/exists path (into-array LinkOption []))))))))
+
 (defn- resolve-output-path
   "Determine the output path for the JFR recording file.
    - `\"true\"` generates a timestamped filename like `metabase-20260115_143000.jfr`
@@ -50,10 +61,13 @@
     (.toAbsolutePath path)))
 
 (defn- save-rate-minutes
-  "Read the save rate from MB_MONITOR_PERFORMANCE_SAVE_RATE (in minutes), falling back to `default-minutes`."
+  "Read the save rate from MB_MONITOR_PERFORMANCE_SAVE_RATE (in minutes), falling back to `default-minutes`.
+  A value that is blank, as by default, or not a positive whole number also falls back."
   [default-minutes]
-  (or (config/config-int :mb-monitor-performance-save-rate)
-      default-minutes))
+  (let [minutes (some-> (config/config-str :mb-monitor-performance-save-rate) str/trim parse-long)]
+    (if (and minutes (pos? minutes))
+      minutes
+      default-minutes)))
 
 (defn- directory-mode?
   "Returns true if the setting value should be treated as a directory for rolling JFR files.
@@ -76,7 +90,12 @@
   [^Recording recording ^Path output-path interval-minutes]
   (let [executor (ScheduledThreadPoolExecutor. 1 (u/thread-factory "jfr-periodic-dump"))]
     (.scheduleAtFixedRate executor
-                          ^Runnable (fn [] (.dump recording output-path))
+                          ;; an exception would cancel the dumps that follow
+                          ^Runnable (fn []
+                                      (try
+                                        (.dump recording output-path)
+                                        (catch Throwable e
+                                          (log/warnf "Error during periodic performance dump: %s" (ex-message e)))))
                           interval-minutes
                           interval-minutes
                           TimeUnit/MINUTES)
@@ -94,6 +113,20 @@
     (.start recording)
     recording))
 
+(defn- rotate-recording!
+  "Replace the current recording with a new one, then dump the old one to a timestamped file in `dir-path`."
+  [^Path dir-path]
+  (let [new-recording                (create-recording!)
+        ;; before the dump, so a dump that fails leaves the new recording as the one to rotate or stop next
+        [^Recording old-recording _] (reset-vals! recording-atom new-recording)]
+    (try
+      (let [output-file (unused-output-file dir-path)]
+        (.stop old-recording)
+        (.dump old-recording output-file)
+        (log/infof "Performance info written to: %s" (str output-file)))
+      (finally
+        (.close old-recording)))))
+
 (defn- start-rolling-mode!
   "Start rolling directory mode. Every `interval-minutes`, dumps the current recording
    to a timestamped file in `dir-path` and starts a new recording. Data is only written
@@ -108,21 +141,77 @@
      executor
      ^Runnable (fn []
                  (try
-                   (let [^Recording old-recording @recording-atom
-                         ^String filename (generate-timestamped-filename)
-                         output-file (.resolve dir-path filename)
-                         new-recording (create-recording!)]
-                     (.stop old-recording)
-                     (.dump old-recording output-file)
-                     (.close old-recording)
-                     (reset! recording-atom new-recording)
-                     (log/infof "Performance info written to: %s" (str output-file)))
+                   (rotate-recording! dir-path)
                    (catch Throwable e
                      (log/warnf "Error during rolling performance dump: %s" (ex-message e)))))
      interval-minutes
      interval-minutes
      TimeUnit/MINUTES)
     (reset! dump-executor-atom executor)))
+
+(defn- stop-dump-executor!
+  "Stop the scheduled dumps, waiting a few seconds for one that is running."
+  []
+  (when-let [^ScheduledThreadPoolExecutor executor (first (reset-vals! dump-executor-atom nil))]
+    (.shutdown executor)
+    (when-not (.awaitTermination executor 5 TimeUnit/SECONDS)
+      (.shutdownNow executor))))
+
+(defn- stop-recording!
+  "Stops and closes the JFR recording if one is active."
+  []
+  ;; before the recording is read, since a rotation that is running can replace it
+  (try
+    (stop-dump-executor!)
+    (catch Throwable e
+      (log/warnf "Error stopping the performance dumps: %s" (ex-message e))))
+  (let [[^Path dir-path _]       (reset-vals! rolling-dir-atom nil)
+        [^Recording recording _] (reset-vals! recording-atom nil)]
+    (when recording
+      (try
+        (.stop recording)
+        ;; In rolling mode, dump the final partial recording before closing
+        (when dir-path
+          (.dump recording (unused-output-file dir-path)))
+        (log/info "Performance monitoring stopped")
+        (catch Throwable e
+          (log/warnf "Error stopping performance monitoring: %s" (ex-message e)))
+        (finally
+          (.close recording))))))
+
+(defn- start-recording!
+  "Start a JFR recording as `setting` asks, and return it.
+  If the start fails part way, stops what it started and rethrows."
+  [^String setting]
+  (try
+    (if (directory-mode? setting)
+      ;; Rolling directory mode: new file every 30 minutes
+      (let [^Path dir-path (.toAbsolutePath (Path/of setting (into-array String [])))]
+        (start-rolling-mode! dir-path (save-rate-minutes 30))
+        (log/infof "Performance monitoring started in rolling mode. Output directory: %s" (str dir-path)))
+      ;; Single file mode
+      (let [output-path (resolve-output-path setting)
+            parent-dir  (.getParent output-path)]
+        (when parent-dir
+          (Files/createDirectories parent-dir (into-array FileAttribute [])))
+        (let [recording (create-recording!)]
+          ;; recorded at once, so a failure below can stop it
+          (reset! recording-atom recording)
+          (.setDumpOnExit recording true)
+          (.setDestination recording output-path)
+          (start-periodic-dump! recording output-path (save-rate-minutes 5))
+          (log/infof "Performance monitoring started. Output file: %s" (str output-path)))))
+    (catch Throwable e
+      (stop-recording!)
+      (throw e)))
+  @recording-atom)
+
+;; The recording, as a global-system component, so halting the system stops it too.
+;; Startup starts it before any other component, the web server included, so the halt, which stops components in
+;; reverse start order unless their dependencies say otherwise, stops it after them, and it records the rest of the
+;; shutdown.
+(def ^:private recording-component
+  (global-system/mutable-component-handle ::recording (constantly nil)))
 
 (defn maybe-enable-monitoring!
   "If `MB_MONITOR_PERFORMANCE` is set, starts a JFR recording.
@@ -135,42 +224,13 @@
     (let [setting (config/config-str :mb-monitor-performance)]
       (when (and (not (str/blank? setting))
                  (not= "false" setting))
-        (if (directory-mode? setting)
-          ;; Rolling directory mode: new file every 30 minutes
-          (let [^Path dir-path (.toAbsolutePath (Path/of setting (into-array String [])))]
-            (start-rolling-mode! dir-path (save-rate-minutes 30))
-            (log/infof "Performance monitoring started in rolling mode. Output directory: %s" (str dir-path)))
-          ;; Single file mode
-          (let [output-path (resolve-output-path setting)
-                parent-dir  (.getParent output-path)]
-            (when parent-dir
-              (Files/createDirectories parent-dir (into-array FileAttribute [])))
-            (let [recording (create-recording!)]
-              (.setDumpOnExit recording true)
-              (.setDestination recording output-path)
-              (reset! recording-atom recording)
-              (start-periodic-dump! recording output-path (save-rate-minutes 5))
-              (log/infof "Performance monitoring started. Output file: %s" (str output-path)))))))
+        (global-system/start! recording-component #(start-recording! setting) (fn [_] (stop-recording!)))))
     (catch Throwable e
       (log/warnf "Failed to start performance monitoring: %s" (ex-message e)))))
 
 (defn stop-monitoring!
   "Stops and closes the JFR recording if one is active."
   []
-  (when-let [^Recording recording @recording-atom]
-    (try
-      (when-let [^ScheduledThreadPoolExecutor executor @dump-executor-atom]
-        (.shutdownNow executor)
-        (reset! dump-executor-atom nil))
-      (.stop recording)
-      ;; In rolling mode, dump the final partial recording before closing
-      (when-let [^Path dir-path @rolling-dir-atom]
-        (let [^String filename (generate-timestamped-filename)
-              output-file (.resolve dir-path filename)]
-          (.dump recording output-file))
-        (reset! rolling-dir-atom nil))
-      (.close recording)
-      (reset! recording-atom nil)
-      (log/info "Performance monitoring stopped")
-      (catch Throwable e
-        (log/warnf "Error stopping performance monitoring: %s" (ex-message e))))))
+  ;; a failed start registers nothing and stops what it began, but that stop can fail too and leave a recording set
+  (when-not (global-system/stop! recording-component)
+    (stop-recording!)))

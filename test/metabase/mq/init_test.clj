@@ -1,6 +1,8 @@
 (ns metabase.mq.init-test
   (:require
    [clojure.test :refer :all]
+   [metabase.global-system.system :as system]
+   [metabase.global-system.test-util :as global-system.tu]
    [metabase.mq.init :as mq.init]
    [metabase.startup.core :as startup]
    [metabase.task.core :as task]
@@ -53,3 +55,35 @@
       (mt/with-dynamic-fn-redefs [task/scheduler-disabled? (constantly false)]
         (is (thrown-with-msg? ExceptionInfo #"Invalid queue backend"
                               (startup/def-startup-validation! ::mq.init/MqBackendValidation)))))))
+
+(deftest shutdown-stops-what-a-failed-start-left-running-test
+  (testing "a start that throws registers nothing, but shutdown still stops the services it left running"
+    (let [handle @#'mq.init/mq-component
+          stops  (atom 0)]
+      (global-system.tu/with-root handle nil
+        (mt/with-dynamic-fn-redefs [mq.init/start! (fn [_] (throw (ex-info "worker pool not started" {})))
+                                    mq.init/stop!  (fn [& _] (swap! stops inc))]
+          (is (thrown-with-msg? ExceptionInfo #"worker pool not started"
+                                (startup/def-startup-logic! ::mq.init/MqStart)))
+          (is (false? (global-system.tu/halts? handle)))
+          (startup/def-shutdown-logic! ::mq.init/MqShutdown)
+          (is (= 1 @stops)))))))
+
+(deftest mq-starts-through-the-global-system-test
+  (testing "startup starts MQ through the global system, so a halt stops it, and shutdown stops and unregisters it"
+    (let [handle @#'mq.init/mq-component
+          stops  (atom 0)
+          halts? #(global-system.tu/halts? handle)]
+      (global-system.tu/with-root handle nil
+        (mt/with-dynamic-fn-redefs [mq.init/start! (constantly {:queue-be ::fake})
+                                    mq.init/stop!  (fn [& _] (swap! stops inc))]
+          (try
+            (startup/def-startup-logic! ::mq.init/MqStart)
+            (let [after-start {:halts? (halts?), :stops @stops}]
+              (startup/def-shutdown-logic! ::mq.init/MqShutdown)
+              (is (= {:after-start {:halts? true, :stops 0}
+                      :after-stop  {:halts? false, :stops 1}}
+                     {:after-start after-start
+                      :after-stop  {:halts? (halts?), :stops @stops}})))
+            (finally
+              (system/stop! handle))))))))
