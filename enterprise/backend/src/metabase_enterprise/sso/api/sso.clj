@@ -151,7 +151,7 @@
   (when-not (sso-settings/jwt-enabled-and-configured)
     (throw (ex-info "JWT authentication is not enabled"
                     {:status-code 400})))
-  {:session_token (jwt/jwt->session jwt request)})
+  (jwt/with-jwt-throttling (fn [] {:session_token (jwt/jwt->session jwt request)})))
 
 ;; POST /auth/sso/handle_slo
 ;;

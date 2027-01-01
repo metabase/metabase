@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.sso.settings :as sso-settings]
    [metabase.session.core :as session]
+   [metabase.settings.core :as setting]
    [metabase.sso.settings :as sso.settings]
    [metabase.sso.test-helpers :as sso.test-helpers]
    [metabase.test :as mt]
@@ -12,6 +13,7 @@
 (use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private default-idp-uri "http://test.idp.metabase.com")
+(def ^:private jwt-secret "0123456789abcdef0123456789abcdef")
 (def ^:private default-idp-cert (slurp "test_resources/sso/auth0-public-idp.cert"))
 
 (deftest get-saml-settings-token-features-test
@@ -194,7 +196,7 @@
     (doseq [feature? [true false]]
       (mt/with-premium-features #{:sso-jwt}
         (tu/with-temporary-setting-values [jwt-identity-provider-uri default-idp-uri
-                                           jwt-shared-secret         "01234"
+                                           jwt-shared-secret         jwt-secret
                                            jwt-attribute-email       "not default email"
                                            jwt-attribute-firstname   "not default first_name"
                                            jwt-attribute-lastname    "not default last_name"
@@ -205,7 +207,7 @@
           (mt/with-premium-features (if feature? #{:sso-jwt} #{})
             (is (= (if feature? default-idp-uri nil)
                    (sso-settings/jwt-identity-provider-uri)))
-            (is (= (if feature? "01234" nil)
+            (is (= (if feature? jwt-secret nil)
                    (sso-settings/jwt-shared-secret)))
             (is (= (if feature? "not default email" "email")
                    (sso-settings/jwt-attribute-email)))
@@ -221,6 +223,35 @@
                    (sso-settings/jwt-group-mappings)))
             (is (= (if feature? true false)
                    (sso-settings/jwt-enabled)))))))))
+
+(deftest jwt-shared-secret-test
+  (mt/with-premium-features #{:sso-jwt}
+    (testing "The admin form gets the minimum key length in the setting description"
+      (mt/with-test-user :crowberto
+        (is (re-find #"at least 32 bytes in UTF-8"
+                     (some #(when (= :jwt-shared-secret (:key %)) (:description %)) (setting/writable-settings))))))
+    (mt/with-temporary-raw-setting-values [jwt-shared-secret "legacy"]
+      (testing "Existing short keys survive unchanged and masked saves"
+        (sso-settings/jwt-shared-secret! "legacy")
+        (sso-settings/jwt-shared-secret! (setting/obfuscate-value "legacy"))
+        (is (= "legacy" (sso-settings/jwt-shared-secret))))
+      (testing "New and rotated keys need 32 UTF-8 bytes, regardless of format"
+        (let [key-31 (str (apply str (repeat 15 "é")) "x")
+              key-32 (str key-31 "!")]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"32 bytes"
+                                (sso-settings/jwt-shared-secret! key-31)))
+          (is (= "legacy" (sso-settings/jwt-shared-secret)))
+          (sso-settings/jwt-shared-secret! nil)
+          (is (nil? (sso-settings/jwt-shared-secret)))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"32 bytes"
+                                (sso-settings/jwt-shared-secret! key-31)))
+          (sso-settings/jwt-shared-secret! key-32)
+          (is (= key-32 (sso-settings/jwt-shared-secret))))))))
+
+(deftest jwt-sso-throttle-burst-test
+  (doseq [[raw expected] [[nil 3] ["1" 1] ["10" 10] ["0" 3] ["-1" 3] ["3.5" 3] ["invalid" 3]]]
+    (mt/with-temp-env-var-value! [mb-jwt-sso-throttle-burst raw]
+      (is (= expected (setting/get :jwt-sso-throttle-burst))))))
 
 (deftest set-jwt-settings-token-features-test
   (testing "Setting JWT settings should error without the :sso-jwt feature flag enabled"
@@ -313,7 +344,7 @@
   (testing "sso-source-enabled? for JWT"
     (mt/with-premium-features #{:sso-jwt}
       (tu/with-temporary-setting-values [jwt-identity-provider-uri default-idp-uri
-                                         jwt-shared-secret         "01234"
+                                         jwt-shared-secret         jwt-secret
                                          jwt-enabled               true]
         (testing "returns true when JWT is configured, enabled, and licensed"
           (is (true? (sso.settings/sso-source-enabled? :jwt))))
@@ -347,7 +378,7 @@
     (testing "true when JWT is enabled and configured"
       (mt/with-premium-features #{:sso-jwt}
         (tu/with-temporary-setting-values [jwt-identity-provider-uri default-idp-uri
-                                           jwt-shared-secret         "01234"
+                                           jwt-shared-secret         jwt-secret
                                            jwt-enabled               true]
           (is (true? (sso-settings/other-sso-enabled?))))))
     (testing "false when only Slack Connect is enabled (UXW-3940 regression)"

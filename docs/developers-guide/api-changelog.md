@@ -62,6 +62,11 @@ nav: false
   the MFA settings must send a session; clients that read `session-cookie-samesite` must use an admin's credentials.
   This change is backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
 
+- JWT single sign-on (Pro and Enterprise plans)
+
+  - `PUT /api/setting/jwt-shared-secret` and `PUT /api/setting` now return `400 Bad Request` if you set or replace `jwt-shared-secret` with a key shorter than 32 bytes in UTF-8. Existing keys keep working.
+  - By default, each Metabase process allows three JWT signature failures per IP address across `GET /auth/sso`, `POST /auth/sso`, and `POST /auth/sso/to_session`. Metabase restores one attempt per minute. At the limit, even valid JWTs from that address get `429 Too Many Requests`. Wait the number of seconds in the `Retry-After` header before retrying.
+
 - With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
   with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled". This change is
   backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.

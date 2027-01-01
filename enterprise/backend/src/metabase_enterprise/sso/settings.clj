@@ -232,14 +232,42 @@ on your IdP, this usually looks something like `http://www.example.com/141xkex60
                 (setting/set-value-of-type! :string :jwt-identity-provider-uri new-value)))
 
 (defsetting jwt-shared-secret
-  (deferred-tru (str "String used to seed the private key used to validate JWT messages."
-                     " "
-                     "A hexadecimal-encoded 256-bit key (i.e., a 64-character string) is strongly recommended."))
+  (deferred-tru (str "New and replacement keys must be at least 32 bytes in UTF-8. "
+                     "Metabase generates a random 64-character hexadecimal key."))
+  :doc        (str "Use the same key in Metabase and your identity provider. "
+                   "If you set `MB_JWT_SHARED_SECRET` directly, Metabase doesn't check the key length.")
   :sensitive? true
   :encryption :when-encryption-key-set
   :type       :string
   :feature    :sso-jwt
-  :audit      :no-value)
+  :audit      :no-value
+  :setter     (fn [secret]
+                (when-not (or (nil? secret)
+                              (and (string? secret)
+                                   (or (empty? secret)
+                                       (>= (u/string-byte-count secret) 32)
+                                       (setting/obfuscated-value? secret)
+                                       (= secret (setting/db-stored-value :jwt-shared-secret)))))
+                  (throw (ex-info (tru "The JWT shared secret must be at least 32 bytes in UTF-8.")
+                                  {:status-code 400})))
+                (setting/set-value-of-type! :string :jwt-shared-secret secret)))
+
+(def ^:private default-jwt-sso-throttle-burst 3)
+
+(defsetting jwt-sso-throttle-burst
+  "Maximum number of signature failures per IP address for JWT single sign-on. Metabase restores one attempt per minute."
+  :doc        (str "If the value isn't a positive integer, Metabase uses the default. "
+                   "Each Metabase process counts failures independently and clears its counters on restart. "
+                   "Once an IP address reaches the limit, Metabase returns `429` even for valid JWTs from that address. "
+                   "Wait the number of seconds in the `Retry-After` header before retrying.")
+  :type       :positive-integer
+  :visibility :internal
+  :setter     :none
+  :export?    false
+  :default    default-jwt-sso-throttle-burst
+  :getter     (fn []
+                (let [burst (some-> (setting/env-var-value :jwt-sso-throttle-burst) parse-long)]
+                  (if (pos-int? burst) burst default-jwt-sso-throttle-burst))))
 
 (defsetting jwt-attribute-email
   (deferred-tru "Key to retrieve the JWT user''s email address")

@@ -3,15 +3,18 @@
    [buddy.sign.jwt :as jwt]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.sso.providers.jwt :as providers.jwt]
    [metabase.channel.email.messages :as messages]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.request.core :as request]
-   [metabase.server.instance :as server.instance]
    [metabase.session.core :as session]
+   [metabase.sso.test-helpers :as sso.test-helpers]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
    [metabase.util :as u]
    [metabase.util.random :as u.random]
+   [metabase.util.throttle :as u.throttle]
    [ring.util.codec :as codec]))
 
 (set! *warn-on-reflection* true)
@@ -110,8 +113,9 @@
       [jwt-enabled true
        jwt-identity-provider-uri "http://test.idp.metabase.com"
        jwt-shared-secret default-jwt-secret
-       site-url (format "http://localhost:%s" (server.instance/server-port))]
-      (f))))
+       site-url (sso.test-helpers/localhost-site-url)]
+      (mc/with-bindings {@#'providers.jwt/buckets (#'providers.jwt/signature-buckets)}
+        (f)))))
 
 (defn- create-valid-jwt-token
   ([]
@@ -124,6 +128,73 @@
                          :iat now
                          :exp (+ now 3600)}]
      (jwt/sign (merge default-claims claims) default-jwt-secret))))
+
+(deftest jwt-signature-throttle-test
+  (binding [client/*url-prefix* ""]
+    (with-jwt-settings!
+      (fn []
+        (let [now     (atom 0)
+              ip      {:request-options {:headers {"x-forwarded-for" "192.0.2.1"}}}
+              other   {:request-options {:headers {"x-forwarded-for" "192.0.2.2"}}}
+              token   (create-valid-jwt-token)
+              wrong   (jwt/sign {:email "test@example.com"} "wrong-secret")
+              blocked (fn [method path]
+                        (let [args (if (= method :get) [:jwt token] [{:jwt token}])
+                              resp (apply client/client-full-response method 429 path ip args)]
+                          (is (= {:message "Too many requests."} (:body resp)))
+                          (get-in resp [:headers "Retry-After"])))]
+          (mt/with-dynamic-fn-redefs [u.throttle/now-ms (fn [] @now)]
+            (testing "Malformed tokens are rejected before signature verification and do not spend attempts"
+              (let [calls      (atom 0)
+                    non-object (u/encode-base64 "[]")]
+                (mt/with-dynamic-fn-redefs [jwt/unsign (fn [& _] (swap! calls inc) {})]
+                  (doseq [bad ["invalid" "a.b.c" (str token ".extra") (str/replace token #"\.[^.]+$" ".AA")
+                               (str/replace token #"^[^.]+" non-object)
+                               (str/replace token #"\.[^.]+\." (str "." non-object "."))
+                               (str/replace token #"\.[^.]+\." ".bm90LWpzb24.")]]
+                    (client/client :get 401 "/auth/sso" ip :jwt bad)
+                    (client/client :post 401 "/auth/sso" ip {:jwt bad})
+                    (client/client :post 401 "/auth/sso/to_session" ip {:jwt bad})))
+                (is (zero? @calls))))
+            (testing "Correctly signed expired or incomplete tokens do not spend attempts"
+              (doseq [bad [(create-valid-jwt-token {:exp 1}) (jwt/sign {} default-jwt-secret)]]
+                (client/client :post 401 "/auth/sso/to_session" ip {:jwt bad})))
+            (testing "All three routes count signature failures per IP regardless of unverified claims"
+              (client/client :get 401 "/auth/sso" ip :jwt wrong)
+              (client/client :post 401 "/auth/sso" ip {:jwt (jwt/sign {:exp 1} "wrong-secret")})
+              (client/client :post 401 "/auth/sso/to_session" ip {:jwt (jwt/sign {} "wrong-secret")})
+              (mt/with-dynamic-fn-redefs [jwt/unsign (fn [& _] (is false "Blocked JWTs must not be verified"))]
+                (is (= "60" (blocked :get "/auth/sso"))))
+              (is (= "60" (blocked :post "/auth/sso")))
+              (is (= "60" (blocked :post "/auth/sso/to_session")))
+              (client/client :get 302 "/auth/sso" ip)
+              (client/client :post 200 "/auth/sso/to_session" other {:jwt token}))
+            (testing "A blocked retry does not postpone the next attempt"
+              (reset! now 59999)
+              (is (= "1" (blocked :get "/auth/sso")))
+              (reset! now 60000)
+              (client/client :post 200 "/auth/sso/to_session" ip {:jwt token})
+              (client/client :get 401 "/auth/sso" ip :jwt wrong)
+              (is (= "60" (blocked :post "/auth/sso/to_session"))))))))))
+
+(deftest jwt-signature-throttle-concurrency-test
+  (with-jwt-settings!
+    (fn []
+      (mt/with-temp-env-var-value! [mb-jwt-sso-throttle-burst "2"]
+        (mt/with-log-messages-for-level [messages [metabase-enterprise.sso.providers.jwt :warn]]
+          (let [wrong (jwt/sign {:email "test@example.com"} "wrong-secret")
+                start (promise)
+                attempt (fn []
+                          (future
+                            @start
+                            (try
+                              (#'providers.jwt/verify-sso-jwt! wrong "192.0.2.3")
+                              (catch clojure.lang.ExceptionInfo e
+                                (:status-code (ex-data e))))))
+                attempts (vec (repeatedly 6 attempt))]
+            (deliver start true)
+            (is (= {401 2, 429 4} (frequencies (map #(deref % 5000 :timeout) attempts))))
+            (is (= 1 (count (messages))) "Log once when the IP reaches the limit")))))))
 
 (deftest jwt-to-session-test
   (testing "POST /auth/sso/to_session"
