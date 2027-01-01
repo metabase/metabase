@@ -13,5 +13,29 @@ input:
   base: cd61a0fd254bba74134535e34efa4a2c93fe8132
   head: 4975a70aa80f51ebde523832afd8c5840034380e
   screenshots: []
-expect: []
-reject: []
+expect:
+  - id: page-wrong-form
+    severity: should fix
+    note: "Kind: design"
+    what: >-
+      The page at /data-studio/actions/:id takes the pattern of the side column of the Metric and Published Tables
+      detail pages and stretches it to a full-width page. It needs a redesign, or should be a side panel.
+  - id: alert-fill-near-card-fill
+    severity: nit
+    note: "Kind: review"
+    what: >-
+      The Alert variant used has a fill close to that of the gray cards on the page without being the same.
+  - id: sentence-fragment
+    severity: should fix
+    note: "Kind: review"
+    what: "\"Without one, the service's.\" is a fragment, not a complete sentence."
+  - id: body-json-well
+    severity: should fix
+    note: "Kind: review"
+    what: 'The "Body" section has a well that only ever says "JSON" beside an icon, which serves no purpose.'
+reject:
+  - id: gray-on-gray-cards
+    what: The gray cards that hold the page's sections flagged for sitting gray on gray.
+    why: >-
+      It is an established pattern for supporting information in the side margin of the Metric and Published Tables
+      detail pages.

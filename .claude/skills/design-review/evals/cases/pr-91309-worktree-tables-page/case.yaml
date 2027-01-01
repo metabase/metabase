@@ -13,5 +13,24 @@ input:
   base: 2ef66c31a636ba1a5df1857c29fc327c3f673781
   head: 1f53d491225f67c5a98d94d5169adeb3c6d3e151
   screenshots: []
-expect: []
+expect:
+  - id: replacement-table-truncated
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      The "Replacement table" column is truncated though the table scrolls sideways. It is the crucial information
+      in this table and should be shown in full.
+  - id: empty-state-text-too-long
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      The text in the empty state of the "Worktree tables" tab is too long. It should be three lines at most, and
+      ideally two.
+  - id: empty-state-destinations-not-links
+    principle: An empty state says what the thing is and gives the next step
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      The empty state tells the user where to go to use the feature, and the pages it names are not links.
 reject: []

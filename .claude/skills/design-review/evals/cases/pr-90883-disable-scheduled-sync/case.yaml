@@ -13,5 +13,16 @@ input:
   base: 20ac13d6f4dd3d55b8f6fc13f5a702b2d8e62546
   head: 0d51559b7f76aa08692ff4f35a14a46751eb9c78
   screenshots: []
-expect: []
+expect:
+  - id: sync-scan-not-grouped
+    severity: should fix
+    note: "Kind: review"
+    what: >-
+      "Database syncing" and "Scanning for Filter Values" belong to the "Choose when syncs and scans happen" setting
+      and should be indented under it or otherwise grouped with it.
+  - id: filter-values-title-case
+    principle: Sentence case everywhere
+    severity:
+    what: '"Scanning for Filter Values" should be in sentence case.'
+    note: The designer ruled this a nit "outside the scope of these changes". It counts when raised in any section.
 reject: []
