@@ -394,6 +394,12 @@
                     "Call `document_schema_collect`, then retry with the `database_id` it returns.")
                (:output result)))))))
 
+(deftest ^:parallel tool-description-names-its-own-arguments-test
+  (testing "the description names the arguments that only this tool has, since no skill does"
+    (let [{:keys [description]} (tools/declaration document-tools/document-construct-model-chart-tool)]
+      (is (str/includes? description "`name` is a short name for the chart"))
+      (is (str/includes? description "`viz_settings` (required) has the chart type")))))
+
 (deftest document-construct-model-chart-tool-test
   (testing "builds chart draft payload from a query on a model"
     (let [mp (mt/metadata-provider)]

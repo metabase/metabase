@@ -3637,6 +3637,48 @@
           (is (true? (:agent-error? (ex-data e))))
           (is (= :post-agg-filter-needs-multi-stage (:error (ex-data e)))))))))
 
+(deftest ^:parallel split-post-agg-needs-a-column-name-test
+  (testing "a filter on `count` splits only when the tool can derive a different column name for each aggregation"
+    (let [total   ["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]
+          user-id ["field" {} ["Sample" "PUBLIC" "ORDERS" "USER_ID"]]
+          tax     ["field" {} ["Sample" "PUBLIC" "ORDERS" "TAX"]]
+          small   ["<" {} total 50]
+          repaired (fn [beside]
+                     (repair/repair trivial-mp
+                                    {"lib/type" "mbql/query"
+                                     "database" "Sample"
+                                     "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                                  "source-table" ["Sample" "PUBLIC" "ORDERS"]
+                                                  "aggregation"  (into [["count" {}]] beside)
+                                                  "breakout"     [["field" {} ["Sample" "PUBLIC" "ORDERS" "PRODUCT_ID"]]]
+                                                  "filters"      [[">" {} ["aggregation" {} 0] 10]]}]}))]
+      ;; each case has the aggregations beside `count`, as [operator & args]
+      (doseq [beside [[["share" small]]
+                      [["sum-where" total small]]
+                      [["/" ["sum" {} total] ["distinct" {} user-id]]]
+                      [["-" ["sum" {} total] ["sum" {} tax]]]
+                      [["metric" "aB3cD4eF5gH6iJ7kL8mN9"]]
+                      [["measure" "aB3cD4eF5gH6iJ7kL8mN9"]]
+                      [["distinct" user-id]]
+                      [["sum" total] ["sum" tax]]]]
+        (testing (mapv first beside)
+          (testing "without a `name`"
+            (is (= :post-agg-filter-needs-multi-stage
+                   (try
+                     (repaired (for [[head & args] beside]
+                                 (into [head {}] args)))
+                     :not-refused
+                     (catch clojure.lang.ExceptionInfo e
+                       (:error (ex-data e)))))))
+          (testing "with a `name`"
+            (let [stages (get (repaired (map-indexed (fn [i [head & args]]
+                                                       (into [head {"name" (str "beside_" i)}] args))
+                                                     beside))
+                              "stages")]
+              (is (= 2 (count stages)))
+              (is (= [[">" {} ["field" {} "count"] 10]]
+                     (get-in stages [1 "filters"]))))))))))
+
 (deftest ^:parallel split-post-agg-no-trigger-when-no-agg-ref-test
   (testing "stage with aggregation but no agg-ref-filter is left alone"
     (let [q {"lib/type" "mbql/query"

@@ -9,20 +9,9 @@ priority: 60
 
 Construct a Metabase MBQL 5 query as a JSON object describing the query shape. Metabase validates, repairs, and resolves it.
 
-> Advanced topics — joins, implicit joins, multi-stage queries, `source-card`, metrics, measures/segments, expressions, and aggregation references — are in the **construct-notebook-query-advanced** skill. The full operator/function catalogs are in **construct-notebook-query-operators**. Load those skills when you need them.
+> Explicit joins, several stages and custom columns are in the **construct-notebook-query-joins** skill. Metrics, measures, segments and `source-card` are in **construct-notebook-query-metrics**. The full operator lists are in **construct-notebook-query-operators**. Load one only when you need it.
 
 `run_query`, when it is offered, takes this `query` for a question that asks for values: it returns the rows, and shows the user a chart too when you pass `chart`. `construct_notebook_query` takes it for a query whose values your answer does not state.
-
-The arguments of `construct_notebook_query`:
-- `query`: a JSON **object** (never a quoted string). The target database is inferred from the first stage's `source-table` (or `source-card`) — use the **exact** database name reported by search / `read_resource` / metadata tools.
-- `title`: required — a short, human-friendly name for the query, written like a saved-question name.
-- `description`: required — a short description of what the query returns.
-- `visualization`: optional `{"chart_type": "bar"}` (sibling of `query`, never embedded inside it).
-- `show_chart`: offered only when you can read the results with `run_query`, and then required. Pass `false` only for a query that you must build here but not show the user.
-
-> The Slackbot variant of this tool has a different contract: `reasoning` is **required**, `title` is optional and there's no `description`; it uses `display` (a Slack-specific visualization-type enum) instead of `visualization`. See the Slackbot system prompt for its exact argument set.
-
-> `document_construct_model_chart` takes the same `query`, with `name` instead of `title` and a required `viz_settings` instead of `visualization`.
 
 ## Minimal example — count of orders by month
 
@@ -102,6 +91,31 @@ Aggregation (on a field, plus `count`):
                 ["count", {}]]
 ```
 
+More aggregations:
+
+- `["distinct", {}, <field>]`: the number of different values. Its column is named `count`.
+- `["count-where", {}, <condition>]`: the number of rows that match.
+- `["share", {}, <condition>]`: the fraction of rows that match. It has the percentage type, so 0.427 shows as 42.7%.
+- `["/", {"name": "revenue_per_customer", "display-name": "Revenue per customer"}, ["sum", {}, <field>], ["distinct", {}, <field>]]`: a ratio. Divide aggregations here, never in `expressions` of the same stage.
+
+Before you build a named rate or ratio, look for a metric or measure that defines it.
+
+`name` sets the column name, and `display-name` the label.
+
+A field of a related table needs no join when one foreign key reaches it. From `ORDERS`:
+
+```json
+"breakout": [["field", {}, ["Sample Database", null, "PRODUCTS", "CATEGORY"]]]
+```
+
+Filter on an aggregation by its index, for example "more than 10 orders". The tool moves the filter to a second stage:
+
+```json
+"filters": [[">", {}, ["aggregation", {}, 0], 10]]
+```
+
+If that stage also has `order-by`, `limit` or `fields`, write the two stages yourself. In both cases, give each aggregation its own `name`.
+
 Breakout with temporal bucket:
 
 ```json
@@ -138,8 +152,7 @@ Anti-hallucination:
 - **For multi-value categorical filters, use `in` / `not-in`**, not `=` with a list literal. The tool rewrites the list form, but write canonical: `["in", {}, <field>, "a", "b"]`.
 - **Extracted quarter values are numbers `1, 2, 3, 4`**, never strings like `"Q1"`.
 - **Don't breakout on the same underlying field twice** in one stage. If you breakout by `{"temporal-unit": "month"}`, do not also breakout by the raw field.
-- **`visualization` is a sibling of `query`**, never embedded inside it.
+- **The chart type goes in an argument next to `query`**, never inside it.
 - **Ordering by an inline aggregation must match an `aggregation:` entry exactly** (same op, same args). If unsure, use `["aggregation", {}, <0-based-idx>]`.
 - **Never write `metabase://...` URIs as `source-table` or `source-card` values.** Those URIs are for `read_resource`, not for query sources.
 - **Never write `[aggregate, ...]`, `[filter, ...]`, `[order-by, ...]`, `[breakout, ...]`, `[limit, ...]` as clause heads** — those are stage *container keys*, not clauses. Place inner clauses directly inside the stage's `aggregation:` / `filters:` / etc. arrays.
-- Common typos (`count-if`, `variance`, `stddev-pop`, `count-distinct`, `dayofweek`, `hour-of-day`, `month-of-year`, `quarter-of-year`, `temporal-diff`, `relative-date`) are auto-corrected, but write the canonical name (`count-where`, `var`, `stddev`, `distinct`, `get-day-of-week`, `get-hour`, `get-month`, `get-quarter`, `datetime-diff`, `relative-datetime`) so the tool output matches what later inspection will show.

@@ -25,6 +25,7 @@
    [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.links :as links]
    [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.skills :as skills]
    [metabase.metabot.test-util :as test-util]
    [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.core :as tools]
@@ -4606,3 +4607,101 @@
                 (is (= (take 5 (sort > (map value every-user)))
                        (map value (rows {"order-by" [["desc" {} (distinct-of unit)]]
                                          "limit"    5}))))))))))))
+
+(defn- core-skill-examples
+  "The JSON examples in `text`, the body of the `construct-notebook-query-core` skill, on the database `db-name`.
+
+  `:blocks` has the fenced examples: a whole query, or the keys of one stage. `:aggregations` has the aggregation
+  clauses of the bulleted list, with a column of ORDERS in place of `<field>` and a filter on it in place of
+  `<condition>`."
+  [text db-name]
+  (let [total   "[\"field\", {}, [\"Sample Database\", null, \"ORDERS\", \"TOTAL\"]]"
+        example (fn [s]
+                  (-> s
+                      (str/replace "<field>" total)
+                      (str/replace "<condition>" (str "[\"<\", {}, " total ", 50]"))
+                      (str/replace "\"Sample Database\"" (json/encode db-name))))]
+    {:blocks       (for [[_ block] (re-seq #"(?s)```json\n(.*?)\n```" text)
+                         ;; this block has only placeholders
+                         :when     (not (str/includes? block "<db-name>"))]
+                     (json/decode+kw (if (str/starts-with? block "{")
+                                       (example block)
+                                       (str "{" (example block) "}"))))
+     :aggregations (for [[_ clause] (re-seq #"(?m)^- `(\[\".*\])`: " text)]
+                     (json/decode+kw (example clause)))}))
+
+(deftest core-examples-build-test
+  (testing "each fenced example and each listed aggregation of the core skill builds and runs"
+    (let [db-name (:name (mt/db))
+          orders  (fn [column] ["field" {} [db-name nil "ORDERS" column]])
+          {:keys [blocks aggregations]} (core-skill-examples
+                                         (:body (skills/get-skill :construct-notebook-query-core)) db-name)
+          ;; the aggregation and the breakout let the `order-by` and aggregation filter examples stand in one stage
+          query   (fn [example]
+                    (if (:stages example)
+                      example
+                      {:lib/type "mbql/query"
+                       :stages   [(merge {:lib/type     "mbql.stage/mbql"
+                                          :source-table [db-name nil "ORDERS"]
+                                          :aggregation  [["count" {}]]
+                                          :breakout     [(orders "CREATED_AT")]}
+                                         example)]}))
+          output  (fn [example]
+                    (:structured-output
+                     (construct/execute-representations-query (query example) {:preprocess-check? true})))
+          build   (comp :query output)
+          ;; the only repairs that correct examples need; any other one means that the skill teaches a wrong shape
+          allowed #{"resolve-aggregation-ref-indexes" "resolve-implicit-joins" "split-post-agg-filters"}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (testing "the skill has an example of each common operation"
+          (is (= ["distinct" "count-where" "share" "/"] (map first aggregations)))
+          (is (some #{{:breakout [["field" {} [db-name nil "PRODUCTS" "CATEGORY"]]]}} blocks)
+              "a field of a related table, without a join")
+          (is (some #{{:filters [[">" {} ["aggregation" {} 0] 10]]}} blocks)
+              "a filter on an aggregation"))
+        (testing "the whole query has its `lib/type` markers, which the tool adds without a report"
+          (is (= [["mbql/query" ["mbql.stage/mbql"]]]
+                 (for [{:keys [stages] :as block} blocks
+                       :when                      stages]
+                   [(:lib/type block) (map :lib/type stages)]))))
+        (doseq [example (concat blocks (map #(hash-map :aggregation [%]) aggregations))]
+          (testing (pr-str example)
+            (let [{:keys [repairs], built :query} (output example)]
+              (is (= [] (remove allowed repairs)))
+              (is (=? {:status :completed} (qp/process-query built))))))
+        (testing "the aggregations give the columns that the skill describes"
+          (is (=? {"distinct"    {:name "count"}
+                   "count-where" {:name "count_where"}
+                   "share"       {:semantic-type :type/Percentage}
+                   "/"           {:name "revenue_per_customer", :display-name "Revenue per customer"}}
+                  (into {}
+                        (map (fn [clause]
+                               [(first clause) (last (lib/returned-columns (build {:aggregation [clause]})))]))
+                        aggregations))))
+        (testing "a filter on an aggregation moves to a second stage"
+          (is (=? {:stages [{:aggregation [[:count {}]]}
+                            {:filters [[:> {} [:field {} "count"] 10]]}]}
+                  (build {:filters [[">" {} ["aggregation" {} 0] 10]]}))))))))
+
+(deftest second-stage-reads-aggregations-by-name-test
+  (testing "with a `name` on each, a later stage reads the right one of two aggregations that both default to `count`"
+    (let [db-name  (:name (mt/db))
+          orders   (fn [opts column] ["field" opts [db-name nil "ORDERS" column]])
+          n-orders ["count" {:name "orders"}]
+          products ["distinct" {:name "products"} (orders {} "PRODUCT_ID")]]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (doseq [aggregations [[n-orders products] [products n-orders]]]
+          (testing (mapv first aggregations)
+            (is (= [[584 191]]
+                   (-> {:lib/type "mbql/query"
+                        :stages   [{:lib/type     "mbql.stage/mbql"
+                                    :source-table [db-name nil "ORDERS"]
+                                    :aggregation  aggregations
+                                    :breakout     [(orders {:temporal-unit "month"} "CREATED_AT")]}
+                                   {:lib/type    "mbql.stage/mbql"
+                                    :aggregation [["max" {} ["field" {} "orders"]]
+                                                  ["max" {} ["field" {} "products"]]]}]}
+                       (construct/execute-representations-query {:preprocess-check? true})
+                       (get-in [:structured-output :query])
+                       qp/process-query
+                       mt/rows)))))))))

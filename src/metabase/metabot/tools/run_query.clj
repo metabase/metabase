@@ -917,7 +917,7 @@
   (-> (walk/postwalk #(cond-> % (map? %) (dissoc :description))
                      (:json-schema (mc/properties construct/LLMQueryArgument)))
       (assoc :description (str "An MBQL 5 query as a JSON object, never a quoted string, in the same shape as the"
-                               " `query` of `construct_notebook_query`. Load the `construct-notebook-query-*` skills"
+                               " `query` of `construct_notebook_query`. Load the `construct-notebook-query-core` skill"
                                " for its rules."))))
 
 (def ^:private new-query-arg
