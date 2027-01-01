@@ -261,7 +261,7 @@
 
 (defn sqlglot-backend
   "The current backend when it is one of [[metabase.sql-parsing.core/backends]], else `:sqlglot`. Statement checks
-  always parse with sqlglot, so with Macaw selected they use the default sqlglot backend."
+  and [[join-steps]] always parse with sqlglot, so with Macaw selected they use the default sqlglot backend."
   []
   (let [backend (sql-tools.settings/current-parser-backend)]
     (if (sql-parsing/backends backend) backend :sqlglot)))
@@ -382,7 +382,7 @@
   A query whose joins cannot be counted this way returns `{:unsupported reason}`.
   When its sources could be read, it also has its `:from` and `:steps`, without `:sql`.
   A result with no `:steps` has `:unlisted-joins? true` if the query has a join anywhere, such as inside a CTE or a
-  branch of a UNION. The Macaw backend does not say.
+  branch of a UNION.
   A query whose FROM or JOIN clauses read a CTE or a derived table is refused as `:non-table-source`: a step leaves out
   the WITH clause, and a derived table has no table id to report counts against.
   A comma or CROSS join is a `:cross-join` step, and is refused as `:comma-join` when the query has a WHERE clause.
@@ -393,14 +393,12 @@
   The `:sql` of an inner or cross join returns one count; that of a LEFT, RIGHT or FULL join returns the rows of the
   chain first and the matched rows second.
 
-  With the Macaw backend, the steps are the ones the Transform Inspector built from Macaw's AST before sqlglot:
-  every source is a `:table`, a query with a subquery source is refused as `:unsupported-source` without its sources,
-  and a WITH clause is left out."
+  Parses with sqlglot whatever the parser backend."
   [driver       :- :keyword
    native-query :- :metabase.lib.schema/native-only-query]
-  (let [parser (sql-tools.settings/current-parser-backend)]
+  (let [parser (sqlglot-backend)]
     (metrics/with-operation-timing [parser "join-steps"]
-      (interface/join-steps-impl parser driver native-query))))
+      (sqlglot/join-steps parser driver native-query))))
 
 (mu/defn read-only-select? :- :boolean
   "Whether `sql` is exactly one plain query, a SELECT or a set operation of SELECTs, holding nothing known to write,

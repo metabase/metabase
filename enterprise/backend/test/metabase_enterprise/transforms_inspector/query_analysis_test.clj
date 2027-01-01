@@ -162,13 +162,6 @@
     (testing "a LEFT JOIN with a compound condition counts the rows as written and the rows that found a match"
       (check-widget-left-join-steps))))
 
-(deftest ^:mb/driver-tests analyze-native-query-step-queries-with-the-macaw-backend-test
-  ;; The drivers Macaw's options were tuned for.
-  (mt/test-drivers #{:h2 :postgres}
-    (mt/with-temporary-setting-values [sql-tools-parser-backend "macaw"]
-      (testing "with the Macaw backend, a LEFT JOIN with a compound condition still counts both"
-        (check-widget-left-join-steps)))))
-
 (deftest ^:mb/driver-tests analyze-native-query-matched-count-is-the-inner-join-count-test
   (mt/test-drivers (join-steps-drivers)
     (testing "a condition true of every unmatched row counts no match, where COUNT(CASE WHEN <condition>) counted all"
