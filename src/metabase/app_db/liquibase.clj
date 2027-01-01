@@ -227,6 +227,45 @@
                       (fn [^Liquibase liquibase]
                         (.listUnrunChangeSets liquibase nil (LabelExpression.))))))
 
+(defn schema-mismatch
+  "How the schema of the app DB at `data-source` differs from the one this version of Metabase needs, or nil when it
+  matches:
+
+  - `:none`: there is no Metabase schema
+  - `:newer`: a later version ran migrations on it
+  - `:older`: migrations this version ships have not run
+  - `:unknown`: nothing records which version ran the latest migrations
+
+  All development builds count as the same version, the latest, so one of them never gets `:newer`.
+  Runs no migrations and doesn't bring version tracking up to date."
+  [^DataSource data-source]
+  ;; Reads the changelog table before opening Liquibase, which creates its tables in a database without them.
+  (let [deployments
+        (with-open [conn           (.getConnection data-source)
+                    liquibase-conn (liquibase-connection conn)
+                    database       (database liquibase-conn)]
+          (when-not (fresh-install? conn database)
+            (vec (versions/recorded-deployments conn database))))
+        ;; Every deployment counts, since an older version can run a changed `runOnChange` changeset after a newer
+        ;; version ran its migrations.
+        newest-version (->> deployments
+                            (keep :ran-version)
+                            (sort versions/compare-versions)
+                            last)]
+    (cond
+      (nil? deployments)
+      :none
+
+      (and newest-version
+           (pos? (versions/compare-versions newest-version (versions/current-recorded-version))))
+      :newer
+
+      (seq (unrun-migrations data-source))
+      :older
+
+      (nil? (:ran-version (first deployments)))
+      :unknown)))
+
 (defn- migration-lock-exists?
   "Is a migration lock in place for `liquibase`?"
   ^Boolean [^Liquibase liquibase]

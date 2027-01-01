@@ -184,8 +184,7 @@
   DB is already set up. Verifies connectivity, then marks the DB ready.
 
   For read-only tools (e.g. Data Complexity CLI) that need to query Toucan models against a live
-  appdb without modifying it. Any schema mismatch surfaces as a runtime error at query time
-  rather than during setup.
+  appdb without modifying it. Doesn't check that the schema matches this version of Metabase; see [[schema-mismatch]].
 
   Skips:
   - Liquibase migrations.
@@ -195,6 +194,12 @@
   (when-not (db-is-set-up?)
     (verify-application-db-connection!)
     (finish-db-setup!)))
+
+(defn schema-mismatch
+  "How the bound app DB's schema differs from the one this version of Metabase needs: `:none`, `:older`, `:newer` or
+  `:unknown`, or nil when it matches. See [[metabase.app-db.liquibase/schema-mismatch]]."
+  []
+  (liquibase/schema-mismatch (mdb.connection/data-source)))
 
 (defn app-db
   "The Application database. A record, but use accessors [[db-type]], [[data-source]], etc to access. Also

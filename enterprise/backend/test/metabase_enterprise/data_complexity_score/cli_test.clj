@@ -2,6 +2,7 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
+   [clojure.tools.cli :as tools.cli]
    [metabase-enterprise.data-complexity-score.cli :as cli]
    [metabase-enterprise.data-complexity-score.complexity :as complexity]
    [metabase-enterprise.data-complexity-score.complexity-embedders :as embedders]
@@ -339,6 +340,7 @@
     (let [calls          (atom [])
           advance-calls  (atom 0)]
       (mt/with-dynamic-fn-redefs [mdb/setup-db-without-migrations!                (fn [])
+                                  mdb/schema-mismatch                             (constantly nil)
                                   task.complexity-score/current-fingerprint       (constantly "test-fp")
                                   task.complexity-score/maybe-advance-last-fingerprint! (fn [& _]
                                                                                           (swap! advance-calls inc))
@@ -354,8 +356,8 @@
         (is (zero? @advance-calls)
             "representation-derived rows must never advance the cron's last-fingerprint setting")))))
 
-(deftest ^:synchronized run-cli-appdb-mode-defaults-to-writing-test
-  (testing "appdb mode with no --write-to-appdb flag defaults to writing (true) but doesn't advance the cron fingerprint"
+(deftest ^:synchronized run-cli-appdb-mode-with-write-test
+  (testing "appdb + --write-to-appdb true persists a row but doesn't advance the cron fingerprint"
     ;; CLI runs disable Snowplow, so they can't legitimately advance
     ;; `data-complexity-scoring-last-fingerprint` — that setting is the cron's
     ;; been-published-already gate and only a confirmed publish should move it. The CLI just
@@ -363,6 +365,7 @@
     (let [calls         (atom [])
           advance-calls (atom 0)]
       (mt/with-dynamic-fn-redefs [mdb/setup-db-without-migrations!                (fn [])
+                                  mdb/schema-mismatch                             (constantly nil)
                                   complexity/complexity-scores                    (fn [& _] {:meta {}})
                                   synonym-source/complexity-scores-opts           (constantly {})
                                   metabot-scope/internal-metabot-scope            (constantly {})
@@ -371,22 +374,45 @@
                                                                                           (swap! advance-calls inc))
                                   data-complexity-score/record-score!             (fn [fp source _result]
                                                                                     (swap! calls conj [fp source]))]
-        (#'cli/run-cli {:source "appdb"})
+        (#'cli/run-cli {:source "appdb" :write-to-appdb true})
         (is (= [["appdb-fp" "appdb"]] @calls)
-            "appdb-mode default must write one row stamped source=\"appdb\"")
+            "exactly one row, stamped source=\"appdb\"")
         (is (zero? @advance-calls)
             "CLI must not advance the cron's last-fingerprint setting")))))
 
-(deftest ^:synchronized run-cli-appdb-mode-respects-explicit-no-write-test
-  (testing "appdb + --write-to-appdb false scores but never persists"
+(deftest ^:synchronized run-cli-appdb-mode-default-does-not-write-test
+  (testing "appdb mode scores but never persists unless asked to"
     (let [persisted? (atom false)]
       (mt/with-dynamic-fn-redefs [mdb/setup-db-without-migrations!                (fn [])
+                                  mdb/schema-mismatch                             (constantly nil)
                                   complexity/complexity-scores                    (fn [& _] {:meta {}})
                                   synonym-source/complexity-scores-opts           (constantly {})
                                   metabot-scope/internal-metabot-scope            (constantly {})
                                   data-complexity-score/record-score!             (fn [& _] (reset! persisted? true))]
-        (#'cli/run-cli {:source "appdb" :write-to-appdb false})
-        (is (false? @persisted?))))))
+        (doseq [options [{} {:write-to-appdb false}]]
+          (#'cli/run-cli (assoc options :source "appdb"))
+          (is (false? @persisted?)))))))
+
+(deftest ^:parallel write-to-appdb-flag-defaults-to-false-test
+  (is (false? (get-in (tools.cli/parse-opts ["--source" "appdb"] @#'cli/cli-options)
+                      [:options :write-to-appdb]))))
+
+(deftest ^:synchronized run-cli-refuses-a-mismatched-appdb-test
+  (testing "an appdb whose schema doesn't match this version is refused before anything is scored or written"
+    (doseq [mismatch [:none :older :newer :unknown]
+            options  [{:source "appdb"}
+                      {:representation-dir representation-fixture-dir :write-to-appdb true}]]
+      (testing (pr-str mismatch options)
+        (let [touched (atom [])]
+          (mt/with-dynamic-fn-redefs [mdb/setup-db-without-migrations!    (fn [])
+                                      mdb/schema-mismatch                 (constantly mismatch)
+                                      complexity/complexity-scores        (fn [& _] (swap! touched conj :score))
+                                      complexity/score-from-entities      (fn [& _] (swap! touched conj :score))
+                                      data-complexity-score/record-score! (fn [& _] (swap! touched conj :write))]
+            (is (=? {:cli-validation true, :schema-mismatch mismatch}
+                    (try (#'cli/run-cli options)
+                         (catch clojure.lang.ExceptionInfo e (ex-data e)))))
+            (is (= [] @touched))))))))
 
 (deftest ^:synchronized run-cli-appdb-mode-registers-in-process-provider-test
   (testing "appdb mode registers the in-process embedding provider before it scores"
@@ -394,6 +420,7 @@
     ;; this a synonym axis configured for `in-process` fails with `:provider-not-registered`.
     (let [order (atom [])]
       (mt/with-dynamic-fn-redefs [mdb/setup-db-without-migrations!               (fn [])
+                                  mdb/schema-mismatch                            (constantly nil)
                                   embeddings.startup/ensure-in-process-provider! (fn [] (swap! order conj :register))
                                   complexity/complexity-scores                   (fn [& _]
                                                                                    (swap! order conj :score)

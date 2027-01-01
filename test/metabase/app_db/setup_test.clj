@@ -220,6 +220,64 @@
                 (jdbc/execute! {:connection conn} (mdb.test-util/format-sql {:update (keyword versions-table) :set {:metabase_version (format "x.%d.0" binary-major)}}))
                 (is (nil? (#'mdb.setup/error-if-downgrade-required! (mdb.connection/data-source))))))))))))
 
+(deftest schema-mismatch-test
+  (mt/test-drivers #{:h2 :mysql :postgres}
+    (testing "an empty database, which stays empty"
+      (mt/with-temp-empty-app-db [_conn driver/*driver*]
+        (is (= :none (mdb/schema-mismatch)))
+        (is (= :none (mdb/schema-mismatch)))))
+    (testing "a database with migrations left to run, which doesn't gain version tracking"
+      (mt/with-temp-empty-app-db [conn driver/*driver*]
+        (update-to-changelog-id "v45.00-001" conn)
+        (is (= :older (mdb/schema-mismatch)))
+        (is (false? (versions/versions-table-exists? conn)))))
+    (testing "a fully migrated database"
+      (mt/with-temp-empty-app-db [conn driver/*driver*]
+        (mdb.setup/setup-db! driver/*driver* (mdb.connection/data-source))
+        (is (nil? (mdb/schema-mismatch)))
+        (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag "v0.66.1")]
+          (doseq [[recorded expected] {"x.65.3.2"           nil
+                                       "x.66.1"             nil
+                                       "x.66.1.0"           nil
+                                       "x.66.1.1"           :newer
+                                       "x.67.0"             :newer
+                                       versions/dev-version :newer}]
+            (testing (str "recorded as migrated by " recorded)
+              (jdbc/execute! {:connection conn}
+                             (mdb.test-util/format-sql {:update (versions/table-key (versions/versions-table-name))
+                                                        :set    {:metabase_version recorded}}))
+              (is (= expected (mdb/schema-mismatch))))))
+        (testing "a newer version's migrations count after an older one runs a later deployment"
+          (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag "v0.66.1")]
+            (jdbc/execute! {:connection conn}
+                           (mdb.test-util/format-sql {:update (versions/table-key (versions/versions-table-name))
+                                                      :set    {:metabase_version "x.66.2"}}))
+            (let [changelog                    (versions/table-key "DATABASECHANGELOG")
+                  {:keys [id author filename]} (t2/query-one conn {:select   [:id :author :filename]
+                                                                   :from     [changelog]
+                                                                   :order-by [[:orderexecuted :asc]]
+                                                                   :limit    1})]
+              (t2/query conn {:update changelog
+                              :set    {:deployment_id "later" :dateexecuted #t "2099-01-01T00:00:00"}
+                              :where  [:and [:= :id id] [:= :author author] [:= :filename filename]]}))
+            (versions/record-deployment-version! conn "later" "x.66.1" true)
+            (is (= :newer (mdb/schema-mismatch)))))
+        (testing "a newer version is reported even when migrations are left to run"
+          (with-redefs [config/mb-version-info       (assoc config/mb-version-info :tag "v0.66.1")
+                        liquibase/unrun-migrations   (constantly [:some-migration])]
+            (is (= :newer (mdb/schema-mismatch)))))
+        (testing "with no record of the version that ran the latest deployment"
+          (with-redefs [config/mb-version-info (assoc config/mb-version-info :tag "v0.66.2")]
+            (is (nil? (mdb/schema-mismatch)))
+            (jdbc/execute! {:connection conn}
+                           (mdb.test-util/format-sql {:delete-from (versions/table-key (versions/versions-table-name))
+                                                      :where       [:= :deployment_id "later"]}))
+            (is (= :unknown (mdb/schema-mismatch)))))
+        (testing "with no record of any version"
+          (jdbc/execute! {:connection conn}
+                         (mdb.test-util/format-sql {:delete-from (versions/table-key (versions/versions-table-name))}))
+          (is (= :unknown (mdb/schema-mismatch))))))))
+
 (deftest noop-boot-of-newer-binary-preserves-downgrade-test
   (testing "a newer binary that boots without running any migrations must not block the previous binary from booting"
     (mt/test-drivers #{:h2 :mysql :postgres}
