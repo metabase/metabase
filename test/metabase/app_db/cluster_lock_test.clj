@@ -42,14 +42,22 @@
   (testing "transient deadlocks retry only when :retry-transient? is opted in"
     ;; opted out (default) — a multi-master deadlock is NOT retried (preserves behavior for callers whose
     ;; locked body has side effects outside the appdb tx, which aren't safe to re-run)
-    (is (not (#'sut/retry-if-error? false (deadlock-exception))))
+    (is (not (#'sut/retry-if-error? true false (deadlock-exception))))
     ;; opted in (stats updates) — retried so the write survives the Galera/multi-master commit conflict
-    (is (#'sut/retry-if-error? true (deadlock-exception)))
+    (is (#'sut/retry-if-error? true true (deadlock-exception)))
     (testing "even when wrapped in the rollback wrapper the driver adds"
-      (is (#'sut/retry-if-error? true (ex-info "Error rolling back after previous error" {} (deadlock-exception))))))
+      (is (#'sut/retry-if-error? true true (ex-info "Error rolling back after previous error" {} (deadlock-exception))))))
   (testing "non-transient errors are never retried, regardless of :retry-transient?"
-    (is (not (#'sut/retry-if-error? true (ex-info "Bad Error" {}))))
-    (is (not (#'sut/retry-if-error? false (ex-info "Bad Error" {}))))))
+    (is (not (#'sut/retry-if-error? true true (ex-info "Bad Error" {}))))
+    (is (not (#'sut/retry-if-error? true false (ex-info "Bad Error" {}))))))
+
+(deftest retry-if-error?-before-acquisition-test
+  (let [duplicate (java.sql.SQLIntegrityConstraintViolationException. "Duplicate entry" "23000" 1062)]
+    (testing "a duplicate row is retried while acquiring the lock, when only the lock row can be the duplicate"
+      (is (#'sut/retry-if-error? false false duplicate)))
+    (testing "but not once the lock is held, when it comes from the body"
+      (is (not (#'sut/retry-if-error? true false duplicate)))
+      (is (not (#'sut/retry-if-error? true true duplicate))))))
 
 (deftest retry-transient-end-to-end-test
   ;; h2 takes an in-process lock and bypasses the retry path entirely, so this only exercises real row locks.
@@ -390,6 +398,53 @@
   (case (mdb/db-type)
     :postgres (SQLException. "ERROR: canceling statement due to user request" "57014")
     :mysql    (SQLException. "Statement cancelled due to timeout or client request" "70100" 1317)))
+
+(defn- attempts-and-error
+  "Runs `thunk` as the body of a cluster lock. Returns how many times it ran and the error it ended with."
+  [lock-name thunk]
+  (let [attempts (atom 0)
+        error    (try
+                   (sut/with-cluster-lock {:lock lock-name, :retry-config {:max-retries 2, :delay-ms 1}}
+                     (swap! attempts inc)
+                     (thunk))
+                   nil
+                   (catch Throwable e
+                     e))]
+    {:attempts @attempts, :error error}))
+
+(deftest lock-body-error-not-retried-test
+  (testing "an error of the body doesn't re-run it, and isn't reported as a failure to obtain the lock"
+    (let [existing (t2/select-one-fn :email :model/User)
+          insert!  #(t2/insert! :model/User (assoc (mt/with-temp-defaults :model/User) :email %))]
+      (doseq [[description lock-name thunk]
+              (cond-> [["a duplicate key" ::body-duplicate-key #(insert! existing)]
+                       ["a foreign key violation" ::body-foreign-key
+                        #(t2/insert! :model/PermissionsGroupMembership {:user_id Integer/MAX_VALUE, :group_id Integer/MAX_VALUE})]]
+                ;; h2 takes an in-process lock, with no retries
+                (not= (mdb/db-type) :h2)
+                (conj ["a canceled query" ::body-canceled-query #(throw (query-canceled-exception))]))]
+        (testing description
+          (let [{:keys [attempts error]} (attempts-and-error lock-name thunk)]
+            (is (= 1 attempts))
+            (is (some? error))
+            (is (not (re-find #"Failed to obtain cluster lock" (str (ex-message error)))))))))))
+
+(deftest nested-lock-timeout-not-retried-test
+  (testing "a body that can't obtain another lock isn't re-run, and the error names the lock it couldn't obtain"
+    (when (not= (mdb/db-type) :h2)
+      (sut/with-cluster-lock ::nested-inner :warm)
+      (let [held (run-with-lock {:lock ::nested-inner})]
+        (try
+          (is (.await ^CountDownLatch (:entered held) 3 TimeUnit/SECONDS))
+          (let [{:keys [attempts error]} (attempts-and-error
+                                          ::nested-outer
+                                          #(sut/with-cluster-lock {:lock ::nested-inner, :retry-config {:max-retries 0}}
+                                             :nope))]
+            (is (= 1 attempts))
+            (is (some #(= ["metabase.app-db.cluster-lock-test/nested-inner"] (:lock-names (ex-data %)))
+                      (take-while some? (iterate ex-cause error)))))
+          (finally
+            (.countDown ^CountDownLatch (:release held))))))))
 
 (deftest detached-lock-body-error-not-retried-test
   ;; h2 takes an in-process lock and bypasses the retry path entirely, so this only exercises real row locks.
