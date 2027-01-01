@@ -2953,6 +2953,16 @@
        (api-update-database! 200 id {:details {:host "new" :auth-password-value "mine"}})
        (is (= "mine" (login (last @tested)) (login (stored))))))))
 
+;; Secrets that Postgres does not have, and one that it has
+(driver/register! ::login-key-driver, :parent ::test-driver)
+
+(defmethod driver/connection-properties ::login-key-driver
+  [_driver]
+  [{:name "host"}
+   {:name "private-key" :type :secret :secret-kind :pem-cert}
+   {:name "other-key" :type :secret :secret-kind :pem-cert}
+   {:name "ssl-root-cert" :type :secret :secret-kind :pem-cert}])
+
 (deftest password-given-as-path-test
   (let [by-path {:ssl-key-password-options "local" :ssl-key-password-path "/tmp/key-password"}
         edit    (merge redacted-secret-db-details by-path {:ssl true :ssl-use-client-auth true :password "mine"})]
@@ -3046,6 +3056,57 @@
          (api-validate-database! {:details {:engine :postgres :details details}})
          (is (= [nil] (distinct (map #(last (connection-passwords %)) @tested))))
          (is (not-any? :tunnel-known-hosts-id @tested)))))))
+
+(deftest secret-id-in-field-of-new-engine-test
+  (doseq [k    [:details :write_data_details :admin_details]
+          prop ["private-key" "other-key"]
+          :let [id-key    (keyword (str prop "-id"))
+                value-key (keyword (str prop "-value"))]]
+    (testing [k prop]
+      (do-with-connection!
+       {:engine ::login-key-driver :details {:host "good" value-key "other"}}
+       (fn [other-id tested]
+         (let [secret-id (t2/select-one-fn (comp id-key :details) :model/Database :id other-id)
+               secrets   #(t2/select-fn-vec (juxt :id :version (comp vec :value)) :model/Secret :id secret-id)
+               before    (secrets)
+               used      #(secret/value-as-string ::login-key-driver % prop)
+               engine    (u/qualified-name ::login-key-driver)
+               marker    (overlays k)]
+           (doseq [[status edit] {400 {:engine engine}
+                                  200 (assoc {:engine engine :details {:host "new"}} k (assoc marker :host "new"))}
+                   own           (if (= status 200) [{} {value-key nil} {value-key "mine"}] [{}])]
+             (testing [edit own]
+               (let [{:keys [id]} (first (database/create-databases! [{:engine :postgres :name (mt/random-name) :details {:host "h"}}]))
+                     stored       #(let [db (t2/select-one :model/Database :id id)] (merge (:details db) (get db k)))]
+                 (api-update-database! 200 id {k (merge marker {:host "h" id-key secret-id})})
+                 (is (= secret-id (id-key (stored))))
+                 (reset! tested [])
+                 (api-update-database! status id (cond-> edit (= status 200) (update k merge own)))
+                 (is (not-any? #{"other"} (map used @tested)))
+                 (when (= status 200)
+                   (is (= (value-key own) (used (stored)))))
+                 (database/delete-databases! [id])
+                 (is (= before (secrets))))))))))))
+
+(deftest secret-id-in-field-of-ignored-setting-test
+  (testing "the engine change is refused also while the new engine ignores the setting, as Postgres does without SSL"
+    (do-with-connection!
+     {:details client-key-details}
+     (fn [other-id tested]
+       (let [secret-id      (t2/select-one-fn (comp :ssl-key-password-id :details) :model/Database :id other-id)
+             [{:keys [id]}] (database/create-databases! [{:engine ::login-key-driver :name (mt/random-name) :details {:host "h"}}])]
+         (api-update-database! 200 id {:details {:host "h" :ssl false :ssl-key-password-id secret-id}})
+         (reset! tested [])
+         (api-update-database! 400 id {:engine :postgres})
+         (is (empty? @tested)))))))
+
+(deftest certificate-field-of-both-engines-after-engine-change-test
+  (testing "a certificate under a field that both engines have stays"
+    (do-with-connection!
+     {:details {:host "h" :ssl-root-cert-value "certificate"}}
+     (fn [id tested]
+       (api-update-database! 200 id {:engine (u/qualified-name ::login-key-driver)})
+       (is (= "certificate" (secret/value-as-string ::login-key-driver (last @tested) "ssl-root-cert")))))))
 
 (deftest failed-connection-test-changes-nothing-test
   (do-with-connection!
