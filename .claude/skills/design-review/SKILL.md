@@ -127,6 +127,16 @@ uses a list component, such as the "Broken dependents" list in the detail pane o
   type, and not from a fixed set of field names.
 - **Rendered:** Read down the left column. Names of fields are right; names of people or events are a list.
 
+#### Rows of a name and a value line up in columns
+
+Rows that each pair a name with a value, such as request headers or query parameters, put the names in one column
+and the values in another: a table with "Name", "Value" and, where rows have one, "Source" columns. A value that
+starts wherever its name ends leaves a ragged edge, and a name can run into its value ("Authorization Bearer …").
+
+- **From the diff:** Rows that render a name and its value inline, one after the other, with no fixed width or
+  column for the name.
+- **Rendered:** Look down the start of the values. They share a left edge.
+
 ### Surfaces
 
 #### A card or filter has a different fill from what it sits on (Generic)
@@ -171,6 +181,9 @@ When a list and the details of its selected item are on screen together, the det
 selected row shows. A "Changed" badge beside the item's title is a finding when the row has a status icon and the
 diff below shows the change.
 
+Two sections of one panel do not state the same fact. "Revoked", its date and the person who revoked are a finding
+when they are rows of "Details" and again the newest event of "Activity" below it: give each fact one place.
+
 - **From the diff:** For each status or kind the change renders, list every element that shows it for one item:
   icon, badge, color and text, in the row and in the details beside it. More than one visual indicator, or more
   than one piece of text, is a finding.
@@ -180,6 +193,8 @@ diff below shows the change.
   "PostgreSQL". Not every user knows the logo.
 - **Not a finding:** A form field in error that shows it several ways: a red border, a red label and a message that
   explains the error.
+- **Not a finding:** The rows of a list that each carry the icon of their kind, under a heading that already names
+  the kind: the same icon on every row of "Headers". It says what kind of thing a row is and adds visual interest.
 
 #### A value that never varies is not shown
 
@@ -207,7 +222,8 @@ or spacing need none.
 #### Things in a row line up
 
 Severity: nit. An icon is centred on the first line of the text beside it. Text and controls in one row share a
-baseline or a centre line.
+baseline or a centre line. Values stacked in one card share a left edge: a value in a code style whose padding
+pushes it a few pixels right of the plain value above it is a finding.
 
 - **From the diff:** An icon and text in a row that is aligned to the top or nudged with a margin, where the icon
   and the line of text differ in height.
@@ -772,9 +788,11 @@ The user can read what it means without opening a tooltip.
 #### An icon means one thing on a screen
 
 One glyph has one meaning within a view. The same glyph as a row's status and as the kind of action on a summary
-line, with different meanings, is a finding.
+line, with different meanings, is a finding. The navigation counts as part of the view: an action's page whose title
+icon is the glyph the sidebar uses for "Services" reads as a service.
 
-- **From the diff:** Collect each icon `name` the view renders, and what it stands for at each use.
+- **From the diff:** Collect each icon `name` the view renders, and what it stands for at each use. Compare each
+  with the icons of the section's navigation items.
 
 #### A number is shown only where the amount matters
 
@@ -889,7 +907,8 @@ options", not "Sync options".
 
 - **From the diff:** A button label of more than three words, or one that is not a verb. Read the label of every
   button the change adds, including one that takes the name of the modal or section it opens ("Required filter").
-  A description on most fields of a form. A control that has a description on one screen and none on another.
+  A description on most fields of a form, or under most section headings of a page. A control that has a
+  description on one screen and none on another.
 - **Not a finding:** A description that says what a setting does when its label cannot, such as that a rule applies
   only to new questions.
 - **Not a finding:** A row of buttons that collapses to icons with tooltips where the panel is too narrow for the
