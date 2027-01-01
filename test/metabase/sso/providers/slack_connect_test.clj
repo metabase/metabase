@@ -4,14 +4,16 @@
    [clojure.test :refer :all]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.auth-identity.provider :as provider]
+   [metabase.settings.core :as setting]
    [metabase.sso.core :as sso]
    [metabase.sso.oidc.discovery :as oidc.discovery]
    [metabase.sso.oidc.state :as oidc.state]
    [metabase.sso.oidc.tokens :as oidc.tokens]
-   [metabase.sso.providers.slack-connect]
+   [metabase.sso.providers.slack-connect :as slack-connect]
    [metabase.sso.settings :as sso-settings]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.util :as tu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -34,13 +36,31 @@
 
 ;;; -------------------------------------------------- Configuration Tests --------------------------------------------------
 
+(deftest build-slack-oidc-config-uses-one-configuration-test
+  (testing "a save between the reads of the client ID and the secret doesn't mix two configurations"
+    (mt/with-temp-env-var-value! [mb-slack-connect-client-id nil mb-slack-connect-client-secret nil]
+      ;; The public getter masks the secret. Restore the original rows without passing through it.
+      (mt/with-temporary-raw-setting-values [slack-connect-client-id     "old"
+                                             slack-connect-client-secret "old"]
+        (let [secret (mt/original-fn #'sso-settings/unobfuscated-slack-connect-client-secret)
+              save!  #(setting/set-many! {:slack-connect-client-id "new" :slack-connect-client-secret "new"})]
+          (mt/with-dynamic-fn-redefs [sso-settings/unobfuscated-slack-connect-client-secret
+                                      (fn []
+                                        (tu/on-other-thread save!)
+                                        (secret))]
+            (is (=? {:client-id "old" :client-secret "old"}
+                    (#'slack-connect/build-slack-oidc-config {}))))
+          (is (=? {:client-id "new" :client-secret "new"}
+                  (#'slack-connect/build-slack-oidc-config {}))
+              "the save landed"))))))
+
 (deftest build-slack-oidc-config-test
   (testing "Builds OIDC configuration from Slack settings"
     (mt/with-temporary-setting-values
       [slack-connect-client-id "test-client-id"
        slack-connect-client-secret "test-secret"]
       (let [request {:redirect-uri "https://metabase.example.com/auth/sso/slack-connect/callback"}
-            config (#'metabase.sso.providers.slack-connect/build-slack-oidc-config request)]
+            config (#'slack-connect/build-slack-oidc-config request)]
         (is (= "test-client-id" (:client-id config)))
         (is (= "test-secret" (:client-secret config)))
         (is (= "https://slack.com" (:issuer-uri config)))
@@ -51,14 +71,14 @@
       [slack-connect-client-id nil
        slack-connect-client-secret "test-secret"]
       (let [request {:redirect-uri "https://metabase.example.com/auth/sso/slack-connect/callback"}
-            config (#'metabase.sso.providers.slack-connect/build-slack-oidc-config request)]
+            config (#'slack-connect/build-slack-oidc-config request)]
         (is (nil? config)))))
   (testing "Returns nil when client secret is missing"
     (mt/with-temporary-setting-values
       [slack-connect-client-id "test-client-id"
        slack-connect-client-secret nil]
       (let [request {:redirect-uri "https://metabase.example.com/auth/sso/slack-connect/callback"}
-            config (#'metabase.sso.providers.slack-connect/build-slack-oidc-config request)]
+            config (#'slack-connect/build-slack-oidc-config request)]
         (is (nil? config))))))
 
 ;;; -------------------------------------------------- Claim Extraction Tests --------------------------------------------------
@@ -72,7 +92,7 @@
                              "https://slack.com/team_image_230" "https://example.com/team.png"
                              :email_verified true
                              :locale "en-US"}
-            slack-attrs (#'metabase.sso.providers.slack-connect/extract-slack-claims id-token-claims)]
+            slack-attrs (#'slack-connect/extract-slack-claims id-token-claims)]
         (is (= "U12345678" (get slack-attrs "slack-user-id")))
         (is (= "T12345678" (get slack-attrs "slack-team-id")))
         (is (= "https://example.com/team.png" (get slack-attrs "slack-team-image")))
@@ -82,7 +102,7 @@
     (mt/with-temporary-setting-values
       [slack-connect-attribute-team-id "https://slack.com/team_id"]
       (let [id-token-claims {:sub "U12345678"}
-            slack-attrs (#'metabase.sso.providers.slack-connect/extract-slack-claims id-token-claims)]
+            slack-attrs (#'slack-connect/extract-slack-claims id-token-claims)]
         (is (= "U12345678" (get slack-attrs "slack-user-id")))
         (is (nil? (get slack-attrs "slack-team-id")))
         (is (nil? (get slack-attrs "slack-team-image")))

@@ -64,16 +64,6 @@
 (defn- acs-url []
   (str (system/site-url) "/auth/sso"))
 
-(defn sp-cert-keystore-details
-  "Build a certificate store map usable by the saml20-clj library."
-  []
-  (when-let [path (sso-settings/saml-keystore-path)]
-    (when-let [password (sso-settings/saml-keystore-password)]
-      (when-let [key-name (sso-settings/saml-keystore-alias)]
-        {:filename path
-         :password password
-         :alias    key-name}))))
-
 (defn- check-saml-enabled []
   (api/check (sso-settings/saml-enabled)
              [400 (tru "SAML has not been enabled and/or configured")]))
