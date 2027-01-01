@@ -292,10 +292,9 @@ describe("scenarios > dashboard > dashboard drill", () => {
         cy.visit(`/dashboard/${DASHBOARD_ID}?date_filter=past30years`);
       });
     });
-    H.tableHeaderColumn("Quantity");
+    // Find the order by its ID, because the first row depends on the current year
     cy.findByTestId("table-body")
-      .find("[data-dataset-index=0] > [data-column-id='ID']")
-      .should("have.text", "3") // Subject to change - sensitive to year shifting in the Sample Database
+      .contains("[data-column-id='ID']", /^3$/)
       .click();
 
     cy.wait("@dataset").then((xhr) => {
