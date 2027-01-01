@@ -1,10 +1,11 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import cx from "classnames";
 import { useCallback, useMemo } from "react";
-import { t } from "ttag";
+import { c, t } from "ttag";
 import _ from "underscore";
 
 import { getActionDisplayType, isActionDashCard } from "metabase/actions/utils";
+import { getFormattedTime } from "metabase/common/components/DateTime";
 import { getMetricSeriesWithDefaultDisplay } from "metabase/common/utils/card";
 import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins";
 import CS from "metabase/css/core/index.css";
@@ -32,7 +33,7 @@ import { useDispatch, useSelector } from "metabase/redux";
 import type { Path } from "metabase/router";
 import { useNavigate } from "metabase/router";
 import { getSetting } from "metabase/settings";
-import { Flex, Group, type IconProps, Title } from "metabase/ui";
+import { Flex, Group, type IconProps, Text, Title } from "metabase/ui";
 import { parseSearchQuery } from "metabase/utils/browser";
 import { isVirtualDashCard } from "metabase/utils/dashboard";
 import { measureTextWidth } from "metabase/utils/measure-text";
@@ -102,6 +103,7 @@ import type {
   DashCardOnChangeCardAndRunHandler,
 } from "./types";
 import {
+  canShowQueryRecency,
   getCardsFromSeries,
   getMissingColumnsFromVisualizationSettings,
   shouldShowParameterMapper,
@@ -665,10 +667,20 @@ export function DashCardVisualization({
       dashcard.action,
     ) === "button";
 
+  const [queryResult] = rawSeries;
+  const queryRecency =
+    dashcard.visualization_settings?.["card.show_query_recency"] === true &&
+    canShowQueryRecency(dashcard, rawSeries) &&
+    !visualizationOverlay &&
+    !error
+      ? getQueryRecency(queryResult)
+      : null;
+
   return (
     <div
       className={cx(S.VisualizationContainer, CS.flexFull, CS.fullHeight, {
         [CS.pointerEventsNone]: isEditingDashboardLayout,
+        [S.WithQueryRecency]: queryRecency != null,
       })}
       ref={containerRef}
     >
@@ -732,6 +744,51 @@ export function DashCardVisualization({
           onSameOriginNavigation={onSameOriginNavigation}
         />
       </EmbeddingEntityContextProvider>
+      {queryRecency && (
+        <Text
+          component="time"
+          dateTime={queryRecency.date.toISOString()}
+          c="text-secondary"
+          size="xs"
+          px="sm"
+          py="xs"
+          flex="0 0 auto"
+          truncate
+          title={queryRecency.label}
+        >
+          {queryRecency.label}
+        </Text>
+      )}
     </div>
   );
+}
+
+function getQueryRecency(
+  result:
+    | Pick<
+        Partial<Dataset>,
+        "cached" | "started_at" | "status" | "data" | "error"
+      >
+    | undefined,
+) {
+  if (!result?.data || result.error != null || result.status !== "completed") {
+    return null;
+  }
+
+  const timestamp = result.cached ?? result.started_at;
+  if (!timestamp) {
+    return null;
+  }
+
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  const formattedTime = getFormattedTime(date, "minute");
+  const label = result.cached
+    ? c("{0} is a formatted date and time").t`Results cached ${formattedTime}`
+    : c("{0} is a formatted date and time").t`Query started ${formattedTime}`;
+
+  return { date, label };
 }

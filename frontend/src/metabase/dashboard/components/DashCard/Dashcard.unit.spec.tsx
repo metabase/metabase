@@ -326,6 +326,94 @@ describe("DashCard", () => {
     },
   );
 
+  describe("query recency", () => {
+    const startedAt = "2025-03-04T14:30:00Z";
+    const cachedAt = "2025-03-03T12:00:00Z";
+
+    it.each([
+      {
+        name: "live results",
+        cached: undefined,
+        label: /Query started/,
+        expectedTime: "2025-03-04T14:30:00.000Z",
+      },
+      {
+        name: "cached results",
+        cached: cachedAt,
+        label: /Results cached/,
+        expectedTime: "2025-03-03T12:00:00.000Z",
+      },
+    ])(
+      "shows the relevant timestamp for $name",
+      async ({ cached, label, expectedTime }) => {
+        const dashcard = {
+          ...tableDashcard,
+          visualization_settings: { "card.show_query_recency": true },
+        };
+        setup({
+          dashcard,
+          dashcardData: {
+            [dashcard.id]: {
+              [dashcard.card.id]: {
+                ...tableDashcardData[dashcard.id][dashcard.card.id],
+                started_at: startedAt,
+                cached,
+              },
+            },
+          },
+        });
+
+        expect(await screen.findByText(label)).toHaveAttribute(
+          "datetime",
+          expectedTime,
+        );
+        await waitForLoaderToBeRemoved();
+      },
+    );
+
+    it("hides the footer by default even when a result has a timestamp", () => {
+      setup({
+        dashcardData: {
+          [tableDashcard.id]: {
+            [tableDashcard.card.id]: {
+              ...tableDashcardData[tableDashcard.id][tableDashcard.card.id],
+              started_at: startedAt,
+              cached: cachedAt,
+            },
+          },
+        },
+      });
+
+      expect(
+        screen.queryByText(/Query started|Results cached/),
+      ).not.toBeInTheDocument();
+    });
+
+    it("hides the footer when the query fails", () => {
+      const dashcard = {
+        ...tableDashcard,
+        visualization_settings: { "card.show_query_recency": true },
+      };
+      setup({
+        dashcard,
+        dashcardData: {
+          [dashcard.id]: {
+            [dashcard.card.id]: {
+              ...tableDashcardData[dashcard.id][dashcard.card.id],
+              started_at: startedAt,
+              error: "Unable to load the results",
+              status: "failed",
+            },
+          },
+        },
+      });
+
+      expect(
+        screen.queryByText(/Query started|Results cached/),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("timeline event availability", () => {
     it.each([
       { name: "a supported chart", display: "line", eventsVisible: true },
