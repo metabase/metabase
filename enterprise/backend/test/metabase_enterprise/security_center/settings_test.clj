@@ -4,7 +4,6 @@
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.settings :as premium-features.settings]
-   [metabase.premium-features.token-check :as token-check]
    [metabase.security-center.schema :as security-center.schema]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
@@ -12,7 +11,7 @@
 (use-fixtures :once (fixtures/initialize :test-users))
 
 (deftest security-center-enabled?-test
-  (testing "enabled when feature flag present, not trial, and self-hosted"
+  (testing "enabled when feature flag present and self-hosted"
     (mt/with-premium-features #{:admin-security-center}
       (is (true? (premium-features/security-center-enabled?)))))
   (testing "disabled without the feature flag"
@@ -21,10 +20,6 @@
   (testing "disabled on cloud (hosted) even with the feature flag"
     (mt/with-premium-features #{:admin-security-center :hosting}
       (is (false? (premium-features/security-center-enabled?)))))
-  (testing "disabled on trial even with the feature flag"
-    (mt/with-premium-features #{:admin-security-center}
-      (mt/with-dynamic-fn-redefs [token-check/is-trial? (constantly true)]
-        (is (false? (premium-features/security-center-enabled?))))))
   (testing "disabled when MB_SECURITY_CENTER_DISABLED escape hatch is set"
     (mt/with-premium-features #{:admin-security-center}
       (mt/with-dynamic-fn-redefs [premium-features.settings/security-center-disabled (constantly true)]

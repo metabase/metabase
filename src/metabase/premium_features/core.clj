@@ -24,7 +24,6 @@
   assert-has-any-features
   canonically-has-feature?
   ee-feature-error
-  is-trial?
   has-any-features?
   has-feature?
   log-enabled?
