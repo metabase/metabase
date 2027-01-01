@@ -37,6 +37,7 @@
    :model/Dashboard
    :model/Document
    :model/Glossary
+   :model/HttpService
    :model/NativeQuerySnippet
    :model/Timeline])
 

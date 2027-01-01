@@ -1,0 +1,173 @@
+(ns metabase-enterprise.http-request.models-test
+  (:require
+   [clojure.test :refer :all]
+   [java-time.api :as t]
+   [metabase-enterprise.http-request.models :as models]
+   [metabase-enterprise.http-request.test-util :refer [thrown]]
+   [metabase.app-db.core :as mdb]
+   [metabase.events.test-util :as events.tu]
+   [metabase.test :as mt]
+   [metabase.util.encryption :as encryption]
+   [metabase.util.encryption-test :as encryption-test]
+   [toucan2.core :as t2]))
+
+(def ^:private service-eid
+  "The entity id of the service the secrets and variables of these tests belong to."
+  "crmservice00000000001")
+
+(defn- secret-row
+  [secret-name]
+  {:service_entity_id service-eid :name secret-name :value "token-123" :allowed_hosts ["https://api.example.com"]})
+
+(defn- variable-row
+  [variable-name value]
+  {:service_entity_id service-eid :name variable-name :value value})
+
+(defn- service-row
+  [service-name]
+  {:name service-name :request {:url "https://api.example.com"}})
+
+(defn- raw-value
+  "The `value` column of the HttpRequestSecret with `id`, read past the model's transforms."
+  [id]
+  (t2/select-one-fn :value (t2/table-name :model/HttpRequestSecret) :id id))
+
+(deftest secret-encrypted-test
+  ;; Isolated app DB, set up under the key: the shared test DB holds values that the key cannot decrypt.
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (encryption-test/with-secret-key "secret-key-for-http-request-secrets"
+      (mdb/setup-db! :create-sample-content? false)
+      (let [[{:keys [id]}] (models/create-http-request-secrets! [(secret-row "crm_api_token")])]
+        (testing "the stored value is not the plaintext"
+          (is (not= "token-123" (raw-value id)))
+          (is (encryption/decryptable-string? (raw-value id))))))))
+
+(deftest secret-stored-before-a-key-is-encrypted-test
+  ;; Isolated app DB: an encryption key is set, so nothing here may touch the shared test DB.
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (mdb/setup-db! :create-sample-content? false)
+    (let [[{:keys [id]}] (encryption-test/with-secret-key nil
+                           (models/create-http-request-secrets! [(secret-row "crm_api_token")]))]
+      (is (= "token-123" (raw-value id)))
+      (encryption-test/with-secret-key "secret-key-for-http-request-secrets"
+        (testing "the startup heal encrypts a value stored before the key was set"
+          (mdb/encrypt-plaintext-columns!)
+          (is (encryption/decryptable-string? (raw-value id)))
+          (is (= "token-123" (t2/select-one-fn :value [:model/HttpRequestSecret :value] :id id))))))))
+
+(def ^:private other-eid
+  "The entity id of a second service."
+  "otherservice000000001")
+
+(deftest names-unique-per-service-test
+  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable]
+    (let [[{secret-id :id} {other-id :id}] (models/create-http-request-secrets! [(secret-row "api_token")
+                                                                                 (secret-row "other_token")])
+          [{variable-id :id}]              (models/create-http-request-variables! [(variable-row "api_url" "https://a.example")])]
+      (testing "two rows of one call with the same name, ignoring case, are refused"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named new_token already exists\."
+                              (models/create-http-request-secrets! [(secret-row "new_token") (secret-row "NEW_TOKEN")]))))
+      (testing "a rename into a name another row of the service has, ignoring case, is refused"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named Api_Token already exists\."
+                              (models/update-http-request-secrets! [{:id other-id :name "Api_Token"}]))))
+      (testing "a row keeps its own name in another case"
+        (models/update-http-request-secrets! [{:id secret-id :name "API_TOKEN"}])
+        (models/update-http-request-variables! [{:id variable-id :name "API_URL"}])
+        (is (= "API_TOKEN" (t2/select-one-fn :name :model/HttpRequestSecret :id secret-id)))
+        (is (= "API_URL" (t2/select-one-fn :name :model/HttpRequestVariable :id variable-id))))
+      (testing "another service may have the name, and a rename checks the names of the row's own service"
+        (let [[{other-service-id :id}] (models/create-http-request-secrets! [(assoc (secret-row "other_token")
+                                                                                    :service_entity_id other-eid)])]
+          (models/update-http-request-secrets! [{:id other-service-id :name "api_token"}])
+          (is (= "api_token" (t2/select-one-fn :name :model/HttpRequestSecret :id other-service-id))))))))
+
+(deftest allowed-hosts-normalized-test
+  (testing "the hosts are kept lower-cased, each once, in order, on create and on update"
+    (mt/with-model-cleanup [:model/HttpRequestSecret]
+      (let [hosts          ["HTTPS://New.Example.com" "https://new.example.com" "http://Localhost:8080"]
+            normalized     ["https://new.example.com" "http://localhost:8080"]
+            stored         #(t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :id %)
+            [{:keys [id]}] (models/create-http-request-secrets! [(assoc (secret-row "crm_api_token")
+                                                                        :allowed_hosts hosts)])]
+        (is (= normalized (stored id)))
+        (models/update-http-request-secrets! [{:id id :value "token-456" :allowed_hosts ["https://other.example.com"]}])
+        (models/update-http-request-secrets! [{:id id :value "token-789" :allowed_hosts hosts}])
+        (is (= normalized (stored id)))))))
+
+(deftest create-update-delete-service-test
+  (mt/with-model-cleanup [:model/HttpService]
+    (let [[{:keys [id entity_id]}] (models/create-http-services! [(assoc (service-row "Linear") :description "Issues")])
+          stored                   #(t2/select-one :model/HttpService :id id)]
+      (testing "a created service has an entity id and its columns"
+        (is (=? {:entity_id   entity_id
+                 :name        "Linear"
+                 :description "Issues"
+                 :request     {:url "https://api.example.com"}}
+                (stored))))
+      (testing "an update writes its columns and moves updated_at"
+        (t2/update! (t2/table-name :model/HttpService) :id id {:updated_at #t "2020-01-01T00:00:00Z"})
+        (models/update-http-services! [{:id id :request {:url "https://api.linear.app/graphql"}}])
+        (is (=? {:request {:url "https://api.linear.app/graphql"}} (stored)))
+        (is (t/after? (t/offset-date-time (:updated_at (stored))) (t/offset-date-time 2020 1 2))))
+      (testing "a definition with problems is refused, each problem by its path"
+        (is (=? {:status-code 400 :errors {:request.url #".*no query or fragment.*"}}
+                (thrown #(models/update-http-services!
+                          [{:id id :request {:url "https://api.example.com/x?v=1"}}]))))))))
+
+(deftest delete-service-keeps-shared-values-test
+  (testing "a service's secrets and variables go once no worktree has the service"
+    (mt/with-model-cleanup [:model/HttpService :model/HttpRequestSecret :model/HttpRequestVariable]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+        (let [[{:keys [id entity_id]}] (models/create-http-services! [(service-row "Linear")])
+              [{other-id :id}]         (mdb/with-worktree-scope worktree-id
+                                         (models/create-http-services! [(assoc (service-row "Linear")
+                                                                               :entity_id entity_id)]))
+              [{secret-id :id}]        (models/create-http-request-secrets! [(assoc (secret-row "api_key")
+                                                                                    :service_entity_id entity_id)])
+              [{variable-id :id}]           (models/create-http-request-variables! [(assoc (variable-row "api_url" "https://a.example")
+                                                                                           :service_entity_id entity_id)])
+              [{kept-id :id}]          (models/create-http-request-secrets! [(secret-row "other_key")])
+              values?                  #(and (t2/exists? :model/HttpRequestSecret :id secret-id)
+                                             (t2/exists? :model/HttpRequestVariable :id variable-id))]
+          (mdb/with-worktree-scope worktree-id
+            (models/delete-http-services! [other-id]))
+          (testing "another worktree still has the service"
+            (is (values?)))
+          (models/delete-http-services! [id])
+          (testing "no worktree has it"
+            (is (not (t2/exists? :model/HttpRequestSecret :id secret-id)))
+            (is (not (t2/exists? :model/HttpRequestVariable :id variable-id))))
+          (testing "another service's secret stays"
+            (is (t2/exists? :model/HttpRequestSecret :id kept-id))))))))
+
+(deftest write-function-statement-counts-do-not-grow-with-rows-test
+  (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestVariable :model/HttpService]
+    (doseq [[model create! update! delete! row change]
+            [[:model/HttpRequestSecret
+              models/create-http-request-secrets! models/update-http-request-secrets! models/delete-http-request-secrets!
+              #(secret-row (mt/random-name)) {:value "same"}]
+             [:model/HttpRequestVariable
+              models/create-http-request-variables! models/update-http-request-variables! models/delete-http-request-variables!
+              #(variable-row (mt/random-name) "https://crm.example.com") {:value "same"}]
+             [:model/HttpService
+              models/create-http-services! models/update-http-services! models/delete-http-services!
+              #(service-row (mt/random-name)) {:description "same"}]]]
+      (testing model
+        (let [rows        #(vec (repeatedly % row))
+              created     #(mapv :id (create! (rows %)))
+              update-ids! (fn [ids] (update! (mapv #(assoc change :id %) ids)))]
+          (testing "creating rows"
+            (let [measure (fn [n] (let [rows (rows n)] (events.tu/statement-count! #(create! rows))))]
+              (measure 1)
+              (is (= (measure 2) (measure 6)))))
+          (testing "updating rows, some already holding the new value"
+            (let [measure (fn [n]
+                            (let [ids (created n)]
+                              (update-ids! (take-nth 2 ids))
+                              (events.tu/statement-count! #(update-ids! ids))))]
+              (measure 1)
+              (is (= (measure 2) (measure 6)))))
+          (testing "deleting rows"
+            (let [measure (fn [n] (let [ids (created n)] (events.tu/statement-count! #(delete! ids))))]
+              (measure 1)
+              (is (= (measure 2) (measure 6))))))))))

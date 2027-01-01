@@ -101,6 +101,8 @@
     :model/DatabaseRouter
     :model/EmbeddingSdkReact18Host
     :model/EmbeddingTheme
+    :model/HttpRequestSecret
+    :model/HttpRequestVariable
     :model/ImpersonationQueryCache
     :model/LoginHistory
     :model/McpFeedback

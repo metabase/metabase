@@ -140,6 +140,7 @@
      data-apps
      documents
      embedding
+     enterprise/http-request
      enterprise/transforms
      events
      explorations
