@@ -59,10 +59,16 @@ export interface LoadQuestionHookResult {
    */
   replaceQuestion(question: Question): void;
 
+  renameQuestion(renamedCard: RenamedCard): void;
+
   navigateToNewCard:
     | ((params: NavigateToNewCardParams) => Promise<void>)
     | null;
 }
+
+type RenamedCard = { id: number; name: string };
+
+type QuestionState = SdkQuestionState & { renamedCard?: RenamedCard };
 
 type UseLoadQuestionParams = LoadSdkQuestionParams & {
   isGuestEmbed: boolean;
@@ -154,7 +160,8 @@ export function useLoadQuestion({
       return {};
     }
 
-    mergeQuestionState(questionState);
+    // A fresh load has the name from the server
+    mergeQuestionState({ ...questionState, renamedCard: undefined });
     componentPerformance?.recordMark("metadata_end");
 
     try {
@@ -372,6 +379,9 @@ export function useLoadQuestion({
   const replaceQuestion = (question: Question) =>
     mergeQuestionState({ question, originalQuestion: question });
 
+  const renameQuestion = (renamedCard: RenamedCard) =>
+    mergeQuestionState({ renamedCard });
+
   return {
     question,
     originalQuestion,
@@ -384,6 +394,7 @@ export function useLoadQuestion({
 
     queryQuestion,
     replaceQuestion,
+    renameQuestion,
     loadAndQueryQuestion,
     updateQuestion,
     updateParameterValues,
@@ -404,10 +415,24 @@ function finishSdkComponentPerformanceAtQueryEnd(
   );
 }
 
-const questionReducer = (state: SdkQuestionState, next: SdkQuestionState) => ({
-  ...state,
-  ...next,
-});
+// A query that started before a rename returns the question with the old name
+const questionReducer = (state: QuestionState, next: QuestionState) => {
+  const merged = { ...state, ...next };
+  const { renamedCard } = merged;
+
+  const applyRename = (question?: Question) =>
+    renamedCard &&
+    question?.id() === renamedCard.id &&
+    question.displayName() !== renamedCard.name
+      ? question.setDisplayName(renamedCard.name)
+      : question;
+
+  return {
+    ...merged,
+    question: applyRename(merged.question),
+    originalQuestion: applyRename(merged.originalQuestion),
+  };
+};
 
 export const getParameterDependencyKey = (
   parameters?: SqlParameterValues,

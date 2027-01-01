@@ -12,4 +12,5 @@ export const EmptyBreadcrumbContext: SdkBreadcrumbsContextType = {
   currentLocation: null,
   navigateTo: () => {},
   reportLocation: () => {},
+  renameQuestionLocation: () => {},
 };

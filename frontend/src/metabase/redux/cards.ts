@@ -23,6 +23,14 @@ import type { Card } from "metabase-types/api";
 export const CARD_CREATED: string = "metabase/cards/CREATED";
 export const CARD_UPDATED: string = "metabase/cards/UPDATED";
 
+// Unlike CARD_UPDATED, a rename keeps the loaded query results
+export const CARD_RENAMED = "metabase/cards/RENAMED";
+
+export const cardRenamed = (card: Pick<Card, "id" | "name">) => ({
+  type: CARD_RENAMED,
+  payload: card,
+});
+
 export const cardCreated = (card: Card) => ({
   type: CARD_CREATED,
   payload: { object: card, question: card },

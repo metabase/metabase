@@ -42,6 +42,13 @@ type SdkQuestionConfig = {
   isSaveEnabled?: boolean;
 
   /**
+   * Lets users with write access rename the question by clicking its title. Requires `isSaveEnabled`. Has no effect on a custom title.
+   *
+   * @default true
+   */
+  isTitleEditable?: boolean;
+
+  /**
    * Initial values for SQL parameters, slug-keyed. Applied once on mount; user widget edits afterwards are not reflected back to the host.
    * <br/>
    * For each parameter:
@@ -215,7 +222,7 @@ export type SdkQuestionProviderProps = PropsWithChildren<
 
 export type SdkQuestionContextType = Omit<
   LoadQuestionHookResult,
-  "loadAndQueryQuestion"
+  "loadAndQueryQuestion" | "renameQuestion"
 > &
   Pick<
     SdkQuestionConfig,
@@ -240,4 +247,7 @@ export type SdkQuestionContextType = Omit<
     onReset: () => void;
     onCreate: (question: Question) => Promise<Question>;
     onSave: (question: Question) => Promise<void>;
+    onRename: (name: string) => Promise<void>;
+    isRenaming: boolean;
+    isTitleEditable: boolean;
   };

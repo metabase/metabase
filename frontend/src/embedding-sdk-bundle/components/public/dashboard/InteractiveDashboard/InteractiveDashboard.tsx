@@ -90,15 +90,32 @@ export const InteractiveDashboardContent = (
 };
 
 const InteractiveDashboardInner = (props: InteractiveDashboardProps) => {
+  // Questions that open from the dashboard cannot be saved unless the host app turns it on
+  const isSaveEnabled = props.drillThroughQuestionProps?.isSaveEnabled ?? false;
+  const dashboardProps = {
+    ...props,
+    drillThroughQuestionProps: {
+      ...(props.drillThroughQuestionProps ?? {
+        title: props.withTitle,
+        height: props.drillThroughQuestionHeight,
+        plugins: props.plugins,
+      }),
+      isSaveEnabled,
+    },
+  };
+
   return (
     <SdkInternalNavigationProvider
       style={props.style}
       className={props.className}
-      dashboardProps={props}
+      dashboardProps={dashboardProps}
       renderDrillThroughQuestion={props.renderDrillThroughQuestion}
-      drillThroughQuestionProps={props.drillThroughQuestionProps}
+      drillThroughQuestionProps={{
+        ...props.drillThroughQuestionProps,
+        isSaveEnabled,
+      }}
     >
-      <InteractiveDashboardContent {...props} />
+      <InteractiveDashboardContent {...dashboardProps} />
     </SdkInternalNavigationProvider>
   );
 };

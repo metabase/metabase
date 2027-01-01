@@ -18,6 +18,7 @@ const propsSchema: Yup.SchemaOf<InteractiveDashboardProps> = Yup.object({
     height: Yup.mixed().optional(),
     initialSqlParameters: Yup.mixed().optional(),
     isSaveEnabled: Yup.mixed().optional(),
+    isTitleEditable: Yup.mixed().optional(),
     onBeforeSave: Yup.mixed().optional(),
     onRun: Yup.mixed().optional(),
     onSave: Yup.mixed().optional(),

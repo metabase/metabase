@@ -1,6 +1,7 @@
 import { type FC, type JSX, type PropsWithChildren, useMemo } from "react";
 
 import { useTrackSdkComponentMount } from "embedding-sdk-bundle/analytics/component-events";
+import { QuestionTitleLockContext } from "embedding-sdk-bundle/components/private/EditableQuestionTitle";
 import { FlexibleSizeComponent } from "embedding-sdk-bundle/components/private/FlexibleSizeComponent";
 import { withPublicComponentWrapper } from "embedding-sdk-bundle/components/private/PublicComponentWrapper";
 import { RenderIfHasContent } from "embedding-sdk-bundle/components/private/RenderIfHasContent/RenderIfHasContent";
@@ -259,10 +260,19 @@ const subComponents: StaticQuestionComponents = {
   SqlParametersList: SqlParametersList,
 };
 
-const _StaticQuestionWrapped = withPublicComponentWrapper(StaticQuestionInner, {
-  supportsGuestEmbed: true,
-  sdkComponentName: "StaticQuestion",
-});
+const StaticQuestionWithLockedTitle = (props: StaticQuestionProps) => (
+  <QuestionTitleLockContext.Provider value>
+    <StaticQuestionInner {...props} />
+  </QuestionTitleLockContext.Provider>
+);
+
+const _StaticQuestionWrapped = withPublicComponentWrapper(
+  StaticQuestionWithLockedTitle,
+  {
+    supportsGuestEmbed: true,
+    sdkComponentName: "StaticQuestion",
+  },
+);
 
 export const StaticQuestion = Object.assign(
   // Unjustified type cast. FIXME

@@ -17,6 +17,7 @@ interface SdkAdHocQuestionProps {
 export const SdkAdHocQuestion = ({
   questionPath,
   title,
+  isTitleEditable,
   plugins,
   height,
   width,
@@ -39,6 +40,7 @@ export const SdkAdHocQuestion = ({
   Pick<
     SdkQuestionProps,
     | "title"
+    | "isTitleEditable"
     | "plugins"
     | "height"
     | "width"
@@ -95,6 +97,7 @@ export const SdkAdHocQuestion = ({
       className={className}
       style={style}
       title={title}
+      isTitleEditable={isTitleEditable}
       withChartTypeSelector={withChartTypeSelector}
       onVisualizationChange={onVisualizationChange}
     >

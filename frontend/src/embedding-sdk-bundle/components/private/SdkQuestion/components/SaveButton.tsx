@@ -49,8 +49,13 @@ export const shouldShowSaveButton = ({
  * @param props
  */
 export const SaveButton = ({ ...buttonProps }: SaveButtonProps = {}) => {
-  const { question, originalQuestion, isSaveEnabled, targetCollection } =
-    useSdkQuestionContext();
+  const {
+    question,
+    originalQuestion,
+    isSaveEnabled,
+    targetCollection,
+    isRenaming,
+  } = useSdkQuestionContext();
 
   const { canWrite: canWriteToTargetCollection } = useCollectionData(
     targetCollection,
@@ -66,7 +71,7 @@ export const SaveButton = ({ ...buttonProps }: SaveButtonProps = {}) => {
   return (
     <ToolbarButton
       label={t`Save`}
-      disabled={!isSaveButtonEnabled}
+      disabled={!isSaveButtonEnabled || isRenaming}
       {...buttonProps}
     />
   );

@@ -187,6 +187,7 @@ export type QuestionEmbedOptions = StrictUnion<
   targetCollection?: CollectionId;
   entityTypes?: EntityTypeFilterKeys[];
   isSaveEnabled?: boolean;
+  isTitleEditable?: boolean;
 
   // parameters
   initialSqlParameters?: SqlParameterValues;
@@ -257,6 +258,9 @@ export interface BrowserEmbedOptions {
 
   /** Whether to enable internal entity navigation (links to dashboards/questions). Defaults to false. */
   enableEntityNavigation?: boolean;
+
+  /** Whether question titles can be edited. Defaults to true. Only applies when readOnly is false. */
+  isQuestionTitleEditable?: boolean;
 
   template?: never;
   questionId?: never;

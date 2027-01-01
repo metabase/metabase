@@ -31,6 +31,19 @@ export const SdkBreadcrumbsProvider = ({
     );
   }, []);
 
+  const renameQuestionLocation = useCallback<
+    SdkBreadcrumbsContextType["renameQuestionLocation"]
+  >((previousIds, { id, name }) => {
+    setBreadcrumbs((prevBreadcrumbs) =>
+      prevBreadcrumbs.map((item) =>
+        ["question", "model", "metric"].includes(item.type) &&
+        previousIds.includes(item.id)
+          ? { ...item, id, name }
+          : item,
+      ),
+    );
+  }, []);
+
   const navigateTo = useCallback(
     (nextItem: SdkBreadcrumbItem) => {
       const nextBreadcrumbs = removeBreadcrumbsAfterItem(breadcrumbs, nextItem);
@@ -52,6 +65,7 @@ export const SdkBreadcrumbsProvider = ({
     currentLocation,
     navigateTo,
     reportLocation,
+    renameQuestionLocation,
   };
 
   return (

@@ -1031,6 +1031,7 @@ export const MetabaseQuestionElement = createCustomElement(
     "sql-parameters",
     "hidden-parameters",
     "is-save-enabled",
+    "is-title-editable",
     "target-collection",
     "entity-types",
   ],
@@ -1076,6 +1077,7 @@ const MetabaseManageContentElement = createCustomElement("metabase-browser", [
   "with-new-dashboard",
   "read-only",
   "enable-entity-navigation",
+  "is-question-title-editable",
 ]);
 
 const MetabaseMetabotElement = createCustomElement("metabase-metabot", [

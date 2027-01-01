@@ -2,7 +2,7 @@ import { type UnknownAction, createReducer } from "@reduxjs/toolkit";
 
 import { actionApi } from "metabase/api";
 import { combineReducers } from "metabase/redux";
-import { CARD_UPDATED } from "metabase/redux/cards";
+import { CARD_RENAMED, CARD_UPDATED } from "metabase/redux/cards";
 import { SET_PARAMETER_VALUES, initialize } from "metabase/redux/dashboard";
 import type { Card, DashCardId } from "metabase-types/api";
 
@@ -195,6 +195,16 @@ const dashcards = createReducer(
           }
         });
       })
+      .addCase<string, { type: string; payload: Pick<Card, "id" | "name"> }>(
+        CARD_RENAMED,
+        (state, { payload: { id, name } }) => {
+          Object.values(state).forEach((dashcard) => {
+            if (dashcard.card?.id === id) {
+              dashcard.card.name = name;
+            }
+          });
+        },
+      )
       .addMatcher(
         actionApi.endpoints.updateAction.matchFulfilled,
         (state, { payload: action }) => {

@@ -355,6 +355,7 @@ const SdkIframeEmbedView = ({
                 hiddenParameters={settings.hiddenParameters}
                 title={settings.withTitle ?? true}
                 isSaveEnabled={settings.isSaveEnabled ?? false}
+                isTitleEditable={settings.isTitleEditable}
                 targetCollection={settings.targetCollection}
                 entityTypes={settings.entityTypes}
               />

@@ -214,6 +214,13 @@ export interface MetabaseQuestionAttributes {
   "is-save-enabled"?: boolean;
 
   /**
+   * Whether the title can be edited. Requires `is-save-enabled`.
+   *
+   * @defaultValue true
+   */
+  "is-title-editable"?: boolean;
+
+  /**
    * The collection to save a question to. Values: regular ID, entity ID,
    * `"personal"`, `"root"`.
    *
@@ -326,6 +333,14 @@ export interface MetabaseBrowserAttributes {
    * @defaultValue false
    */
   "enable-entity-navigation"?: boolean;
+
+  /**
+   * Whether question titles can be edited. Needs
+   * `read-only="false"`.
+   *
+   * @defaultValue true
+   */
+  "is-question-title-editable"?: boolean;
 }
 
 /**

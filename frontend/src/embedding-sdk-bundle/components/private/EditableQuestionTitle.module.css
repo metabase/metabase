@@ -1,0 +1,6 @@
+/* A textarea does not take these from the heading on its own */
+.title textarea {
+  text-align: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
