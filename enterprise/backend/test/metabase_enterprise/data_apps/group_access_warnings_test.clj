@@ -341,6 +341,25 @@
                 (perms/revoke-collection-permissions! reader collection-id)
                 (is (= 1 (count (warnings))))))))))))
 
+(deftest tenant-group-permission-warnings-list-opted-in-actions-test
+  (mt/with-premium-features #{:data-apps :tenants :advanced-permissions}
+    (mt/with-no-data-perms-for-all-users!
+      (with-app-reading! [app []]
+        (mt/with-temp [:model/PermissionsGroup group {:is_tenant_group true}
+                       :model/Collection {collection-id :id} {:name "Shop actions" :namespace :data-actions}
+                       :model/Action {action-id :id} {:type :implicit :name "Refund" :collection_id collection-id}
+                       :model/DataAppAction _ {:data_app_id (:id app) :action_id action-id}]
+          (group-access/add-groups! app [(:id group)])
+          (testing "a tenant group that can't read the collection of an action the app opts in to can't run it"
+            (is (=? [{:group_id (:id group) :missing_actions [{:id action-id}]}]
+                    (group-access/permission-warnings app))))
+          (testing "read access to the collection clears the warning, as the tenant group's own or that of All tenant users"
+            (doseq [reader [group (perms/all-external-users-group)]]
+              (perms/grant-collection-read-permissions! reader collection-id)
+              (is (= [] (group-access/permission-warnings app)))
+              (perms/revoke-collection-permissions! reader collection-id)
+              (is (= 1 (count (group-access/permission-warnings app)))))))))))
+
 (deftest group-permission-warnings-list-actions-in-root-test
   (mt/with-premium-features #{:data-apps :advanced-permissions}
     (mt/with-no-data-perms-for-all-users!

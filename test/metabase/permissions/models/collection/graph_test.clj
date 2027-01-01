@@ -471,6 +471,23 @@
                                     false)
               (is (= :read (get-in (graph/graph collection-namespace) [:groups group-id collection-id]))))))))))
 
+(deftest tenant-groups-read-data-actions-collections-test
+  (testing "A tenant group may read the data actions collections, the root included, but no default collection"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection       {folder-id :id}     {:namespace "data-actions" :location "/"}
+                     :model/Collection       {collection-id :id} {:location "/"}
+                     :model/PermissionsGroup {group-id :id}      {:is_tenant_group true}]
+        (mt/with-test-user :crowberto
+          @(graph/update-graph! :data-actions
+                                (assoc (graph/graph :data-actions) :groups {group-id {folder-id :read :root :read}})
+                                false)
+          (is (= {folder-id :read :root :read}
+                 (select-keys (get-in (graph/graph :data-actions) [:groups group-id]) [folder-id :root])))
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"Tenant groups cannot receive access to non-tenant collections"
+               (graph/update-graph! (assoc (graph/graph) :groups {group-id {collection-id :read}})))))))))
+
 (deftest collection-namespace-update-root-default-test
   (testing "Should be able to update permissions for the Root Collection in the default namespace"
     (mt/with-non-admin-groups-no-root-collection-perms
