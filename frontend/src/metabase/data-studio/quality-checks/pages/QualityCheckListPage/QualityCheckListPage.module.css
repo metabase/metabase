@@ -1,0 +1,4 @@
+/* Keeps the list inside the page's height, so the table scrolls under its header. */
+.content {
+  overflow: hidden;
+}
