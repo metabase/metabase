@@ -25,4 +25,26 @@ expect:
     severity:
     what: '"Scanning for Filter Values" should be in sentence case.'
     note: The designer ruled this a nit "outside the scope of these changes". It counts when raised in any section.
+  - id: switch-beside-mode-select
+    principle: Same role, same control, within a section
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      "Database syncing" turns its schedule off with a switch, and "Scanning for filter values" under it does so
+      with a Select of modes. One kind of choice has two controls in one group of fields.
+  - id: disabled-pickers-stay
+    principle: Same role, same control, within a section
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      With syncing off, the schedule pickers stay on screen greyed out. They should hide, as the scan field's
+      pickers do.
+  - id: label-suggests-all-syncing
+    severity: nit
+    note: >-
+      Raised by the skill as should fix; ruled a nit after the run. The designer does not think the label really
+      suggests that manual syncing stops.
+    what: >-
+      The label "Database syncing" and the unchanged description suggest that turning it off stops all syncing.
+      Only scheduled sync stops, and manual syncs still run.
 reject: []

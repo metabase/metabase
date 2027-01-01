@@ -57,4 +57,66 @@ expect:
     what: >-
       The Users and Activity lists in the detail sidebar use the attributes table. A list of items of one type
       should use the list component of the "Broken dependents" detail pane in /monitor/dependency-diagnostics/broken.
+  - id: sidebar-spinners
+    principle: Loading is a skeleton, not a spinner
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The sidebar, and its Users and Activity sections, load behind spinners while its Details section uses
+      skeletons. All should be skeletons.
+  - id: detail-failure-silent
+    principle: Success is a toast; a failure is shown where it happened
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      When the detail request fails, the Contacts and Scopes rows vanish from Details with no notice, and the Users
+      and Activity errors are generic, with no retry.
+  - id: activity-link-unfiltered
+    severity: question
+    note: Raised by the skill, as should fix in two runs of three; ruled a question after the run.
+    what: >-
+      The Activity note links to the Authorization logs page for the rest of the client's events. The link passes
+      no client, and that page has no filter by client.
+  - id: scope-two-names
+    principle: One thing has one name
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: 'One field is "Requested scope" in the table column and "Scopes" in the sidebar beside it.'
+  - id: users-list-search-question
+    principle: A list has a search bar
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The Users list in the sidebar has no search. The review asks whether a client can have more than about a
+      dozen users.
+  - id: token-counts-question
+    principle: A number is shown only where the amount matters
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      Each user row gives exact counts of live access and refresh tokens. The review asks whether the admin needs
+      the counts, or one line saying the user can still connect.
+  - id: live-token-repeated
+    principle: A label does not repeat what its context already says
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: 'Each user row says "live … token" twice. If the counts stay, they shorten to "2 access, 1 refresh".'
+  - id: never-used-repeats-label
+    principle: A label does not repeat what its context already says
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: '"Last used · Never used" repeats its label. The value should be "Never".'
+  - id: sibling-sidebars-spinner
+    principle: Loading is a skeleton, not a spinner
+    severity:
+    note: >-
+      Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
+    what: >-
+      The Sessions and Notifications detail sidebars of /monitor also load behind a full-panel spinner.
+  - id: nav-item-page-title-differ
+    principle: One thing has one name
+    severity:
+    note: >-
+      Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
+    what: 'The admin nav item "Authorizations" opens a page titled "Authorization logs".'
 reject: []
