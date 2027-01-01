@@ -174,10 +174,13 @@ expect:
     what: >-
       Redirect URIs in the sidebar break in the middle of words ("packageName=Extensi / on"). Breaking after "/",
       "?" and "=" would read better.
-reject:
-  - id: users-empty-right-now
+  - id: revoked-users-section-never-varies
+    principle: A value that never varies is not shown
+    severity: should fix
+    note: >-
+      Raised by the skill in all three runs; ruled after the run. A revoked client cannot be restored. It counts
+      when raised as a question about the words "right now".
     what: >-
-      The empty Users section of a revoked client flagged, as a finding or a question, for saying no one holds a
-      token "right now".
-    why: >-
-      The wording is right: no one holds a token now, and that is not a permanent state.
+      The Users section of a revoked client always shows the same message, that no one holds a token "right now",
+      which suggests that could change. The section should not be shown for a revoked client.
+reject: []
