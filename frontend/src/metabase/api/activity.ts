@@ -2,10 +2,10 @@ import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type { TypedUseQueryHookResult } from "@reduxjs/toolkit/query/react";
 
 import type {
+  Card,
   CardDisplayType,
   CreateRecentRequest,
   Dashboard,
-  Field,
   PopularItem,
   PopularItemsResponse,
   RecentCollectionItem,
@@ -112,11 +112,11 @@ type RecentItemWithMetadata =
   | (RecentCollectionItem & { model: "collection" | "dashboard" | "document" })
   | (RecentQuestionWithMetadata & { model: "card" })
   | (RecentQuestionWithMetadata & { model: "metric" })
-  | (RecentModel & { result_metadata: Field[] | null });
+  | (RecentModel & { result_metadata: Card["result_metadata"] });
 
 type RecentQuestionWithMetadata = RecentCollectionItem & {
   display: CardDisplayType;
-  result_metadata: Field[] | null;
+  result_metadata: Card["result_metadata"];
 };
 
 export function useListRecentsQuery<T extends boolean | undefined = undefined>(

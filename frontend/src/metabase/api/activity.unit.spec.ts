@@ -11,6 +11,7 @@ import {
 import { renderHookWithProviders } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import {
+  createMockColumn,
   createMockDashboard,
   createMockRecentCollectionItem,
   createMockRecentModel,
@@ -111,14 +112,18 @@ describe("activityApi", () => {
 
   describe("useListRecentsQuery with metadata", () => {
     it("types the metadata fields by the model of the item", async () => {
-      setupRecentViewsEndpoints([
-        createMockRecentTableItem({ id: 1 }),
-        createMockRecentModel({ id: 2 }),
-        createMockRecentCollectionItem({
+      const cardWithComputedColumn = {
+        ...createMockRecentCollectionItem({
           id: 3,
           model: "card",
           display: "line",
         }),
+        result_metadata: [createMockColumn()],
+      };
+      setupRecentViewsEndpoints([
+        createMockRecentTableItem({ id: 1 }),
+        createMockRecentModel({ id: 2 }),
+        cardWithComputedColumn,
       ]);
 
       const { result } = renderHookWithProviders(
@@ -139,6 +144,10 @@ describe("activityApi", () => {
       // @ts-expect-error models have no `display`
       expect(() => model.display.length).toThrow(TypeError);
       expect(card.display.length).toBe(4);
+
+      const column = checkNotNull(card.result_metadata?.[0]);
+      // @ts-expect-error computed columns have no `database_type`
+      expect(() => column.database_type.length).toThrow(TypeError);
     });
   });
 
