@@ -970,3 +970,17 @@
                          (lib/aggregate (lib/sum (lib/* tonnage 1000)))
                          qp/process-query
                          mt/rows))))))))))
+
+(deftest week-of-year-filter-without-report-timezone-test
+  (testing "with no report time zone, a filter on a date finds the week that the grouping puts the date in"
+    (mt/test-driver :mongo
+      (mt/with-temporary-setting-values [start-of-week :sunday]
+        ;; as on a server whose own time zone is ahead of UTC, where the week starting on January 6 is still January 5
+        ;; in UTC
+        (mt/with-results-timezone-id "Asia/Kathmandu"
+          (let [mp     (mt/metadata-provider)
+                bucket (lib/with-temporal-bucket (lib.metadata/field mp (mt/id :orders :created_at)) :week-of-year)
+                query  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                           (lib/filter (lib/= bucket "2019-01-06"))
+                           (lib/breakout bucket))]
+            (is (= [1] (map (comp long first) (mt/rows (qp/process-query query)))))))))))

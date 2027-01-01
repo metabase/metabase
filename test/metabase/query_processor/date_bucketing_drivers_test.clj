@@ -327,8 +327,10 @@
    ["2019-12-25" "2020-01-08"]])
 
 (defn- check-week-of-year-labels!
-  "Checks, for every first day of the week, that a week-of-year filter's name is the week its query returns."
-  []
+  "Checks, for every first day of the week, that a week-of-year filter's name is the week its query returns.
+  With `check-days?`, the query must return exactly the days in [[week-of-year-test-ranges]].
+  Otherwise it must return at least those days."
+  [check-days?]
   (doseq [start-of-week [:sunday :monday :tuesday :wednesday :thursday :friday :saturday]]
     (mt/with-temporary-setting-values [start-of-week start-of-week]
       (testing start-of-week
@@ -348,15 +350,53 @@
                                  day         (t/iterate t/plus (t/local-date start) (t/days 1))
                                  :while      (not (t/after? day (t/local-date end)))]
                              (str day))]
-          (is (= days (map first rows)))
+          (if check-days?
+            (is (= days (map first rows)))
+            ;; Bucketing in UTC adds days at the edges of each range but must not drop any.
+            (is (every? (set (map first rows)) days)))
           (is (= (for [[day _] rows]
                    [day (lib/filter-args-display-name query -1 (lib/= week-of-year day))])
-                 rows)))))))
+                 rows))
+          ;; A filter on a date selects the week holding that date, which each driver works out from the literal.
+          (doseq [day ["2017-01-01" "2018-01-01" "2019-01-01" "2020-01-01"]
+                  :let [week     (lib/= week-of-year day)
+                        filtered (-> orders (lib/filter week) (lib/breakout week-of-year))]]
+            (testing day
+              (is (= [(lib/filter-args-display-name filtered -1 week)]
+                     (for [[week-number] (mt/rows (qp/process-query filtered))]
+                       (str (long week-number))))))))))))
 
 (deftest week-of-year-label-matches-query-test
   (testing "a week-of-year filter's name is the week its query returns"
     (mt/test-drivers (mt/normal-drivers)
-      (check-week-of-year-labels!))))
+      (check-week-of-year-labels! true))))
+
+(deftest week-of-year-label-matches-query-report-timezone-test
+  (testing "week numbers count days in the report time zone"
+    (mt/test-drivers (mt/normal-drivers-with-feature :set-timezone)
+      ;; Ahead of UTC, so a week that starts at local midnight on Jan 1 is still Dec 31 in UTC.
+      (mt/with-report-timezone-id! "Asia/Kathmandu"
+        ;; These drivers bucket days in UTC rather than the report time zone (#5789), so the days they return differ.
+        ;; Their week numbers still match their own days, which is what the labels must agree with.
+        (check-week-of-year-labels! (not (qp.test-util/tz-shifted-driver-bug? driver/*driver*)))))))
+
+(deftest week-of-year-after-clock-change-test
+  (testing "the first hour after a week whose first day is short belongs to that week"
+    (mt/test-drivers (mt/normal-drivers-with-feature :set-timezone)
+      (mt/with-temporary-setting-values [start-of-week :sunday]
+        ;; US clocks went forward on Sunday, March 12, 2017, so Monday's first hour is less than 24 hours after Sunday's.
+        (mt/with-report-timezone-id! "America/New_York"
+          (mt/dataset (mt/dataset-definition
+                       "week_after_clock_change"
+                       [["events"
+                         [{:field-name "at", :base-type :type/DateTimeWithTZ}]
+                         [[#t "2017-03-13T04:30Z[UTC]"]]]])
+            (let [mp     (mt/metadata-provider)
+                  at     (lib.metadata/field mp (mt/id :events :at))
+                  events (lib/query mp (lib.metadata/table mp (mt/id :events)))
+                  weeks  #(map (comp long first) (mt/rows (qp/process-query %)))
+                  bucket (lib/with-temporal-bucket at :week-of-year)]
+              (is (= [11] (weeks (lib/breakout events bucket)))))))))))
 
 (deftest ^:mb/report-timezone-parallel group-by-month-pacific-test
   (mt/test-drivers (mt/normal-drivers)
