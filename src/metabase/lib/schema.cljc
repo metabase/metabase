@@ -99,6 +99,9 @@
    [:source-query/native-model? {:optional true} [:maybe :boolean]]
    [:query-permissions/sandboxed-table {:optional true} [:ref ::id/table]]
    [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/sandbox? {:optional true} :boolean]
+   [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/enclosing-sandboxes
+    {:optional true}
+    [:sequential {:min 1} [:ref ::id/table]]]
    [:metabase.query-processor.middleware.add-remaps/remaps {:optional true} [:ref ::external-remappings]]
    [:metabase.query-processor.middleware.cumulative-aggregations/replaced-indexes {:optional true} [:set [:int {:min 0}]]]
    [:metabase.query-processor.middleware.add-implicit-joins/reused-join-aliases {:optional true} [:set [:ref ::join/alias]]]

@@ -415,6 +415,25 @@
                                         (contains? sandbox-field-ids id-or-name))))
                                 fields))))
 
+(mu/defn- mark-enclosing-sandboxes :- ::lib.schema/query
+  "Record in every stage of `sandbox-query`, the ones in joins too, that it is inside the sandboxes of `table-ids`,
+  ordered from the outermost to the one `sandbox-query` belongs to. [[inside-own-sandbox?]] reads this."
+  [sandbox-query :- ::lib.schema/query
+   table-ids     :- [:sequential {:min 1} ::lib.schema.id/table]]
+  (lib.walk/walk-stages sandbox-query (fn [_query _path stage]
+                                        (assoc stage ::enclosing-sandboxes table-ids))))
+
+(defn- inside-own-sandbox?
+  "Whether `stage` reads a table inside the sandbox of that same table, so that applying the sandbox again could go on
+  forever, as with two sandboxes that read each other's table.
+
+  A sandbox that joins its own table directly is an exception: the sandbox applies to the joined table once more, and
+  not to the one joined in there."
+  [{:keys [source-table], ::keys [enclosing-sandboxes]}]
+  ;; the last one is the sandbox whose query `stage` is written in: reading its table again is a direct self-join, not a
+  ;; cycle
+  (boolean (some #{source-table} (butlast enclosing-sandboxes))))
+
 (mu/defn- apply-sandbox-to-stage :- [:and
                                      [:sequential {:min 1} ::lib.schema/stage]
                                      ::lib.schema.util/unique-uuids]
@@ -425,6 +444,10 @@
    sandbox                          :- ::sandbox]
   (let [sandbox-query      (sandbox->query query sandbox)
         sandbox-query      (project-only-columns-from-original-table query sandbox-query sandbox)
+        ;; a vector and not a set, because [[inside-own-sandbox?]] needs to know which sandbox is the innermost, and
+        ;; whether it is nested directly in itself (as in `[1 1]`), which is as deep as a self-join goes
+        sandbox-query      (mark-enclosing-sandboxes sandbox-query
+                                                     (conj (vec (::enclosing-sandboxes stage)) source-table))
         new-source-stages  (mapv (fn [stage]
                                    (-> stage
                                        (assoc :query-permissions/sandboxed-table source-table)
@@ -504,7 +527,12 @@
   `:query-permissions/sandboxed-table` markers that [[apply-sandbox-to-stage]] leaves on each replacement stage. (This
   is the same marker [[merge-sandboxing-metadata]] uses to compute `is_sandboxed`.)"
   [query :- ::lib.schema/query]
-  (into #{} (match/match-many query {:query-permissions/sandboxed-table (table-id :guard pos-int?)} table-id)))
+  (let [table-ids (volatile! (transient #{}))]
+    (lib.walk/walk-stages query (fn [_query _path {:query-permissions/keys [sandboxed-table]}]
+                                  (when sandboxed-table
+                                    (vswap! table-ids conj! sandboxed-table))
+                                  nil))
+    (persistent! @table-ids)))
 
 (mu/defn- attach-sandbox-details :- ::query-with-details
   "Attach audit-log details under `::details` for the Sandboxes that have been applied to `query`, merged by Table ID since
@@ -519,7 +547,7 @@
 
 (mu/defn- apply-sandboxes :- ::query-with-details
   "Replace `:source-table` entries that refer to Tables for which we have applicable Sandboxes with `:source-query`
-  entries from their Sandboxes."
+  entries from their Sandboxes. This doesn't look at the stages it puts into the query, see [[apply-all-sandboxes]]."
   [query             :- ::lib.schema/query
    table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]]
   ;; replace stages that have `:source-table` key and a matching entry in `table-id->sandbox`, but do not have
@@ -529,10 +557,11 @@
        (fn [query path stage]
          (when (and (= (:lib/type stage) :mbql.stage/mbql)
                     (:source-table stage)
-                    (not (::sandbox? stage)))
+                    (not (::sandbox? stage))
+                    (not (inside-own-sandbox? stage)))
            (when-let [sandbox (get table-id->sandbox (:source-table stage))]
-             ;; add a `::sandbox?` key to each replacement stage that has `:source-table?` so when we do a second pass after
-             ;; adding JOINs they don't get processed again
+             ;; add a `::sandbox?` key to each replacement stage that has `:source-table` so that later passes don't process
+             ;; it again
              (mapv (fn [stage]
                      (cond-> stage
                        (:source-table stage) (assoc ::sandbox? true)))
@@ -544,13 +573,16 @@
   (mapv lib/lib-metadata-column->legacy-metadata-column
         (lib.metadata.result-metadata/returned-columns query)))
 
-(defn- sandboxed-query
-  "Apply Sandboxes to `query` and return the updated version of `query`."
-  [original-query table-id->sandbox]
-  (let [sandboxed-query (apply-sandboxes original-query table-id->sandbox)]
-    (if (= sandboxed-query original-query)
-      original-query
-      (assoc sandboxed-query ::original-metadata (expected-cols original-query)))))
+(defn- apply-all-sandboxes
+  "Apply the Sandboxes in `table-id->sandbox` to `query`, then those of the Tables that these Sandboxes read, and so on
+  until there is nothing left to replace. This ends because no Sandbox is applied [[inside-own-sandbox?]]."
+  [query table-id->sandbox]
+  (let [sandboxed-query        (apply-sandboxes query table-id->sandbox)
+        next-table-id->sandbox (when (not= sandboxed-query query)
+                                 (query->table-id->sandbox sandboxed-query))]
+    (if next-table-id->sandbox
+      (recur sandboxed-query next-table-id->sandbox)
+      sandboxed-query)))
 
 (mu/defn- apply-sandboxing* :- ::query-with-details
   [query :- ::lib.schema/query]
@@ -558,7 +590,9 @@
         (when-let [table-id->sandbox (when *current-user-id*
                                        (query->table-id->sandbox query))]
           (premium-features/assert-has-feature :sandboxes (tru "Sandboxing"))
-          (sandboxed-query query table-id->sandbox)))
+          (let [sandboxed-query (apply-all-sandboxes query table-id->sandbox)]
+            (when (not= sandboxed-query query)
+              (assoc sandboxed-query ::original-metadata (expected-cols query))))))
       query))
 
 (defenterprise apply-sandboxing
