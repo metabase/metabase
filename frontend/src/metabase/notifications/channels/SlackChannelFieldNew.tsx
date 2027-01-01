@@ -8,7 +8,7 @@ import {
 } from "metabase/notifications/channels/utils";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
-import { Autocomplete } from "metabase/ui";
+import { Autocomplete, Ellipsified } from "metabase/ui";
 import type { ChannelSpec, NotificationHandlerSlack } from "metabase-types/api";
 
 const CHANNEL_FIELD_NAME = "channel";
@@ -85,6 +85,9 @@ export const SlackChannelFieldNew = ({
         value={value}
         placeholder={t`Pick a user or channel...`}
         limit={300}
+        // Wider than the input, so that similar long names can be told apart
+        comboboxProps={{ width: "20rem", position: "bottom-start" }}
+        renderOption={({ option }) => <Ellipsified>{option.value}</Ellipsified>}
         onBlur={handleBlur}
         onChange={handleChange}
       />
