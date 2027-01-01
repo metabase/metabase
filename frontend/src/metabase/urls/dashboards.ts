@@ -1,5 +1,3 @@
-import slugg from "slugg";
-
 import { isTransientCardId } from "metabase/common/utils/card";
 import { stringifyHashOptions } from "metabase/utils/browser";
 import { utf8_to_b64url } from "metabase/utils/encoding";
@@ -12,7 +10,7 @@ import type {
   DashboardTabId,
 } from "metabase-types/api";
 
-import { appendSlug } from "./utils";
+import { appendNameSlug } from "./utils";
 
 type DashboardUrlBuilderOpts = {
   addCardWithId?: number;
@@ -37,7 +35,7 @@ export function dashboard(
   const path =
     typeof dashboard.id === "string"
       ? `${dashboard.id}`
-      : `/dashboard/${appendSlug(dashboard.id, dashboard.name ? slugg(dashboard.name) : undefined)}`;
+      : `/dashboard/${appendNameSlug(dashboard.id, dashboard.name)}`;
 
   const query = tabId
     ? new URLSearchParams({ tab: `${tabId}` }).toString()

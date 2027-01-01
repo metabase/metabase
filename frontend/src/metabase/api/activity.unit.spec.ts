@@ -8,12 +8,16 @@ import {
   setupMostRecentlyViewedDashboard,
   setupRecentViewsEndpoints,
 } from "__support__/server-mocks";
+import { renderHookWithProviders } from "__support__/ui";
+import { checkNotNull } from "metabase/utils/types";
 import {
   createMockDashboard,
   createMockRecentCollectionItem,
+  createMockRecentModel,
+  createMockRecentTableItem,
 } from "metabase-types/api/mocks";
 
-import { activityApi } from "./activity";
+import { activityApi, useListRecentsQuery } from "./activity";
 import { Api } from "./api";
 import { collectionApi } from "./collection";
 import { idTag, listTag } from "./tags";
@@ -102,6 +106,39 @@ describe("activityApi", () => {
       store.dispatch(Api.util.invalidateTags([idTag("dashboard", 42)]));
 
       await waitFor(async () => expect(await dashboardCalls()).toBe(2));
+    });
+  });
+
+  describe("useListRecentsQuery with metadata", () => {
+    it("types the metadata fields by the model of the item", async () => {
+      setupRecentViewsEndpoints([
+        createMockRecentTableItem({ id: 1 }),
+        createMockRecentModel({ id: 2 }),
+        createMockRecentCollectionItem({
+          id: 3,
+          model: "card",
+          display: "line",
+        }),
+      ]);
+
+      const { result } = renderHookWithProviders(
+        () => useListRecentsQuery({ include_metadata: true }),
+        {},
+      );
+      await waitFor(() => expect(result.current.data).toHaveLength(3));
+
+      const items = checkNotNull(result.current.data);
+      const table = checkNotNull(items.find((item) => item.model === "table"));
+      const model = checkNotNull(
+        items.find((item) => item.model === "dataset"),
+      );
+      const card = checkNotNull(items.find((item) => item.model === "card"));
+
+      // @ts-expect-error tables have no `result_metadata`
+      expect(() => table.result_metadata.length).toThrow(TypeError);
+      // @ts-expect-error models have no `display`
+      expect(() => model.display.length).toThrow(TypeError);
+      expect(card.display.length).toBe(4);
     });
   });
 

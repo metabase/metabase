@@ -2,15 +2,18 @@ import type { BaseQueryFn } from "@reduxjs/toolkit/query";
 import type { TypedUseQueryHookResult } from "@reduxjs/toolkit/query/react";
 
 import type {
+  CardDisplayType,
   CreateRecentRequest,
   Dashboard,
   Field,
   PopularItem,
   PopularItemsResponse,
+  RecentCollectionItem,
   RecentItem,
+  RecentModel,
+  RecentTableItem,
   RecentsRequest,
   RecentsResponse,
-  VisualizationDisplay,
 } from "metabase-types/api";
 
 import { Api } from "./api";
@@ -93,17 +96,29 @@ export const {
   useLogRecentItemMutation,
 } = activityApi;
 
-type GetRecentsQueryOptions = Parameters<
-  typeof activityApi.useListRecentsQuery
->[1];
+// `selectFromResult` would change the shape of the result, which
+// `useListRecentsQuery` always types as the full list of recents
+type GetRecentsQueryOptions = Omit<
+  NonNullable<Parameters<typeof activityApi.useListRecentsQuery>[1]>,
+  "selectFromResult"
+>;
 
 // Makes it possible and type-safe to use the `include_metadata` parameter
 // in the `useListRecentsQuery` hook. If `include_metadata` is set to `true`,
-// the returned data will include the `result_metadata` property
-type RecentItemWithMetadata = RecentItem & {
-  result_metadata: Field[];
-  display: VisualizationDisplay;
+// the returned cards, metrics and models will include the `result_metadata`
+// property. Other items never have it, and models have no `display`.
+type RecentItemWithMetadata =
+  | RecentTableItem
+  | (RecentCollectionItem & { model: "collection" | "dashboard" | "document" })
+  | (RecentQuestionWithMetadata & { model: "card" })
+  | (RecentQuestionWithMetadata & { model: "metric" })
+  | (RecentModel & { result_metadata: Field[] | null });
+
+type RecentQuestionWithMetadata = RecentCollectionItem & {
+  display: CardDisplayType;
+  result_metadata: Field[] | null;
 };
+
 export function useListRecentsQuery<T extends boolean | undefined = undefined>(
   params?:
     | ({ include_metadata?: T } & Omit<RecentsRequest, "include_metadata">)

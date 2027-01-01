@@ -10,6 +10,8 @@ import { checkNotNull } from "metabase/utils/types";
 import type { RecentItem, SearchResult } from "metabase-types/api";
 import {
   createMockRecentCollectionItem,
+  createMockRecentModel,
+  createMockRecentTableItem,
   createMockSearchResult,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
@@ -100,5 +102,18 @@ describe("DatasetsList (EE)", () => {
     expect(
       within(verifiedButton).getByLabelText("verified_filled icon"),
     ).toBeInTheDocument();
+  });
+
+  it("lists recent models, which have no display, and leaves out tables", async () => {
+    setup({
+      search: "",
+      recentItems: [
+        createMockRecentTableItem({ id: 1, name: "ORDERS" }),
+        createMockRecentModel({ id: 2, name: "Orders Model" }),
+      ],
+    });
+
+    expect(await findDatasetButton("Orders Model")).toBeInTheDocument();
+    expect(screen.getAllByTestId("swap-dataset-button")).toHaveLength(1);
   });
 });
