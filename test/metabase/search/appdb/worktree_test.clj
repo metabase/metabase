@@ -234,7 +234,7 @@
 
 (defn- sql-error
   "An app DB error with SQLSTATE `state`."
-  [state]
+  [^String state]
   (java.sql.SQLException. "Simulated app DB error" state))
 
 (deftest ^:synchronized failed-worktree-batch-test
@@ -1043,10 +1043,8 @@
         delay-after (fn [& outcomes]
                       (mc/with-bindings {handle {:building #{}, :retry-at {}, :failures {}}}
                         (run! #(release! worktree-id %) outcomes)
-                        (some-> (get-in @handle [:retry-at worktree-id])
-                                (- (System/nanoTime))
-                                (/ 1e9)
-                                Math/round)))]
+                        (when-let [retry-at (get-in @handle [:retry-at worktree-id])]
+                          (Math/round (double (/ (- retry-at (System/nanoTime)) 1e9))))))]
     (testing "each failure in a row doubles the delay before the next build, up to an hour"
       (is (= {:one 30, :two 60, :three 120, :cap 3600}
              {:one   (delay-after :failed)
