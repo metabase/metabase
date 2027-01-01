@@ -5,14 +5,23 @@ source: >-
   An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
   items before reading any output of the skill on it.
 notes: >-
-  Held out: the skill is not edited to fit this case. The expected items come from the designer's list in
-  held-out-pr-90709.md.
+  Held out: the skill is not edited to fit this case. The expected items marked blind come from the designer's list
+  in held-out-pr-90709.md. The first held-out run reviewed this case with no screenshots; the designer supplied the
+  three afterwards.
 input:
   kind: pr
   pr: 90709
   base: cd61a0fd254bba74134535e34efa4a2c93fe8132
   head: 4975a70aa80f51ebde523832afd8c5840034380e
-  screenshots: []
+  screenshots:
+    - file: definition-top.png
+      caption: the Definition tab of an HTTP action's page, from the page header down to the Headers section.
+    - file: definition-bottom.png
+      caption: the rest of the Definition tab, from the Body section down to the Variables section.
+    - file: dependencies.png
+      caption: >-
+        the Dependencies tab. The graph is blank because a bug in this build crashes the page when it loads the
+        graph's nodes; the blank graph is not part of the design.
 expect:
   - id: page-wrong-form
     severity: should fix
