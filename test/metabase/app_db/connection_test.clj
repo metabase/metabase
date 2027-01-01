@@ -6,6 +6,7 @@
    [metabase.config.core :as config]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util :as u]
    [toucan2.connection :as t2.connection]
    [toucan2.core :as t2]
    [toucan2.jdbc.options :as t2.jdbc.options])
@@ -140,6 +141,24 @@
     (with-open [conn (.getConnection ^javax.sql.DataSource (mdb.connection/current-application-db))]
       (is (= java.sql.Connection/TRANSACTION_READ_COMMITTED
              (.getTransactionIsolation conn))))))
+
+(deftest inherited-connection-closed-test
+  (testing "A thread that inherited a transaction's connection finds it closed once the transaction has ended"
+    (let [checked (promise)
+          gate    (promise)
+          result  (t2/with-transaction [_conn]
+                    (u/prog1 (future
+                               (deliver checked (mdb.connection/inherited-connection-closed?))
+                               @gate
+                               {:closed? (mdb.connection/inherited-connection-closed?)
+                                :error?  (try
+                                           (t2/count :model/User)
+                                           false
+                                           (catch Throwable e
+                                             (mdb.connection/closed-connection-error? e)))})
+                      (is (false? (deref checked 10000 ::timed-out)))))]
+      (deliver gate true)
+      (is (= {:closed? true, :error? true} (deref result 10000 ::timed-out))))))
 
 (deftest after-commit-callback-runs-outside-transaction-bindings-test
   (let [callback-state (promise)]
