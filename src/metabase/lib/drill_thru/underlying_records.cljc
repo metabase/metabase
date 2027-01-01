@@ -219,7 +219,7 @@
                              (when aggregation
                                (case (first aggregation)
                                  ;; Fancy aggregations that filter the input - the filter is the last part of the aggregation.
-                                 (:sum-where :count-where :share)
+                                 (:sum-where :count-where :distinct-where :share)
                                  [(last aggregation)]
 
                                  ;; Default: no filters to add.
