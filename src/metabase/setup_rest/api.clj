@@ -7,7 +7,6 @@
    [metabase.auth-identity.core :as auth-identity]
    [metabase.events.core :as events]
    [metabase.request.core :as request]
-   [metabase.settings.core :as setting]
    [metabase.setup-rest.db :as setup-rest.db]
    [metabase.setup.core :as setup]
    [metabase.system.core :as system]
@@ -87,24 +86,17 @@
                 [:site_locale {:optional true} [:maybe ms/ValidLocale]]]]]
    request]
   (letfn [(create! []
-            (try
-              (t2/with-transaction []
-                (let [user-info (setup-create-user! {:email email
-                                                     :first-name first-name
-                                                     :last-name last-name
-                                                     :password (u.secret/expose password)
-                                                     :device-info (request/device-info request)})]
-                  (setup-set-settings! {:email email :site-name site-name :site-locale site-locale})
-                  ;; the setup token can never be used again now that the first User exists -- clear it out so we don't
-                  ;; keep an unusable token-like value around in (public) Settings responses.
-                  (setup/clear-token!)
-                  user-info))
-              (catch Throwable e
-                ;; if the transaction fails, restore the Settings cache from the DB again so any changes made in this
-                ;; endpoint (such as clearing the setup token) are reverted. We can't use `dosync` here to accomplish
-                ;; this because there is `io!` in this block
-                (setting/restore-cache!)
-                (throw e))))]
+            (t2/with-transaction []
+              (let [user-info (setup-create-user! {:email email
+                                                   :first-name first-name
+                                                   :last-name last-name
+                                                   :password (u.secret/expose password)
+                                                   :device-info (request/device-info request)})]
+                (setup-set-settings! {:email email :site-name site-name :site-locale site-locale})
+                ;; the setup token can never be used again now that the first User exists -- clear it out so we don't
+                ;; keep an unusable token-like value around in (public) Settings responses.
+                (setup/clear-token!)
+                user-info)))]
     (let [{:keys [user-id session-key session]} (create!)
           superuser (setup-rest.db/user user-id)]
       (events/publish-event! :event/user-login {:user-id user-id})

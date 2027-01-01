@@ -309,14 +309,14 @@
                          :model/MetabotPermissions _              {:group_id   group-id
                                                                    :perm_type  :permission/metabot
                                                                    :perm_value :yes}]
-            ;; Write the setting for real before throwing, so the failure has to undo the settings cache too.
+            ;; Write the setting for real before throwing, so the failure has to roll back a real write.
             (mt/with-dynamic-fn-redefs [metabot-settings/metabot-advanced-permissions!
                                         (fn [advanced?]
                                           ((mt/original-fn #'metabot-settings/metabot-advanced-permissions!) advanced?)
                                           (throw (ex-info "boom" {})))]
               (mt/user-http-request :crowberto :delete 500 "ee/ai-controls/permissions/advanced"))
             (is (true? (metabot-settings/metabot-advanced-permissions))
-                "the cached mode goes back to the one the database still holds")
+                "the mode is still the one the database holds")
             (is (t2/exists? :model/MetabotPermissions :group_id group-id)
                 "the rows the switch would have deleted are rolled back with it")))))))
 

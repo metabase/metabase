@@ -52,18 +52,11 @@
   (permissions-response))
 
 (defn- switch-mode!
-  "Switch permission modes and delete rows hidden by the destination mode in a single transaction.
-
-  The setting is written last. If the transaction fails, the settings cache is reloaded because the setting write
-  updates it in place; otherwise, this node could continue using the rolled-back mode."
+  "Switch permission modes and delete rows hidden by the destination mode in a single transaction."
   [advanced?]
-  (try
-    (t2/with-transaction [_conn]
-      (metabot-perms/delete-hidden-metabot-permissions! advanced?)
-      (metabot-settings/metabot-advanced-permissions! advanced?))
-    (catch Throwable e
-      (setting/restore-cache!)
-      (throw e))))
+  (t2/with-transaction [_conn]
+    (metabot-perms/delete-hidden-metabot-permissions! advanced?)
+    (metabot-settings/metabot-advanced-permissions! advanced?)))
 
 (defn- check-mode-switchable!
   "Throw a 400 when [[metabot-settings/metabot-advanced-permissions]] is forced by an environment variable.

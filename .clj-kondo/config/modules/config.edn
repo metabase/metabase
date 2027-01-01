@@ -3072,7 +3072,6 @@
            events
            lib.schema
            request
-           settings
            setup
            sso.auth-identity
            system
