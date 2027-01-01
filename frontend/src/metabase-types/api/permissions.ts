@@ -64,7 +64,7 @@ export type PermissionsGraph = {
 // open index signature.
 export type UpdatePermissionsGraphRequest = {
   groups: GroupsPermissions;
-  revision: number;
+  revision?: number | null;
   [key: string]: unknown;
 };
 
@@ -156,7 +156,7 @@ export type FieldsPermissions =
 
 export type UpdateCollectionPermissionsGraphRequest = {
   namespace?: string | null;
-  revision: number;
+  revision?: number | null;
   groups: CollectionPermissions;
 };
 

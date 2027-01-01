@@ -44,7 +44,9 @@ export function DataPermissionsPage() {
       return;
     }
     const allUsers = groups.find(isDefaultGroup);
-    await dispatch(loadDataPermissionsForGroup(allUsers?.id));
+    if (allUsers) {
+      await dispatch(loadDataPermissionsForGroup(allUsers.id));
+    }
   }, [isLoadingGroups]);
 
   const { loading: isLoadingAdminstrators } = useAsync(async () => {
@@ -52,7 +54,9 @@ export function DataPermissionsPage() {
       return;
     }
     const admins = groups.find(isAdminGroup);
-    await dispatch(loadDataPermissionsForGroup(admins?.id));
+    if (admins) {
+      await dispatch(loadDataPermissionsForGroup(admins.id));
+    }
   }, [isLoadingGroups]);
 
   const { isLoading: isLoadingTables } = useGetDatabaseMetadataQuery(

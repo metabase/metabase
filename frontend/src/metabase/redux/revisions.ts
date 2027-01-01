@@ -10,22 +10,19 @@ import type {
   RevisionId,
 } from "metabase-types/api";
 
-type RevisionTargetType = RevisionEntityType | "metric";
-
 export const FETCH_REVISIONS = "metabase/revisions/FETCH_REVISIONS";
 export const fetchRevisions = createThunkAction(
   FETCH_REVISIONS,
-  (entityType: RevisionTargetType, id: number | string) => {
+  (entityType: RevisionEntityType, id: number | string) => {
     return async (dispatch) => {
-      // runRtkEndpoint is typed to return `any`; listRevisions resolves to Revision[]
-      const revisions = (await runRtkEndpoint(
+      const revisions = await runRtkEndpoint(
         {
           id,
-          entity: entityType === "metric" ? "legacy-metric" : entityType,
+          entity: entityType,
         },
         dispatch,
         revisionApi.endpoints.listRevisions,
-      )) as Revision[];
+      );
       return { type: entityType, id, revisions };
     };
   },
@@ -37,7 +34,7 @@ type RevisionsState = Record<
 >;
 
 type FetchRevisionsPayload = {
-  type: RevisionTargetType;
+  type: RevisionEntityType;
   id: number | string;
   revisions: Revision[];
 };

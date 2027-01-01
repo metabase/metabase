@@ -47,12 +47,11 @@ export const loadApplicationPermissions = createThunkAction(
   LOAD_APPLICATION_PERMISSIONS,
   () =>
     async (dispatch): Promise<ApplicationPermissionsGraphPayload> =>
-      // `runRtkEndpoint` is untyped; the graph endpoint responds with `{ groups, revision }`
-      (await runRtkEndpoint(
+      runRtkEndpoint(
         undefined,
         dispatch,
         applicationPermissionsApi.endpoints.getApplicationPermissionsGraph,
-      )) as ApplicationPermissionsGraphPayload,
+      ),
 );
 
 const UPDATE_APPLICATION_PERMISSION =
@@ -84,8 +83,7 @@ export const saveApplicationPermissions = createThunkAction(
     const { applicationPermissions, applicationPermissionsRevision } =
       getState().plugins.applicationPermissionsPlugin;
 
-    // `runRtkEndpoint` is untyped; the endpoint responds with `{ groups, revision }`
-    const result = (await runRtkEndpoint(
+    const result = await runRtkEndpoint(
       {
         groups: applicationPermissions,
         revision: applicationPermissionsRevision,
@@ -99,7 +97,8 @@ export const saveApplicationPermissions = createThunkAction(
           message: getErrorMessage(error, t`Error saving permissions`),
         }),
       );
-    })) as ApplicationPermissionsGraphPayload;
+      return undefined;
+    });
 
     return result;
   },

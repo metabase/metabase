@@ -9,7 +9,6 @@ import type { Location } from "metabase/router";
 import type {
   ClickBehavior,
   DashCardId,
-  Dashboard,
   ParameterId,
   UpdateCardRequest,
 } from "metabase-types/api";
@@ -26,6 +25,8 @@ import {
   haveDashboardCardsChanged,
   trackAddedIFrameDashcards,
 } from "./utils";
+
+type DashboardAttributeName = "auto_apply_filters" | "description" | "name";
 
 function setClickBehavior<T extends StoreDashcard>(
   card: T,
@@ -273,8 +274,7 @@ export const updateDashboardAndCards = createThunkAction(
         .filter((tab) => !tab.isRemoved)
         .map(({ id, name }) => ({ id, name }));
 
-      // `runRtkEndpoint` is untyped; `updateDashboard` responds with the saved dashboard
-      const updatedDashboard = (await runRtkEndpoint(
+      const updatedDashboard = await runRtkEndpoint(
         {
           ...dashboard,
           dashcards: dashcardsToUpdate,
@@ -282,7 +282,7 @@ export const updateDashboardAndCards = createThunkAction(
         },
         dispatch,
         dashboardApi.endpoints.updateDashboard,
-      )) as Dashboard;
+      );
 
       const endTime = performance.now();
       const duration_milliseconds = Math.trunc(endTime - startTime);
@@ -325,7 +325,7 @@ export const updateDashboardAndCards = createThunkAction(
 
 export const updateDashboard = createThunkAction(
   UPDATE_DASHBOARD,
-  function ({ attributeNames }: { attributeNames: string[] }) {
+  function ({ attributeNames }: { attributeNames: DashboardAttributeName[] }) {
     return async function (dispatch, getState) {
       const state = getState();
       const { dashboards, dashboardId } = state.dashboard;

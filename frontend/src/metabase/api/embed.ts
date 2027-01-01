@@ -14,7 +14,7 @@ export type GetEmbedCardRequest = {
 
 export type GetEmbedDashboardRequest = {
   token: string;
-  dashboard_load_id?: number;
+  dashboard_load_id?: string;
 };
 
 export type EmbedCardQueryRequest = {

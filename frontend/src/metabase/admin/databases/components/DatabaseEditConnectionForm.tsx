@@ -30,8 +30,8 @@ import { saveDatabase } from "../database";
 const makeDefaultSaveDbFn =
   (dispatch: Dispatch) =>
   async (database: DatabaseData): Promise<{ id: DatabaseId }> =>
-    // `saveDatabase` resolves with the created/updated database, but its
-    // dispatch result type is not inferred through the untyped RTK helper
+    // `saveDatabase` resolves with the created/updated database, but the shared
+    // `Dispatch` type returns `unknown` for every action
     (await dispatch(saveDatabase(database))) as { id: DatabaseId };
 
 export const DatabaseEditConnectionForm = ({

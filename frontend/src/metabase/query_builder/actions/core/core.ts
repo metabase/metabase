@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import _ from "underscore";
 
 import {
@@ -29,7 +29,7 @@ import {
 } from "metabase/timelines/panel/selectors";
 import * as Urls from "metabase/urls";
 import { clone } from "metabase/utils/clone";
-import { isNotNull } from "metabase/utils/types";
+import { checkNotNull, isNotNull } from "metabase/utils/types";
 import {
   getCollectionTimelinesVisibility,
   getRecordedTimelineEventsVisibility,
@@ -91,7 +91,7 @@ export const softReloadCard = createThunkAction(SOFT_RELOAD_CARD, () => {
     const outdatedCard = getCard(getState());
 
     return runRtkEndpoint(
-      { id: outdatedCard?.id },
+      { id: checkNotNull(outdatedCard?.id) },
       dispatch,
       cardApi.endpoints.getCard,
     );

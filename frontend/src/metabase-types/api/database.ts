@@ -244,8 +244,8 @@ export interface CreateDatabaseRequest {
   is_full_sync?: boolean;
   is_on_demand?: boolean;
   schedules?: DatabaseSchedules;
-  auto_run_queries?: boolean;
-  cache_ttl?: number;
+  auto_run_queries?: boolean | null;
+  cache_ttl?: number | null;
   connection_source?: "admin" | "setup";
 }
 
@@ -260,7 +260,7 @@ export interface UpdateDatabaseRequest {
   description?: string;
   caveats?: string;
   points_of_interest?: string;
-  auto_run_queries?: boolean;
+  auto_run_queries?: boolean | null;
   cache_ttl?: number | null;
   settings?: DatabaseSettings | null;
 }

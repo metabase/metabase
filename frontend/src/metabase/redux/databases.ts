@@ -1,9 +1,9 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
 import _ from "underscore";
 
 import { databaseApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import type { Dispatch } from "metabase/redux/store";
+import { checkNotNull } from "metabase/utils/types";
 import type { DatabaseData } from "metabase-types/api";
 
 export const editParamsForUserControlledScheduling = _.compose(
@@ -45,7 +45,11 @@ export const createDatabase = function (inputDatabase: DatabaseData) {
   return async function (dispatch: Dispatch) {
     try {
       const savedDatabase = await runRtkEndpoint(
-        database,
+        {
+          ...database,
+          engine: checkNotNull(database.engine),
+          details: checkNotNull(database.details),
+        },
         dispatch,
         databaseApi.endpoints.createDatabase,
       );

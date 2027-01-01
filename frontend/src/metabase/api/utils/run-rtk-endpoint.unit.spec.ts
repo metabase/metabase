@@ -1,19 +1,13 @@
 import { runRtkEndpoint } from "./run-rtk-endpoint";
 
-type FakeAction = {
-  unwrap: jest.Mock;
-  unsubscribe: jest.Mock;
-  abort: jest.Mock;
-};
-
 const setup = (unwrapImpl: () => Promise<unknown>) => {
-  const action: FakeAction = {
+  const action = {
     unwrap: jest.fn(unwrapImpl),
-    unsubscribe: jest.fn(),
-    abort: jest.fn(),
+    unsubscribe: jest.fn<void, []>(),
+    abort: jest.fn<void, []>(),
   };
-  const initiate = jest.fn(() => action);
-  const dispatch = jest.fn((thunk) => thunk);
+  const initiate = jest.fn((_request: { id: number }) => () => action);
+  const dispatch = jest.fn((thunk: () => typeof action) => thunk());
   const endpoint = { initiate };
 
   return { action, initiate, dispatch, endpoint };

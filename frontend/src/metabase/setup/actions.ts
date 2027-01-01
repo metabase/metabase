@@ -100,7 +100,9 @@ export const submitUser = createAsyncThunk<void, UserInfo, ThunkConfig>(
     try {
       await runRtkEndpoint(
         {
-          token,
+          // Once setup is complete there is no token, and the server rejects a
+          // blank one with the error to show
+          token: token ?? "",
           user,
           prefs: {
             site_name: user.site_name,

@@ -1,9 +1,13 @@
-import type {
-  DatabaseId,
-  FieldId,
-  GroupId,
-  GroupTableAccessPolicy,
-  TableId,
+import {
+  DataPermission,
+  DataPermissionValue,
+  type DatabaseId,
+  type FieldId,
+  type GroupId,
+  type GroupPermissions,
+  type GroupTableAccessPolicy,
+  type GroupsPermissions,
+  type TableId,
 } from "metabase-types/api";
 
 export interface UpdateTenantDataAccessOptions {
@@ -33,11 +37,6 @@ type SandboxedTableConfig = {
   filterFieldId: FieldId;
 };
 
-type DatabasePermissionGraph = Record<
-  string,
-  string | Record<string, string | Record<TableId, string>>
->;
-
 /** All tables grouped by schema for each database */
 export type AllSchemaTables = Record<DatabaseId, Record<string, TableId[]>>;
 
@@ -49,16 +48,16 @@ export function buildPermissionsGraph(
   options: UpdateTenantDataAccessOptions,
   allSchemaTables?: AllSchemaTables,
   allDatabaseIds?: DatabaseId[],
-): Record<GroupId, Record<DatabaseId, DatabasePermissionGraph>> {
+): GroupsPermissions {
   const { impersonatedDatabaseIds = [], sandboxedTables = [] } = options;
 
-  const groupGraph: Record<DatabaseId, DatabasePermissionGraph> = {};
+  const groupGraph: GroupPermissions = {};
 
   // Add database-level impersonation permissions
   for (const databaseId of impersonatedDatabaseIds) {
     groupGraph[databaseId] = {
-      "view-data": "impersonated",
-      "create-queries": "query-builder",
+      [DataPermission.VIEW_DATA]: DataPermissionValue.IMPERSONATED,
+      [DataPermission.CREATE_QUERIES]: DataPermissionValue.QUERY_BUILDER,
     };
   }
 
@@ -68,22 +67,24 @@ export function buildPermissionsGraph(
     const schema = schemaName ?? "";
 
     if (!groupGraph[databaseId]) {
-      groupGraph[databaseId] = { "create-queries": "query-builder" };
+      groupGraph[databaseId] = {
+        [DataPermission.VIEW_DATA]: {},
+        [DataPermission.CREATE_QUERIES]: DataPermissionValue.QUERY_BUILDER,
+      };
     }
 
     const dbPerms = groupGraph[databaseId];
-    if (!dbPerms["view-data"] || typeof dbPerms["view-data"] === "string") {
-      dbPerms["view-data"] = {};
-    }
+    const viewData =
+      typeof dbPerms[DataPermission.VIEW_DATA] === "object"
+        ? dbPerms[DataPermission.VIEW_DATA]
+        : {};
+    dbPerms[DataPermission.VIEW_DATA] = viewData;
 
-    const viewData = dbPerms["view-data"];
+    const schemaPerms =
+      typeof viewData[schema] === "object" ? viewData[schema] : {};
+    viewData[schema] = schemaPerms;
 
-    if (!viewData[schema]) {
-      viewData[schema] = {};
-    }
-
-    // Unjustified type cast. FIXME
-    (viewData[schema] as Record<TableId, string>)[tableId] = "sandboxed";
+    schemaPerms[tableId] = DataPermissionValue.SANDBOXED;
   }
 
   // Block non-selected tables and schemas within databases that have sandboxed tables
@@ -96,22 +97,21 @@ export function buildPermissionsGraph(
       }
 
       const dbPerms = groupGraph[databaseId];
-      if (!dbPerms["view-data"] || typeof dbPerms["view-data"] === "string") {
+      const viewData = dbPerms[DataPermission.VIEW_DATA];
+      if (typeof viewData !== "object") {
         continue;
       }
-
-      const viewData = dbPerms["view-data"];
 
       for (const [schema, tableIds] of Object.entries(schemas)) {
         if (!viewData[schema]) {
           // Schema has no sandboxed tables — block the entire schema
-          viewData[schema] = "blocked";
+          viewData[schema] = DataPermissionValue.BLOCKED;
         } else if (typeof viewData[schema] === "object") {
           // Schema has sandboxed tables — block all non-selected tables
           const schemaPerms = viewData[schema];
           for (const tableId of tableIds) {
             if (!schemaPerms[tableId]) {
-              schemaPerms[tableId] = "blocked";
+              schemaPerms[tableId] = DataPermissionValue.BLOCKED;
             }
           }
         }
@@ -124,8 +124,8 @@ export function buildPermissionsGraph(
     for (const databaseId of allDatabaseIds) {
       if (!groupGraph[databaseId]) {
         groupGraph[databaseId] = {
-          "view-data": "blocked",
-          "create-queries": "no",
+          [DataPermission.VIEW_DATA]: DataPermissionValue.BLOCKED,
+          [DataPermission.CREATE_QUERIES]: DataPermissionValue.NO,
         };
       }
     }

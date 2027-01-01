@@ -7,7 +7,10 @@ interface ApplicationPermissionsGraph {
   revision: number;
 }
 
-type UpdateApplicationPermissionsGraphRequest = ApplicationPermissionsGraph;
+interface UpdateApplicationPermissionsGraphRequest {
+  groups: ApplicationPermissions;
+  revision?: number | null;
+}
 
 export const applicationPermissionsApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({

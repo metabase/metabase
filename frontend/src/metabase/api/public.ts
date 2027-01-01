@@ -24,7 +24,7 @@ export type GetPublicCardRequest = {
 
 export type GetPublicDashboardRequest = {
   uuid: string;
-  dashboard_load_id?: number;
+  dashboard_load_id?: string;
 };
 
 export type GetPublicDocumentRequest = {

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -9,6 +8,8 @@ import { canonicalCollectionId } from "metabase/common/collections/utils";
 import { fetchDashboard } from "metabase/dashboard/actions";
 import { createThunkAction } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+import { isNotNull } from "metabase/utils/types";
 
 // just using the entity action doesn't cause the dashboard to live update
 // calling fetchDashboard ensures that the view updates with the last values
@@ -19,9 +20,11 @@ export const setArchivedDashboard = createThunkAction(
   function (archived = true, undoing = false) {
     return async function (dispatch, getState) {
       const { dashboardId, dashboards, dashcards } = getState().dashboard;
-      const dashboard = dashboardId
-        ? dashboards[dashboardId]
-        : { name: "Dashboard" };
+      if (!dashboardId) {
+        throw new Error("Could not archive current dashboard as there is none");
+      }
+
+      const dashboard = dashboards[dashboardId];
 
       await runRtkEndpoint(
         { id: dashboardId, archived },
@@ -38,10 +41,6 @@ export const setArchivedDashboard = createThunkAction(
         );
       }
 
-      if (!dashboardId) {
-        throw new Error("Could not archive current dashboard as there is none");
-      }
-
       await dispatch(
         fetchDashboard({
           dashId: String(dashboardId),
@@ -52,7 +51,8 @@ export const setArchivedDashboard = createThunkAction(
 
       const dashboardQuestionIds = Object.values(dashcards)
         .filter((dc) => _.isNumber(dc.card.dashboard_id))
-        .map((dc) => dc.card_id);
+        .map((dc) => dc.card_id)
+        .filter(isNotNull);
 
       // HACK: workaround for entity system as it has stale values for dashboard questions
       // that are now archived due to the dashboard itself being archived
