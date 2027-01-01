@@ -1425,8 +1425,9 @@
 (defn- step-limit-turn!
   "Run a turn of `profile-id` whose model reads until a step limit of 2, each call reporting 100 prompt and 20
   completion tokens, and answers any later call with the stream `(last-response)` returns, which may throw. Return
-  the requests that the model got and the turn's parts, which go through `xf` when given."
-  [profile-id last-response & {:keys [request-canceled-chan xf] :or {xf identity}}]
+  the requests that the model got and the turn's parts, which go through `xf` when given. Each reading call reports
+  `step-finish-reason` when given."
+  [profile-id last-response & {:keys [request-canceled-chan xf step-finish-reason] :or {xf identity}}]
   (let [get-profile          (mt/original-fn #'profiles/get-profile)
         [function arguments] (read-calls profile-id)
         requests             (atom [])]
@@ -1444,8 +1445,11 @@
                                                                  :id        (str "t" n)
                                                                  :function  function
                                                                  :arguments arguments}
-                                                                {:type  :usage
-                                                                 :usage {:promptTokens 100 :completionTokens 20}}])
+                                                                (cond-> {:type  :usage
+                                                                         :usage {:promptTokens     100
+                                                                                 :completionTokens 20}}
+                                                                  step-finish-reason
+                                                                  (assoc :finish-reason step-finish-reason))])
                                                               (last-response))))]
         {:parts    (into [] xf (run-agent-loop
                                 (cond-> {:messages   [{:role :user :content "Chart revenue by month"}]
@@ -1675,6 +1679,23 @@
                  (metabot.persistence/extract-usage parts)))
           (is (not-any? #(= :error (:type %)) parts))
           (is (= {:type :finish :finish-reason :max-iterations} (last parts))))))))
+
+(deftest step-limit-reply-cut-short-finish-reason-test
+  (mt/as-admin
+    (testing "when the last call is cut short, the turn's finish reason is the step limit, since the fixed reply is whole"
+      (doseq [stop-reason        ["max_tokens" "refusal"]
+              step-finish-reason ["tool-calls" "content-filter"]]
+        (testing (str stop-reason " after a step that ended with " step-finish-reason)
+          (let [{:keys [parts]} (mt/with-log-level [metabase.metabot.agent.core :fatal]
+                                  (step-limit-turn! :sql #(claude-stream stop-reason)
+                                                    :step-finish-reason step-finish-reason))
+                sse-lines       (into [] (self.core/parts->aisdk-sse-xf) parts)]
+            (is (= step-limit-text (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))
+            (testing "in the live stream"
+              (is (some #(str/includes? % "\"finishReason\":\"tool-calls\"") sse-lines)))
+            (testing "in the saved turn"
+              (is (= "tool-calls" (self.core/parts->incomplete-finish-reason parts)))
+              (is (= stop-reason (self.core/parts->raw-finish-reason parts))))))))))
 
 (deftest step-limit-reply-input-failure-test
   (testing "a failure while the last call's input is built leaves the fixed reply and the earlier usage"

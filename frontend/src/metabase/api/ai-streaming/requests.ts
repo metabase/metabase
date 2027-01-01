@@ -91,7 +91,11 @@ export async function aiStreamingQuery(
     // processChatResponse has resolved causing the chat response
     // to continue to be processed even if the provided abort
     // signal has been aborted
-    return await processChatResponse(response.body, config);
+    return await processChatResponse(
+      response.body,
+      config,
+      abortController.signal,
+    );
   } finally {
     inflightAiStreamingRequests.delete(reqId);
   }

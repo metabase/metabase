@@ -660,6 +660,30 @@ describe("useInlineSQLPrompt", () => {
     expect(screen.getByTestId("metabot-inline-sql-prompt")).toBeInTheDocument();
   });
 
+  it("ignores SQL that arrives after the database changes", async () => {
+    const agent = mockAgentEndpoint({
+      events: CODE_EDIT_RESPONSE,
+      waitForResponse: true,
+    });
+    setup();
+
+    const prompt = await startGenerating();
+    // userEvent.type drops characters in this editor, so read what it holds
+    const promptText = checkNotNull(
+      within(prompt).getByRole("textbox").textContent,
+    );
+    expect(promptText).not.toBe("");
+    await changeDatabase();
+    agent.sendResponse();
+
+    await expect(
+      screen.findByText("SELECT 2", {}, { timeout: 500 }),
+    ).rejects.toThrow();
+    expect(screen.getByTestId("proposed-sql")).toBeEmptyDOMElement();
+    expect(prompt).toBeInTheDocument();
+    expect(within(prompt).getByRole("textbox")).toHaveTextContent(promptText);
+  });
+
   it("does not repeat the previous reply after a slash command", async () => {
     const agent = mockAgentEndpoint({ events: TEXT_ONLY_RESPONSE });
     setup();
