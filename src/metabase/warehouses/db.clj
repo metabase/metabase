@@ -43,9 +43,11 @@
   (t2/select-one :model/Database :id database-id))
 
 (mu/defn database-settings-by-name :- [:map-of :string [:maybe ::warehouses.schema/database.settings]]
-  "The `:settings` of the Databases named one of `database-names`, by name, with no other column read."
+  "The `:settings` of the oldest Database with each of `database-names`, by name, with no other column read."
   [database-names :- [:sequential :string]]
-  (mdb/select-batched-map #(t2/select-fn->fn :name :settings [:model/Database :name :settings] :name [:in %])
+  ;; the last row of a name wins
+  (mdb/select-batched-map #(t2/select-fn->fn :name :settings [:model/Database :name :settings] :name [:in %]
+                                             {:order-by [[:id :desc]]})
                           (distinct database-names)))
 
 (mu/defn non-destination-database

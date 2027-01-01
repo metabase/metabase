@@ -293,3 +293,17 @@
         (testing "the import restores the tags of the job and leaves its description empty"
           (is (= [(:id tag-b)] (t2/select-fn-vec :tag_id :model/TransformJobTransformTag :job_id id)))
           (is (nil? (t2/select-one-fn :description :model/TransformJob :id id))))))))
+
+(deftest import-keeps-disabled-job-disabled-test
+  (testing "importing a job that runs elsewhere updates the job disabled on this instance without scheduling it"
+    (mt/with-temp-scheduler!
+      (mt/with-model-cleanup [:model/TransformJob]
+        (let [id     (:id (first (transform-job/create-transform-jobs! [{:name     "Job disabled here"
+                                                                         :schedule "0 0 0 * * ? *"}])))
+              entity (first (serialization/export-batch :model/TransformJob
+                                                        [(t2/select-one :model/TransformJob :id id)]))]
+          (transform-job/deactivate-job! id)
+          (serialization/load :model/TransformJob [(assoc entity :schedule "0 0 1 * * ? *")])
+          (is (= {:active false :schedule "0 0 1 * * ? *"}
+                 (into {} (t2/select-one [:model/TransformJob :active :schedule] :id id))))
+          (is (nil? (transforms.schedule/existing-trigger id))))))))
