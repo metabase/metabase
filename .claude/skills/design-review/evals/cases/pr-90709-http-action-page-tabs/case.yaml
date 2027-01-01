@@ -17,21 +17,25 @@ expect:
   - id: page-wrong-form
     severity: should fix
     note: "Kind: design"
+    blind: true
     what: >-
       The page at /data-studio/actions/:id takes the pattern of the side column of the Metric and Published Tables
       detail pages and stretches it to a full-width page. It needs a redesign, or should be a side panel.
   - id: alert-fill-near-card-fill
     severity: nit
     note: "Kind: review"
+    blind: true
     what: >-
       The Alert variant used has a fill close to that of the gray cards on the page without being the same.
   - id: sentence-fragment
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: "\"Without one, the service's.\" is a fragment, not a complete sentence."
   - id: body-json-well
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: 'The "Body" section has a well that only ever says "JSON" beside an icon, which serves no purpose.'
   - id: page-loads-behind-spinners
     principle: Loading is a skeleton, not a spinner

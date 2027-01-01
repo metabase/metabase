@@ -3,8 +3,10 @@
  * Evals for the design-review skill.
  *
  * A case (`cases/<id>/case.yaml`) pins a change or a screen at a commit and lists what the designer ruled:
- * `expect` holds the problems a review must raise, `reject` the things it must not raise. For each case the runner
- * checks the commit out into a scratch worktree, has `claude -p` review it with the skill, and has a second
+ * `expect` holds the problems a review must raise, `reject` the things it must not raise. An expect item marked
+ * `blind: true` is one the designer listed before seeing any review of the case; the rest were raised by a review
+ * first and ruled on afterwards, so only the blind items measure what the skill finds unprompted. For each case the
+ * runner checks the commit out into a scratch worktree, has `claude -p` review it with the skill, and has a second
  * `claude -p` call (the judge) match the report against the two lists.
  *
  *   bun .claude/skills/design-review/evals/run.ts --lint              check the fixtures, call no model
@@ -54,6 +56,8 @@ interface Expect {
   principle?: string;
   /** The severity the designer gave, or null when they gave none. */
   severity: Severity | null;
+  /** True when the designer listed the item before seeing any review of the case. */
+  blind?: boolean;
   what: string;
   note?: string;
 }
@@ -198,6 +202,9 @@ function lint(cases: Case[], skillText: string): string[] {
         at(
           `${item.id}: severity "${item.severity}" is not one of ${SEVERITIES.join(", ")}`,
         );
+      }
+      if (item.blind != null && typeof item.blind !== "boolean") {
+        at(`${item.id}: blind must be true or false`);
       }
       if (item.principle != null && !principles.has(item.principle)) {
         at(
@@ -611,6 +618,8 @@ interface CaseScore {
   expected: number;
   shouldFixFound: number;
   shouldFixExpected: number;
+  blindFound: number;
+  blindExpected: number;
   severityAgreed: number;
   severityCompared: number;
   falseAlarms: number;
@@ -630,6 +639,9 @@ function score(c: Case, results: RunResult[]): CaseScore {
     shouldFixExpected:
       c.expect.filter((item) => item.severity === "should fix").length *
       results.length,
+    blindFound: 0,
+    blindExpected:
+      c.expect.filter((item) => item.blind).length * results.length,
     severityAgreed: 0,
     severityCompared: 0,
     falseAlarms: 0,
@@ -647,6 +659,9 @@ function score(c: Case, results: RunResult[]): CaseScore {
       total.found += 1;
       if (item.severity === "should fix") {
         total.shouldFixFound += 1;
+      }
+      if (item.blind) {
+        total.blindFound += 1;
       }
       if (item.severity != null) {
         total.severityCompared += 1;
@@ -677,7 +692,8 @@ function summarize(
   const sum = (pick: (s: CaseScore) => number) =>
     scores.reduce((n, s) => n + pick(s), 0);
   const row = (name: string, s: Omit<CaseScore, "id" | "runs">, runs: number) =>
-    `| ${name} | ${ratio(s.found, s.expected)} | ${ratio(s.shouldFixFound, s.shouldFixExpected)} | ` +
+    `| ${name} | ${ratio(s.found, s.expected)} | ${ratio(s.blindFound, s.blindExpected)} | ` +
+    `${ratio(s.shouldFixFound, s.shouldFixExpected)} | ` +
     `${ratio(s.severityAgreed, s.severityCompared)} | ${ratio(s.falseAlarms, s.rejects)} | ` +
     `${runs ? (s.extras / runs).toFixed(1) : "n/a"} |`;
   const runsTotal = sum((s) => s.runs);
@@ -686,6 +702,8 @@ function summarize(
     expected: sum((s) => s.expected),
     shouldFixFound: sum((s) => s.shouldFixFound),
     shouldFixExpected: sum((s) => s.shouldFixExpected),
+    blindFound: sum((s) => s.blindFound),
+    blindExpected: sum((s) => s.blindExpected),
     severityAgreed: sum((s) => s.severityAgreed),
     severityCompared: sum((s) => s.severityCompared),
     falseAlarms: sum((s) => s.falseAlarms),
@@ -706,7 +724,8 @@ function summarize(
       ).length;
       if (hits < results.length) {
         missed.push(
-          `- ${c.id} / ${item.id} (raised in ${hits} of ${results.length}): ${item.what.trim()}`,
+          `- ${c.id} / ${item.id}${item.blind ? " [blind]" : ""} (raised in ${hits} of ${results.length}): ` +
+            item.what.trim(),
         );
       }
     });
@@ -739,8 +758,8 @@ function summarize(
   return [
     `# ${header}`,
     "",
-    "| Case | Raised of expected | Raised of should-fix | Severity agreed | False alarms | Unlabeled per run |",
-    "|---|---|---|---|---|---|",
+    "| Case | Raised of expected | Raised of blind | Raised of should-fix | Severity agreed | False alarms | Unlabeled per run |",
+    "|---|---|---|---|---|---|---|",
     ...scores.map((s) => row(s.id, s, s.runs)),
     row("**Total**", totals, runsTotal),
     "",

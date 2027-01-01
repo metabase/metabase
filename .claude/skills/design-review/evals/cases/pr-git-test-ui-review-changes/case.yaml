@@ -26,6 +26,7 @@ expect:
     principle: A task too big for a modal is a page
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       A modal is the wrong form for reviewing and pushing changes: the task and the information shown are too big
       and complex for it. It should be a full page.
@@ -33,6 +34,7 @@ expect:
     principle: One fact is shown once in a view
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The list of changed items has too many status indicators that say the same thing. They should be consolidated
       or cut.
@@ -40,6 +42,7 @@ expect:
     principle: A line marks a structure that is really there
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The vertical lines that show items nested under a folder in the list of changes are needless, because there
       is only ever one level of nesting.
@@ -47,16 +50,19 @@ expect:
     principle: A line marks a structure that is really there
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: The horizontal separators between folders in the list of changes are unnecessary and add visual noise.
   - id: items-people-count
     principle: A number is shown only where the amount matters
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: 'The count line, such as "3 items • 2 people", states the obvious and should be removed.'
   - id: commit-message-area-size
     principle: Weight follows importance
     severity: nit
     note: "Kind: design"
+    blind: true
     what: >-
       The commit message area, with its info icon and text, takes up too much space and could be visually
       consolidated.
@@ -64,11 +70,13 @@ expect:
     principle: Things in a row line up
     severity: nit
     note: "Kind: review"
+    blind: true
     what: The info icon and its text in the commit message area are not vertically aligned.
   - id: open-revert-mismatch
     principle: Controls side by side share one form
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       "Open" and "Revert" sit side by side but do not match: their icons are on opposite sides of their labels, and
       "Open" looks and acts like a link while "Revert" looks and acts like a subtle button.
@@ -76,6 +84,7 @@ expect:
     principle: Content the user reads together is shown together
     severity: should fix
     note: "Kind: design"
+    blind: true
     what: >-
       Splitting an item's details into Summary and YAML tabs is unnecessary, and the "What changed" and "Who changed
       it" sections can be broken apart and consolidated.
@@ -83,6 +92,7 @@ expect:
     principle: One fact is shown once in a view
     severity: should fix
     note: "Kind: design"
+    blind: true
     what: >-
       The badges next to the selected item's title serve no purpose: the list of changes and the YAML already show
       the same information.
@@ -90,6 +100,7 @@ expect:
     principle: A list has a search bar
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The list of changed items has no search box. The list can easily be long, and the user may want to find a
       particular item.
@@ -97,11 +108,13 @@ expect:
     principle: A view opens in its simplest useful form
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: The YAML diff defaults to side by side. It should default to inline.
   - id: diff-mode-control-labels
     principle: Weight follows importance
     severity: should fix
     note: "Kind: design"
+    blind: true
     what: >-
       The "Side by side" / "Inline" segmented control uses text labels, which make it too prominent for its
       importance. It should use icons.
@@ -109,6 +122,7 @@ expect:
     principle: A familiar kind of view follows its best-known form
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The diff is poorly styled, in particular the underlines on changed text, which are unnecessary. It should
       follow the conventions of GitHub's code diffs.

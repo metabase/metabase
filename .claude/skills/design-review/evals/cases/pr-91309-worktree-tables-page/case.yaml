@@ -17,6 +17,7 @@ expect:
   - id: replacement-table-truncated
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The "Replacement table" column is truncated though the table scrolls sideways. It is the crucial information
       in this table and should be shown in full.
@@ -24,6 +25,7 @@ expect:
     principle: An empty state says what the thing is and gives the next step
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The text in the empty state of the "Worktree tables" tab is too long. It should be three lines at most, and
       ideally two.
@@ -31,6 +33,7 @@ expect:
     principle: An empty state says what the thing is and gives the next step
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The empty state tells the user where to go to use the feature, and the pages it names are not links.
   - id: failed-load-replaces-page
