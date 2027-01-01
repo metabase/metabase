@@ -3,7 +3,9 @@
 
    Cards returned:
    - base-count: COUNT(*) with 0 joins
-   - join-step-N: [COUNT(*), COUNT(CASE WHEN join_condition THEN 1 END)] for each join step
+   - join-step-N: [output COUNT(*), matched COUNT(*)] for each join step. MBQL counts the matched rows with
+     COUNT(CASE WHEN join_condition THEN 1 END); native step queries come from sql-tools, which counts them from the same
+     join chain with the last join made INNER.
    - table-N-count: COUNT(*) for each joined table (right-row-count)
 
    FE derives from card results:
@@ -11,12 +13,13 @@
    - left-row-count = previous step's output-count
    - match-rate = matched-count / left-row-count
 
-   Layout: :flat (FE renders as table based on lens type)"
+   Layout: :flat (FE renders as table based on lens type)
+
+   A native query whose joins cannot be counted still gets the lens, with no cards and the reason in :unavailable."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.transforms-inspector.lens.core :as lens.core]
    [metabase-enterprise.transforms-inspector.lens.query-util :as query-util]
-   [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -63,44 +66,18 @@
     (-> (lib/query mp table-metadata)
         (lib/aggregate (lib/count)))))
 
-;;; -------------------------------------------------- Native SQL Building --------------------------------------------------
+;;; -------------------------------------------------- Native SQL --------------------------------------------------
 
-(def ^:private strategy->hsql-join-type
-  "Map our join strategy keywords to HoneySQL :join-by type keywords.
-   HoneySQL uses :join for INNER JOIN, not :inner-join."
-  {:inner-join :join
-   :left-join  :left-join
-   :right-join :right-join
-   :full-join  :full-join
-   :cross-join :cross-join})
-
-(defn- build-native-join-step-hsql
-  "Build a HoneySQL map for [COUNT(*), COUNT(CASE WHEN condition THEN 1 END)] with joins.
-   Uses :join-by to preserve original join ordering across different join types."
-  [from-table joins]
-  (let [last-join  (last joins)
-        outer?     (outer-join? (:strategy last-join))
-        condition  (:join-condition last-join)
-        join-by    (into [] (mapcat (fn [{:keys [strategy join-table join-condition]}]
-                                      [(strategy->hsql-join-type strategy) [join-table join-condition]]))
-                         joins)]
-    {:select (if (and outer? condition)
-               [[[:count :*]] [[:count [:case condition [:inline 1]]]]]
-               [[[:count :*]]])
-     :from   [from-table]
-     :join-by join-by}))
-
-(defn- format-native-query
-  "Format a HoneySQL map into a native query for the given driver and db-id."
-  [driver db-id hsql]
-  (let [mp (lib-be/application-database-metadata-provider db-id)]
-    (lib/native-query mp (first (sql.qp/format-honeysql driver hsql)))))
+(defn- native-count-query
+  "The count query `sql`, which [[metabase.sql-tools.core/join-steps]] generated, as a native query on `db-id`."
+  [db-id sql]
+  (lib/native-query (lib-be/application-database-metadata-provider db-id) sql))
 
 ;;; -------------------------------------------------- Card Generation --------------------------------------------------
 
 (defn- base-count-card
   [ctx params]
-  (let [{:keys [source-type from-table-id driver db-id]} ctx
+  (let [{:keys [source-type from-table-id db-id]} ctx
         source-table-id from-table-id]
     {:id         (lens.core/make-card-id "base-count" params)
      :section_id "join-stats"
@@ -109,15 +86,13 @@
      :dataset_query
      (case source-type
        :mbql   (-> (:preprocessed-query (:mbql-context ctx)) (query-util/bare-query-with-n-joins 0) make-count-query)
-       :native (format-native-query driver db-id
-                                    {:select [[[:count :*]]]
-                                     :from   [(:from-table (:native-context ctx))]}))
+       :native (native-count-query db-id (:from-count-sql (:native-context ctx))))
      :metadata {:dedup_key [:table_count source-table-id]
                 :card_type :base_count}}))
 
 (defn- join-step-card
   [ctx step params]
-  (let [{:keys [source-type driver db-id]} ctx
+  (let [{:keys [source-type db-id]} ctx
         join-structure (get-join-structure ctx)
         join (nth join-structure (dec step))
         {:keys [strategy alias]} join]
@@ -130,9 +105,7 @@
        :mbql   (let [preprocessed-query (:preprocessed-query (:mbql-context ctx))]
                  (make-join-step-query-mbql preprocessed-query step
                                             (nth (lib/joins preprocessed-query 0) (dec step))))
-       :native (format-native-query driver db-id
-                                    (build-native-join-step-hsql (:from-table (:native-context ctx))
-                                                                 (take step join-structure))))
+       :native (native-count-query db-id (:step-sql join)))
      :metadata {:card_type     :join_step
                 :join_step     step
                 :join_alias    alias
@@ -170,18 +143,60 @@
 
 ;;; -------------------------------------------------- Lens Implementation --------------------------------------------------
 
+(defn- join-refusal
+  "Why the joins of the native query in `ctx` cannot be counted, or nil."
+  [ctx]
+  (:join-refusal (:native-context ctx)))
+
+(defn- refusal-message
+  "What to tell the user about joins that cannot be counted for `reason`."
+  [reason]
+  (case reason
+    :non-table-source
+    (tru "One of these joins reads a CTE or a subquery. Joins can only be counted when every one of them reads a database table.")
+
+    :joins-in-subqueries
+    (tru "The joins in this query are inside a CTE or a subquery. Only joins in the main query can be counted.")
+
+    :set-operation
+    (tru "This query combines several SELECT statements, for example with UNION. Joins can only be counted in a single SELECT.")
+
+    :nested-join
+    (tru "This query has a join nested inside another join. Joins can only be counted when they follow one another.")
+
+    :comma-join
+    (tru "This query has a CROSS JOIN or a comma-separated list of tables, and a WHERE clause. The WHERE clause may hold the join condition, so the counts could be misleading.")
+
+    :unsupported-join
+    (tru "This query uses a type of join or a query option that can''t be counted.")
+
+    :unsupported-source
+    (tru "One of the joins in this query reads a table sample or a LATERAL source, which can''t be counted.")
+
+    :parameters
+    (tru "The joins in this query use a parameter, so they can''t be counted separately.")
+
+    :unresolved-table
+    (tru "One of the joined tables couldn''t be found in Metabase. If it exists in your database, try syncing the database schema.")
+
+    (tru "The joins in this query can''t be counted.")))
+
 (defmethod lens.core/lens-applicable? :join-analysis
   [_ ctx]
-  (and (:has-joins? ctx)
-       (pos-int? (:from-table-id ctx))
-       (every? #(pos-int? (:source-table %)) (get-join-structure ctx))))
+  (or (some? (join-refusal ctx))
+      (and (:has-joins? ctx)
+           (pos-int? (:from-table-id ctx))
+           (every? #(pos-int? (:source-table %)) (get-join-structure ctx))
+           (or (some? (:mbql-context ctx))
+               (some? (:from-count-sql (:native-context ctx)))))))
 
 (defmethod lens.core/lens-metadata :join-analysis
-  [_ _ctx]
+  [_ ctx]
   {:id           "join-analysis"
    :display_name (tru "Join Analysis")
    :description  (tru "Analyze join quality and match rates")
-   :complexity   {:level :very-slow}})
+   ;; An unavailable lens runs no queries.
+   :complexity   {:level (if (join-refusal ctx) :fast :very-slow)}})
 
 (defn- make-triggers
   "Generate alert and drill-lens triggers for join steps."
@@ -210,7 +225,20 @@
                     :join_alias    alias
                     :join_strategy strategy}})}))
 
-(defmethod lens.core/make-lens :join-analysis
+(defn- unavailable-lens
+  "The lens for joins that cannot be counted for `reason`."
+  [lens-type ctx reason]
+  (lens.core/with-metadata lens-type ctx
+    {:sections            []
+     :cards               []
+     :unavailable         {:reason  reason
+                           :message (refusal-message reason)
+                           :joins   (mapv #(select-keys % [:alias :strategy]) (get-join-structure ctx))}
+     :alert_triggers      []
+     :drill_lens_triggers []}))
+
+(defn- counts-lens
+  "The lens with the counts of each join."
   [lens-type ctx params]
   (let [join-structure (get-join-structure ctx)
         join-count (count join-structure)
@@ -225,3 +253,9 @@
        :cards                (all-cards ctx params)
        :alert_triggers       (vec (:alert_triggers triggers))
        :drill_lens_triggers  (vec (:drill_lens_triggers triggers))})))
+
+(defmethod lens.core/make-lens :join-analysis
+  [lens-type ctx params]
+  (if-let [reason (join-refusal ctx)]
+    (unavailable-lens lens-type ctx reason)
+    (counts-lens lens-type ctx params)))

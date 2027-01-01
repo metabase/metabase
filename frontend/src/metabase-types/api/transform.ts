@@ -660,12 +660,19 @@ export type InspectorDrillLensTrigger = {
   reason?: string;
 };
 
+export type InspectorLensUnavailable = {
+  reason: string;
+  message: string;
+  joins: { alias: string | null; strategy: JoinStrategy | "cross-join" }[];
+};
+
 export type InspectorLens = {
   id: InspectorLensId;
   display_name: string;
   summary?: InspectorLensSummary;
   sections: InspectorSection[];
   cards: InspectorCard[];
+  unavailable?: InspectorLensUnavailable;
   drill_lenses?: InspectorLensMetadata[];
   alert_triggers?: InspectorAlertTrigger[];
   drill_lens_triggers?: InspectorDrillLensTrigger[];

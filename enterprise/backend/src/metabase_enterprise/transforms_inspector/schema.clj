@@ -227,6 +227,16 @@
 
 ;;; -------------------------------------------------- Lens Response --------------------------------------------------
 
+(mr/def ::lens-unavailable
+  "Why a lens that applies to the transform has nothing to run."
+  [:map {:closed true}
+   [:reason :keyword]
+   [:message :string]
+   ;; The joins that were found, when the query could be read that far
+   [:joins [:sequential [:map {:closed true}
+                         [:alias [:maybe :string]]
+                         [:strategy :keyword]]]]])
+
 (mr/def ::lens
   "Full lens contents and drill lens/alert triggers."
   [:map
@@ -236,6 +246,8 @@
    [:summary {:optional true} ::lens-summary]
    [:sections [:sequential ::section]]
    [:cards [:sequential ::card]]
+   ;; Set when the lens has no cards because its analysis is not possible
+   [:unavailable {:optional true} ::lens-unavailable]
    [:drill_lenses {:optional true} [:sequential ::drill-lens]]
    ;; Trigger definitions - FE evaluates conditions against card results
    [:alert_triggers {:optional true} [:sequential ::alert-trigger]]

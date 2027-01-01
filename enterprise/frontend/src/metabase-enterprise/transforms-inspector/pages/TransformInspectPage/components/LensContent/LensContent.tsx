@@ -14,6 +14,7 @@ import {
   DefaultLensSections,
   GenericSummarySections,
   JoinAnalysisSections,
+  JoinAnalysisUnavailable,
 } from "../LensSections";
 
 import { LensContentProvider } from "./LensContentContext";
@@ -80,6 +81,14 @@ export const LensContent = ({
     }
   }, [lens, trackLensLoaded, onAllCardsLoaded]);
 
+  const isUnavailable = lens?.unavailable != null;
+  useEffect(() => {
+    // There are no cards to wait for.
+    if (isUnavailable) {
+      onAllCardsLoadedCallback();
+    }
+  }, [isUnavailable, onAllCardsLoadedCallback]);
+
   const { markCardLoaded, markCardStartedLoading, subscribeToCardLoaded } =
     useCardLoadingTracker(onAllCardsLoadedCallback);
 
@@ -120,12 +129,16 @@ export const LensContent = ({
               target={discovery.target}
             />
           ))
-          .with("join-analysis", () => (
-            <JoinAnalysisSections
-              sections={lens.sections}
-              cardsBySection={cardsBySection}
-            />
-          ))
+          .with("join-analysis", () =>
+            lens.unavailable ? (
+              <JoinAnalysisUnavailable unavailable={lens.unavailable} />
+            ) : (
+              <JoinAnalysisSections
+                sections={lens.sections}
+                cardsBySection={cardsBySection}
+              />
+            ),
+          )
           .otherwise(() => (
             <DefaultLensSections
               sections={lens.sections}

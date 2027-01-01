@@ -19,6 +19,7 @@ export const JoinNameCell = ({
         .with("right-join", () => t`Right Join`)
         .with("inner-join", () => t`Inner Join`)
         .with("full-join", () => t`Full Join`)
+        .with("cross-join", () => t`Cross Join`)
         .otherwise(() => joinStrategy)}
     >
       <FixedSizeIcon
@@ -27,6 +28,7 @@ export const JoinNameCell = ({
           .with("right-join", () => "join_right_outer" as const)
           .with("inner-join", () => "join_inner" as const)
           .with("full-join", () => "join_full_outer" as const)
+          .with("cross-join", () => "grid" as const)
           .otherwise(() => "join_left_outer" as const)}
         c="core-brand"
       />
