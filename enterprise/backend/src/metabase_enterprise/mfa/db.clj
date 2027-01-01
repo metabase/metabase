@@ -71,11 +71,11 @@
   (t2/select-one-fn :email :model/User :id user-id))
 
 (mu/defn lock-user
-  "The `:id` row of the User with `user-id`, locked for update."
+  "The `:id` and `:is_active` of the User with `user-id`, locked for update, or nil."
   [user-id :- ::lib.schema.id/user]
   (when-not (pos-int? user-id)
     (throw (ex-info "user-id must be a positive integer" {:user-id user-id})))
-  (t2/select-one [:model/User :id] :id user-id {:for :update}))
+  (t2/select-one [:model/User :id :is_active] :id user-id {:for :update}))
 
 (mu/defn totp-identity
   "The TOTP AuthIdentity of the User with `user-id`, or nil."

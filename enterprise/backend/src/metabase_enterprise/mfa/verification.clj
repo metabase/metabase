@@ -50,13 +50,13 @@
   (get-in auth-identity [:credentials :secret]))
 
 (defn jti-used?
-  "Given the `:credentials` and a candidate `jti`, return true if that `jti` has been previously used for these
-  credentials. Prevents reuse of a single password entry for multiple challenges or enrollments."
+  "Given the `:credentials` and a candidate `jti`, return true if that `jti` is recorded as used in these
+  credentials."
   [credentials jti]
   (boolean (some #(= (:jti %) jti) (:used_jtis credentials))))
 
 (defn jti-consumed?
-  "Has this challenge `jti` already been consumed by a successful verification for `user-id`?"
+  "Is this challenge `jti` recorded as used in `user-id`'s current enrollment?"
   [user-id jti]
   (boolean (some-> (totp-identity user-id) :credentials (jti-used? jti))))
 

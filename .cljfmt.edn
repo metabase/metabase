@@ -127,6 +127,7 @@
   potemkin/defrecord+                                                                         [[:block 2] [:inner 1]]
   potemkin/deftype+                                                                           [[:block 2] [:inner 1]]
   potemkin/import-vars                                                                        [[:default]]
+  recognitum.core/defproven                                                                   [[:block 2] [:inner 1]]
   taoensso.nippy/extend-freeze                                                                [[:inner 0]]
   taoensso.nippy/extend-thaw                                                                  [[:inner 0]]
   throttle.core/with-throttling                                                               [[:block 1]]
