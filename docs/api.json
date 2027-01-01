@@ -63804,7 +63804,7 @@
                           },
                           "tool" : {
                             "type" : "string",
-                            "enum" : [ "construct_notebook_query", "create_sql_query", "edit_sql_query", "replace_sql_query" ]
+                            "enum" : [ "construct_notebook_query", "create_sql_query", "edit_sql_query", "replace_sql_query", "run_query" ]
                           },
                           "call_id" : {
                             "anyOf" : [ {
