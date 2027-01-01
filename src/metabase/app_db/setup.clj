@@ -288,11 +288,11 @@
 (defn migrate-legacy-setting!
   "Convert the row of `setting-key` as startup does, if an older node inserted it since. Does nothing where startup would
   refuse or skip the conversion: with MB_DISABLE_LEGACY_STARTUP_ENCRYPTION and an encryption key set, or in an encryption
-  state where some rows can't be read."
+  state where some rows can't be read. Returns what [[mdb.setting/migrate-legacy-setting!]] does."
   [setting-key]
   (when (and (not (legacy-conversion-disabled?))
              (readable-states (mdb.encryption/encryption-state)))
-    (mdb.setting/migrate-settings! setting-key)))
+    (mdb.setting/migrate-legacy-setting! setting-key)))
 
 (defn- migrate-settings!
   "Run [[mdb.setting/migrate-settings!]] once the migrations have, in an encryption state where every row of the

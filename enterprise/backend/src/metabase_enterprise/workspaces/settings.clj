@@ -40,7 +40,7 @@
                                     {:status-code 400})))
                   ;; Delete here, once, on the node that turns workspace mode off, and before the write: a delete that
                   ;; failed after it would leave the rows with workspace mode off. Not in :on-change, which runs on
-                  ;; every node inside whatever transaction first reads the new value.
+                  ;; every node, after the write.
                   (when (and (nil? env-value)
                              (not (true? new-value))
                              (setting/get-value-of-type :boolean :workspaces-enabled))

@@ -13,11 +13,6 @@
   ;; convert it.
   (t2/select-one-fn :value :model/Setting :key (name setting-key)))
 
-(mu/defn setting-exists? :- :boolean
-  "Whether a Setting row with `setting-key` is stored."
-  [setting-key :- [:or :keyword :string]]
-  (t2/exists? :model/Setting :key (name setting-key)))
-
 (mu/defn setting-values-by-key
   "A map of key to stored value for every Setting."
   []
@@ -66,6 +61,14 @@
                  :where  [:and [:= :key setting-key]
                           [:or [:= :value_with_aad nil] [:= [:length :value_with_aad] 0]]
                           [:or [:= :value nil] [:= [:length :value] 0]]]}))
+
+(mu/defn upsert-raw-setting!
+  "Insert or replace the encoded columns of one setting in a single statement."
+  [setting-key :- :string
+   value :- :string
+   value-with-aad :- :string]
+  (t2/query (mdb/upsert-query (t2/table-name :model/Setting) [:key]
+                              {:key setting-key :value value :value_with_aad value-with-aad})))
 
 (mu/defn update-raw-setting-row!
   "Set the raw `value` and `value-with-aad` of the Setting row with `setting-key`, returning the number of rows

@@ -419,27 +419,29 @@
                  (send-pusle-triggers-next-fire-time pulse))))))))
 
 (deftest change-report-timezone-will-update-triggers-timezone-test
-  (pulse-channel-test/with-send-pulse-setup!
-    (mt/discard-setting-changes [report-timezone]
-      (mt/with-temp [:model/Pulse {pulse :id} {}]
-        (mt/with-model-cleanup [:model/PulseChannel]
-          (let [pc (:id (first (pulse-channel/create-pulse-channels! [(merge
-                                                                       {:pulse_id     pulse
-                                                                        :channel_type :slack
-                                                                        :enabled      true
-                                                                        :details      {:channel "#random"}}
-                                                                       daily-at-8am)])))]
-            (testing "Sanity check"
-              (is (= #{(assoc (pulse-channel-test/pulse->trigger-info pulse daily-at-8am #{pc})
-                              :timezone "UTC"
-                              :next-fire-time (next-fire-hour 8))}
-                     (pulse-channel-test/send-pulse-triggers pulse :additional-keys [:next-fire-time :timezone]))))
-            (driver/report-timezone! "Asia/Ho_Chi_Minh")
-            (testing "changing report timezone will change the timezone and fire time of the trigger"
-              (is (= #{(assoc (pulse-channel-test/pulse->trigger-info pulse daily-at-8am #{pc})
-                              :timezone "Asia/Ho_Chi_Minh"
-                              :next-fire-time (next-fire-hour 1))}
-                     (pulse-channel-test/send-pulse-triggers pulse :additional-keys [:next-fire-time :timezone]))))))))))
+  ;; the handler that moves the triggers runs once the setting is committed, and `mt/with-temp` otherwise rolls back
+  (mt/test-helpers-set-global-values!
+    (pulse-channel-test/with-send-pulse-setup!
+      (mt/discard-setting-changes [report-timezone]
+        (mt/with-temp [:model/Pulse {pulse :id} {}]
+          (mt/with-model-cleanup [:model/PulseChannel]
+            (let [pc (:id (first (pulse-channel/create-pulse-channels! [(merge
+                                                                         {:pulse_id     pulse
+                                                                          :channel_type :slack
+                                                                          :enabled      true
+                                                                          :details      {:channel "#random"}}
+                                                                         daily-at-8am)])))]
+              (testing "Sanity check"
+                (is (= #{(assoc (pulse-channel-test/pulse->trigger-info pulse daily-at-8am #{pc})
+                                :timezone "UTC"
+                                :next-fire-time (next-fire-hour 8))}
+                       (pulse-channel-test/send-pulse-triggers pulse :additional-keys [:next-fire-time :timezone]))))
+              (driver/report-timezone! "Asia/Ho_Chi_Minh")
+              (testing "changing report timezone will change the timezone and fire time of the trigger"
+                (is (= #{(assoc (pulse-channel-test/pulse->trigger-info pulse daily-at-8am #{pc})
+                                :timezone "Asia/Ho_Chi_Minh"
+                                :next-fire-time (next-fire-hour 1))}
+                       (pulse-channel-test/send-pulse-triggers pulse :additional-keys [:next-fire-time :timezone])))))))))))
 
 (deftest init-send-pulse-triggers-idempotent-test
   (pulse-channel-test/with-send-pulse-setup!

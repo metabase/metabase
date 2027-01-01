@@ -61,6 +61,13 @@
     (t2/delete! (t2/table-name :model/Setting) {:key (name setting-name)}))
   (update-settings-last-updated-value-in-db!))
 
+(defmacro with-own-cache-state
+  "Run `body` with an empty settings cache of its own, over the same app DB. Threads that don't inherit this thread's
+  bindings use the usual cache, so none of them can take a check that `body` makes due."
+  [& body]
+  `(mdb/with-application-db (assoc (mdb/app-db) :id (- (inc (rand-int Integer/MAX_VALUE))))
+     ~@body))
+
 (defn reset-last-update-check!
   "Reset the value of `last-update-check` so the next cache access will check for updates."
   []
@@ -185,6 +192,45 @@
         (finally
           (.unlock restore-lock))))))
 
+(deftest retry-after-failed-marker-read-test
+  (with-own-cache-state
+    (setting.cache/restore-cache!)
+    (reset-last-update-check!)
+    (let [attempts (atom 0)]
+      (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
+                                  (fn []
+                                    (when (= 1 (swap! attempts inc))
+                                      (throw (ex-info "marker unavailable" {})))
+                                    (setting.cache/cached-marker))]
+        (testing "a read whose check fails uses the cache, and so do the reads that follow"
+          (is (nil? (setting.cache/restore-cache-if-needed!)))
+          (is (nil? (setting.cache/restore-cache-if-needed!)))
+          (is (= 1 @attempts)))
+        (testing "a check is due again seconds later, not at the next ordinary interval"
+          (.addAndGet ^java.util.concurrent.atomic.AtomicLong (:last-update-check (setting.cache/current-state))
+                      (* -1000000 (inc @#'setting.cache/failed-check-retry-ms)))
+          (setting.cache/restore-cache-if-needed!)
+          (is (= 2 @attempts)))))))
+
+(deftest failed-check-that-cannot-use-the-cache-throws-test
+  (with-own-cache-state
+    (let [fails? (fn [thunk]
+                   (reset-last-update-check!)
+                   (mt/with-dynamic-fn-redefs [setting.cache/stored-marker
+                                               (fn [] (throw (ex-info "marker unavailable" {})))
+                                               settings.db/setting-values-by-key
+                                               (fn [] (throw (ex-info "values unavailable" {})))]
+                     (try (thunk) false (catch clojure.lang.ExceptionInfo _ true))))]
+      (testing "the cache isn't loaded"
+        (is (true? (fails? #(setting.cache/restore-cache-if-needed!)))))
+      (setting.cache/restore-cache!)
+      (testing "the caller asked for a check"
+        (is (true? (fails? #(setting.cache/restore-cache-if-needed! :force-check? true)))))
+      (testing "the check runs in a transaction, which the failure may have aborted"
+        (is (true? (fails? #(t2/with-transaction [_conn] (setting.cache/restore-cache-if-needed!))))))
+      (testing "otherwise the cache is used"
+        (is (false? (fails? #(setting.cache/restore-cache-if-needed!))))))))
+
 (deftest forced-check-does-not-reenter-a-restore-test
   (setting.cache/restore-cache!)
   (let [setting-value (mt/original-fn #'settings.db/setting-value)
@@ -273,7 +319,7 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"roll back"
                             (t2/with-transaction [_conn]
                               (setting-test/test-setting-1! "rolled back")
-                              (testing "inside the transaction, the write's reload of the cache sees the write"
+                              (testing "inside the transaction, reads see the write"
                                 (is (= "rolled back" (setting-test/test-setting-1))))
                               (throw (ex-info "roll back" {})))))
       (is (= "committed" (force-check-and-read-test-setting-1!))))))
@@ -356,16 +402,13 @@
 ;; This process was causing the updated `:toucan-name` to never be read on Server 1 because Server 1 "thought" it had
 ;; the latest values and didn't restore the cache from the db
 (deftest sync-test-2
-  (let [external-cache (constantly (atom nil))]
-    (clear-cache!)
-    (reset-last-update-check!)
-    (setting-test/test-setting-1! "Starfish")
-    ;; 1. User writes
-    (mt/with-dynamic-fn-redefs [setting.cache/cache* external-cache]
-      (setting-test/toucan-name! "Batman Toucan"))
+  (mt/discard-setting-changes [test-setting-1 toucan-name]
+    (setting-test/toucan-name! "original")
+    (with-open [conn (open-another-instance-connection)]
+      (write-as-another-instance! conn {"toucan-name" "Batman Toucan"}))
+    (is (= "original" (get (setting.cache/cache) "toucan-name")))
     (setting-test/test-setting-1! "Batman")
-    (is (= "Batman Toucan"
-           (setting-test/toucan-name)))))
+    (is (= "Batman Toucan" (setting-test/toucan-name)))))
 
 (deftest sync-test-3
   ;; On Postgres a `site-locale` change reindexes search in a future that reads settings; if that future holds the
@@ -476,10 +519,10 @@
           (.join 10000)))
       (is (= "after" (setting-test/test-setting-1))))))
 
-(deftest another-threads-check-keeps-an-uncommitted-write-test
-  (testing "while a write is uncommitted, another thread's check does not revert the shared cache to the committed values"
-    ;; A revert fires the `:on-change` handlers of the reverted settings, and again when the next check restores the
-    ;; write: for `report-timezone`, each one closes every database's connection pool.
+(deftest another-threads-check-leaves-the-committed-values-test
+  (testing "while a write is uncommitted, the shared cache holds the committed value, and another thread's check keeps it"
+    ;; A change to it would fire the `:on-change` handlers, and again if the write rolled back: for `report-timezone`,
+    ;; each one closes every database's connection pool.
     (mt/discard-setting-changes [test-setting-1]
       (setting-test/test-setting-1! "before")
       (t2/with-transaction [_conn]
@@ -490,4 +533,4 @@
             .start
             (.join 10000))
           (is (not= ::not-run @reloaded?) "premise: the other thread's check ran")
-          (is (= "after" (get (setting.cache/cache) "test-setting-1"))))))))
+          (is (= "before" (get (setting.cache/cache) "test-setting-1"))))))))

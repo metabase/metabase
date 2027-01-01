@@ -44,6 +44,7 @@
   db-type
   do-with-application-db
   with-application-db
+  call-outside-transaction
   do-before-commit
   do-after-commit
   do-after-rollback
@@ -53,6 +54,7 @@
   quartz-data-source
   quoting-style
   unique-identifier
+  transaction-binding
   transaction-state
   with-unshared-connection]
  [mdb.connection-pool-setup

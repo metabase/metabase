@@ -227,6 +227,12 @@
                              :llm-metabot-provider]]
           (handle-setting-update! {:details {:key setting-key}}))
         (is (= 4 (count @scheduled))))
+      (testing "an update in a transaction schedules the sweep as it commits, when the run can see the new settings"
+        (reset! scheduled [])
+        (t2/with-transaction [_conn]
+          (handle-setting-update! {:details {:key :llm-openai-api-key}})
+          (is (= [] @scheduled)))
+        (is (= 1 (count @scheduled))))
       (testing "irrelevant updates do not schedule a sweep"
         (reset! scheduled [])
         (handle-setting-update! {:details {:key :site-name}})

@@ -295,6 +295,16 @@
       (testing "after the macro, the setting's initialized value is preserved (not re-initialized)"
         (is (= @value-inside (test-setting-custom-init)))))))
 
+(deftest change-handler-failure-test
+  (let [seen    (atom #{})
+        handler (fn [_ value]
+                  (swap! seen conj value)
+                  (throw (ex-info "handler failed" {})))]
+    (is (thrown-with-msg? Exception #"handler failed"
+                          (#'setting/run-change-handlers! {:a {:on-change handler} :b {:on-change handler}}
+                                                          {} {"a" "one" "b" "two"})))
+    (is (= #{"one" "two"} @seen))))
+
 (deftest init-false-is-stored-test
   (testing "An :init that returns false is stored, so later reads return false without calling it again"
     (setting/set! :test-setting-init-false nil)
@@ -325,12 +335,51 @@
 
 (deftest initialize-legacy-row-test
   ;; Conversion depends on the database's encryption state. Give the test its own sentinel.
-  (mt/with-temporary-raw-setting-values [encryption-check nil]
+  (mt/with-temporary-raw-setting-values [encryption-check "unencrypted"]
     (doseq [[legacy expected] [["legacy" "legacy"] ["" "ours"]]]
       (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
         (t2/insert! (t2/table-name :model/Setting) {:key "test-setting-init-elsewhere" :value legacy})
         (is (= expected (test-setting-init-elsewhere)))
+        (is (= expected (#'setting/read-setting :test-setting-init-elsewhere)))
         (is (= expected (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere")))))))
+
+(deftest initialize-encrypted-empty-row-test
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (mdb/setup-db! :create-sample-content? false)
+    (encryption-test/with-secret-key "ABCDEFGH12345678"
+      (mdb/encrypt-db (mdb/db-type) (mdb/data-source) nil)
+      (t2/insert! (t2/table-name :model/Setting) {:key "test-setting-init-elsewhere" :value (encryption/encrypt "")})
+      (is (= "ours" (test-setting-init-elsewhere)))
+      (is (= "ours" (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere"))))))
+
+(deftest rollback-legacy-conversion-test
+  (mt/with-temporary-raw-setting-values [encryption-check "unencrypted"
+                                         test-setting-init-elsewhere nil]
+    (let [table (t2/table-name :model/Setting)
+          k     "test-setting-init-elsewhere"]
+      (t2/insert! table {:key k :value "legacy"})
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (is (= "legacy" (test-setting-init-elsewhere)))
+        (is (= "legacy" (get (setting.cache/transaction-view) k)))
+        (is (nil? (get (setting.cache/cache) k))))
+      (is (= "legacy" (t2/select-one-fn :value table :key k)))
+      (is (nil? (t2/select-one-fn :value_with_aad table :key k)))
+      (is (nil? (get (setting.cache/cache) k))))))
+
+(deftest retry-legacy-conversion-test
+  ;; H2 uses a JVM lock without retries.
+  (when (= :postgres (mdb/db-type))
+    (mt/with-temporary-raw-setting-values [encryption-check "unencrypted"
+                                           test-setting-init-elsewhere nil]
+      (let [k "test-setting-init-elsewhere"]
+        (t2/insert! (t2/table-name :model/Setting) {:key k :value "legacy"})
+        (mt/with-dynamic-fn-redefs [mdb/migrate-legacy-setting!
+                                    (fn [_]
+                                      (mdb.connection/with-unshared-connection [conn]
+                                        (t2/update! :conn conn :model/Setting :key k {:value "winner"}))
+                                      (throw (java.sql.SQLException. "deadlock" "40P01")))]
+          (is (= "winner" (test-setting-init-elsewhere)))
+          (is (= "winner" (#'setting/read-setting :test-setting-init-elsewhere))))))))
 
 (deftest initialize-legacy-row-without-key-test
   (mt/with-temporary-raw-setting-values [encryption-check "unreadable"
@@ -338,7 +387,8 @@
     (let [table (t2/table-name :model/Setting)
           k     "test-setting-init-elsewhere"]
       (t2/insert! table {:key k :value "legacy"})
-      (is (thrown? Exception (test-setting-init-elsewhere)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"test-setting-init-elsewhere.*unreadable legacy value"
+                            (test-setting-init-elsewhere)))
       (is (= "legacy" (t2/select-one-fn :value table :key k)))
       (is (nil? (t2/select-one-fn :value_with_aad table :key k))))))
 
@@ -507,16 +557,30 @@
 (deftest init-failure-leaves-no-value-in-the-cache-test
   (testing "When the write of an initial value rolls back, the cache doesn't keep the value"
     (setting/set! :test-setting-init-masked nil)
-    (try
-      (mt/with-dynamic-fn-redefs [setting.cache/update-settings-last-updated! (fn [] (throw (ex-info "marker" {})))]
-        (is (thrown-with-msg? Exception #"marker"
-                              (t2/with-transaction [_conn]
-                                (setting/get-value-of-type :string :test-setting-init-masked)))))
-      (is (= (t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")
-             (get (do (setting.cache/restore-cache-if-needed! :force-check? true) (setting.cache/cache))
-                  "test-setting-init-masked")))
-      (finally
-        (setting/set! :test-setting-init-masked nil)))))
+    (setting.cache/restore-cache!)
+    (let [read-unmasked  #(setting/get-value-of-type :string :test-setting-init-masked)
+          stored         #(t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")
+          ;; the cache as it is, without a check that would reload it
+          cached         #(get (setting.cache/cache) "test-setting-init-masked")
+          roll-back!     (fn [] (throw (ex-info "roll back" {})))]
+      (try
+        (doseq [[message thunk]
+                {"with the transaction of its caller"
+                 #(t2/with-transaction [_conn]
+                    (is (= "ours" (read-unmasked)))
+                    (roll-back!))
+
+                 "with its own transaction"
+                 #(mt/with-dynamic-fn-redefs [cluster-lock/do-with-cluster-lock (fn [_opts thunk]
+                                                                                  (t2/with-transaction [_conn]
+                                                                                    (thunk)
+                                                                                    (roll-back!)))]
+                    (read-unmasked))}]
+          (testing message
+            (is (thrown-with-msg? Exception #"roll back" (thunk)))
+            (is (= [nil nil] [(stored) (cached)]))))
+        (finally
+          (setting/set! :test-setting-init-masked nil))))))
 
 (deftest init-with-audited-value-test
   (doseq [setting-k [:test-setting-init-audit-getter :test-setting-init-audit-raw-value]]

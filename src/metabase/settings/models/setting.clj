@@ -320,21 +320,26 @@
               (contains? current-names (@settings-by-deprecated-name (name setting-name))))
             settings)))
 
-;; The actual watch that triggers this is added in [[metabase.settings.models.setting.cache/new-state]], because each app
-;; DB has its own cache
-;;
-;; this isn't really something that needs to be a multimethod, but I'm using it because the logic can't really live in
-;; [[metabase.settings.models.setting.cache]] but the cache has to live here; this is a good enough way to prevent circular
-;; references for now
+(defn- run-change-handlers! [settings old new]
+  (let [[removed added] (data/diff old new)
+        failure         (volatile! nil)]
+    (doseq [k (into (set (keys removed)) (keys added))]
+      (when-let [on-change (get-in settings [(keyword k) :on-change])]
+        (try
+          (on-change (core/get old k) (core/get new k))
+          (catch Throwable e
+            ;; A caller still gets the first exception, but every changed setting gets its handler.
+            (if-let [first-error @failure]
+              (when-not (identical? first-error e)
+                (.addSuppressed ^Throwable first-error e))
+              (vreset! failure e))))))
+    (when-let [e @failure]
+      (throw e))))
+
 (defmethod setting.cache/call-on-change :default
   [old new]
   (when (some? new)
-    (let [rs      @registered-settings
-          [d1 d2] (data/diff old new)]
-      (doseq [changed-setting (into (set (keys d1))
-                                    (set (keys d2)))]
-        (when-let [on-change (get-in rs [(keyword changed-setting) :on-change])]
-          (on-change (core/get old changed-setting) (core/get new changed-setting)))))))
+    (run-change-handlers! @registered-settings old new)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                      get                                                       |
@@ -596,8 +601,8 @@
   (binding [*disable-init* true]
     (get setting-definition-or-name)))
 
-(defn- db-or-cache-value*
-  "Look up a single setting key in the DB or cache. Returns the raw (possibly empty) string, or nil."
+(defn- app-db-or-cache-value
+  "Look up a single setting key in the app DB or its cache. Returns the raw (possibly empty) string, or nil."
   ^String [setting-name-str]
   (if config/*disable-setting-cache*
     (settings.db/setting-value setting-name-str)
@@ -609,6 +614,14 @@
           ;; nil if we returned early above, and the cache is still being restored - in that case hit the db
           (settings.db/setting-value setting-name-str)
           (core/get cache setting-name-str))))))
+
+(defn- db-or-cache-value*
+  "Look up a single setting key as this thread's transaction sees it, or in the app DB or its cache. Returns the raw
+  (possibly empty) string, or nil."
+  ^String [setting-name-str]
+  (if-some [values (when-not config/*disable-setting-cache* (setting.cache/transaction-view))]
+    (core/get values setting-name-str)
+    (app-db-or-cache-value setting-name-str)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *deprecated-db-key-warned*
@@ -647,6 +660,32 @@
 (def ^:private initializing-key
   (system/mutable-component-handle ::initializing-key (constantly nil)))
 
+(defn- recover-initialized-value
+  "After a duplicate insert, read the winner. Another node may also be converting the legacy row, so retry
+  transient conflicts and check for an authenticated value on each attempt."
+  [setting-key read-stored initialize! cause]
+  (cluster-lock/with-cluster-lock {:lock ::init-setting, :retry-transient? true}
+    (if-some [stored (binding [config/*disable-setting-cache* true] (read-stored))]
+      (do (setting.cache/restore-cache!)
+          stored)
+      ;; H2's cluster lock alone does not open a transaction.
+      (t2/with-transaction [_conn]
+        (setting.cache/write-in-transaction!
+         (fn [_]
+           (let [result (app-db/migrate-legacy-setting! setting-key)
+                 stored (binding [config/*disable-setting-cache* true] (read-stored))]
+             (when (and (nil? stored) (not= :empty result))
+               (throw (ex-info (format (str "Cannot initialize the setting %s: an older version of Metabase stored an "
+                                            "unreadable legacy value for it. Check that MB_ENCRYPTION_SECRET_KEY is "
+                                            "right, and that MB_DISABLE_LEGACY_STARTUP_ENCRYPTION is not set.")
+                                       setting-key)
+                               {:setting-key setting-key}
+                               cause)))
+             {setting-key stored}))
+         true)
+        (or (core/get (setting.cache/transaction-view) setting-key)
+            (initialize!))))))
+
 (defn- init!
   "Initialize a setting that read no value, returning its raw value, as [[get-raw-value]] does."
   [setting-definition-or-name]
@@ -658,7 +697,14 @@
         ;; lock, and one would stall them: a transaction that initialized a setting holds the cluster lock until it
         ;; ends, so to initialize another it would wait for a thread that holds this lock, until that thread gives up on
         ;; the cluster lock and fails.
-        local-lock?                #(= (app-db/db-type) :h2)]
+        local-lock?                #(= (app-db/db-type) :h2)
+        generated                  (delay (init))
+        initialize!                (fn []
+                                     (when-some [value @generated]
+                                       ;; Use the normal setter and audit path, but never overwrite a competing value.
+                                       #_{:clj-kondo/ignore [:discouraged-var]}
+                                       (mutable/with-bindings {initializing-key (setting-name setting)}
+                                         (metabase.settings.models.setting/set! setting value :bypass-read-only? true))))]
     (when init
       (when (not (app-db/db-is-set-up?))
         (throw (ex-info "Cannot initialize setting before the db is set up" {:setting setting})))
@@ -682,23 +728,12 @@
                     ;; so later reads find it without coming back here
                     (setting.cache/restore-cache!)
                     stored)
-                  (when-some [init-value (init)]
-                    ;; Keep the usual setter and audit path, but only insert this key, even if a reload sees a winner.
-                    #_{:clj-kondo/ignore [:discouraged-var]}
-                    (mutable/with-bindings {initializing-key (setting-name setting)}
-                      (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true)))))
+                  (initialize!)))
               (catch Throwable e
-                ;; undo a write that rolled back in the cache too, and again if an outer transaction rolls back
-                (setting.cache/restore-cache!)
-                (setting.cache/reload-after-rollback!)
                 ;; A node outside the lock may have committed before our insert. Read after the failed transaction.
-                (or (when (sql-errors/duplicate-key? e)
-                      (binding [config/*disable-setting-cache* true]
-                        (or (read-stored)
-                            (do
-                              (app-db/migrate-legacy-setting! (setting-name setting))
-                              (read-stored)))))
-                    (throw e)))))
+                (if (sql-errors/duplicate-key? e)
+                  (recover-initialized-value (setting-name setting) read-stored initialize! e)
+                  (throw e)))))
           (finally
             (when (local-lock?)
               (.unlock init-lock))))))))
@@ -935,19 +970,25 @@
       ;; A duplicate here means another writer won. Let init! reread after rollback.
       (create-setting! setting-name new-value))))
 
+(defn- update-existing-setting! [setting-name new-value]
+  ;; Toucan can skip an unchanged row. Only treat a zero count as success if the value is actually there.
+  (or (pos? (update-setting! setting-name new-value))
+      (= new-value (settings.db/setting-value setting-name))))
+
 (defn- set-new-setting!
   "Insert a new row for a Setting. Used internally by [[set-value-of-type!]] for `:string` below; do not use directly."
   [setting-name new-value]
-  (try (create-setting! setting-name new-value)
-       ;; if for some reason inserting the new value fails it almost certainly means the cache is out of date
-       ;; and there's actually a row in the DB that's not in the cache for some reason. Go ahead and update the
-       ;; existing value and log a warning
-       (catch Throwable e
-         (log/warnf "Error inserting a new Setting: %s. Assuming Setting already exists in DB and updating existing value."
-                    (ex-message e))
-         (when-not (settings.db/setting-exists? setting-name)
-           (throw e))
-         (update-setting! setting-name new-value))))
+  (try
+    ;; A concurrent insert can win after the batch reads its first snapshot. On Postgres a failed statement
+    ;; aborts the transaction, so roll back to a savepoint before trying the update.
+    (if (app-db/in-transaction?)
+      (t2/with-transaction [_conn]
+        (create-setting! setting-name new-value))
+      (create-setting! setting-name new-value))
+    (catch Throwable e
+      (when-not (and (sql-errors/duplicate-key? e)
+                     (update-existing-setting! setting-name new-value))
+        (throw e)))))
 
 (defn obfuscated-value?
   "Whether `v` looks like a value already obfuscated by [[obfuscate-value]], i.e. the client echoed back a masked
@@ -976,6 +1017,52 @@
   (fn [setting-type _ _]
     (keyword setting-type)))
 
+(defn- write-rows!
+  "Store `new-value`, a non-empty string or nil, in the app DB rows of `setting`, given the stored `values` by name.
+  Returns the change, as a map of setting name to string or nil."
+  [setting new-value values]
+  (let [setting-name (setting-name setting)]
+    (cond
+      (= setting-name @initializing-key)
+      (do (initialize-row! setting-name new-value)
+          {setting-name new-value})
+
+      (nil? new-value)
+      ;; also clear the deprecated-name key so that fallback doesn't resurface an old value
+      (let [names (cond-> [setting-name]
+                    (:deprecated-name setting) (conj (core/name (:deprecated-name setting))))]
+        (run! delete-setting! names)
+        (zipmap names (repeat nil)))
+
+      :else
+      (do
+        ;; Another transaction can delete a row after the first write loaded the transaction view.
+        (when-not (and (contains? values setting-name)
+                       (update-existing-setting! setting-name new-value))
+          (set-new-setting! setting-name new-value))
+        {setting-name new-value}))))
+
+(defn- write-raw-to-app-db!
+  "Store `new-value`, a non-empty string or nil, as the raw value of `setting` in the app DB and its cache. Inside a
+  transaction, the cache takes it when the transaction commits."
+  [setting new-value]
+  ;; Settings that don't use the cache leave the `last-updated` marker alone, because a new one makes other instances
+  ;; reload theirs needlessly.
+  (let [cached? (not config/*disable-setting-cache*)]
+    (if (app-db/in-transaction?)
+      (setting.cache/write-in-transaction! #(write-rows! setting new-value %) cached?)
+      (do
+        ;; always update the cache entirely when updating a Setting.
+        (setting.cache/restore-cache!)
+        (let [writes (write-rows! setting new-value (setting.cache/cache))]
+          (try
+            (doseq [[k v] writes]
+              (setting.cache/update-cache! k v))
+            (finally
+              ;; a change handler can throw, but the rows are stored, so other instances still need to hear of them
+              (when cached?
+                (setting.cache/update-settings-last-updated!)))))))))
+
 (mu/defmethod set-value-of-type! :string
   [_setting-type setting-definition-or-name new-value :- [:maybe :string]]
   (let [new-value                         (when (seq new-value)
@@ -1001,36 +1088,7 @@
           (set-user-local-value! setting-name new-value)
           (do
             (check-site-wide-value-allowed setting)
-            ;; always update the cache entirely when updating a Setting.
-            (setting.cache/restore-cache!)
-            ;; write to DB
-            (cond
-              (= setting-name @initializing-key)
-              (initialize-row! setting-name new-value)
-
-              (nil? new-value)
-              (do
-                (delete-setting! setting-name)
-                ;; also clear the deprecated-name key so that fallback doesn't resurface an old value
-                (when-let [deprecated-name (:deprecated-name setting)]
-                  (let [deprecated-key (core/name deprecated-name)]
-                    (delete-setting! deprecated-key)
-                    (setting.cache/update-cache! deprecated-key nil))))
-
-              ;; if there's a value in the cache then the row already exists in the DB; update that
-              (contains? (setting.cache/cache) setting-name)
-              (update-setting! setting-name new-value)
-
-              ;; if there's nothing in the cache then the row doesn't exist, insert a new one
-              :else
-              (set-new-setting! setting-name new-value))
-            ;; update cached value
-            (setting.cache/update-cache! setting-name new-value)
-            ;; Record the fact that a Setting has been updated so eventually other instances (if applicable) find out
-            ;; about it (For Settings that don't use the Cache, don't update the `last-updated` value, because it will
-            ;; cause other instances to do needless reloading of the cache from the DB)
-            (when-not config/*disable-setting-cache*
-              (setting.cache/update-settings-last-updated!))))
+            (write-raw-to-app-db! setting new-value)))
         ;; Now return the `new-value`.
         new-value))))
 
@@ -1617,9 +1675,18 @@
 
   ###### `:on-change`
 
-  Do you want to update something else when this setting changes? Takes a function which takes 2 arguments, `old`, and
-  `new` and calls it with the old and new settings values. By default, the :on-change will be missing, and nothing
-  will happen, in [[call-on-change]] below.
+  Do you want to update something else when this setting changes? Takes a function of 2 arguments, the `old` and `new`
+  values as stored: a string, or nil for a setting with no value. Every instance calls it once its cache has the new
+  value, so it can't reject the change. By default, nothing happens.
+
+  On the instance that made the change, after a change made in a transaction, as [[set-many!]] makes, it runs on
+  another thread once the transaction commits, in the order that the changes reached the cache, and an exception is
+  only logged. After a change made outside one, it runs before the write returns, and the caller gets its exception,
+  unless handlers of earlier changes have yet to finish: then it waits for them on the other thread.
+
+  On any other instance, it runs when that instance reloads its cache, however the change was made. It runs on another
+  thread if the reload happens in a transaction, or if handlers of earlier changes have yet to finish. Otherwise it
+  runs on the thread that reloads, which gets its exception.
 
   ###### `:feature`
 
@@ -1699,20 +1766,18 @@
 (defn set-many!
   "Set the value of several Settings at once.
 
-    (set-many! {:mandrill-api-key \"xyz123\", :another-setting \"ABC\"})"
+    (set-many! {:mandrill-api-key \"xyz123\", :another-setting \"ABC\"})
+
+  If one can't be set, none of them change. Their `:on-change` handlers run later, on another thread, and can't fail the
+  call: see [[defsetting]]."
   [settings]
-  ;; if setting any of the settings fails, roll back the entire DB transaction and the restore the cache from the DB
-  ;; to revert any changes in the cache
-  (try
-    (t2/with-transaction [_conn]
-      (doseq [[k v] (without-shadowed-deprecated-names settings)]
-        (if (registered? k)
-          (metabase.settings.models.setting/set! k v)
-          (log/infof "Skipping unregistered setting: %s" (name k)))))
-    settings
-    (catch Throwable e
-      (setting.cache/restore-cache!)
-      (throw e))))
+  ;; the cache takes the changes only once they commit, so a failure leaves nothing in it to undo
+  (t2/with-transaction [_conn]
+    (doseq [[k v] (without-shadowed-deprecated-names settings)]
+      (if (registered? k)
+        (metabase.settings.models.setting/set! k v)
+        (log/infof "Skipping unregistered setting: %s" (name k)))))
+  settings)
 
 (defn user-facing-value
   "Get the value of a Setting that should be displayed to a User (i.e. via `/api/setting/` endpoints): for Settings set
@@ -1971,7 +2036,7 @@
                  (ex-message (:parse-error invalid-setting))))))
 
 (defn- check-not-settings-last-updated
-  "Throws for the `settings-last-updated` row, which only [[setting.cache/update-settings-last-updated!]] writes."
+  "Throws for the `settings-last-updated` row, which only [[metabase.settings.models.setting.cache]] writes."
   [setting-key]
   (when (= (name setting-key) setting.cache/settings-last-updated-key)
     (throw (ex-info (tru "You cannot update `settings-last-updated` yourself! This is done automatically.")

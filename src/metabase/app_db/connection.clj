@@ -330,8 +330,19 @@
   nested-transaction tree and thrown away when the outermost transaction ends. Any subsystem can stash
   namespaced keys here to pass data between the transaction body and its before-/after-commit callbacks
   (e.g. the mq outbox stashes messages to insert before commit and the rows to publish after commit).
-  Bound to a fresh atom at the outermost transaction boundary; nil outside any transaction."
+  Bound to a fresh atom at the outermost transaction boundary; nil outside any transaction.
+
+  Threads that inherit the transaction can use it at once. Hold the atom's monitor, with `locking`, to write rows and
+  change their state here as one step: a savepoint is set and rolled back under the same monitor, so that both fall on
+  the same side of it."
   nil)
+
+(defn transaction-binding
+  "The [[*transaction-state*]] atom that this thread sees, even one that a future inherited from a transaction that has
+  since ended, for which [[transaction-state]] returns nil. Use it only to compare with [[transaction-state]], to tell
+  whether that transaction is still open before using its connection."
+  []
+  *transaction-state*)
 
 (defn transaction-state
   "Returns the current per-transaction [[*transaction-state*]] atom, or nil if not in a transaction."
@@ -339,7 +350,7 @@
   (when-not (inherited-transaction-ended?)
     *transaction-state*))
 
-(defn- call-outside-transaction
+(defn call-outside-transaction
   "Call `thunk` with every transaction-scoped binding cleared, and return its result."
   [thunk]
   ;; A callback may start async work, such as a `future`, and that work must not inherit this transaction.
@@ -464,13 +475,15 @@
                                    (log/warnf "Failed to roll back transaction: %s"
                                               (ex-message rollback-e)))))]
     (letfn [(thunk []
-              (let [savepoint      (set-savepoint! connection)
-                    before-count   (some-> *before-commit-callbacks* deref count)
-                    after-count    (some-> *end-callbacks* deref (pending-callbacks :after-commit) count)
-                    rollback-count (some-> *end-callbacks* deref (pending-callbacks :after-rollback) count)
-                    state-snapshot (when (and *transaction-state* (> *transaction-depth* 1))
-                                     @*transaction-state*)]
-                (letfn [(rollback! []
+              ;; A savepoint and its snapshot must fall on the same side of a concurrent settings write.
+              (let [[savepoint before-count after-count rollback-count state-snapshot]
+                    (locking *transaction-state*
+                      [(set-savepoint! connection)
+                       (some-> *before-commit-callbacks* deref count)
+                       (some-> *end-callbacks* deref (pending-callbacks :after-commit) count)
+                       (some-> *end-callbacks* deref (pending-callbacks :after-rollback) count)
+                       (when (> *transaction-depth* 1) @*transaction-state*)])]
+                (letfn [(rollback-state! []
                           ;; Rollback callbacks and transaction state together with the DB writes, whether the rollback
                           ;; is explicit or caused by an exception.
                           (when after-count  (discard-after-commit-callbacks-after! after-count))
@@ -487,10 +500,18 @@
                               (throw rollback-e))
                             (finally
                               (when state-snapshot
-                                (reset! *transaction-state* state-snapshot))
-                              ;; The outermost transaction runs its own once it has ended.
-                              (when (and rollback-count (> *transaction-depth* 1))
-                                (run-rollback-callbacks-after! rollback-count)))))
+                                (reset! *transaction-state* state-snapshot)))))
+                        (rollback! []
+                          ;; A future sharing this savepoint can still be registering callbacks for its last write.
+                          ;; Restore the snapshot and discard those callbacks together, after the writer finishes.
+                          (if state-snapshot
+                            (try
+                              (locking *transaction-state*
+                                (rollback-state!))
+                              (finally
+                                (when rollback-count
+                                  (run-rollback-callbacks-after! rollback-count))))
+                            (rollback-state!)))
                         (rollback-after-error! [txn-e]
                           (try
                             (rollback!)
