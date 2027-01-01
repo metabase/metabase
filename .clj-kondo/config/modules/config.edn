@@ -1678,6 +1678,7 @@
            app-db
            appearance
            events
+           global-system
            lib.schema
            mcp
            models

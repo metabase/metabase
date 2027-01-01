@@ -24,7 +24,8 @@
    ;; own synthetic service-account user) — both read off the same auth query rather than looked up again later.
    [:api-key-id         {:optional true} pos-int?]
    [:api-key-creator-id {:optional true} [:maybe pos-int?]]
-   [:metabase/authed-oauth-access-token-id {:optional true} [:maybe pos-int?]]])
+   [:metabase/authed-oauth-access-token-id {:optional true} [:maybe pos-int?]]
+   [:metabase/authed-oauth-client-id {:optional true} [:maybe :string]]])
 
 (mr/def ::multipart-file
   "One `:multipart-params` entry for an uploaded file, as `ring.middleware.multipart-params` builds it."
@@ -106,6 +107,7 @@
    [:api-key-id              {:optional true} [:maybe :int]]
    [:api-key-creator-id      {:optional true} [:maybe :int]]
    [:metabase/authed-oauth-access-token-id {:optional true} [:maybe :int]]
+   [:metabase/authed-oauth-client-id  {:optional true} [:maybe :string]]
    [:token-exchange?         {:optional true} :boolean]
    [:metabase.server.middleware.offset-paging/limit  {:optional true} [:maybe :int]]
    [:metabase.server.middleware.offset-paging/offset {:optional true} [:maybe :int]]
