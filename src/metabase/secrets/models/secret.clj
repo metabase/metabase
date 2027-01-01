@@ -186,14 +186,18 @@
        (let [{:keys [source value]} (secret-map-from-details incoming prop)]
          (and (= :uploaded source) (supplied-password? (some-> value u/bytes-to-string))))))
 
+(def ^:private login-keys
+  "The connection properties of the keys and certificates that a driver uses to log in to a warehouse."
+  #{"private-key" "ad-client-certificate" "ad-client-key"})
+
 (mu/defn missing-password? :- :boolean
-  "Whether any password saved in `stored` lacks a replacement in the unmerged `incoming` details."
+  "Whether any password or login key saved in `stored` lacks a replacement in the unmerged `incoming` details."
   [driver   :- :keyword
    stored   :- [:maybe :map]
    incoming :- [:maybe :map]]
   (let [props  (when-let [properties (get-method driver/connection-properties driver)]
                  (driver.u/collect-all-props-by-name (properties driver)))
-        fields (into #{:password :pass :tunnel-pass :tunnel-private-key-passphrase}
+        fields (into #{:password :pass :tunnel-pass :tunnel-private-key-passphrase :service-account-json}
                      (keep (fn [[k prop]] (when (= :password (keyword (:type prop))) (keyword k))))
                      props)]
     (boolean
@@ -202,7 +206,7 @@
                    (and (some? old) (not= "" old) (not (supplied-password? (get incoming k))))))
                fields)
          (some (fn [[k prop]]
-                 (and (= :password (keyword (:secret-kind prop)))
+                 (and (or (= :password (keyword (:secret-kind prop))) (login-keys k))
                       (some? (get stored (->id-kw k)))
                       (not (uploaded-password? incoming prop))))
                props)))))

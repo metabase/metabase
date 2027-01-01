@@ -2953,6 +2953,95 @@
        (api-update-database! 200 id {:details {:host "new" :auth-password-value "mine"}})
        (is (= "mine" (login (last @tested)) (login (stored))))))))
 
+;; the fields of BigQuery, Snowflake and SQL Server, which the normal test run does not load
+(driver/register! ::login-key-driver, :parent ::test-driver)
+
+(defmethod driver/connection-properties ::login-key-driver
+  [_driver]
+  [{:name "host"}
+   {:name "service-account-json" :type :textFile}
+   {:name "use-jvm-timezone" :type :boolean :default false}
+   {:name "include-user-id-and-hash" :type :boolean :default true}
+   {:name "private-key" :type :secret :secret-kind :pem-cert}
+   {:name "ad-client-certificate" :type :secret :secret-kind :keystore}
+   {:name "ad-client-key" :type :secret :secret-kind :pem-cert}
+   {:name "other-key" :type :secret :secret-kind :pem-cert}])
+
+(def ^:private login-key-fields
+  [:service-account-json :private-key-value :ad-client-certificate-value :ad-client-key-value])
+
+(defn- login-keys
+  "The value of each of the [[login-key-fields]] that `details` hold."
+  [details]
+  (into [(:service-account-json details)]
+        (map #(secret/value-as-string ::login-key-driver details %))
+        ["private-key" "ad-client-certificate" "ad-client-key"]))
+
+(deftest login-key-after-changed-settings-test
+  (doseq [hosted?    [false true]
+          [k marker] (assoc overlays :details {})
+          own?       (if (= k :details) [true] [true false])
+          :let       [all-keys #(zipmap login-key-fields (repeat %))
+                      saved    (assoc (all-keys "saved") :host "good" :other-key-value "saved")]]
+    (testing [hosted? k (if own? "its own keys" "inherited keys")]
+      (do-with-connection!
+       (merge {:engine ::login-key-driver :details saved}
+              (when (not= k :details) {k (merge marker (when own? saved))}))
+       (fn [id tested]
+         (mt/with-premium-features (cond-> connection-features hosted? (conj :hosting))
+           (let [stored    #(let [db (t2/select-one :model/Database :id id)] (merge (:details db) (get db k)))
+                 validate! (fn [status details]
+                             (api-validate-database! {:expected-status-code status}
+                                                     {:details {:engine ::login-key-driver :id id :details details}}))
+                 before    (stored)]
+             (testing "the untouched form, and an edit of a preference, keep the keys"
+               (doseq [edit [{} {:use-jvm-timezone true} {:include-user-id-and-hash false} {:schema-filters-type "exclusion"}]
+                       :let [form (cond-> (merge (untouched-form ::login-key-driver id (if own? k :details)) marker edit)
+                                    ;; the placeholder of a key that is not a Secret has never stood for an inherited one
+                                    (not own?) (dissoc :service-account-json))]]
+                 (is (= (repeat 4 "saved") (do (api-update-database! 200 id {k form}) (login-keys (last @tested)))))
+                 (is (= (repeat 4 "saved") (login-keys (stored))))))
+             (reset! tested [])
+             (testing "the placeholder is refused after another change, and nothing is tested"
+               (doseq [field login-key-fields
+                       :let  [edit (merge marker {:host "new" field secret/protected-password})]]
+                 (is (=? {:message #"Re-enter the saved password or key .*" :errors {field string?}}
+                         (api-update-database! 400 id {k edit})))
+                 (is (=? {:errors {field string?}} (validate! 400 (merge {:host "new"} (select-keys edit [field]))))))
+               (is (empty? @tested))
+               (is (= (login-keys before) (login-keys (stored)))))
+             (testing "omitted keys are not used"
+               (validate! 200 {:host "new"})
+               (is (= (repeat 4 nil) (login-keys (last @tested)))))
+             (testing "new ones are"
+               (api-update-database! 200 id {k (merge marker (all-keys "new") {:host "new"})})
+               (is (= (repeat 4 "new") (login-keys (last @tested)) (login-keys (stored)))))
+             (testing "a key that does not log in stays"
+               (is (= "saved" (secret/value-as-string ::login-key-driver (stored) "other-key")))))))))))
+
+(deftest login-key-of-overlay-after-main-edit-test
+  (doseq [[k marker] overlays
+          field      login-key-fields
+          own        [{:host "other"} {field "own"}]]
+    (testing [k field own]
+      (do-with-connection!
+       {:engine ::login-key-driver :details {:host "good" field "saved"} k (merge marker own)}
+       (fn [id tested]
+         (is (=? {:message #".*uses a saved password or key\..*" :errors empty?}
+                 (api-update-database! 400 id {:details {:host "new" field "new"}})))
+         (is (empty? @tested)))))))
+
+(deftest saved-key-file-path-is-no-new-key-test
+  (mt/with-temp-file [path "key.p8"]
+    (spit path "saved")
+    (do-with-connection!
+     {:engine ::login-key-driver :details {:host "good" :private-key-options "local" :private-key-path path}}
+     (fn [id tested]
+       (api-update-database! 200 id {:details (untouched-form ::login-key-driver id :details)})
+       (is (= "saved" (second (login-keys (last @tested)))))
+       (is (=? {:errors {:private-key-path string?}}
+               (api-update-database! 400 id {:details (assoc (untouched-form ::login-key-driver id :details) :host "new")})))))))
+
 (deftest password-given-as-path-test
   (let [by-path {:ssl-key-password-options "local" :ssl-key-password-path "/tmp/key-password"}
         edit    (merge redacted-secret-db-details by-path {:ssl true :ssl-use-client-auth true :password "mine"})]

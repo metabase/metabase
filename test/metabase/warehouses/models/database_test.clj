@@ -1062,6 +1062,89 @@
         (testing edit
           (is (nil? (database/check-connection-edit stored submitted submitted))))))))
 
+;; the keys of BigQuery, Snowflake and SQL Server, which the normal test run does not load
+(driver/register! ::login-key-driver, :parent #{:h2})
+
+(defmethod driver/connection-properties ::login-key-driver
+  [_]
+  [{:name "host"}
+   {:name "service-account-json" :type :textFile}
+   {:name "use-jvm-timezone" :type :boolean}
+   {:name "private-key" :type :secret :secret-kind :pem-cert}
+   {:name "ad-client-certificate" :type :secret :secret-kind :keystore}
+   {:name "ad-client-key" :type :secret :secret-kind :pem-cert}])
+
+(deftest import-requires-login-key-test
+  (doseq [[prop field] {"service-account-json"  :service-account-json
+                        "private-key"           :private-key-value
+                        "ad-client-certificate" :ad-client-certificate-value
+                        "ad-client-key"         :ad-client-key-value}
+          k            [:details :write_data_details]
+          own?         (if (= k :details) [true] [true false])]
+    (testing [prop k (if own? "its own key" "the key of the main connection")]
+      (mt/with-model-cleanup [:model/Database :model/Secret]
+        (let [saved   {:host "good" field "saved"}
+              [db]    (database/create-databases! [(cond-> {:engine ::login-key-driver :name "Imported warehouse" :details saved}
+                                                     (not= k :details) (assoc k (if own? saved {:host "good"})))])
+              stored  #(t2/select-one [:model/Database :details :write_data_details] :id (:id db))
+              before  (stored)
+              key-of  #(if (= prop "service-account-json")
+                         (field %)
+                         (secret/value-as-string ::login-key-driver % prop))
+              entity  (first (serialization/export-batch :model/Database [db]))
+              import! #(serialization/load :model/Database [(assoc entity k %)])
+              moved   (assoc (get before k) :host "new")]
+          (testing "a changed connection without a new key is refused"
+            (doseq [edit [{:host "new"} (dissoc moved :service-account-json) {:host "new" (keyword (str prop "-id")) false}
+                          (assoc moved field secret/protected-password)]]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter" (import! edit)))
+              (is (= before (stored)))))
+          (testing "an import of the same connection, or of a preference, keeps the key"
+            (import! (get before k))
+            (import! (assoc (get before k) :use-jvm-timezone true :dataset-filters-type "inclusion" :dataset-filters-patterns "a"))
+            (is (= "saved" (key-of (merge (:details (stored)) (get (stored) k))))))
+          (testing "a new key is saved"
+            (import! {:host "new" field "fresh"})
+            (is (= ["new" "fresh"] ((juxt :host key-of) (get (stored) k))))))))))
+
+(deftest import-with-cached-project-id-again-test
+  (doseq [k [:write_data_details :admin_details]]
+    (testing k
+      (mt/with-model-cleanup [:model/Database :model/Secret]
+        (let [file   {:details {:host "good" :service-account-json "main key"} k {:service-account-json "own key"}}
+              [db]   (database/create-databases! [(merge {:engine ::login-key-driver :name "Imported warehouse"} file)])
+              entity (merge (first (serialization/export-batch :model/Database [db])) file)]
+          ;; BigQuery saves this one at the first query
+          (database/update-databases! [{:id (:id db) :details (assoc (:details file) :project-id-from-credentials "project")}])
+          (testing "a changed host still needs the key of the connection that inherits it"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter"
+                                  (serialization/load :model/Database [(assoc-in entity [:details :host] "new")]))))
+          (testing "the same file can be imported again"
+            (serialization/load :model/Database [entity])
+            (is (= file (t2/select-one [:model/Database :details k] :id (:id db))))))))))
+
+(deftest import-login-key-by-path-again-test
+  (doseq [prop ["private-key" "ad-client-key"]
+          k    [:details :write_data_details]]
+    (testing [prop k]
+      (mt/with-model-cleanup [:model/Database :model/Secret]
+        (let [file    {:host "good" (keyword (str prop "-options")) "local" (keyword (str prop "-path")) "/tmp/key"}
+              ;; Snowflake adds this one when the Database is read
+              [db]    (database/create-databases! [(assoc {:engine ::login-key-driver :name "Imported warehouse" :details {:host "good"}}
+                                                          k (assoc file :auth-mode "key-pair"))])
+              entity  (first (serialization/export-batch :model/Database [db]))
+              stored  #(get (t2/select-one [:model/Database :details :write_data_details] :id (:id db)) k)
+              import! #(serialization/load :model/Database [(assoc entity k %)])
+              id-key  (keyword (str prop "-id"))
+              before  (id-key (stored))]
+          (is (some? before))
+          (testing "the same file can be imported again"
+            (dotimes [_ 2] (import! file))
+            (is (= {:host "good" id-key before} (dissoc (stored) :auth-mode))))
+          (testing "a changed connection or path is refused"
+            (doseq [edit [{:host "new"} {(keyword (str prop "-path")) "/tmp/other"}]]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Re-enter" (import! (merge file edit)))))))))))
+
 (deftest import-refuses-h2-test
   (testing "serialization import never writes an H2 Database, whether or not the H2 testing flag is set"
     (doseq [allow-h2? [false true]]

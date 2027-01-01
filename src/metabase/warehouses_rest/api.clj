@@ -823,12 +823,19 @@
 (defn- secret-keys [secret-name]
   (mapv #(keyword (str secret-name %)) ["-value" "-path" "-id" "-options"]))
 
+(def ^:private login-key-fields
+  "The form fields of the keys and certificates that a driver uses to log in to a warehouse, without those of SSH and
+  TLS."
+  #{:service-account-json :private-key-value :ad-client-certificate-value :ad-client-key-value})
+
 (defn- password-keys
-  "Maps the form field of each password of `engine` to the details keys that can hold it, several for a Secret."
+  "Maps the form field of each password and login key of `engine` to the details keys that can hold it, several for a
+  Secret."
   [engine]
   (let [fields (into (disj driver.u/default-sensitive-fields
                            :tunnel-private-key :access-token :refresh-token :service-account-json)
-                     (comp (filter #(= :password (keyword (:type %)))) (map (comp keyword :name)))
+                     (comp (filter #(or (= :password (keyword (:type %))) (login-key-fields (keyword (:name %)))))
+                           (map (comp keyword :name)))
                      (form-fields engine))]
     (into (u/index-by identity vector fields)
           (comp (map secret-keys) (filter (comp fields first)) (map (juxt first identity)))
@@ -877,9 +884,9 @@
   form would mark the field of the main connection."
   [field affected-connection]
   (let [[message errors] (case affected-connection
-                           :write_data_details [(tru "This change would affect the writable connection, which uses a saved password. Change or remove the writable connection first.") {}]
-                           :admin_details      [(tru "This change would affect the admin connection, which uses a saved password. Change or remove the admin connection first.") {}]
-                           [(tru "Re-enter the saved password to change these connection settings.") {field (tru "Re-enter this value.")}])]
+                           :write_data_details [(tru "This change would affect the writable connection, which uses a saved password or key. Change or remove the writable connection first.") {}]
+                           :admin_details      [(tru "This change would affect the admin connection, which uses a saved password or key. Change or remove the admin connection first.") {}]
+                           [(tru "Re-enter the saved password or key to change these connection settings.") {field (tru "Re-enter this value.")}])]
     (throw (ex-info message {:status-code 400, :message message, :errors errors}))))
 
 (defn- saved-password

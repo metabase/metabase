@@ -16,6 +16,8 @@ nav: false
   password is saved. The `PUT` endpoints also return `400` when the change would move a writable or admin connection
   that has its own saved password, or one that inherits the password but has other settings, or would change the
   password that the latter inherits.
+  The same applies to the BigQuery `service-account-json`, the Snowflake `private-key-value`, and the SQL Server
+  `ad-client-certificate-value` and `ad-client-key-value`. Keys for SSH and TLS stay as they were.
 
 - `POST /api/database`, `PUT /api/database/:id`, `PUT /api/database/by-name`, `POST /api/database/validate` and
   `POST /api/ee/database-routing/destination-database` ignore the id of a stored credential, such as
