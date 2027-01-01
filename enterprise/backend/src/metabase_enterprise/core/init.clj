@@ -21,6 +21,7 @@
    [metabase-enterprise.database-routing.init]
    [metabase-enterprise.dependencies.init]
    [metabase-enterprise.gsheets.init]
+   [metabase-enterprise.http-request.init]
    [metabase-enterprise.impersonation.init]
    [metabase-enterprise.mcp.init]
    [metabase-enterprise.memoize-monitor.init]

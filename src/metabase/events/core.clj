@@ -20,6 +20,7 @@
   create-event
   delete-event
   touch-event
+  update-and-touch-event
   update-event]
  [metabase.events.impl
   Topic

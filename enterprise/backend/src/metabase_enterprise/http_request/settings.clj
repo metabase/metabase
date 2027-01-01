@@ -1,0 +1,28 @@
+(ns metabase-enterprise.http-request.settings
+  (:require
+   [metabase.settings.core :as setting :refer [defsetting]]
+   [metabase.startup.core :as startup]
+   [metabase.util.http :as u.http]))
+
+(defsetting http-request-allowed-networks
+  (str "Controls which types of hosts HTTP requests made on behalf of data apps may reach.\n"
+       "Options:\n"
+       "- external-only (default - only external hosts)\n"
+       "- allow-private (external + private networks but NOT localhost)\n"
+       "- allow-all (no restrictions including localhost).\n")
+  :type       :keyword
+  :visibility :internal
+  :default    :external-only
+  :export?    false
+  :setter     :none
+  :doc        (str "Set this when an HTTP action must reach a host on your private network "
+                   "(`allow-private`) or on this machine (`allow-all`). Default is `external-only`.")
+  :getter     (fn []
+                (let [[env-var-name raw-value] (setting/env-var-source :http-request-allowed-networks)]
+                  (or (u.http/env-network-policy env-var-name raw-value)
+                      :external-only))))
+
+;; Reading it throws when the environment names a policy that does not exist: a typo stops the boot rather than
+;; surfacing at the first request.
+(defmethod startup/def-startup-validation! ::http-request-allowed-networks [_]
+  (http-request-allowed-networks))
