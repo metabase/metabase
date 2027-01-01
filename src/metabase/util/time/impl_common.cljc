@@ -29,13 +29,24 @@
   "Given a numeric representation of a datetime and the `options` map, interprets the number based on the `:unit` option
   (eg. \"day-of-week\").
 
-  Note that for two relative units - `day-of-month` and `day-of-year` - an arbitrary date is generated, not necessarily
-  one in the current month or year. When grouping user data by day-of-month, it doesn't matter whether the current month
-  has 31 days or not.
+  Note that for three relative units - `day-of-month`, `day-of-year` and `week-of-year` - an arbitrary date is
+  generated, not necessarily one in the current month or year. When grouping user data by day-of-month, it doesn't
+  matter whether the current month has 31 days or not.
 
   Returns a platform-specific datetime."
   {:arglists '([value options])}
   by-unit)
+
+(def week-of-year-base-year
+  "First day of the week -> a year whose January 1 falls on it, which makes that day the start of week 1.
+  Only such a year is sure to have a week 53, so [[number->timestamp]] counts weeks from here."
+  {:sunday    2017
+   :monday    2018
+   :tuesday   2019
+   :wednesday 2020
+   :thursday  2015
+   :friday    2016
+   :saturday  2022})
 
 (def ^:private year-part
   "\\d{4}")

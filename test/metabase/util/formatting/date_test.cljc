@@ -196,7 +196,18 @@
         "7"                        "day-of-month"
         "Wednesday"                "day-of-week"
         "341"                      "day-of-year"
-        #?(:clj "50" :cljs "50th") "week-of-year"))))
+        "49"                       "week-of-year"))))
+
+(deftest ^:parallel format-datetime-with-unit-week-number-test
+  (testing "a week number formats as itself, including week 53"
+    (are [week] (= (str week) (format-datetime-with-unit week {:unit "week-of-year"}))
+      1
+      52
+      53))
+  (testing "input that is not a date keeps its text"
+    (are [text] (= text (format-datetime-with-unit text {:unit "week-of-year"}))
+      "not a date"
+      "2024-01-99")))
 
 (deftest ^:parallel format-datetime-with-unit-test-2b
   (testing "general dates"
