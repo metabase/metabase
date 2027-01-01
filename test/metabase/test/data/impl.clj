@@ -14,6 +14,7 @@
    [metabase.test.data.impl.verify :as verify]
    [metabase.test.data.interface :as tx]
    [metabase.util :as u]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]
@@ -30,9 +31,9 @@
  [verify verify-data-loaded-correctly])
 
 (def ^:dynamic *skip-dataset-prewarm?*
-  "Whether `with-temp` should skip materializing the test-data Database before opening its transaction.
+  "Whether [[prewarm!]] should do nothing.
 
-  Bind this in helpers whose app DB must remain empty. See [[metabase.test.data/with-empty-h2-app-db!]]."
+  Bind it to true in helpers whose app DB must stay empty, such as [[metabase.test.data/with-empty-h2-app-db!]]."
   false)
 
 (defmulti get-or-create-database!
@@ -111,6 +112,25 @@
 (mu/defn db-id :- ::lib.schema.id/database
   []
   (*db-id-fn*))
+
+(defonce ^:private prewarm-failures-logged
+  (atom #{}))
+
+(defn prewarm!
+  "Calls `f` to create rows that tests share, ahead of a scope that removes the rows created in it.
+  Logs a failure instead of throwing it, naming the rows with the string `what`, such as \"the test dataset\".
+  Does nothing when [[*skip-dataset-prewarm?*]] is true."
+  [what f]
+  ;; The IDs of `test-data` are cached, so if such a scope removed it, later tests would get the IDs of missing rows.
+  (when-not *skip-dataset-prewarm?*
+    (try
+      (f)
+      (catch Throwable e
+        ;; The test may not use these rows, so do not fail it. One that does will fail later on a missing row, and
+        ;; this warning says why. Log each message once, or a warehouse that is down would log it for every `with-temp`.
+        (let [message (ex-message e)]
+          (when-not (contains? (first (swap-vals! prewarm-failures-logged conj message)) message)
+            (log/warnf "Could not materialize %s: %s" what message)))))))
 
 (derive :model/Database ::database.reset-memoized-test-data-database-id-on-delete)
 

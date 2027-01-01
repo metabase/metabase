@@ -5,6 +5,7 @@
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.data :as data]
+   [metabase.test.data.impl :as data.impl]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
@@ -42,6 +43,17 @@
       (test-util-test-setting))
     (is (= ["A" "B" "C"]
            (test-util-test-setting)))))
+
+(deftest with-model-cleanup-keeps-shared-rows-test
+  (testing "A cleanup keeps test-data and the test users when its body is the first to use them"
+    ;; a new app DB has neither yet, and this helper turns off creating them early
+    (mt/with-empty-h2-app-db!
+      (binding [data.impl/*skip-dataset-prewarm?* false]
+        (mt/with-model-cleanup [:model/Field :model/User]
+          (mt/id)
+          (mt/user->id)))
+      (is (pos-int? (mt/id :venues :price)))
+      (is (t2/exists? :model/User :id (mt/user->id :rasta))))))
 
 (deftest ^:parallel ordered-subset?-test
   (is (mt/ordered-subset? [1 2 3] [1 2 3]))

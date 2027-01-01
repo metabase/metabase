@@ -42,6 +42,7 @@
    [metabase.task.impl :as task.impl]
    [metabase.test-runner.assert-exprs]
    [metabase.test.data :as data]
+   [metabase.test.data.impl :as data.impl]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.initialize :as initialize]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -1078,6 +1079,13 @@
                                models)]}
   (mb.hawk.parallel/assert-test-is-not-parallel "with-model-cleanup")
   (initialize/initialize-if-needed! :db)
+  ;; Create the rows that tests share before reading the maximum IDs, or the cleanup would delete them as new rows.
+  ;; Their IDs are cached, and an existing Database or User does not get lost dependent rows back.
+  ;; Collection is absent because its delete condition keeps the test users' Personal Collections.
+  (when (some #{:model/Database :model/DataPermissions :model/Field :model/Secret :model/Table} (flatten models))
+    (data.impl/prewarm! "the test dataset" data.impl/db-id))
+  (when (some #{:model/AuthIdentity :model/PermissionsGroupMembership :model/User} (flatten models))
+    (data.impl/prewarm! "the test users" (requiring-resolve 'metabase.test.data.users/user->id)))
   (let [models (map model->model&pk models)
         model->old-max-id (into {} (for [[model pk] models
                                          :let [conditions (with-max-model-id-additional-conditions model)]]
