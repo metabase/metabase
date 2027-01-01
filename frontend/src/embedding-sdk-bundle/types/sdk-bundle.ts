@@ -34,6 +34,7 @@ import type {
   QueryQuestionParams,
   QueryQuestionResult,
 } from "embedding-sdk-bundle/lib/query-question";
+import type { ApplicationColors } from "embedding-sdk-bundle/store/selectors";
 import type { SdkStore, SdkStoreState } from "embedding-sdk-bundle/store/types";
 import type {
   CreateDashboardValues,
@@ -114,6 +115,7 @@ type ReduxStoreUtilityFunctionExports = {
 };
 
 type ReduxStoreSelectorsExports = {
+  getApplicationColors: ReduxStoreSelector<ApplicationColors | null>;
   getApplicationName: ReduxStoreSelector<string>;
   getAvailableFonts: ReduxStoreSelector<string[]>;
   getLoginStatus: ReduxStoreSelector<LoginStatus>;
