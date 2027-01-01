@@ -624,3 +624,12 @@
             (mt/with-premium-features features
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Content verification is a paid feature"
                                     (search.impl/search-context (assoc-in params [:filters :verified] true)))))))))))
+
+(deftest ^:parallel library-membership-reads-root-collection-type-test
+  (is (= [true true false false nil]
+         (mapv :in_library (#'search.impl/add-library-membership
+                            [{:model "card", :root_collection_type "library"}
+                             {:model "action", :root_collection_type "library-data"}
+                             {:model "table", :root_collection_type nil}
+                             {:model "dashboard", :root_collection_type "trash"}
+                             {:model "card"}])))))

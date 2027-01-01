@@ -15,11 +15,14 @@
    [metabase.metabot.tools.search :as metabot.search]
    [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.users.models.user :as user]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as table-user-settings]
@@ -858,3 +861,50 @@
             (is (= {:data rows, :returned 20, :total 20} (json/decode+kw data)))
             (is (str/includes? after "Returned 20 of at least 20"))
             (is (str/includes? after "narrow with \"type\""))))))))
+
+(deftest action-library-membership-is-selectable-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library :remote-sync}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {root-id :id}   {:type "library"}
+                       :model/Collection {child-id :id}  {:location (str "/" root-id "/"), :type "library-dashboards"}
+                       :model/Collection {plain-id :id}  {}
+                       :model/Collection {synced-id :id} {:is_remote_synced true}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [model {:creator_id             (mt/user->id :crowberto)
+                         :database_id            (mt/id)
+                         :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")
+                         :display                :table
+                         :type                   :model
+                         :visualization_settings {}}
+                  [{library-model :id} {plain-model :id} {synced-model :id}]
+                  (card/create-cards! [(assoc model :name "Library source", :collection_id child-id)
+                                       (assoc model :name "Plain source", :collection_id plain-id)
+                                       (assoc model :name "Synced source", :collection_id synced-id)])]
+              (mt/with-temp [:model/Action {library-id :id}      {:name          "McpRootedAction Library"
+                                                                  :model_id      library-model
+                                                                  :collection_id child-id
+                                                                  :type          :query}
+                             :model/Action {plain-action-id :id} {:name          "McpRootedAction Plain"
+                                                                  :model_id      plain-model
+                                                                  :collection_id plain-id
+                                                                  :type          :query}
+                             :model/Action {synced-action-id :id} {:name          "McpRootedAction Synced"
+                                                                   :model_id      synced-model
+                                                                   :collection_id synced-id
+                                                                   :type          :query}]
+                (search/reindex! {:async? false, :in-place? true})
+                (let [search-actions (fn []
+                                       (let [result (tools.search/search-tool {:term_queries ["McpRootedAction"]
+                                                                               :type         ["action"]
+                                                                               :fields       ["id" "in_library" "official"]}
+                                                                              {:token-scopes #{"agent:content:read"}})]
+                                         (u/index-by :id (-> result :content first :text v2.tu/strip-data-boundary
+                                                             json/decode+kw :data))))]
+                  (testing "an action's Library membership comes from its indexed root collection"
+                    (is (= {library-id true, plain-action-id false, synced-action-id false}
+                           (update-vals (search-actions) :in_library))))
+                  (testing "while synced content is official, an action in a synced collection is official"
+                    (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+                      (is (= {library-id false, plain-action-id false, synced-action-id true}
+                             (update-vals (search-actions) :official))))))))))))))

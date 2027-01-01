@@ -150,6 +150,7 @@
          :collection_location
          :collection_name
          :collection_type
+         :root_collection_type
          :archived_directly
          :display_name
          :effective_parent
@@ -475,6 +476,15 @@
     (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
     (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
 
+(defn- add-library-membership
+  "Mark each of `results` with whether it is in the Library, from the type of its root collection, which the indexed
+  engines give every result. Results without one, from the in-place engine, stay unmarked."
+  [results]
+  (map #(cond-> %
+          (contains? % :root_collection_type)
+          (assoc :in_library (contains? collection/library-collection-types (:root_collection_type %))))
+       results))
+
 (defn- result-counts [ctx model-set-fn ranked capped? types-only?]
   (let [counts  (when (:model-counts? ctx) (frequencies (map :model ranked)))
         models  (cond
@@ -527,6 +537,7 @@
    (let [page (search.instrumentation/with-stage search-ctx :page
                 (fn []
                   (cond->> (paginate-results search-ctx ranked)
+                    (:include-library-membership? search-ctx) add-library-membership
                     true hydrate-dashboards
                     true hydrate-user-metadata
                     (:include-metadata? search-ctx) (add-metadata)
