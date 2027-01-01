@@ -18,8 +18,6 @@ const noopHandlers: DataGridSelection["handlers"] = {
   handleCellDoubleClick: _.noop,
 };
 
-type CellsMap = Record<string, CellId[]>;
-
 /**
  * Configuration options for the cell selection hook.
  */
@@ -445,26 +443,6 @@ export const useCellSelection = ({
   );
 };
 
-const groupCellsByRow = (cells: CellId[]) => {
-  return cells.reduce<CellsMap>((acc, cellData) => {
-    const cellsForRow = acc[cellData.rowId] ?? [];
-    return {
-      ...acc,
-      [cellData.rowId]: [...cellsForRow, cellData],
-    };
-  }, {});
-};
-
-const groupCellsByColumn = (cells: CellId[]) => {
-  return cells.reduce<CellsMap>((acc, cellData) => {
-    const cellsForColumn = acc[cellData.columnId] ?? [];
-    return {
-      ...acc,
-      [cellData.columnId]: [...cellsForColumn, cellData],
-    };
-  }, {});
-};
-
 /**
  * Extracts values from cells in a single row, applying formatting as needed.
  */
@@ -521,10 +499,8 @@ const getCellValues = (
     return "";
   }
 
-  const rowGroups = groupCellsByRow(cells);
-  const columnGroups = groupCellsByColumn(cells);
-
-  const columnIds = Object.keys(columnGroups);
+  const rowGroups = _.groupBy(cells, (cell) => cell.rowId);
+  const columnIds = [...new Set(cells.map((cell) => cell.columnId))];
 
   // Unjustified type cast. FIXME
   const headerRow = columnIds
