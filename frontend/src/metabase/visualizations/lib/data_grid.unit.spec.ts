@@ -92,6 +92,21 @@ describe("data_grid", () => {
       ]);
     });
 
+    it("keeps row labels separate from matching pivot values across many rows", () => {
+      const categories = [D1.display_name, "Gadget", "Gizmo", "Widget"];
+      const data = makeData(
+        Array.from({ length: 2000 }, (_, i) =>
+          categories.map((category, j) => [`Product ${i}`, category, i + j]),
+        ).flat(),
+      );
+
+      const { rows, sourceRows } = pivot(data, 0, 1, 2);
+
+      expect(rows).toHaveLength(2000);
+      expect([...rows[0]]).toEqual(["Product 0", 0, 1, 2, 3]);
+      expect(sourceRows[0]).toEqual([null, 0, 1, 2, 3]);
+    });
+
     it("should pivot non-numeric values correctly", () => {
       const data = makeData([
         ["a", "x", "q"],
@@ -214,6 +229,13 @@ describe("data_grid", () => {
       expect(pivotedData.sourceRows).toEqual([
         [null, 0, null, 1],
         [null, 2, 3, 4],
+      ]);
+
+      const flipped = pivot(data, 1, 0, 2);
+      expect(flipped.rows.map((row) => [...row])).toEqual([
+        ["x", 1, 4],
+        ["y", null, 5],
+        ["z", 3, 6],
       ]);
     });
   });

@@ -188,36 +188,35 @@ export function pivot(
   settings?: ComputedVisualizationSettings,
   showWarning?: ShowWarning,
 ): PivotedTableData {
-  const { pivotValues, normalValues } = distinctValuesSorted(
+  const { pivotValues, normalIndexes, pivotIndexes } = distinctValuesSorted(
     data.rows,
     pivotCol,
     normalCol,
   );
 
-  // make sure that the first element in the pivoted column list is null which makes room for the label of the other column
+  // Reserve column zero even if a pivot value matches the row header.
   pivotValues.unshift(data.cols[normalCol].display_name);
 
   // start with an empty grid that we'll fill with the appropriate values
-  const pivotedRows = normalValues.map((normalValue) => {
-    const row: PivotedRowValues = pivotValues.map(() => null);
-    // for onVisualizationClick:
-    row._dimension = {
-      value: normalValue,
-      column: data.cols[normalCol],
-    };
-    return row;
+  const emptyRow = pivotValues.map(() => null);
+  const pivotedRows = new Array<PivotedRowValues>(normalIndexes.size);
+  const sourceRows = new Array<(number | null)[]>(normalIndexes.size);
+  normalIndexes.forEach((index, value) => {
+    const row: PivotedRowValues = emptyRow.slice();
+    row._dimension = { value, column: data.cols[normalCol] };
+    pivotedRows[index] = row;
+    sourceRows[index] = emptyRow.slice();
   });
 
-  // keep a record of which row the data came from for onVisualizationClick
-  const sourceRows: (number | null)[][] = normalValues.map(() =>
-    pivotValues.map(() => null),
-  );
+  // Rows and columns include NaN, but strict equality never matches it.
+  normalIndexes.delete(NaN);
+  pivotIndexes.delete(NaN);
 
   // fill it up with the data
   let hasDuplicateCells = false;
   for (let j = 0; j < data.rows.length; j++) {
-    const normalColIdx = normalValues.lastIndexOf(data.rows[j][normalCol]);
-    const pivotColIdx = pivotValues.lastIndexOf(data.rows[j][pivotCol]);
+    const normalColIdx = normalIndexes.get(data.rows[j][normalCol]) ?? -1;
+    const pivotColIdx = pivotIndexes.get(data.rows[j][pivotCol]) ?? -1;
 
     if (sourceRows[normalColIdx][pivotColIdx] !== null) {
       hasDuplicateCells = true;
@@ -277,30 +276,43 @@ function distinctValuesSorted(
   pivotColIdx: number,
   normalColIdx: number,
 ) {
-  const normalSet = new Set<RowValue>();
-  const pivotSet = new Set<RowValue>();
+  const normalIndexes = new Map<RowValue, number>();
+  const pivotIndexes = new Map<RowValue, number>();
 
   const normalSortState = new SortState();
   const pivotSortState = new SortState();
 
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
     const pivotValue = row[pivotColIdx];
     const normalValue = row[normalColIdx];
 
-    normalSet.add(normalValue);
-    pivotSet.add(pivotValue);
+    if (!normalIndexes.has(normalValue)) {
+      normalIndexes.set(normalValue, normalIndexes.size);
+    }
+    pivotIndexes.set(pivotValue, -1);
 
     normalSortState.update(normalValue, pivotValue);
     pivotSortState.update(pivotValue, normalValue);
   }
 
-  const normalValues = Array.from(normalSet);
-  const pivotValues = Array.from(pivotSet);
+  const compareRows = normalSortState.getComparator();
+  if (compareRows) {
+    Array.from(normalIndexes.keys())
+      .sort(compareRows)
+      .forEach((value, index) => normalIndexes.set(value, index));
+  }
 
-  normalSortState.sort(normalValues);
-  pivotSortState.sort(pivotValues);
+  const pivotValues = Array.from(pivotIndexes.keys());
+  const compareColumns = pivotSortState.getComparator();
+  if (compareColumns) {
+    pivotValues.sort(compareColumns);
+  }
+  for (let i = 0; i < pivotValues.length; i++) {
+    pivotIndexes.set(pivotValues[i], i + 1);
+  }
 
-  return { normalValues, pivotValues };
+  return { pivotValues, normalIndexes, pivotIndexes };
 }
 
 const DEFAULT_COMPARE = (a: RowValue, b: RowValue) => {
@@ -352,15 +364,16 @@ class SortState {
     this.lastValue = value;
     this.lastGroupKey = groupKey;
   }
-  sort(array: RowValue[]) {
+  getComparator() {
     if (this.isGrouped) {
       if (this.groupAsc && this.groupDesc) {
         console.warn("This shouldn't happen");
       } else if (this.groupAsc && !this.asc) {
-        array.sort(this.compare);
+        return this.compare;
       } else if (this.groupDesc && !this.desc) {
-        array.sort((a, b) => this.compare(b, a));
+        return (a: RowValue, b: RowValue) => this.compare(b, a);
       }
     }
+    return undefined;
   }
 }
