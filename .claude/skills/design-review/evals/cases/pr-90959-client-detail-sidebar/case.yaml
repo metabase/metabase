@@ -5,18 +5,32 @@ source: >-
   An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
   items before reading any output of the skill on it.
 notes: >-
-  Held out: the skill is not edited to fit this case. The expected items come from the designer's list in
-  held-out-pr-90959.md.
+  Held out: the skill is not edited to fit this case. The expected items marked blind come from the designer's list
+  in held-out-pr-90959.md. The first held-out run reviewed this case with no screenshots; the designer supplied the
+  six afterwards.
 input:
   kind: pr
   pr: 90959
   base: f7d970861178033038f8ddcada86f8a1740d030c
   head: fcb91cc7a65d612b2e76d55ab30f58b1323f5a6e
-  screenshots: []
+  screenshots:
+    - file: active-empty.png
+      caption: the Active tab of /monitor/oauth-clients with no clients.
+    - file: active-list.png
+      caption: the Active tab with nine clients.
+    - file: active-sidebar.png
+      caption: the detail sidebar of a client, opened from the Active tab.
+    - file: filter-popover.png
+      caption: the Filter popover of the page.
+    - file: revoked-list.png
+      caption: the Revoked tab with three clients.
+    - file: revoked-sidebar.png
+      caption: the detail sidebar of a revoked client.
 expect:
   - id: page-explainer-bare-text
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       "Revoked clients are kept on record." sits under the tabs as bare, permanent text. Text that explains a page
       goes in the empty state or in a dismissible Alert.
@@ -24,24 +38,28 @@ expect:
     principle: An empty state says what the thing is and gives the next step
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The empty state of /monitor/oauth-clients does not say what the page is for, how entries come to appear, or how
       to set up auth clients.
   - id: filter-helper-text-style
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The helper text under the User filter ("Shows the clients this user can still connect with…") is in a text
       style with line spacing that is much too loose. It should be the Select's own description.
   - id: two-line-cell-row-height
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The Client column has two lines of text in rows too short for them. Split it into two columns, or make the
       rows tall enough for at least 16px above and below the text.
   - id: columns-truncated
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The "Requested scope" and "Redirect URIs" columns and the date columns are truncated though the table scrolls
       sideways. They should show their full contents, or a list column should show a count, since the detail panel
@@ -49,11 +67,13 @@ expect:
   - id: never-used-text-size
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: 'The "never used" text in the "Last used" column is a different size from the text in the other cells.'
   - id: lists-use-attributes-table
     principle: Same role, same control, within a section
     severity: should fix
     note: "Kind: review"
+    blind: true
     what: >-
       The Users and Activity lists in the detail sidebar use the attributes table. A list of items of one type
       should use the list component of the "Broken dependents" detail pane in /monitor/dependency-diagnostics/broken.
