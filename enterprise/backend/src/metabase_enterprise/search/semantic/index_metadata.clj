@@ -15,7 +15,9 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [next.jdbc :as jdbc]
-   [next.jdbc.result-set :as jdbc.rs]))
+   [next.jdbc.result-set :as jdbc.rs])
+  (:import
+   (java.sql SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -255,8 +257,14 @@
   (and (semantic.util/table-exists? pgvector (:metadata-table-name index-metadata))
        (semantic.util/table-exists? pgvector (:control-table-name index-metadata))))
 
+(defn- undefined-table? [^SQLException e]
+  ;; 42P01: undefined_table; 3F000: invalid_schema_name
+  (contains? #{"42P01" "3F000"} (.getSQLState e)))
+
 (defn get-active-index-state
   "Returns the currently active index configuration, or nil if none active.
+  Also nil when the bookkeeping tables do not exist yet.
+  Do not call this inside a transaction: Postgres aborts the transaction when the tables are missing.
 
   Expect a map with:
   - :index
@@ -264,19 +272,26 @@
   - :metadata-row
      The metadata record for this index, as returned by next.jdbc. Keys are unqualified."
   [pgvector index-metadata]
-  (when (control-and-metadata-tables-exist? pgvector index-metadata)
-    (let [{:keys [metadata-table-name
-                  control-table-name]}
-          index-metadata
-          ;; Returns nil if no active index is set (active_id is null).
-          active-row-sql      (-> {:select [:m.*]
-                                   :from   [[(keyword control-table-name)  :c]]
-                                   :join   [[(keyword metadata-table-name) :m] [:= :m.id :c.active_id]]}
-                                  (sql/format :quoted true))
-          active-row          (jdbc/execute-one! pgvector active-row-sql {:builder-fn jdbc.rs/as-unqualified-lower-maps})]
-      (when active-row
-        {:index (row->index active-row)
-         :metadata-row active-row}))))
+  (let [{:keys [metadata-table-name
+                control-table-name]}
+        index-metadata
+        ;; Returns nil if no active index is set (active_id is null).
+        active-row-sql (-> {:select [:m.*]
+                            :from   [[(keyword control-table-name)  :c]]
+                            :join   [[(keyword metadata-table-name) :m] [:= :m.id :c.active_id]]}
+                           (sql/format :quoted true))
+        ;; Every search runs this lookup first, so it is one statement: a missing table reads as no active index,
+        ;; rather than probing the catalog for each table beforehand.
+        ;; The failed statement would abort an open transaction. A caller that needs one has to run this under a
+        ;; savepoint and roll back to it.
+        active-row     (try
+                         (jdbc/execute-one! pgvector active-row-sql {:builder-fn jdbc.rs/as-unqualified-lower-maps})
+                         (catch SQLException e
+                           (when-not (undefined-table? e)
+                             (throw e))))]
+    (when active-row
+      {:index (row->index active-row)
+       :metadata-row active-row})))
 
 (defn activate-index!
   "Sets the specified index as active by updating the control table. The index-id is the `id` column value for

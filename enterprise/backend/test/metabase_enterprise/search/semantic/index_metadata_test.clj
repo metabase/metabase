@@ -7,9 +7,14 @@
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.test :as mt]
-   [metabase.util :as u])
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.util :as u]
+   [next.jdbc :as jdbc])
   (:import
-   (java.io Closeable)))
+   (java.io Closeable)
+   (java.sql SQLException)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once #'semantic.tu/once-fixture)
 
@@ -128,6 +133,45 @@
           (is (=? {:index        index
                    :metadata-row (first (semantic.tu/get-metadata-rows pgvector index-metadata))}
                   (sut pgvector index-metadata))))))))
+
+(deftest get-active-index-state-missing-tables-test
+  (let [pgvector       (semantic.env/get-pgvector-datasource!)
+        index-metadata (semantic.tu/unique-index-metadata)]
+    (testing "nil when the bookkeeping tables do not exist"
+      (is (nil? (semantic.index-metadata/get-active-index-state pgvector index-metadata))))))
+
+(deftest get-active-index-state-one-statement-test
+  (let [pgvector       (semantic.env/get-pgvector-datasource!)
+        index-metadata (semantic.tu/unique-index-metadata)
+        counted        (fn []
+                         (let [calls    (atom 0)
+                               counting (fn [fn-var]
+                                          (let [f (dynamic-redefs/original-fn fn-var)]
+                                            (fn [& args] (swap! calls inc) (apply f args))))]
+                           (mt/with-dynamic-fn-redefs [jdbc/execute-one! (counting #'jdbc/execute-one!)
+                                                       jdbc/execute!     (counting #'jdbc/execute!)]
+                             (semantic.index-metadata/get-active-index-state pgvector index-metadata))
+                           @calls))]
+    (testing "tables absent"
+      (is (= 1 (counted))))
+    (with-open [_ (open-tables! pgvector index-metadata)]
+      (semantic.index-metadata/ensure-control-row-exists! pgvector index-metadata)
+      (testing "tables present, no active index"
+        (is (= 1 (counted))))
+      (testing "active index"
+        (let [index    (semantic.index-metadata/qualify-index
+                        (semantic.index/default-index semantic.tu/mock-embedding-model) index-metadata)
+              index-id (semantic.index-metadata/record-new-index-table! pgvector index-metadata index)]
+          (semantic.index-metadata/activate-index! pgvector index-metadata index-id)
+          (is (= 1 (counted))))))))
+
+(deftest get-active-index-state-propagates-other-sql-errors-test
+  (let [pgvector       (semantic.env/get-pgvector-datasource!)
+        index-metadata (semantic.tu/unique-index-metadata)
+        denied         (SQLException. "permission denied" "42501")]
+    (mt/with-dynamic-fn-redefs [jdbc/execute-one! (fn [& _] (throw denied))]
+      (is (identical? denied (try (semantic.index-metadata/get-active-index-state pgvector index-metadata)
+                                  (catch SQLException e e)))))))
 
 (deftest revisioned-active-index-state-round-trip-test
   (let [pgvector        (semantic.env/get-pgvector-datasource!)
