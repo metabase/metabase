@@ -144,4 +144,36 @@ expect:
     note: >-
       Raised by the skill; ruled after the run as outside this change. It counts when raised in any section.
     what: 'The admin nav item "Authorizations" opens a page titled "Authorization logs".'
-reject: []
+  - id: facts-in-details-and-activity
+    principle: One fact is shown once in a view
+    severity: should fix
+    note: Raised by the skill in all three runs; ruled after the run.
+    what: >-
+      "Registered", "Revoked" and "Revoked by" appear twice in the sidebar, in Details and again in Activity. Each
+      fact should have one place.
+  - id: person-name-and-email
+    principle: One thing has one name
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The sidebar names a person by display name in "Revoked by" and Users, and by email in Activity.
+  - id: activity-heading-vs-logs-page
+    principle: One thing has one name
+    severity: question
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The section is titled "Activity" and its footnote points to the "Authorization logs" page. The review asks
+      whether a heading such as "Recent authorization events" would tie the two together.
+  - id: redirect-uri-breaks-mid-word
+    severity:
+    note: The designer ruled that this needs a designer. It counts when raised in any section.
+    what: >-
+      Redirect URIs in the sidebar break in the middle of words ("packageName=Extensi / on"). Breaking after "/",
+      "?" and "=" would read better.
+reject:
+  - id: users-empty-right-now
+    what: >-
+      The empty Users section of a revoked client flagged, as a finding or a question, for saying no one holds a
+      token "right now".
+    why: >-
+      The wording is right: no one holds a token now, and that is not a permanent state.

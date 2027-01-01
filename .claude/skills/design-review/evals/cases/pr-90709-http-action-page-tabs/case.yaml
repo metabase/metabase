@@ -140,9 +140,61 @@ expect:
     what: >-
       The sibling action pages, and the dispatcher in front of this page, also load behind a centered full-page
       spinner.
+  - id: title-icon-is-services-glyph
+    principle: An icon means one thing on a screen
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The icon beside the page title is the network glyph that the sidebar uses for "Services", not the bolt it
+      uses for "Data actions".
+  - id: page-title-has-icon
+    principle: A page title is text
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: The page title has an icon beside it. A page title should be text.
+  - id: helper-text-on-most-sections
+    principle: Button labels are short, active verbs; helper text is rare
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      Six of the nine sections carry helper text, and the descriptions of Secrets and Variables are long and
+      explain template syntax. The ones that restate what the rows show should be cut.
+  - id: sections-differ-from-sibling-action-pages
+    principle: Same role, same control, within a section
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      The sections are gray cards with no border, where the other action pages use a section title with a white
+      bordered card.
+  - id: name-value-rows-not-columns
+    principle: Rows of a name and a value line up in columns
+    severity: should fix
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      Header and parameter rows put the value straight after the name, so the values do not line up. They should
+      be a table with Name, Value and Source columns.
+  - id: timeout-description-restates-heading
+    principle: A label does not repeat what its context already says
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: 'The Timeout description opens with "How long to wait for the response", which restates "Timeout".'
+  - id: code-style-padding-offsets-values
+    principle: Things in a row line up
+    severity: nit
+    note: Raised by the skill; ruled after the run.
+    what: >-
+      In the Request card, the padding of the code style pushes the URL and the path a few pixels to the right of
+      "POST" above them.
 reject:
   - id: gray-on-gray-cards
     what: The gray cards that hold the page's sections flagged for sitting gray on gray.
     why: >-
       It is an established pattern for supporting information in the side margin of the Metric and Published Tables
       detail pages.
+  - id: row-icons-repeat-heading
+    what: >-
+      The icon on every row of Headers, Query parameters, Secrets and Variables flagged for repeating what the
+      section heading says.
+    why: >-
+      Row and list items may repeat the icon of their kind, to say what kind of thing they are and for visual
+      interest.
