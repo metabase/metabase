@@ -259,8 +259,8 @@ const funnelToPie = (
     columnValuesMapping,
     settings: {
       ...otherSettings,
-      "pie.metric": metric,
-      "pie.dimension": dimension,
+      "pie.metric": metric ?? undefined,
+      "pie.dimension": dimension ?? undefined,
     },
   };
 };

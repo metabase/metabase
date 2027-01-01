@@ -35,7 +35,7 @@ function FunnelComponent(props: VisualizationProps) {
 
   const groupedRawSeries = groupRawSeriesMetrics(
     rawSeries,
-    settings["funnel.dimension"],
+    settings["funnel.dimension"] ?? undefined,
   );
 
   const renderingContext = useBrowserRenderingContext({ fontFamily });

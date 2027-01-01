@@ -236,6 +236,32 @@ describe("compileFormatter with extreme ranges", () => {
 });
 
 describe("makeCellBackgroundGetter", () => {
+  it("returns null when there are no formatting rules", () => {
+    const getter = makeCellBackgroundGetter(
+      [[1]],
+      [createMockNumericColumn({ name: "score" })],
+      [],
+      false,
+    );
+
+    expect(getter(1, 0, "score")).toBeNull();
+  });
+
+  it("returns null when no formatting rule matches the cell", () => {
+    const getter = makeCellBackgroundGetter(
+      [[1]],
+      [
+        createMockNumericColumn({ name: "score" }),
+        createMockNumericColumn({ name: "total" }),
+      ],
+      [createMockColumnRangeFormattingSetting({ columns: ["score"] })],
+      false,
+    );
+
+    expect(getter(1, 0, "score")).not.toBeNull();
+    expect(getter(1, 0, "total")).toBeNull();
+  });
+
   it("saturates values outside custom bounds when there is one range rule (#77957)", () => {
     const getter = makeCellBackgroundGetter(
       [[-0.1], [0], [0.6], [0.8]],

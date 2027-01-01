@@ -724,14 +724,17 @@ export type VisualizationSettings = {
   "line.size"?: SeriesSettings["line.size"];
   "line.style"?: SeriesSettings["line.style"];
 
-  /** Result column name used for the funnel steps. */
-  "funnel.dimension"?: string;
+  /** Result column name used for the funnel steps. Null when no column fits. */
+  "funnel.dimension"?: string | null;
 
-  /** Result numeric column name used for the size of the funnel steps. */
-  "funnel.metric"?: string;
+  /**
+   * Result numeric column name used for the size of the funnel steps. Null when
+   * no column fits.
+   */
+  "funnel.metric"?: string | null;
 
   /** Computed: the dimension that `funnel.rows` was built for. */
-  "funnel.order_dimension"?: string;
+  "funnel.order_dimension"?: string | null;
 
   /** Computed from `gauge.segments`: the lowest and highest gauge values. */
   "gauge.range"?: [number, number];
@@ -775,12 +778,15 @@ export type VisualizationSettings = {
   "table.freeze_columns_count"?: number;
   "table.freeze_rows_count"?: number;
 
-  /** Computed from `table.column_formatting`: the background of a cell. */
+  /**
+   * Computed from `table.column_formatting`: the background of a cell. Null when
+   * no formatting rule matches.
+   */
   "table._cell_background_getter"?: (
     value: RowValue,
     rowIndex: number,
     columnName?: string,
-  ) => string | undefined;
+  ) => string | null;
 
   [key: string]: any;
 } & EmbedVisualizationSettings;

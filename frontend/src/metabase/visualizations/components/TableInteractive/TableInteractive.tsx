@@ -510,8 +510,13 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       const isImage = columnSettings["view_as"] === "image";
       const headerVariant =
         hasColumnReordering || isDashboard ? "light" : "outline";
-      const getBackgroundColor = memoize((value: RowValue, rowIndex: number) =>
-        settings["table._cell_background_getter"]?.(value, rowIndex, col.name),
+      const getBackgroundColor = memoize(
+        (value: RowValue, rowIndex: number) =>
+          settings["table._cell_background_getter"]?.(
+            value,
+            rowIndex,
+            col.name,
+          ) ?? undefined,
       );
 
       const formatter = columnFormatters[columnIndex];
@@ -667,8 +672,10 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   );
 
   const rowId = useMemo<RowIdColumnOptions | undefined>(() => {
-    const getBackgroundColor = memoize((rowIndex: number) =>
-      settings["table._cell_background_getter"]?.(null, rowIndex),
+    const getBackgroundColor = memoize(
+      (rowIndex: number) =>
+        settings["table._cell_background_getter"]?.(null, rowIndex) ??
+        undefined,
     );
 
     const hasAggregation = cols.some(
