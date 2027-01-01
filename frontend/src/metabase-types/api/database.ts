@@ -12,6 +12,8 @@ export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
   "database-enable-workspaces"?: boolean;
+  "aggregated-query-row-limit"?: number | null;
+  "unaggregated-query-row-limit"?: number | null;
 };
 
 export type DatabaseFeature =

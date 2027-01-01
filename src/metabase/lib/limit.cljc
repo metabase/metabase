@@ -48,7 +48,7 @@
   [query]
   (assoc-in query [:middleware :disable-max-results?] true))
 
-(mu/defn aggregated-output? :- :boolean
+(mu/defn ^:export aggregated-output? :- :boolean
   "Whether the rows produced by a `query`'s final stage are aggregated, i.e., whether the query is an aggregate query.
 
   A query is an aggregate query if it has a stage with an aggregation without a later stage containing a join."

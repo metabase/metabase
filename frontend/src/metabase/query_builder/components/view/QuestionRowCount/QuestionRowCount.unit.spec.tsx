@@ -5,7 +5,10 @@ import {
   setupDatabasesEndpoints,
   setupUnauthorizedDatabasesEndpoints,
 } from "__support__/server-mocks";
-import { createMockQueryBuilderState } from "__support__/state";
+import {
+  createMockQueryBuilderState,
+  createMockSettingsState,
+} from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
   fireEvent,
@@ -17,8 +20,17 @@ import { formatNumber } from "metabase/utils/formatting";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import { HARD_ROW_LIMIT } from "metabase-lib/v1/queries/utils";
-import type { Card, Dataset, UnsavedCard } from "metabase-types/api";
+import {
+  HARD_AGGREGATED_ROW_LIMIT,
+  HARD_ROW_LIMIT,
+} from "metabase-lib/v1/queries/utils";
+import type {
+  Card,
+  DatabaseSettings,
+  Dataset,
+  Settings,
+  UnsavedCard,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDataset,
@@ -36,6 +48,8 @@ type SetupOpts = {
   result?: Dataset;
   isResultDirty?: boolean;
   isReadOnly?: boolean;
+  settings?: Partial<Settings>;
+  databaseSettings?: DatabaseSettings;
 };
 
 function patchQuestion(question: Question) {
@@ -57,8 +71,10 @@ async function setup({
   result = createMockDataset(),
   isResultDirty = false,
   isReadOnly = false,
+  settings,
+  databaseSettings,
 }: SetupOpts) {
-  const databases = [createSampleDatabase()];
+  const databases = [createSampleDatabase({ settings: databaseSettings })];
   const metadata = createMockMetadata({
     databases,
     questions: "id" in card ? [card] : [],
@@ -85,6 +101,7 @@ async function setup({
   renderWithProviders(<QuestionRowCount />, {
     storeInitialState: {
       qb: state,
+      settings: createMockSettingsState(settings),
       entities: createMockEntitiesState({
         databases: isReadOnly ? [] : databases,
         questions: "id" in card ? [card] : [],
@@ -101,6 +118,22 @@ function getDatasetQueryWithLimit(limit?: number) {
   return Lib.toJsQuery(
     Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [{ source: { type: "table", id: ORDERS_ID }, limit }],
+    }),
+  );
+}
+
+function getAggregatedDatasetQuery({
+  hasFinalStage = false,
+}: { hasFinalStage?: boolean } = {}) {
+  return Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [{ type: "operator", operator: "count", args: [] }],
+        },
+        ...(hasFinalStage ? [{ limit: 5 }] : []),
+      ],
     }),
   );
 }
@@ -359,6 +392,148 @@ describe("QuestionRowCount", () => {
         });
       });
     });
+  });
+
+  describe("configured row limits (metabase#65638)", () => {
+    const openPopover = async (rowCount: HTMLElement) => {
+      await userEvent.click(rowCount);
+      return screen.findByPlaceholderText("Pick a limit");
+    };
+
+    const expectMaximum = async (rowCount: HTMLElement, maximum: number) => {
+      const input = await openPopover(rowCount);
+      expect(
+        screen.getByRole("radio", {
+          name: `Show maximum (first ${formatNumber(maximum)})`,
+        }),
+      ).toBeInTheDocument();
+      return input;
+    };
+
+    it("offers the configured limit as the maximum and the default value", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard(),
+        settings: { "unaggregated-query-row-limit": 2200 },
+      });
+
+      const input = await expectMaximum(rowCount, 2200);
+      expect(input).toHaveDisplayValue("2200");
+    });
+
+    it("uses the limit for aggregated queries when the query is aggregated", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard({
+          dataset_query: getAggregatedDatasetQuery(),
+        }),
+        settings: {
+          "aggregated-query-row-limit": 5000,
+          "unaggregated-query-row-limit": 500,
+        },
+      });
+
+      await expectMaximum(rowCount, 5000);
+    });
+
+    it("treats a query as aggregated when an earlier stage is", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard({
+          dataset_query: getAggregatedDatasetQuery({ hasFinalStage: true }),
+        }),
+        settings: { "aggregated-query-row-limit": 5000 },
+      });
+
+      await expectMaximum(rowCount, 5000);
+    });
+
+    it("falls back to the backend default for aggregated queries", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard({
+          dataset_query: getAggregatedDatasetQuery(),
+        }),
+      });
+
+      await expectMaximum(rowCount, HARD_AGGREGATED_ROW_LIMIT);
+    });
+
+    it("prefers the limit set on the database", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard(),
+        settings: { "unaggregated-query-row-limit": 2200 },
+        databaseSettings: { "unaggregated-query-row-limit": 300 },
+      });
+
+      await expectMaximum(rowCount, 300);
+    });
+
+    it("caps the unaggregated limit at the aggregated one, as the backend does", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard(),
+        settings: {
+          "aggregated-query-row-limit": 1000,
+          "unaggregated-query-row-limit": 5000,
+        },
+      });
+
+      await expectMaximum(rowCount, 1000);
+    });
+
+    it("does not apply a value above the maximum", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard({
+          dataset_query: getDatasetQueryWithLimit(25),
+        }),
+        isResultDirty: true,
+        settings: { "unaggregated-query-row-limit": 100 },
+      });
+
+      const input = await openPopover(rowCount);
+      await userEvent.clear(input);
+      await userEvent.type(input, "101{Enter}");
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The maximum is 100 rows",
+      );
+      expect(input).toBeInTheDocument();
+
+      // dismissing the popover keeps the current limit too
+      await userEvent.click(rowCount);
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+      expect(rowCount).toHaveTextContent("Show 25 rows");
+    });
+
+    it("applies a value equal to the maximum", async () => {
+      const { rowCount } = await setup({
+        question: createAdHocStructuredCard(),
+        settings: { "unaggregated-query-row-limit": 100 },
+      });
+
+      const input = await openPopover(rowCount);
+      await userEvent.clear(input);
+      await userEvent.type(input, "100{Enter}");
+
+      await waitFor(() => {
+        expect(rowCount).toHaveTextContent("Show 100 rows");
+      });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      { row_count: 2200, message: "Showing first 2,200 rows" },
+      { row_count: HARD_ROW_LIMIT, message: "Showing 2,000 rows" },
+    ])(
+      "shows '$message' for a native result with $row_count rows",
+      async ({ row_count, message }) => {
+        const { rowCount } = await setup({
+          question: createAdHocNativeCard(),
+          result: createMockDataset({ row_count }),
+          settings: { "unaggregated-query-row-limit": 2200 },
+        });
+
+        expect(rowCount).toHaveTextContent(message);
+      },
+    );
   });
 
   describe("native query", () => {
