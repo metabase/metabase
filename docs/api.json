@@ -31230,6 +31230,348 @@
         } ],
         "description" : "Notification schema for an update request, restricted to what an update writes. On PUT\n  the URL, not the body, identifies the target (RFC 9110 §9.3.4), so a client-sent id is stripped."
       },
+      "metabase.notification.api.notification.SendNotificationParams" : {
+        "anyOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "payload_type" : {
+              "type" : "string",
+              "enum" : [ "notification/dashboard", "notification/system-event", "notification/testing", "notification/card" ]
+            },
+            "handlers" : {
+              "type" : "array",
+              "items" : {
+                "description" : "A notification handler. The id is absent before insertion.",
+                "type" : "object",
+                "properties" : {
+                  "template_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "channel_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "updated_at" : {
+                    "anyOf" : [ {
+                      "anyOf" : [ {
+                        "description" : "value must be a valid date/time/datetime",
+                        "type" : "string",
+                        "format" : "date-time"
+                      }, {
+                        "description" : "value must be a valid date string",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "recipients" : {
+                    "type" : "array",
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.notification.models.CreateNotificationRecipientParams"
+                    }
+                  },
+                  "template" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.channel.models.channel.ChannelTemplateUserProvided"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "channel_type" : {
+                    "type" : "string"
+                  },
+                  "created_at" : {
+                    "anyOf" : [ {
+                      "anyOf" : [ {
+                        "description" : "value must be a valid date/time/datetime",
+                        "type" : "string",
+                        "format" : "date-time"
+                      }, {
+                        "description" : "value must be a valid date string",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "channel" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.channel.models.channel.Channel"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "notification_id" : {
+                    "description" : "value must be an integer greater than zero.",
+                    "type" : "integer",
+                    "minimum" : 1
+                  },
+                  "active" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "channel_type" ],
+                "additionalProperties" : false
+              }
+            },
+            "id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "updated_at" : {
+              "anyOf" : [ {
+                "anyOf" : [ {
+                  "description" : "value must be a valid date/time/datetime",
+                  "type" : "string",
+                  "format" : "date-time"
+                }, {
+                  "description" : "value must be a valid date string",
+                  "type" : "string"
+                } ]
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "created_at" : {
+              "anyOf" : [ {
+                "anyOf" : [ {
+                  "description" : "value must be a valid date/time/datetime",
+                  "type" : "string",
+                  "format" : "date-time"
+                }, {
+                  "description" : "value must be a valid date string",
+                  "type" : "string"
+                } ]
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "internal_id" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "active" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "payload" : {
+              "$ref" : "#/components/schemas/metabase.notification.models.CreateNotificationCardParams"
+            },
+            "creator_id" : {
+              "anyOf" : [ {
+                "description" : "value must be an integer greater than zero.",
+                "type" : "integer",
+                "minimum" : 1
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "subscriptions" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.notification.models.CreateNotificationSubscriptionParams"
+              }
+            }
+          },
+          "required" : [ "payload_type", "payload" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "payload_type" : {
+              "type" : "string",
+              "enum" : [ "notification/dashboard", "notification/system-event", "notification/testing", "notification/card" ]
+            },
+            "handlers" : {
+              "type" : "array",
+              "items" : {
+                "description" : "A notification handler. The id is absent before insertion.",
+                "type" : "object",
+                "properties" : {
+                  "template_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "channel_id" : {
+                    "anyOf" : [ {
+                      "description" : "value must be an integer greater than zero.",
+                      "type" : "integer",
+                      "minimum" : 1
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "updated_at" : {
+                    "anyOf" : [ {
+                      "anyOf" : [ {
+                        "description" : "value must be a valid date/time/datetime",
+                        "type" : "string",
+                        "format" : "date-time"
+                      }, {
+                        "description" : "value must be a valid date string",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "recipients" : {
+                    "type" : "array",
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.notification.models.CreateNotificationRecipientParams"
+                    }
+                  },
+                  "template" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.channel.models.channel.ChannelTemplateUserProvided"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "channel_type" : {
+                    "type" : "string"
+                  },
+                  "created_at" : {
+                    "anyOf" : [ {
+                      "anyOf" : [ {
+                        "description" : "value must be a valid date/time/datetime",
+                        "type" : "string",
+                        "format" : "date-time"
+                      }, {
+                        "description" : "value must be a valid date string",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "channel" : {
+                    "anyOf" : [ {
+                      "$ref" : "#/components/schemas/metabase.channel.models.channel.Channel"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  },
+                  "notification_id" : {
+                    "description" : "value must be an integer greater than zero.",
+                    "type" : "integer",
+                    "minimum" : 1
+                  },
+                  "active" : {
+                    "anyOf" : [ {
+                      "type" : "boolean"
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "channel_type" ],
+                "additionalProperties" : false
+              }
+            },
+            "id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "updated_at" : {
+              "anyOf" : [ {
+                "anyOf" : [ {
+                  "description" : "value must be a valid date/time/datetime",
+                  "type" : "string",
+                  "format" : "date-time"
+                }, {
+                  "description" : "value must be a valid date string",
+                  "type" : "string"
+                } ]
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "created_at" : {
+              "anyOf" : [ {
+                "anyOf" : [ {
+                  "description" : "value must be a valid date/time/datetime",
+                  "type" : "string",
+                  "format" : "date-time"
+                }, {
+                  "description" : "value must be a valid date string",
+                  "type" : "string"
+                } ]
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "internal_id" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "active" : {
+              "anyOf" : [ {
+                "type" : "boolean"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "payload" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.notification.models..SystemEventPayload.request"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "creator_id" : {
+              "anyOf" : [ {
+                "description" : "value must be an integer greater than zero.",
+                "type" : "integer",
+                "minimum" : 1
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "subscriptions" : {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.notification.models.CreateNotificationSubscriptionParams"
+              }
+            }
+          },
+          "required" : [ "payload_type" ],
+          "additionalProperties" : false
+        } ],
+        "description" : "Notification schema for a send request. The `:id`, when there is one, is of the saved notification that the body is\n  an edit of: only the permission check uses it."
+      },
       "metabase.notification.api.notification.SendNotificationResponse" : {
         "description" : "Response schema for the `send/` and `:id/send/` endpoints",
         "type" : "object",
@@ -40431,6 +40773,9 @@
         "description" : "Response for `GET /api/user/current`.",
         "type" : "object",
         "properties" : {
+          "can_change_email" : {
+            "type" : "boolean"
+          },
           "permissions" : {
             "$ref" : "#/components/schemas/metabase.users-rest.api.user-permissions"
           },
@@ -40600,7 +40945,7 @@
             "type" : "boolean"
           }
         },
-        "required" : [ "id", "email", "first_name", "last_name", "common_name", "date_joined", "last_login", "updated_at", "first_login", "is_superuser", "is_data_analyst", "is_qbnewb", "is_active", "is_installer", "has_invited_second_user", "has_question_and_dashboard", "has_model", "slack_account_status", "can_write_any_collection", "sso_source", "has_used_password", "locale", "tenant_id", "tenant_collection_id", "worktree", "personal_collection_id", "group_ids", "login_attributes", "jwt_attributes", "attributes", "permissions", "custom_homepage" ]
+        "required" : [ "id", "email", "first_name", "last_name", "common_name", "date_joined", "last_login", "updated_at", "first_login", "is_superuser", "is_data_analyst", "is_qbnewb", "is_active", "is_installer", "has_invited_second_user", "has_question_and_dashboard", "has_model", "slack_account_status", "can_write_any_collection", "can_change_email", "sso_source", "has_used_password", "locale", "tenant_id", "tenant_collection_id", "worktree", "personal_collection_id", "group_ids", "login_attributes", "jwt_attributes", "attributes", "permissions", "custom_homepage" ]
       },
       "metabase.users-rest.api.user-permissions" : {
         "description" : "Permission flags for the current user, used by the FE to decide which UI elements to show. The `can_access_*`,\n  `is_data_analyst`, and `is_group_manager` flags are only included when `advanced-permissions` is enabled.",
@@ -80427,7 +80772,7 @@
       "post" : {
         "operationId" : "post-api-notification-send",
         "summary" : "POST /api/notification/send",
-        "description" : "Send an unsaved notification.",
+        "description" : "Send an unsaved notification, or unsaved edits of the one with the `id` in the body.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
@@ -80451,7 +80796,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/metabase.notification.api.notification.CreateNotificationParams"
+                "$ref" : "#/components/schemas/metabase.notification.api.notification.SendNotificationParams"
               }
             }
           },
