@@ -240,11 +240,19 @@ jobs:
           path: e2e/support/runTimings.json
           retention-days: 7
 
+  # Here and not in run-tests.yml, so that the required `e2e-tests-result` check fails with it.
+  e2e-subpath-smoke:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    uses: ./.github/workflows/e2e-subpath-smoke.yml
+    secrets: inherit
+
   e2e-tests-result:
     needs:
       - gate
       - e2e-matrix-builder
       - e2e-tests
+      - e2e-subpath-smoke
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: e2e-tests-result
@@ -253,6 +261,7 @@ jobs:
       E2E_TESTS_RESULT: ${{ needs.e2e-tests.result }}
       MATRIX_RESULT: ${{ needs.e2e-matrix-builder.result }}
       HAS_TESTS: ${{ needs.e2e-matrix-builder.outputs.hasTests }}
+      SUBPATH_SMOKE_RESULT: ${{ needs.e2e-subpath-smoke.result }}
       GATE_RESULT: ${{ needs.gate.result }}
       RUN: ${{ needs.gate.outputs.run }}
     steps:
@@ -263,6 +272,9 @@ jobs:
             exit 1
           elif [ "$RUN" != "true" ]; then
             echo "Didn't run due to conditional filtering"
+          elif [ "$SUBPATH_SMOKE_RESULT" != "success" ]; then
+            echo "The subpath smoke test failed"
+            exit 1
           elif [ "$MATRIX_RESULT" != "success" ]; then
             echo "E2E matrix builder failed"
             exit 1

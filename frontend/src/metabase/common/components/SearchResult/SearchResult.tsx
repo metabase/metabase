@@ -18,7 +18,7 @@ import {
   Loader,
   Stack,
 } from "metabase/ui";
-import { modelToUrl } from "metabase/urls";
+import { getSubpathSafeUrl, modelToUrl } from "metabase/urls";
 import { isSyncCompleted } from "metabase/utils/syncing";
 import type { SearchContext, SearchResult } from "metabase-types/api";
 
@@ -202,7 +202,7 @@ export function SearchResult({
             role="heading"
             data-testid="search-result-item-name"
             truncate
-            href={url}
+            href={url && getSubpathSafeUrl(url)}
             onAuxClick={handleAuxClick}
           >
             {name}

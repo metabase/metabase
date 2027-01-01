@@ -4,7 +4,7 @@ import Cookies from "js-cookie";
 
 import { logout, refreshSession } from "metabase/redux/auth";
 import type { State } from "metabase/redux/store";
-import { navigate } from "metabase/router";
+import { navigate, stripBasename } from "metabase/router";
 import { isSameOrSiteUrlOrigin } from "metabase/utils/dom";
 
 export const SESSION_KEY = "metabase.TIMEOUT";
@@ -26,7 +26,7 @@ const preventImmedidateRedirect = () => {
   // flow, the user can get stuck with a "Account linking requires an authenticated session" error
   // without an obvious way to remedy. by defering the the login page we can ensure cookie validation
   // and give the user a chance to re-auth if needed.
-  return window.location.pathname.startsWith("/auth/login");
+  return stripBasename(window.location.pathname).startsWith("/auth/login");
 };
 
 type SessionMiddleware = Middleware<

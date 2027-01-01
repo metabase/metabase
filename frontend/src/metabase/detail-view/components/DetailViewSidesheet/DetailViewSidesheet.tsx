@@ -39,6 +39,7 @@ import {
   Tooltip,
   rem,
 } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import * as Lib from "metabase-lib";
 import { isPK } from "metabase-lib/v1/types/utils/isa";
 import type {
@@ -184,7 +185,9 @@ export function DetailViewSidesheet({
       return;
     }
 
-    navigator.clipboard.writeText(`${window.location.origin}${url}`);
+    navigator.clipboard.writeText(
+      `${window.location.origin}${getSubpathSafeUrl(url)}`,
+    );
     setLinkCopied(true);
   }, [url]);
 

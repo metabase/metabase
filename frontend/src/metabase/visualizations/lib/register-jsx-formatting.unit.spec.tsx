@@ -1,5 +1,6 @@
 import type { JSX, ReactElement } from "react";
 
+import { setupBasename } from "__support__/basename";
 import { setupSdkPlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import { fireEvent, render, renderWithProviders, screen } from "__support__/ui";
@@ -28,6 +29,36 @@ import { isElementOfType } from "./test-utils";
 // is tested in isolation in the value-formatting module's own specs; the tests
 // here need the registered renderer to produce real ExternalLink/Link output.
 registerJsxFormatting();
+
+describe("registered JSX markdown formatting", () => {
+  const setup = (url: string) => {
+    render(
+      <>
+        {formatValue("x", { jsx: true, markdown_template: `[link](${url})` })}
+      </>,
+    );
+  };
+
+  it("should keep a root-relative link when there is no basename", () => {
+    setup("/dashboard/1");
+
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/dashboard/1");
+  });
+
+  describe("under a basename", () => {
+    setupBasename("/metabase");
+
+    it.each([
+      { url: "/dashboard/1", expected: "/metabase/dashboard/1" },
+      { url: "/metabase/dashboard/1", expected: "/metabase/dashboard/1" },
+      { url: "https://example.com/a", expected: "https://example.com/a" },
+    ])("should resolve $url to $expected", ({ url, expected }) => {
+      setup(url);
+
+      expect(screen.getByRole("link")).toHaveAttribute("href", expected);
+    });
+  });
+});
 
 describe("registered JSX email formatting", () => {
   describe("email link generation", () => {

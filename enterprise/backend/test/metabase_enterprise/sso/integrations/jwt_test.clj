@@ -257,6 +257,22 @@
         (is (= default-redirect-uri
                (get-in response [:headers "Location"])))))))
 
+(deftest redirect-under-site-path-test
+  (testing "with Metabase served under a path, the post-login redirect keeps it"
+    (with-jwt-default-setup!
+      (mt/with-temporary-setting-values [site-url "http://localhost:3000/metabase"]
+        (doseq [[return-to expected] [[nil           "/metabase/"]
+                                      ["/question/1" "/metabase/question/1"]]]
+          (let [response (apply client/client-real-response :get 302 "/auth/sso"
+                                {:request-options {:redirect-strategy :none}}
+                                (concat (when return-to [:return_to return-to])
+                                        [:jwt (jwt/sign {:email      "rasta@metabase.com"
+                                                         :first_name "Rasta"
+                                                         :last_name  "Toucan"}
+                                                        default-jwt-secret)]))]
+            (is (sso.test-setup/successful-login? response))
+            (is (= expected (get-in response [:headers "Location"])))))))))
+
 (deftest request-jwt-test
   (let [token "some.jwt.token"]
     (testing "GET reads jwt from query params"

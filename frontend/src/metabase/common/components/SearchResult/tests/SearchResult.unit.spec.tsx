@@ -1,5 +1,7 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
+import { setupBasename } from "__support__/basename";
 import {
   setupCollectionByIdEndpoint,
   setupUserRecipientsEndpoint,
@@ -186,5 +188,20 @@ describe("SearchResult", () => {
 
       expect(router?.location.pathname).toEqual(expectedPath);
     });
+  });
+});
+
+describe("SearchResult under a subpath", () => {
+  setupBasename("/metabase");
+
+  it("keeps the subpath in the result link", () => {
+    // the API client puts the basename in front of its requests
+    fetchMock.get("path:/metabase/api/user/recipients", { data: [USER] });
+    setup({ result: TEST_RESULT_QUESTION });
+
+    expect(screen.getByTestId("search-result-item-name")).toHaveAttribute(
+      "href",
+      `/metabase${modelToUrl(TEST_RESULT_QUESTION)}`,
+    );
   });
 });

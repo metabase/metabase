@@ -12,6 +12,7 @@ import type {
   SuggestionPickerViewMode,
 } from "metabase/rich_text_editing/tiptap/extensions/shared/types";
 import { Box, Divider, Text } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import type { SearchResult } from "metabase-types/api";
 
 import { LinkedEntityPickerModal } from "./LinkedEntityPickerModal";
@@ -79,7 +80,7 @@ export function EntitySearchSection({
             // cmd/ctrl+click to open in new tab
             if ((e.metaKey || e.ctrlKey) && item.href) {
               e.preventDefault();
-              window.open(item.href, "_blank");
+              window.open(getSubpathSafeUrl(item.href), "_blank");
             } else {
               onItemSelect(index);
             }

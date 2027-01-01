@@ -35,6 +35,7 @@ import {
   type IconProps,
   Menu,
 } from "metabase/ui";
+import { getSubpathSafeUrl } from "metabase/urls";
 import {
   type ExplorationId,
   type ExplorationPageNodeId,
@@ -256,7 +257,9 @@ function ExplorationGroupMenu({
     if (page == null) {
       return;
     }
-    copyLink(`${window.location.origin}${getSelectedPageUrl(page)}`);
+    copyLink(
+      `${window.location.origin}${getSubpathSafeUrl(getSelectedPageUrl(page))}`,
+    );
   }, [item.children, getSelectedPageUrl, copyLink]);
 
   const handleCancelThread = useCallback(
