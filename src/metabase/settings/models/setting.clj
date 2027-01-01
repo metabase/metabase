@@ -10,11 +10,15 @@
    [malli.core :as mc]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.app-db.setting :as mdb.setting]
+   [metabase.app-db.sql-errors :as sql-errors]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.global-system.mutable-component :as mutable]
+   [metabase.global-system.system :as system]
    [metabase.premium-features.defenterprise :refer [defenterprise]]
    [metabase.serialization.core :as serialization]
    [metabase.settings.app-db-copy :as settings.app-db-copy]
@@ -638,23 +642,66 @@
 
 (defonce ^:private ^ReentrantLock init-lock (ReentrantLock.))
 
-(defn- init! [setting-definition-or-name]
-  (let [{:keys [init] :as setting} (resolve-setting setting-definition-or-name)]
+(declare get-raw-value)
+
+(def ^:private initializing-key
+  (system/mutable-component-handle ::initializing-key (constantly nil)))
+
+(defn- init!
+  "Initialize a setting that read no value, returning its raw value, as [[get-raw-value]] does."
+  [setting-definition-or-name]
+  (let [{:keys [init] :as setting} (resolve-setting setting-definition-or-name)
+        ;; the raw value, not the getter's: a custom getter may mask it, and the caller may be reading past the mask
+        read-stored                #(binding [*disable-init* true]
+                                      (get-raw-value setting))
+        ;; H2's cluster lock is local too, but a waiter waits for it without a limit. The other databases need no second
+        ;; lock, and one would stall them: a transaction that initialized a setting holds the cluster lock until it
+        ;; ends, so to initialize another it would wait for a thread that holds this lock, until that thread gives up on
+        ;; the cluster lock and fails.
+        local-lock?                #(= (app-db/db-type) :h2)]
     (when init
       (when (not (app-db/db-is-set-up?))
         (throw (ex-info "Cannot initialize setting before the db is set up" {:setting setting})))
       ;; We do not need to interact with the settings cache state's `:restore-lock`, as it is OK to race with it.
-      (if-not (.tryLock init-lock 30 TimeUnit/SECONDS)
+      (if-not (or (not (local-lock?)) (.tryLock init-lock 30 TimeUnit/SECONDS))
         (throw (ex-info "Unable to get initialization lock" {:setting setting-definition-or-name}))
         (try
           (u/or-with some?
-            ;; perhaps another process initialized this setting while we were waiting for the lock
-            (read-setting setting)
-            (when init
-              (when-some [init-value (init)]
-                (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true))))
+            ;; another thread may have initialized it while this one waited for the lock
+            (read-stored)
+            ;; another instance may have initialized it since this one loaded its cache, or be doing so now, and the
+            ;; write below would overwrite its value: under a lock every instance takes, read the app DB itself, and
+            ;; make a value only when it holds none.
+            ;; On MariaDB Galera the lock doesn't reach other nodes and the losing write fails as a deadlock, so retry
+            ;; it: the retry reads the app DB again, and finds the winner's value.
+            (try
+              (cluster-lock/with-cluster-lock {:lock ::init-setting, :retry-transient? true}
+                (if-some [stored (binding [config/*disable-setting-cache* true]
+                                   (read-stored))]
+                  (do
+                    ;; so later reads find it without coming back here
+                    (setting.cache/restore-cache!)
+                    stored)
+                  (when-some [init-value (init)]
+                    ;; Keep the usual setter and audit path, but only insert this key, even if a reload sees a winner.
+                    #_{:clj-kondo/ignore [:discouraged-var]}
+                    (mutable/with-bindings {initializing-key (setting-name setting)}
+                      (metabase.settings.models.setting/set! setting init-value :bypass-read-only? true)))))
+              (catch Throwable e
+                ;; undo a write that rolled back in the cache too, and again if an outer transaction rolls back
+                (setting.cache/restore-cache!)
+                (setting.cache/reload-after-rollback!)
+                ;; A node outside the lock may have committed before our insert. Read after the failed transaction.
+                (or (when (sql-errors/duplicate-key? e)
+                      (binding [config/*disable-setting-cache* true]
+                        (or (read-stored)
+                            (do
+                              (app-db/migrate-legacy-setting! (setting-name setting))
+                              (read-stored)))))
+                    (throw e)))))
           (finally
-            (.unlock init-lock)))))))
+            (when (local-lock?)
+              (.unlock init-lock))))))))
 
 (defn- realize
   "Parsing a setting may result in a lazy value. Use this to ensure we finish parsing."
@@ -879,7 +926,14 @@
 ;;; |                                                      set!                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(declare create-setting! update-setting! delete-setting!)
+(declare create-setting! update-setting! delete-setting! write-setting-value)
+
+(defn- initialize-row! [setting-name new-value]
+  ;; Never overwrite a value inserted by an older node during a rolling upgrade.
+  (let [columns (write-setting-value {:key setting-name :value new-value})]
+    (when (zero? (settings.db/initialize-empty-setting! setting-name (dissoc columns :key)))
+      ;; A duplicate here means another writer won. Let init! reread after rollback.
+      (create-setting! setting-name new-value))))
 
 (defn- set-new-setting!
   "Insert a new row for a Setting. Used internally by [[set-value-of-type!]] for `:string` below; do not use directly."
@@ -951,6 +1005,9 @@
             (setting.cache/restore-cache!)
             ;; write to DB
             (cond
+              (= setting-name @initializing-key)
+              (initialize-row! setting-name new-value)
+
               (nil? new-value)
               (do
                 (delete-setting! setting-name)

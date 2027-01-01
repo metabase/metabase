@@ -446,6 +446,8 @@
         (t2/query {:insert-into (t2/table-name :model/Setting), :values [{:key "site-name", :value "Sad Can"}]})
         (is (mdb.db/unmigrated-settings?))
         (mt/with-temp-env-var-value! [mb-disable-legacy-startup-encryption "true"]
+          (mdb/migrate-legacy-setting! "site-name")
+          (is (mdb.db/unmigrated-settings?) "initializing a single setting respects the same restriction")
           (reset! (:status (mdb.connection/current-application-db)) ::not-set-up)
           (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                 #"Some settings were saved by an older version of Metabase .* MB_DISABLE_LEGACY_STARTUP_ENCRYPTION is set"

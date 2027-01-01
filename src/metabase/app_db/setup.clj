@@ -277,6 +277,23 @@
   (migrate! data-source (if auto-migrate? :up :print))
   (log/info "Database Migrations Current ..." (u/emoji "✅")))
 
+(defn- legacy-conversion-disabled? []
+  (and (encryption/default-encryption-enabled?)
+       (mdb.encryption/legacy-startup-encryption-disabled?)))
+
+(def ^:private readable-states
+  "The encryption states in which every setting row can be read."
+  #{:encrypted :unencrypted :fresh :pre-sentinel})
+
+(defn migrate-legacy-setting!
+  "Convert the row of `setting-key` as startup does, if an older node inserted it since. Does nothing where startup would
+  refuse or skip the conversion: with MB_DISABLE_LEGACY_STARTUP_ENCRYPTION and an encryption key set, or in an encryption
+  state where some rows can't be read."
+  [setting-key]
+  (when (and (not (legacy-conversion-disabled?))
+             (readable-states (mdb.encryption/encryption-state)))
+    (mdb.setting/migrate-settings! setting-key)))
+
 (defn- migrate-settings!
   "Run [[mdb.setting/migrate-settings!]] once the migrations have, in an encryption state where every row of the
   database can be read: a caller that skips [[mdb.encryption/check-encryption]] (`enable-encryption`, `copy!`) can get
@@ -285,10 +302,9 @@
   never reach `metabase.core.core/init!` -- `migrate up`, the serialization commands, `reset-password`, the
   encryption commands -- and a JVM that skipped the repair would read every setting as nil."
   [db-state]
-  (when (#{:encrypted :unencrypted :fresh :pre-sentinel} db-state)
+  (when (readable-states db-state)
     (when (mdb.db/unmigrated-settings?)
-      (if (and (encryption/default-encryption-enabled?)
-               (mdb.encryption/legacy-startup-encryption-disabled?))
+      (if (legacy-conversion-disabled?)
         (throw (ex-info (str "Some settings were saved by an older version of Metabase and would be converted to the "
                              "current storage format, encrypted with MB_ENCRYPTION_SECRET_KEY, but "
                              "MB_DISABLE_LEGACY_STARTUP_ENCRYPTION is set. Unset it to let Metabase convert them on "

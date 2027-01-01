@@ -6,6 +6,7 @@
    [environ.core :as env]
    [malli.core :as mc]
    [medley.core :as m]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.setting :as mdb.setting]
@@ -21,9 +22,12 @@
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.log :as log]
+   [metabase.util.string :as u.str]
    [toucan2.core :as t2])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (java.sql SQLException)
+   (java.util.concurrent CyclicBarrier TimeUnit)))
 
 (set! *warn-on-reflection* true)
 
@@ -300,6 +304,219 @@
       (is (false? (test-setting-init-false)))
       (finally
         (setting/set! :test-setting-init-false nil)))))
+
+(defsetting test-setting-init-elsewhere
+  "Test setting - this only shows up in dev (initialized by another instance)"
+  :visibility :internal
+  :encryption :no
+  :init       (constantly "ours"))
+
+(deftest init-keeps-a-value-another-instance-stored-test
+  (testing "An :init setting that another instance initialized after this one loaded its cache keeps that value"
+    (setting/set! :test-setting-init-elsewhere nil)
+    (try
+      ;; another instance writes the row; this instance's cache doesn't see it until its next poll
+      (t2/insert! :model/Setting {:key "test-setting-init-elsewhere", :value "theirs"})
+      (is (nil? (get (setting.cache/cache) "test-setting-init-elsewhere")))
+      (is (= "theirs" (test-setting-init-elsewhere)))
+      (is (= "theirs" (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere")))
+      (finally
+        (setting/set! :test-setting-init-elsewhere nil)))))
+
+(deftest initialize-legacy-row-test
+  ;; Conversion depends on the database's encryption state. Give the test its own sentinel.
+  (mt/with-temporary-raw-setting-values [encryption-check nil]
+    (doseq [[legacy expected] [["legacy" "legacy"] ["" "ours"]]]
+      (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
+        (t2/insert! (t2/table-name :model/Setting) {:key "test-setting-init-elsewhere" :value legacy})
+        (is (= expected (test-setting-init-elsewhere)))
+        (is (= expected (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere")))))))
+
+(deftest initialize-legacy-row-without-key-test
+  (mt/with-temporary-raw-setting-values [encryption-check "unreadable"
+                                         test-setting-init-elsewhere nil]
+    (let [table (t2/table-name :model/Setting)
+          k     "test-setting-init-elsewhere"]
+      (t2/insert! table {:key k :value "legacy"})
+      (is (thrown? Exception (test-setting-init-elsewhere)))
+      (is (= "legacy" (t2/select-one-fn :value table :key k)))
+      (is (nil? (t2/select-one-fn :value_with_aad table :key k))))))
+
+(deftest initialize-legacy-row-converts-only-that-row-test
+  (testing "Initializing a setting that an older node stored leaves the other rows that it stored alone"
+    (mt/with-temporary-raw-setting-values [encryption-check            nil
+                                           test-setting-init-elsewhere nil
+                                           test-setting-custom-init    nil]
+      (doseq [k ["test-setting-init-elsewhere" "test-setting-custom-init"]]
+        (t2/insert! (t2/table-name :model/Setting) {:key k :value "legacy"}))
+      (is (= "legacy" (test-setting-init-elsewhere)))
+      (is (nil? (t2/select-one-fn :value_with_aad (t2/table-name :model/Setting) :key "test-setting-custom-init"))))))
+
+(deftest initialize-empty-columns-test
+  ;; Only an unencrypted database stores empty strings in both columns.
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (encryption-test/with-secret-key nil
+      (mdb/setup-db! :create-sample-content? false)
+      (let [k "test-setting-init-elsewhere"]
+        (setting/create-setting! k "")
+        (is (= "" (t2/select-one-fn :value_with_aad (t2/table-name :model/Setting) :key k)))
+        (is (= "ours" (test-setting-init-elsewhere)))
+        (is (= "ours" (t2/select-one-fn :value :model/Setting :key k)))))))
+
+(deftest init-loses-an-insert-race-test
+  (doseq [target [#'setting/set! #'setting/create-setting!]]
+    (testing (str "another node inserts just before " target)
+      (setting/set! :test-setting-init-elsewhere nil)
+      (try
+        (let [original (mt/original-fn target)
+              race     (fn [& args]
+                         ;; An independent commit, like a Galera node outside our lock.
+                         (mdb.connection/with-unshared-connection [conn]
+                           (t2/insert! :conn conn :model/Setting {:key "test-setting-init-elsewhere" :value "theirs"}))
+                         (apply original args))]
+          (if (= target #'setting/set!)
+            (mt/with-dynamic-fn-redefs [setting/set! race]
+              (is (= "theirs" (test-setting-init-elsewhere))))
+            (mt/with-dynamic-fn-redefs [setting/create-setting! race]
+              (is (= "theirs" (test-setting-init-elsewhere)))))
+          (is (= "theirs" (t2/select-one-fn :value :model/Setting :key "test-setting-init-elsewhere"))))
+        (finally
+          (setting/set! :test-setting-init-elsewhere nil))))))
+
+(def ^:private init-masked-calls (atom 0))
+
+(defsetting test-setting-init-masked
+  "Test setting - this only shows up in dev (an initialized secret whose getter masks it)"
+  :visibility :internal
+  :encryption :no
+  :init       (fn [] (swap! init-masked-calls inc) "ours")
+  :getter     (fn [] (some-> (setting/get-value-of-type :string :test-setting-init-masked) (u.str/mask 1))))
+
+(deftest init-returns-the-raw-value-another-instance-stored-test
+  (testing "The first read past a masking getter returns the stored value, not the masked one"
+    (setting/set! :test-setting-init-masked nil)
+    (try
+      (t2/insert! :model/Setting {:key "test-setting-init-masked", :value "their-secret"})
+      (let [unmasked #(setting/get-value-of-type :string :test-setting-init-masked)]
+        (is (= ["their-secret" "their-secret"] [(unmasked) (unmasked)])))
+      (is (= (u.str/mask "their-secret" 1) (test-setting-init-masked)))
+      (finally
+        (setting/set! :test-setting-init-masked nil)))))
+
+(deftest init-waits-for-the-lock-test
+  (testing "An initializer waits for another instance that is initializing, and takes the value it stored"
+    (setting/set! :test-setting-init-masked nil)
+    (reset! init-masked-calls 0)
+    (try
+      (let [started (promise)
+            reader  (atom nil)]
+        ;; this thread stands for the other instance: it holds the lock while it stores its value
+        (cluster-lock/with-cluster-lock ::setting/init-setting
+          ;; a plain thread, which inherits no transaction
+          (reset! reader (let [result (promise)]
+                           (.start (Thread. ^Runnable (fn []
+                                                        (deliver started true)
+                                                        (deliver result
+                                                                 (try
+                                                                   (setting/get-value-of-type :string :test-setting-init-masked)
+                                                                   (catch Throwable e e))))))
+                           result))
+          (deref started 5000 ::timeout)
+          (is (= ::waiting (deref @reader 300 ::waiting)) "the reader waits while the lock is held")
+          (t2/insert! :model/Setting {:key "test-setting-init-masked", :value "theirs"}))
+        (is (= "theirs" (deref @reader 10000 ::timeout))))
+      (is (zero? @init-masked-calls) "its own initializer never ran")
+      (is (= "theirs" (t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")))
+      (finally
+        (setting/set! :test-setting-init-masked nil)))))
+
+(def ^:private init-counted-calls (atom 0))
+
+(defsetting test-setting-init-counted
+  "Test setting - this only shows up in dev (initialized to a new value on each call)"
+  :visibility :internal
+  :encryption :no
+  :init       (fn [] (swap! init-counted-calls inc) (str (random-uuid))))
+
+(deftest init-from-many-threads-test
+  (testing "Threads that read an uninitialized setting at the same time all get the one value that is stored"
+    (mt/with-temporary-raw-setting-values [test-setting-init-counted nil]
+      (reset! init-counted-calls 0)
+      (let [threads 8
+            lock    (mt/original-fn #'cluster-lock/do-with-cluster-lock)
+            missing (CyclicBarrier. threads)
+            read    (fn []
+                      (if (= :h2 (mdb/db-type))
+                        ;; H2's local lock lets one thread at a time get as far as the cluster lock
+                        (test-setting-init-counted)
+                        ;; every thread finds the value missing before any of them takes the lock
+                        (mt/with-dynamic-fn-redefs [cluster-lock/do-with-cluster-lock (fn [opts thunk]
+                                                                                        (.await missing 10 TimeUnit/SECONDS)
+                                                                                        (lock opts thunk))]
+                          (test-setting-init-counted))))
+            readers (doall (repeatedly threads (fn []
+                                                 (let [result (promise)]
+                                                   ;; a plain thread, which inherits no transaction
+                                                   (.start (Thread. ^Runnable (fn []
+                                                                                (deliver result
+                                                                                         (try
+                                                                                           (read)
+                                                                                           (catch Throwable e e))))))
+                                                   result))))
+            values  (mapv #(deref % 30000 ::timeout) readers)]
+        (is (= #{(t2/select-one-fn :value :model/Setting :key "test-setting-init-counted")} (set values)))
+        (is (= 1 @init-counted-calls))))))
+
+(deftest init-in-a-transaction-that-holds-the-lock-test
+  (testing "A transaction that initialized a setting can initialize another while a thread waits to initialize a third"
+    ;; H2's cluster lock is free again as soon as a value is stored
+    (when-not (= :h2 (mdb/db-type))
+      (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil
+                                             test-setting-custom-init    nil
+                                             test-setting-init-masked    nil]
+        (let [waiter (promise)]
+          (t2/with-transaction [_conn]
+            (is (= "ours" (test-setting-init-elsewhere)))
+            ;; a plain thread, which inherits no transaction
+            (.start (Thread. ^Runnable (fn []
+                                         (deliver waiter (try
+                                                           (setting/get-value-of-type :string :test-setting-init-masked)
+                                                           (catch Throwable e e))))))
+            (is (= ::waiting (deref waiter 500 ::waiting)))
+            (is (some? (test-setting-custom-init))))
+          (is (= "ours" (deref waiter 10000 ::timeout))))))))
+
+(deftest init-retries-a-transient-error-test
+  (testing "A write that loses to another node as a deadlock is retried, and finds the value that node stored"
+    ;; H2's cluster lock retries nothing
+    (when-not (= :h2 (mdb/db-type))
+      (mt/with-temporary-raw-setting-values [test-setting-init-elsewhere nil]
+        (let [calls (atom 0)]
+          (mt/with-dynamic-fn-redefs [setting/create-setting!
+                                      (fn [setting-key _value]
+                                        (swap! calls inc)
+                                        ;; An independent commit, like a Galera node outside our lock.
+                                        (mdb.connection/with-unshared-connection [conn]
+                                          (t2/insert! :conn conn :model/Setting {:key setting-key, :value "theirs"}))
+                                        (throw (case (mdb/db-type)
+                                                 :postgres (SQLException. "deadlock detected" "40P01")
+                                                 :mysql    (SQLException. "Deadlock found" "40001" 1213))))]
+            (is (= "theirs" (test-setting-init-elsewhere))))
+          (is (= 1 @calls)))))))
+
+(deftest init-failure-leaves-no-value-in-the-cache-test
+  (testing "When the write of an initial value rolls back, the cache doesn't keep the value"
+    (setting/set! :test-setting-init-masked nil)
+    (try
+      (mt/with-dynamic-fn-redefs [setting.cache/update-settings-last-updated! (fn [] (throw (ex-info "marker" {})))]
+        (is (thrown-with-msg? Exception #"marker"
+                              (t2/with-transaction [_conn]
+                                (setting/get-value-of-type :string :test-setting-init-masked)))))
+      (is (= (t2/select-one-fn :value :model/Setting :key "test-setting-init-masked")
+             (get (do (setting.cache/restore-cache-if-needed! :force-check? true) (setting.cache/cache))
+                  "test-setting-init-masked")))
+      (finally
+        (setting/set! :test-setting-init-masked nil)))))
 
 (deftest init-with-audited-value-test
   (doseq [setting-k [:test-setting-init-audit-getter :test-setting-init-audit-raw-value]]

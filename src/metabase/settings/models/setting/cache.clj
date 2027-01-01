@@ -109,6 +109,21 @@
                                  (dissoc loaded settings-last-updated-key))))
        (reset! (cache* state) loaded)))))
 
+(defn reload-after-rollback!
+  "Inside a transaction, make sure that if it rolls back the cache in `state` doesn't keep values loaded from it, which
+  were never committed. Does nothing outside one."
+  ([] (reload-after-rollback! (current-state)))
+  ([state]
+   (when (mdb/in-transaction?)
+     (mdb/do-after-rollback
+      #(if (mdb/in-transaction?)
+         ;; A nested scope rolled back: reload what the enclosing transaction sees.
+         (restore-cache! state)
+         ;; The transaction rolled back, and this thunk may not query the app DB: drop the marker, so that the next
+         ;; check, due now, reloads.
+         (do (swap! (cache* state) (fn [cache] (some-> cache (dissoc settings-last-updated-key))))
+             (.set ^AtomicLong (:last-update-check state) 0)))))))
+
 (defn update-settings-last-updated!
   "Store a new `settings-last-updated` marker, inserting its row if there is none. Then reload the cache for the
   application DB this thread sees, on this thread's connection: the cache holds every write that connection sees, and
@@ -138,16 +153,8 @@
     (restore-cache! state)
     ;; Inside a transaction the cache kept its committed marker, so make the next check due once the new one commits.
     (when (mdb/in-transaction?)
-      (mdb/do-after-commit #(.set ^AtomicLong (:last-update-check state) 0))
-      ;; A rollback leaves the cache holding values that were never committed.
-      (mdb/do-after-rollback
-       #(if (mdb/in-transaction?)
-          ;; A nested scope rolled back: reload what the enclosing transaction sees.
-          (restore-cache! state)
-          ;; The transaction rolled back, and this thunk may not query the app DB: drop the marker, so that the next
-          ;; check, due now, reloads.
-          (do (swap! (cache* state) (fn [cache] (some-> cache (dissoc settings-last-updated-key))))
-              (.set ^AtomicLong (:last-update-check state) 0)))))))
+      (mdb/do-after-commit #(.set ^AtomicLong (:last-update-check state) 0)))
+    (reload-after-rollback! state)))
 
 (defn cached-marker
   "The `settings-last-updated` marker that the cache in `state` (by default, the state for the application DB this
