@@ -216,10 +216,77 @@
           other-attrs {:custom "attr"}
           value-formatters [(fn [v] (str "$" v))
                             (fn [v] (str v "%"))]
-          result (#'pivot/get-subtotals subtotal-values breakout-indexes values other-attrs value-formatters)]
-      (is (= [{:value "$100" :isSubtotal true :custom "attr"}
-              {:value "200%" :isSubtotal true :custom "attr"}]
+          click-context {:indexes [0 1] :index-values [1 "A"] :val-indexes [2 3]}
+          result (#'pivot/get-subtotals subtotal-values breakout-indexes values other-attrs value-formatters
+                                        click-context)]
+      (is (= [{:value "$100"
+               :isSubtotal true
+               :custom "attr"
+               :clicked {:dimensions [{:colIdx 0 :value 1} {:colIdx 1 :value "A"}]
+                         :data [{:colIdx 0 :value 1}
+                                {:colIdx 1 :value "A"}
+                                {:colIdx 2 :value 100}
+                                {:colIdx 3 :value 200}]
+                         :colIdx 2
+                         :value 100}}
+              {:value "200%"
+               :isSubtotal true
+               :custom "attr"
+               :clicked {:dimensions [{:colIdx 0 :value 1} {:colIdx 1 :value "A"}]
+                         :data [{:colIdx 0 :value 1}
+                                {:colIdx 1 :value "A"}
+                                {:colIdx 2 :value 100}
+                                {:colIdx 3 :value 200}]
+                         :colIdx 3
+                         :value 200}}]
              result)))))
+
+(deftest build-subtotal-clicked-test
+  (testing "partial breakout paths produce drill dimensions and the clicked measure"
+    (is (= [{:dimensions [{:colIdx 2 :value "Y"}]
+             :data       [{:colIdx 2 :value "Y"} {:colIdx 4 :value 6}]
+             :colIdx     4
+             :value      6}]
+           (#'pivot/build-subtotal-clicked [2] ["Y"] [6] [4]))))
+  (testing "each measure cell gets its own :colIdx and :value but shares dimensions and data"
+    (is (= [{:dimensions [{:colIdx 2 :value "Y"}]
+             :data       [{:colIdx 2 :value "Y"} {:colIdx 4 :value 6} {:colIdx 5 :value 7}]
+             :colIdx     4
+             :value      6}
+            {:dimensions [{:colIdx 2 :value "Y"}]
+             :data       [{:colIdx 2 :value "Y"} {:colIdx 4 :value 6} {:colIdx 5 :value 7}]
+             :colIdx     5
+             :value      7}]
+           (#'pivot/build-subtotal-clicked [2] ["Y"] [6 7] [4 5]))))
+  (testing "grand totals have no dimensions"
+    (is (= [{:dimensions []
+             :data       [{:colIdx 4 :value 12}]
+             :colIdx     4
+             :value      12}]
+           (#'pivot/build-subtotal-clicked [] [] [12] [4]))))
+  (testing "missing raw values do not throw"
+    (is (= [] (#'pivot/build-subtotal-clicked [2] ["Y"] nil [4])))))
+
+(deftest handle-subtotal-cell-clicked-test
+  (testing "row totals include row breakout dimensions and the clicked measure"
+    (let [subtotal-values {[1] {["A"] [100]}}
+          value-formatters [identity]
+          val-indexes [4]
+          result (#'pivot/handle-subtotal-cell subtotal-values ["A"] []
+                                                  [1 0] [2] val-indexes value-formatters)]
+      (is (= [{:colIdx 1 :value "A"}]
+             (:dimensions (:clicked (first result)))))
+      (is (= 4 (:colIdx (:clicked (first result)))))
+      (is (= 100 (:value (:clicked (first result)))))))
+  (testing "grand totals include measure column and value"
+    (let [subtotal-values {[] {[] [12]}}
+          value-formatters [identity]
+          val-indexes [4]
+          result (#'pivot/handle-subtotal-cell subtotal-values [] []
+                                                  [1 0] [2] val-indexes value-formatters)]
+      (is (= 12 (:value (:clicked (first result)))))
+      (is (= 4 (:colIdx (:clicked (first result)))))
+      (is (= [] (:dimensions (:clicked (first result))))))))
 
 (deftest create-subtotal-node-test
   (testing "labels a plain formatted value (CSV / FE path)"
