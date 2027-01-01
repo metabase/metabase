@@ -60,20 +60,6 @@
 (defmethod search.engine/supported-engine? :search.engine/appdb [_]
   (supported-db? (mdb/db-type)))
 
-(defn- with-appdb-lease
-  "Run `thunk` if the appdb reindex lease can be acquired immediately."
-  [operation thunk]
-  ;; A busy lease means the index is already being built. Forced-synchronous runs skip the lease for
-  ;; the same reason [[metabase.search.core]]'s engine wrapper does: they are single-process test
-  ;; scenarios, and leases refuse to be acquired inside a transaction.
-  (if search.ingestion/*force-sync*
-    (thunk)
-    (let [{:keys [acquired? result]}
-          (search.lease/do-with-lease (search.lease/coordinates :search.engine/appdb) thunk {:wait? false})]
-      (if acquired?
-        result
-        (log/infof "Skipping appdb search %s; a rebuild is already running" operation)))))
-
 (defn- parse-datetime [s]
   (when s (OffsetDateTime/parse s)))
 
@@ -402,12 +388,39 @@
                           new-locale-reindex-executor
                           #(.shutdownNow ^ExecutorService %)))
 
+(def ^:private locale-reindex-retry-ms
+  "How often a locale-change reindex tries again while another rebuild is in its way."
+  5000)
+
+(defn- reindex-after-running-rebuild!
+  "Rebuild the index under the lease, once any rebuild that is already running in the current site locale has ended.
+  Skips the rebuild if the one it waited for left a complete index."
+  []
+  ;; The running rebuild may be one that [[search.index/discard-locale-indexes!]] has doomed: it has lost its lease but
+  ;; still runs in this process, or it took the lease on another node just before its metadata was deleted. Skipping
+  ;; would then leave no index at all, so wait for it.
+  (loop [waited? false]
+    ;; Read the coordinate again on each try, since the site locale can change during the wait.
+    (let [{:keys [acquired?]} (search.lease/do-with-lease
+                               (search.lease/coordinates :search.engine/appdb)
+                               #(when-not (and waited? (search.index/reusable?))
+                                  (search.engine/reindex! :search.engine/appdb {}))
+                               {:wait? false})]
+      (when-not acquired?
+        (when-not waited?
+          (log/info "Waiting for a running rebuild to end before reindexing appdb search for the new site locale"))
+        (Thread/sleep (long locale-reindex-retry-ms))
+        (recur true)))))
+
 (defn- run-locale-reindex! []
   (log/info "Reindexing appdb index because the site locale changed.")
   ;; the index holds the default worktree's rows, whichever worktree the admin works in
   (mdb/with-default-worktree-scope
-    (with-appdb-lease "locale-change reindex"
-      (fn [] (search.engine/reindex! :search.engine/appdb {})))
+    ;; Forced-synchronous runs skip the lease for the same reason [[metabase.search.core]]'s engine wrapper does: they
+    ;; are single-process test scenarios, and leases refuse to be acquired inside a transaction.
+    (if search.ingestion/*force-sync*
+      (search.engine/reindex! :search.engine/appdb {})
+      (reindex-after-running-rebuild!))
     ;; A build that is already running may be for the previous locale, so queue another.
     (search.worktree/request-index-builds! {:rebuild? true})))
 
