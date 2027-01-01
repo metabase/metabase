@@ -23,13 +23,12 @@
 
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
-;; The index table is made once for all the trials of the property, rather than for each trial. With no appdb engine,
-;; as on MySQL, the macro runs nothing, and there is nothing to compare.
+;; The index table is made once for all the trials of the property, rather than for each trial.
 (use-fixtures :each
   (fn [f]
     (mt/test-helpers-set-global-values!
       (binding [search.ingestion/*force-sync* true]
-        (search.tu/with-appdb-search-if-available-without-fallback
+        (search.tu/with-appdb-search
           (f))))))
 
 ;;; The oracle

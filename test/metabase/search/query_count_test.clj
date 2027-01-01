@@ -33,7 +33,7 @@
   (fn [thunk] (mt/id) (thunk)))
 
 (use-fixtures :each (fn [thunk] (binding [search.ingestion/*force-sync* true]
-                                  (search.tu/with-appdb-search-if-available-otherwise-legacy (thunk)))))
+                                  (search.tu/with-appdb-search (thunk)))))
 
 (def ^:private batch-size
   "How many rows the batch search finds, against the single row of the solo search."
@@ -220,8 +220,6 @@
                                 (remove #{:model/ModelIndexValue}) ; no id; goes with its model's Card
                                 distinct)
       (mt/with-premium-features #{:data-apps}
-        (testing "in-place"
-          (search.tu/with-legacy-search (check-engine! models)))
         (when (search.engine/supported-engine? :search.engine/appdb)
           (testing "appdb"
             (check-engine! models)))))))

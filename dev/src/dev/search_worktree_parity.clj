@@ -2,7 +2,7 @@
   "Compare appdb search in the default worktree with appdb search in a remote sync worktree that holds a copy of
   the default worktree's content.
   [[run-parity!]] runs 50 queries in each, over all models and over Tables alone, and reports how often the top 10
-  match, in which order, and the median and p90 times of each, with in-place search in the worktree for reference.
+  match, in which order, and the median and p90 times of each.
   It creates its content in the app DB and does not remove it, so run it on a throwaway app DB, for example on
   Postgres, where text scores from two indexes compare:
 
@@ -90,40 +90,35 @@
       (nth s (min (dec (count s)) (int (* p (count s))))))))
 
 (defn- compare-query
-  "Run the query `q` in the default worktree and in the worktree with id `wt`, on appdb in both and in-place in the
-  worktree."
+  "Run the query `q` in the default worktree and in the worktree with id `wt`, on appdb in both."
   [wt models reps q]
   (let [main    (timed q "appdb" models reps)
         wt-a    (mdb/with-worktree-scope wt (timed q "appdb" models reps))
-        wt-ip   (mdb/with-worktree-scope wt (timed q "in-place" models reps))
         overlap (fn [a b] (count (filter (set (:hits a)) (:hits b))))]
-    {:q               q
-     :same-order?     (= (:hits main) (:hits wt-a))
-     :overlap         (overlap main wt-a)
-     :n               (count (:hits main))
-     :inplace-overlap (overlap main wt-ip)
-     :main-ms         (:ms main)
-     :wt-ms           (:ms wt-a)
-     :inplace-ms      (:ms wt-ip)
-     :main            (:hits main)
-     :wt              (:hits wt-a)}))
+    {:q           q
+     :same-order? (= (:hits main) (:hits wt-a))
+     :overlap     (overlap main wt-a)
+     :n           (count (:hits main))
+     :main-ms     (:ms main)
+     :wt-ms       (:ms wt-a)
+     :main        (:hits main)
+     :wt          (:hits wt-a)}))
 
 (defn- report
   "Summarize the comparisons `rows` of the queries run in the worktree with id `wt`."
   [wt rows]
   (let [hits (max 1 (reduce + (map :n rows)))]
-    {:queries         (count rows)
-     :same-order      (count (filter :same-order? rows))
-     :same-set        (count (filter #(= (:overlap %) (:n %)) rows))
-     :mean-overlap    (double (/ (reduce + (map :overlap rows)) hits))
-     :inplace-overlap (double (/ (reduce + (map :inplace-overlap rows)) hits))
-     :ms              (into {} (for [k [:main-ms :wt-ms :inplace-ms]]
-                                 [k {:p50 (pct (map k rows) 0.5)
-                                     :p90 (pct (map k rows) 0.9)}]))
-     :index-rows      {:main     (t2/count (mdb/with-default-worktree-scope (search.index/active-table)))
-                       :worktree (t2/count (mdb/with-worktree-scope wt (search.index/active-table)))}
-     :differing       (vec (for [r rows :when (not (:same-order? r))]
-                             (select-keys r [:q :main :wt])))}))
+    {:queries      (count rows)
+     :same-order   (count (filter :same-order? rows))
+     :same-set     (count (filter #(= (:overlap %) (:n %)) rows))
+     :mean-overlap (double (/ (reduce + (map :overlap rows)) hits))
+     :ms           (into {} (for [k [:main-ms :wt-ms]]
+                              [k {:p50 (pct (map k rows) 0.5)
+                                  :p90 (pct (map k rows) 0.9)}]))
+     :index-rows   {:main     (t2/count (mdb/with-default-worktree-scope (search.index/active-table)))
+                    :worktree (t2/count (mdb/with-worktree-scope wt (search.index/active-table)))}
+     :differing    (vec (for [r rows :when (not (:same-order? r))]
+                          (select-keys r [:q :main :wt])))}))
 
 (defn run-parity!
   "Create the content, copy it into a new worktree with a settings row for every tenth Table, and compare the searches.

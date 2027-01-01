@@ -142,8 +142,7 @@
 
 (defmethod analytics.core/known-labels :metabase-search/reindex-lease-events
   [_]
-  ;; In-place search keeps no index, so it never takes a lease.
-  (for [engine (map name (remove #{:search.engine/in-place} (search.engine/known-engines)))
+  (for [engine (map name (search.engine/known-engines))
         event  [:acquired :busy :taken-over :heartbeat-error :lost :coordinate-obsolete :release-error
                 :refused-in-transaction :cleanup-error :timeout :worker-stuck]]
     {:engine engine, :event event}))
@@ -233,8 +232,8 @@
             (throw (ex-info msg {:env-var "MB_SEMANTIC_SEARCH_ENABLED"}))
             (log/warn msg)))))))
 
-(defmethod startup/def-startup-validation! ::check-for-deprecated-engine [_]
-  (search.engine/warn-in-place-configured!))
+(defmethod startup/def-startup-validation! ::check-configured-engine [_]
+  (search.engine/check-configured-engine!))
 
 (defmethod startup/def-startup-validation! ::check-for-removed-env-vars [_]
   (check-for-removed-env-vars!))

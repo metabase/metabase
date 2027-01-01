@@ -665,7 +665,7 @@
                                                as-data-app)))))))))
 
 (deftest search-is-not-narrowed-test
-  (search.tu/with-appdb-search-and-legacy-search
+  (search.tu/with-appdb-search
     (search.tu/with-sync-search-indexing
       (do-with-app-collection
        (fn [_collection-id]

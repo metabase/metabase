@@ -276,7 +276,7 @@ function setup({
       models: ["dataset", "metric"],
       offset: 0,
       table_db_id: null,
-      engine: "search.engine/in-place",
+      engine: "search.engine/appdb",
       total: 1,
       available_models: availableModels,
     },

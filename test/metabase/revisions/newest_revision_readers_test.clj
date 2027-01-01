@@ -53,21 +53,8 @@
                   (map (juxt :model (comp :id :last-edit-info)))
                   sort))))))
 
-(deftest in-place-search-last-editor-test
-  (mt/with-temp [:model/Card card {:name "Twice flagged in-place search card"}]
-    (flag-two-revisions! "Card" (:id card))
-    (let [search #(->> (apply mt/user-http-request :crowberto :get 200 "search"
-                              :q "Twice flagged in-place" :search_engine "in-place" %&)
-                       :data
-                       (map (juxt :id :last_editor_id)))]
-      (testing "a search lists the card once, with the editor of its newer Revision"
-        (is (= [[(:id card) (mt/user->id :lucky)]] (search))))
-      (testing "a filter by last editor matches the newer Revision's editor only"
-        (is (= [[(:id card) (mt/user->id :lucky)]] (search :last_edited_by (mt/user->id :lucky))))
-        (is (= [] (search :last_edited_by (mt/user->id :rasta))))))))
-
 (deftest search-spec-last-editor-test
-  (search.tu/with-appdb-search-if-available-without-fallback
+  (search.tu/with-appdb-search
     (mt/with-temp [:model/Card      card {:name "Twice flagged spec card"}
                    :model/Dashboard dash {:name "Twice flagged spec dashboard"}]
       (flag-two-revisions! "Card" (:id card))

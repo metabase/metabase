@@ -178,7 +178,7 @@
     (mt/initialize-if-needed! :db)
     (mt/with-premium-features #{}
       ;; Keep indexing active without refreshing shared index metadata during the count.
-      (search.tu/with-temp-index-table-if-supported
+      (search.tu/with-temp-index-table
         (revision-statement-count! 1)
         (is (= (revision-statement-count! 2) (revision-statement-count! 6)))))))
 

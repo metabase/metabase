@@ -4,7 +4,6 @@
    [metabase.search.config :as search.config]
    [metabase.util.malli.registry :as mr]))
 
-;; All that matters is that this is not legacy search.
 (def ^:private search-engine :search.engine/appdb)
 
 ;; `filter-default` and `weights` take an already-normalized context (normalization happens once at the top
@@ -16,10 +15,7 @@
     (is (= "all" (search.config/filter-default search-engine nil :filter-items-in-personal-collection))))
   (testing "the :global profile excludes others' personal collections"
     (is (= "exclude-others"
-           (search.config/filter-default search-engine :global :filter-items-in-personal-collection))))
-  (testing "Legacy search uses the same per-context defaults (#UXW-3238)"
-    (is (= "exclude-others"
-           (search.config/filter-default :search.engine/in-place :global :filter-items-in-personal-collection)))))
+           (search.config/filter-default search-engine :global :filter-items-in-personal-collection)))))
 
 (deftest context-schema-test
   (testing "the HTTP `context` enum allows the UI surfaces, :api, and :metabot (accepted for debugging)"

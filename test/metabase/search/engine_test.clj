@@ -18,10 +18,13 @@
    [metabase.startup.core :as startup]
    [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]))
 
+(use-fixtures :once (fixtures/initialize :db :test-users))
+
 (def ^:private all-engines
-  #{:search.engine/semantic :search.engine/appdb :search.engine/in-place})
+  #{:search.engine/semantic :search.engine/appdb})
 
 (defmacro ^:private with-engines
   "Run `body` with the given engine configuration, bypassing the real capability checks and settings.
@@ -69,8 +72,8 @@
   (with-engine-gauges [system]
     (let [value           (fn [metric engine] (mt/metric-value system metric {:engine (name engine)}))
           reduced-support (disj all-engines :search.engine/semantic)
-          indexed         #{:appdb :in-place}
-          everything      #{:semantic :appdb :in-place}]
+          indexed         #{:appdb}
+          everything      #{:semantic :appdb}]
       (doseq [[supported        configured additional   default   active     drift]
               [[all-engines     :semantic nil          :semantic everything 0.0]
                [reduced-support :semantic nil          :appdb    indexed    1.0]
@@ -87,7 +90,7 @@
           (with-engines {:supported supported, :configured configured, :additional additional}
             (refresh-gauges!)
             (is (= drift (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
-            (doseq [engine [:semantic :appdb :in-place]]
+            (doseq [engine [:semantic :appdb]]
               (is (= (if (= engine default) 1.0 0.0)
                      (value :metabase-search/engine-default engine)))
               (is (= (if (contains? active engine) 1.0 0.0)
@@ -184,7 +187,7 @@
 (deftest engine-gauges-ignore-worktree-test
   (with-engine-gauges [system]
     (with-engines {:configured :semantic
-                   :supported  #(or (= % :search.engine/in-place) (not (mdb/non-default-worktree?)))}
+                   :supported  (fn [_] (not (mdb/non-default-worktree?)))}
       (mdb/with-worktree-scope 2
         (refresh-gauges!)
         (is (= [0.0 1.0 1.0] (semantic-gauges system)))))))
@@ -195,7 +198,7 @@
       (is (= {:default :search.engine/appdb, :mismatch? false}
              (search.engine/default-selection)))))
   (testing "an unsupported setting falls back to the precedence, and mismatches"
-    (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}, :configured :semantic}
+    (with-engines {:supported #{:search.engine/appdb}, :configured :semantic}
       (is (= {:default :search.engine/appdb, :mismatch? true}
              (search.engine/default-selection))))))
 
@@ -203,21 +206,22 @@
   (testing "the first supported engine in the precedence wins"
     (with-engines {:supported all-engines}
       (is (= :search.engine/semantic (search.engine/default-engine))))
-    (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}}
+    (with-engines {:supported #{:search.engine/appdb}}
       (is (= :search.engine/appdb (search.engine/default-engine))))
-    (testing "unless only the deprecated in-place engine is supported, which nothing chooses without asking for it"
-      (with-engines {:supported #{:search.engine/in-place}}
+    (testing "and there is none when no engine is supported"
+      (with-engines {:supported #{}}
         (is (nil? (search.engine/default-engine))))))
   (testing "a configured engine overrides the precedence"
     (with-engines {:supported all-engines :configured :appdb}
-      (is (= :search.engine/appdb (search.engine/default-engine))))
-    (with-engines {:supported all-engines :configured :in-place}
-      (is (= :search.engine/in-place (search.engine/default-engine)))))
+      (is (= :search.engine/appdb (search.engine/default-engine)))))
   (testing "a configured engine that is not supported falls back to the precedence"
-    (with-engines {:supported #{:search.engine/appdb :search.engine/in-place} :configured :semantic}
+    (with-engines {:supported #{:search.engine/appdb} :configured :semantic}
       (is (= :search.engine/appdb (search.engine/default-engine)))))
   (testing "an unknown configured engine is ignored rather than breaking resolution"
     (with-engines {:supported all-engines :configured :elastic}
+      (is (= :search.engine/semantic (search.engine/default-engine)))))
+  (testing "a removed configured engine is ignored"
+    (with-engines {:supported all-engines :configured :in-place}
       (is (= :search.engine/semantic (search.engine/default-engine)))))
   (testing "a legacy engine name is canonicalized"
     (with-engines {:supported all-engines :configured :fulltext}
@@ -230,12 +234,6 @@
         (is (thrown-with-msg?
              clojure.lang.ExceptionInfo
              #"To keep semantic search off, set MB_SEARCH_ENGINE=appdb"
-             (search/check-for-removed-env-vars!)))))
-    (testing "the deprecated in-place engine is not offered as the fallback"
-      (with-engines {:supported #{:search.engine/semantic :search.engine/in-place}}
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"only supported engine and cannot be disabled"
              (search/check-for-removed-env-vars!)))))
     (testing "there is no fallback when semantic is the only supported engine"
       (with-engines {:supported #{:search.engine/semantic}}
@@ -262,7 +260,7 @@
 (deftest check-for-removed-env-vars-false-inactive-test
   (testing "startup proceeds with just a warning when another engine already serves search"
     (with-redefs [env/env {:mb-semantic-search-enabled "false"}]
-      (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}}
+      (with-engines {:supported #{:search.engine/appdb}}
         (is (=? [{:level   :warn
                   :message "MB_SEMANTIC_SEARCH_ENABLED is no longer supported. Remove it from your configuration."}]
                 (mt/with-log-messages-for-level [messages :warn]
@@ -317,7 +315,7 @@
                     (search/check-for-removed-env-vars!)
                     (messages))))))
       (testing "without activation instructions when semantic is unsupported"
-        (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}}
+        (with-engines {:supported #{:search.engine/appdb}}
           (is (=? [{:level   :warn
                     :message (str "MB_SEMANTIC_SEARCH_ENABLED is no longer supported. "
                                   "Semantic search is not supported by this instance; "
@@ -336,21 +334,21 @@
 
 (deftest search-engine-setting-test
   (testing "the setting computes the resolved engine when no value is configured"
-    (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}}
+    (with-engines {:supported #{:search.engine/appdb}}
       (is (= :appdb (search.settings/search-engine))))
     (with-engines {:supported all-engines}
       (is (= :semantic (search.settings/search-engine)))))
   (testing "a configured value is returned as-is"
-    (with-engines {:supported all-engines :configured :in-place}
-      (is (= :in-place (search.settings/search-engine)))))
+    (with-engines {:supported all-engines :configured :appdb}
+      (is (= :appdb (search.settings/search-engine)))))
   (testing "an override that cannot be honored reports the engine actually serving"
-    (with-engines {:supported #{:search.engine/appdb :search.engine/in-place} :configured :semantic}
+    (with-engines {:supported #{:search.engine/appdb} :configured :semantic}
       (is (= :appdb (search.settings/search-engine))))))
 
 (deftest supported-engines-test
   (testing "the configured engine leads, followed by the precedence"
-    (with-engines {:supported all-engines :configured :in-place}
-      (is (= [:search.engine/in-place :search.engine/semantic :search.engine/appdb]
+    (with-engines {:supported all-engines :configured :appdb}
+      (is (= [:search.engine/appdb :search.engine/semantic]
              (search.engine/supported-engines))))))
 
 (deftest active-engines-test
@@ -360,22 +358,17 @@
   (testing "an appdb default activates only appdb"
     (with-engines {:supported all-engines :configured :appdb}
       (is (= [:search.engine/appdb] (search.engine/active-engines)))))
-  (testing "an in-place default activates nothing"
-    (with-engines {:supported #{:search.engine/in-place} :configured :in-place}
-      (is (= [] (search.engine/active-engines)))))
   (testing "additional engines are activated alongside the default, with their dependencies"
     (with-engines {:supported all-engines :configured :appdb :additional ["semantic"]}
-      (is (= [:search.engine/appdb :search.engine/semantic] (search.engine/active-engines))))
-    (with-engines {:supported all-engines :configured :in-place :additional ["semantic"]}
-      (is (= [:search.engine/semantic :search.engine/appdb] (search.engine/active-engines)))))
+      (is (= [:search.engine/appdb :search.engine/semantic] (search.engine/active-engines)))))
   (testing "unknown or unsupported additional engines are ignored"
-    (with-engines {:supported #{:search.engine/appdb :search.engine/in-place}
+    (with-engines {:supported #{:search.engine/appdb}
                    :configured :appdb
                    :additional ["semantic" "elastic"]}
       (is (= [:search.engine/appdb] (search.engine/active-engines)))))
   (testing "legacy engine names in additional engines are canonicalized"
-    (with-engines {:supported all-engines :configured :in-place :additional ["fulltext"]}
-      (is (= [:search.engine/appdb] (search.engine/active-engines)))))
+    (with-engines {:supported all-engines :configured :semantic :additional ["fulltext"]}
+      (is (= [:search.engine/appdb] (search.engine/additional-engines)))))
   (testing "additional engines tolerate csv whitespace, blanks, and qualified names"
     (with-engines {:supported all-engines :configured :appdb :additional [" semantic" "  " "search.engine/appdb"]}
       (is (= [:search.engine/appdb :search.engine/semantic] (search.engine/active-engines))))))
@@ -398,77 +391,90 @@
             (task.search-index/trigger-init-for-newly-active-engines! (set (search.engine/active-engines)))
             (is (empty? @triggered))))))))
 
-(deftest in-place-deprecation-warning-test
-  (testing "configuring the in-place engine warns at startup that it is deprecated"
-    (with-engines {:supported all-engines :configured :in-place}
+(defn- forget-warnings!
+  "Forget the warnings already given, which [[search.engine]] gives once per process."
+  []
+  (reset! @#'search.engine/warned-engine-values #{}))
+
+(deftest removed-engine-configured-warning-test
+  (testing "configuring the removed in-place engine warns at startup, in any spelling"
+    (doseq [configured [:in-place :search.engine/in-place]]
+      (testing configured
+        (forget-warnings!)
+        (with-engines {:supported all-engines :configured configured}
+          (is (=? [{:level   :warn
+                    :message (str "The in-place search engine has been removed. "
+                                  "Unset MB_SEARCH_ENGINE to use the default engine without this warning.")}]
+                  (mt/with-log-messages-for-level [messages :warn]
+                    (search.engine/check-configured-engine!)
+                    (messages))))))))
+  (testing "a removed engine among the additional engines warns to remove it there"
+    (forget-warnings!)
+    (with-engines {:supported all-engines :configured :appdb :additional ["in-place"]}
       (is (=? [{:level   :warn
-                :message (str "The in-place search engine is deprecated and will be removed in a future release. "
-                              "Unset MB_SEARCH_ENGINE to use the default engine.")}]
+                :message (str "The in-place search engine has been removed. "
+                              "Remove it from additional-search-engines to stop this warning.")}]
               (mt/with-log-messages-for-level [messages :warn]
-                (search.engine/warn-in-place-configured!)
+                (doall (search.engine/additional-engines))
                 (messages))))))
-  (testing "an in-place value stored in the app DB, which no API can clear, warns with what overrides it"
+  (testing "a removed engine stored in the app DB, which no API can clear, warns with what overrides it"
+    (forget-warnings!)
     (with-engines {:supported all-engines :configured :in-place :source :database}
       (is (=? [{:level   :warn
-                :message (str "The in-place search engine is deprecated and will be removed in a future release. "
+                :message (str "The in-place search engine has been removed. "
                               "It is configured in the app database, where it can no longer be changed. Set "
-                              "MB_SEARCH_ENGINE to semantic, which overrides it, to use the default engine.")}]
+                              "MB_SEARCH_ENGINE to semantic, which overrides it, to stop this warning.")}]
               (mt/with-log-messages-for-level [messages :warn]
-                (search.engine/warn-in-place-configured!)
+                (search.engine/check-configured-engine!)
                 (messages)))))
     (testing "naming appdb where semantic search is not supported"
-      (with-engines {:supported #{:search.engine/appdb :search.engine/in-place} :configured :in-place :source :database}
+      (forget-warnings!)
+      (with-engines {:supported #{:search.engine/appdb} :configured :in-place :source :database}
         (is (=? [{:level :warn, :message #".*Set MB_SEARCH_ENGINE to appdb, which overrides it.*"}]
                 (mt/with-log-messages-for-level [messages :warn]
-                  (search.engine/warn-in-place-configured!)
+                  (search.engine/check-configured-engine!)
                   (messages)))))))
-  (testing "MB_SEARCH_ENGINE and a stored row that both say in-place warn with what overrides the row"
+  (testing "MB_SEARCH_ENGINE and a stored row that both name a removed engine warn with what overrides the row"
+    (forget-warnings!)
     (with-engines {:supported all-engines :configured :in-place :stored "in-place"}
       (is (=? [{:level :warn, :message #".*It is configured in the app database.*Set MB_SEARCH_ENGINE to semantic.*"}]
               (mt/with-log-messages-for-level [messages :warn]
-                (search.engine/warn-in-place-configured!)
+                (search.engine/check-configured-engine!)
                 (messages))))))
-  (testing "configuring the in-place engine by its namespaced name warns too"
-    (with-engines {:supported all-engines :configured :search.engine/in-place}
-      (is (=? [{:level :warn, :message #"The in-place search engine is deprecated.*"}]
-              (mt/with-log-messages-for-level [messages :warn]
-                (search.engine/warn-in-place-configured!)
-                (messages))))))
-  (testing "configuring another engine does not"
+  (testing "configuring a known engine does not warn"
+    (forget-warnings!)
     (with-engines {:supported all-engines :configured :appdb}
       (is (= []
              (mt/with-log-messages-for-level [messages :warn]
-               (search.engine/warn-in-place-configured!)
+               (search.engine/check-configured-engine!)
                (messages))))))
-  (testing "leaving the engine unset does not"
+  (testing "leaving the engine unset does not warn"
     (with-engines {:supported all-engines}
       (is (= []
              (mt/with-log-messages-for-level [messages :warn]
-               (search.engine/warn-in-place-configured!)
+               (search.engine/check-configured-engine!)
                (messages))))))
   (testing "the check runs as a startup validation"
     (is (contains? (methods startup/def-startup-validation!)
-                   :metabase.search.core/check-for-deprecated-engine))))
+                   :metabase.search.core/check-configured-engine))))
 
-(deftest in-place-request-deprecation-warning-test
-  (let [forget!   #(swap! @#'search.engine/warned-engine-values disj [:deprecated :request])
-        warnings  (fn [& requests]
-                    (mt/with-log-messages-for-level [messages :warn]
-                      (doseq [args requests]
-                        (apply mt/user-http-request :crowberto :get 200 "search" args))
-                      (filterv #(re-find #"in-place search engine is deprecated" (:message %)) (messages))))
-        cookie    {:request-options {:cookies {@#'search.api/engine-cookie-name {:value "in-place"}}}}]
-    ;; a search that asks for no engine is served by the appdb index
-    (search.tu/with-temp-index-table
+(deftest removed-engine-request-warning-test
+  (let [warnings (fn [& requests]
+                   (mt/with-log-messages-for-level [messages :warn]
+                     (doseq [args requests]
+                       (apply mt/user-http-request :crowberto :get 200 "search" args))
+                     (filterv #(re-find #"in-place search engine has been removed" (:message %)) (messages))))
+        cookie   {:request-options {:cookies {@#'search.api/engine-cookie-name {:value "in-place"}}}}]
+    (search.tu/with-appdb-search
       ;; the warning is once per process, so each case forgets an earlier one
       (testing "a search that asks for no engine does not warn"
-        (forget!)
+        (forget-warnings!)
         (is (= [] (warnings [:q "x"]))))
-      (testing "a search asking for the in-place engine warns, once however many ask"
-        (forget!)
+      (testing "a search asking for the removed in-place engine warns, once however many ask"
+        (forget-warnings!)
         (is (=? [{:level :warn, :message #".*search_engine parameter.*"}]
                 (warnings [:q "x"] [:q "x" :search_engine "in-place"] [:q "x" :search_engine "in-place"]))))
-      (testing "a search that the engine cookie pins to in-place warns too"
-        (forget!)
+      (testing "a search whose engine cookie names the removed engine warns too"
+        (forget-warnings!)
         (is (=? [{:level :warn}]
                 (warnings [cookie :q "x"])))))))

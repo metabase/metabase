@@ -78,7 +78,6 @@
   (when (= :postgres (mdb/db-type))
     (search.tu/index-labelled-documents! docs label->id)
     ;; Semantic search falls back to the first other engine.
-    ;; A configured in-place engine would take app-db's place.
     ;; The threshold is the production default, which these catalogues are always below.
     (mt/with-temporary-setting-values [search.settings/search-engine         "semantic"
                                        semantic-search-min-results-threshold nil]
@@ -104,7 +103,7 @@
   "Run `thunk` with a temporary app-db index on PostgreSQL, the only app DB that [[check-fallback!]] checks."
   [thunk]
   (if (= :postgres (mdb/db-type))
-    (search.tu/with-temp-index-table-if-supported (thunk))
+    (search.tu/with-temp-index-table (thunk))
     (thunk)))
 
 (defn- check-case!

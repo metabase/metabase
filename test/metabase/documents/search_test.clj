@@ -94,9 +94,8 @@
 (deftest document-view-tracking-integration-test
   ;; Create the index table before `with-temp` opens its transaction. On H2 and MySQL, DDL on the ambient
   ;; connection would commit that transaction, preventing rollback and leaking rows into later tests. The nested
-  ;; scope below reuses this table. Use `-if-supported` because the rest of the test does not require an index and
-  ;; should still run where the app DB cannot support one.
-  (search.tu/with-temp-index-table-if-supported
+  ;; scope below reuses this table.
+  (search.tu/with-temp-index-table
     (testing "Document view tracking integrates with search"
       (mt/with-temp [:model/Document {doc-id :id} {:name "Viewed Document"
                                                    :document (documents.test-util/text->prose-mirror-ast "content")
@@ -138,11 +137,10 @@
 
 (deftest document-content-search-test
   (testing "Documents are searchable by their body content, not just their name (UXW-4199)"
-    ;; Both engines search document bodies: the appdb engine indexes clean text (via ast->text),
-    ;; the legacy in-place engine LIKE-matches the raw prose-mirror JSON.
+    ;; The appdb engine indexes the body as clean text (via ast->text).
     ;; The index scope must sit outside `with-temp`: it creates and drops the index table on the ambient
     ;; connection, and on H2 and MySQL that DDL commits the transaction `with-temp` meant to roll back.
-    (search.tu/with-appdb-search-and-legacy-search
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Document]
         (let [[{doc-id :id}] (document/create-documents!
                               [{:name "Annual Summary"
@@ -162,7 +160,7 @@
 (deftest document-smart-link-label-search-test
   (testing "Documents are searchable by the visible label of an embedded smart link (UXW-4199)"
     ;; The index scope must sit outside `with-temp`, as in `document-content-search-test` above.
-    (search.tu/with-appdb-search-and-legacy-search
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Document]
         (let [[{doc-id :id}] (document/create-documents!
                               [{:name "Reference Doc"

@@ -30,7 +30,7 @@
 (deftest curated-ids-consistent-with-index-test
   (testing "curated-ids reads the same verdict from source-of-truth tables that the search index
             precomputes from the specs, so the two definitions stay consistent (BOT-1570)"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Table :model/Database :model/Collection]
         (let [[{db :id}] (database/create-databases! [(mt/with-temp-defaults :model/Database)])
               [{off :id}] (collection/create-collections! [{:name (mt/random-name) :authority_level "official"}])
@@ -85,7 +85,7 @@
 (deftest curated-ids-parity-with-search-filter-test
   (testing "curated-ids agrees with `search :curated true` over every model it recognizes, in more than one batch,
             and on the rows search excludes (archived, hidden, document-owned)"
-    (search.tu/with-appdb-search-if-available-without-fallback
+    (search.tu/with-appdb-search
       (mt/with-model-cleanup [:model/Card :model/Dashboard :model/Table :model/Database :model/Collection]
         (let [[{db :id}] (database/create-databases! [(mt/with-temp-defaults :model/Database)])
               [{off :id}] (collection/create-collections! [{:name (mt/random-name) :authority_level "official"}])

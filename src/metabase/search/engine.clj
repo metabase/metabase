@@ -13,8 +13,6 @@
 (def ^:private default-engine-precedence
   "The engines to use as the default, in decreasing order of preference.
   The first supported one wins, unless overridden by the [[settings/search-engine]] setting."
-  ;; The deprecated in-place engine is not listed, so that nothing chooses it, as the default or as a fallback, unless
-  ;; the setting or a search asks for it.
   [:search.engine/semantic
    :search.engine/appdb])
 
@@ -78,16 +76,6 @@
   {:arglists '([search-context expected-model expected-id])}
   (fn [{engine :search-engine} _ _] engine)
   :hierarchy #'search.hierarchy/hierarchy)
-
-(defmulti score "For legacy search: perform the in-memory ranking"
-  {:arglists '([search-context result])}
-  (fn [{engine :search-engine} _]
-    engine)
-  :hierarchy #'search.hierarchy/hierarchy)
-
-(defmethod score :default [_search-ctx result]
-  {:result (dissoc result :score)
-   :score  (:score result)})
 
 (defmulti update!
   "Updates the existing search index by consuming the documents from the given reducible.
@@ -193,22 +181,29 @@
     (swap! warned-engine-values conj value)
     (log/warn message)))
 
-(def ^:private in-place-deprecation
-  "The notice that the in-place engine is deprecated."
-  "The in-place search engine is deprecated and will be removed in a future release.")
-
-(defn warn-in-place-requested!
-  "Warn, once per process, that a search asked for the deprecated in-place engine."
-  []
-  (warn-once! [:deprecated :request]
-              (str in-place-deprecation " A search asked for it with the search_engine parameter, or the cookie that"
-                   " parameter sets. Searches that ask for no engine use the default one.")))
-
 (def ^:private legacy-engine-names
   "Renamed engines that may still arrive via old configuration or long-lived cookies."
-  ;; When the in-place engine is removed (BOT-2874), `search_engine=in-place` must still be served, by the default
-  ;; engine, as the API changelog promises, rather than rejected as unknown.
   {"fulltext" "appdb"})
+
+(def ^:private removed-engines
+  "Engines that were removed.
+  Old configuration, clients and cookies can still name them, and are treated as naming no engine."
+  #{:search.engine/in-place})
+
+(defn removed-engine?
+  "Whether `engine`, a canonical engine keyword, names an engine that was removed."
+  [engine]
+  (contains? removed-engines engine))
+
+(defn- removal-notice [engine]
+  (format "The %s search engine has been removed." (name engine)))
+
+(defn warn-removed-engine-requested!
+  "Warn, once per process and engine, that a search asked for the removed `engine`."
+  [engine]
+  (warn-once! [:removed :request engine]
+              (str (removal-notice engine) " A search asked for it, with the search_engine parameter or the cookie"
+                   " that parameter sets, and is served as if it named no engine.")))
 
 (defn canonical-engine
   "Coerce an engine name (string or keyword) to its canonical engine keyword.
@@ -228,35 +223,52 @@
   (or (first (filter supported-engine? (filter known-engine? default-engine-precedence)))
       :search.engine/appdb))
 
-(defn warn-in-place-configured!
-  "Warn when the search-engine setting names the deprecated in-place engine, in any spelling, with how to stop using
-  it. The value can come from `MB_SEARCH_ENGINE`, or from an app DB row stored before the setting became read-only,
-  which nothing can now change, but which the environment variable overrides.
-  When both say in-place, unsetting the variable would leave the stored row in effect, so the advice is the app DB's."
-  []
-  (when (= :search.engine/in-place (some-> (settings/configured-search-engine) canonical-engine))
-    (log/warn (str in-place-deprecation
-                   (if (and (= :env (settings/configured-search-engine-source))
-                            (not= :search.engine/in-place (some-> (settings/stored-search-engine) canonical-engine)))
-                     " Unset MB_SEARCH_ENGINE to use the default engine."
-                     (str " It is configured in the app database, where it can no longer be changed. Set"
-                          " MB_SEARCH_ENGINE to " (name (unconfigured-default-engine)) ", which overrides it,"
-                          " to use the default engine."))))))
+(defn- setting-removal-advice
+  "What to change to stop the warning that `setting` names the removed `engine`.
+  A search-engine value can come from `MB_SEARCH_ENGINE`, or from an app DB row stored before the setting became
+  read-only, which nothing can now change, but which the environment variable overrides.
+  When both name `engine`, unsetting the variable would leave the stored row in effect, so the advice is the app DB's."
+  [setting engine]
+  (cond
+    (= :additional-search-engines setting)
+    "Remove it from additional-search-engines to stop this warning."
+
+    (and (= :env (settings/configured-search-engine-source))
+         (not= engine (some-> (settings/stored-search-engine) canonical-engine)))
+    "Unset MB_SEARCH_ENGINE to use the default engine without this warning."
+
+    :else
+    (str "It is configured in the app database, where it can no longer be changed. Set MB_SEARCH_ENGINE to "
+         (name (unconfigured-default-engine)) ", which overrides it, to stop this warning.")))
+
+(defn- warn-removed-engine-configured! [setting engine]
+  (let [warning-key [:removed setting engine]]
+    ;; This runs on every read of the setting, so only work out the advice for the one time it is logged.
+    (when-not (contains? @warned-engine-values warning-key)
+      (warn-once! warning-key (str (removal-notice engine) " " (setting-removal-advice setting engine))))))
 
 (defn- validated-engine
-  "Coerce a configured engine name to a known engine keyword.
-  Unknown values return nil with a one-time warning, so a typo in MB_SEARCH_ENGINE cannot break search."
-  [value]
+  "Coerce an engine name configured in `setting` to a known engine keyword.
+  Unknown and removed values return nil with a one-time warning, so a typo in MB_SEARCH_ENGINE, or an engine since
+  removed, cannot break search."
+  [setting value]
   (when value
     (let [engine (canonical-engine value)]
-      (if (known-engine? engine)
-        engine
-        (warn-once! value (format "Ignoring unknown search engine: %s" value))))))
+      (cond
+        (known-engine? engine)   engine
+        (removed-engine? engine) (warn-removed-engine-configured! setting engine)
+        :else                    (warn-once! value (format "Ignoring unknown search engine: %s" value))))))
 
 (defn- configured-engine []
   ;; The raw setting value, not the public getter: [[settings/search-engine]] resolves its default via
   ;; [[default-engine]], so reading it here would recurse.
-  (validated-engine (settings/configured-search-engine)))
+  (validated-engine :search-engine (settings/configured-search-engine)))
+
+(defn check-configured-engine!
+  "Warn when the search-engine setting names an unknown or removed engine, in any spelling."
+  []
+  (configured-engine)
+  nil)
 
 (mr/def ::engine
   "A search.engine keyword, as [[canonical-engine]] returns it. Registration is checked separately."
@@ -281,7 +293,7 @@
   (->> (settings/additional-search-engines)
        (map str/trim)
        (remove str/blank?)
-       (keep validated-engine)
+       (keep (partial validated-engine :additional-search-engines))
        (filter supported-engine?)))
 
 (defmulti disjunction
@@ -312,7 +324,7 @@
   Returns `:default`, and `:mismatch?`, which is true when the setting names an unknown or unsupported engine."
   []
   (let [raw        (settings/configured-search-engine)
-        configured (validated-engine raw)
+        configured (validated-engine :search-engine raw)
         default    (default-engine* configured)]
     {:default   default
      :mismatch? (and (some? raw)
@@ -326,15 +338,13 @@
 (defn active-engines
   "The engines for which we maintain an index, default engine first.
   The default engine and any [[settings/additional-search-engines]], plus their supported [[dependencies]].
-  Excludes :search.engine/in-place, which does not use an index.
   Pass `default` to stay consistent with an earlier read of [[default-engine]]. When it is nil, there are none."
   ([] (active-engines (default-engine)))
   ([default]
    (if default
      (->> (concat [default] (additional-engines))
           (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
-          distinct
-          (remove #{:search.engine/in-place}))
+          distinct)
      [])))
 
 (defn writing-engines
@@ -347,8 +357,7 @@
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.
-  In-place needs no index, so it serves whenever supported.
-  Other engines must be in `active`, which defaults to [[active-engines]].
+  An engine serves only while it is in `active`, which defaults to [[active-engines]].
   Pass a snapshot to judge several engines against the same one.
   Membership is exact: callers must resolve engine aliases before asking."
   ([engine] (engine-status engine nil))
@@ -357,7 +366,6 @@
    (cond
      (not (known-engine? engine))                          :unknown
      (not (supported-engine? engine))                      :unsupported
-     (= engine :search.engine/in-place)                    :ok
      (contains? (set (or active (active-engines))) engine) :ok
      :else                                                 :inactive)))
 

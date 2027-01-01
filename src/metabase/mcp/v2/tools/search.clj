@@ -33,7 +33,7 @@
    "table" "database" "snippet" "action"])
 
 (def ^:private created-by-types
-  "Types whose search model indexes a creator (`in_place/filter.clj`'s created-by methods);
+  "Types whose search model indexes a creator (a `:creator-id` attr in its search spec);
    `created_by` with any other type is a teaching error rather than the engine's silent narrowing."
   #{"question" "model" "metric" "dashboard" "document" "measure" "segment" "action"})
 

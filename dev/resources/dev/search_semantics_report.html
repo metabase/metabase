@@ -404,7 +404,6 @@
           <tr><th scope="col">Engine</th><th scope="col">H2</th><th scope="col">MySQL / MariaDB</th><th scope="col">PostgreSQL</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">In-place</th><td><span class="support-status yes">Yes</span></td><td><span class="support-status yes">Yes</span></td><td><span class="support-status yes">Yes</span></td></tr>
           <tr><th scope="row">appdb</th><td><span class="support-status yes">Yes</span><sup class="footnote-marker">*</sup></td><td><span class="support-status yes">Yes</span><sup class="footnote-marker">†</sup></td><td><span class="support-status yes">Yes</span></td></tr>
           <tr><th scope="row">Semantic</th><td><span class="support-status yes">Yes</span><sup class="footnote-marker">‡</sup></td><td><span class="support-status yes">Yes</span><sup class="footnote-marker">‡</sup></td><td><span class="support-status yes">Yes</span><sup class="footnote-marker">‡</sup></td></tr>
         </tbody>
@@ -423,12 +422,11 @@
     <div class="card table-wrap" role="region" aria-label="Search engine matching rules" tabindex="0">
       <table class="engine-table">
         <thead>
-          <tr><th scope="col">Behavior</th><th scope="col">In-place</th><th scope="col">appdb/H2</th><th scope="col">appdb/MySQL</th><th scope="col">appdb/PostgreSQL</th><th scope="col">Semantic vector</th></tr>
+          <tr><th scope="col">Behavior</th><th scope="col">appdb/H2</th><th scope="col">appdb/MySQL</th><th scope="col">appdb/PostgreSQL</th><th scope="col">Semantic vector</th></tr>
         </thead>
         <tbody>
           <tr>
             <th scope="row">Searches</th>
-            <td>Live entity columns</td>
             <td>Materialized appdb text</td>
             <td>Indexed appdb words</td>
             <td>Indexed appdb lexemes</td>
@@ -436,7 +434,6 @@
           </tr>
           <tr>
             <th scope="row">Multiple words</th>
-            <td>Any query word can suffice.</td>
             <td>Every query word must match.</td>
             <td>Every word must match, unless the query uses operators.</td>
             <td>Every processed term must match, unless the query uses operators.</td>
@@ -444,7 +441,6 @@
           </tr>
           <tr>
             <th scope="row">Partial words</th>
-            <td>Any substring, so <code>rate</code> matches <em>Moderated</em>.</td>
             <td>Any substring, including inside longer words.</td>
             <td>Prefix of the final word only; no inner substring.</td>
             <td>Prefix of the final eligible word only; no inner substring.</td>
@@ -452,7 +448,6 @@
           </tr>
           <tr>
             <th scope="row">Operators</th>
-            <td>Implicit OR across words; <code>or</code>, <code>-</code>, and quotes are literal text.</td>
             <td>Implicit AND across words; <code>or</code>, <code>-</code>, and quotes are literal text.</td>
             <td>Conjunction, disjunction, negation, and phrase matching.</td>
             <td>Conjunction, disjunction, negation, and phrase matching.</td>
@@ -461,7 +456,6 @@
           <tr>
             <th scope="row">Language</th>
             <td>No stopword removal or stemming.</td>
-            <td>No stopword removal or stemming.</td>
             <td>No stopword removal or stemming; ignores <code>search-language</code>.</td>
             <td>Stopwords and stemming follow the site locale or <code>search-language</code> setting.</td>
             <td>Stopwords and stemming are model-dependent.</td>
@@ -469,7 +463,7 @@
         </tbody>
       </table>
     </div>
-    <p class="note">The in-place results use a PostgreSQL app database. MySQL/MariaDB collations can return different results, including matches across accents.</p>
+    <p class="note">MySQL/MariaDB collations can return different results, including matches across accents.</p>
     <p class="note">Semantic search unions these vector hits with keyword hits, then ranks the combined results. For every case here, the keyword hits are the appdb/PostgreSQL hits. When it finds fewer results than its threshold (100 by default), as it always does in a small catalog, it also appends appdb's results, as long as its own arms found something. This page scores semantic search twice: <em>Semantic only</em> is the vector arm alone, and <em>Semantic with fallback</em> is what it returns, modeling appdb as PostgreSQL.</p>
   </section>
   </details>
@@ -557,7 +551,7 @@ __REPORT_MODEL__
     const goalGroups = groupGoals(data.goalKinds, data.translations.cases);
     const goalsByKind = new Map(goalGroups.map(group => [group.kind, group.goals]));
     const goalsOf = kind => goalsByKind.get(kind) ?? [];
-    const labels = { "in-place": "In-place", "appdb-h2": "appdb/H2", "appdb-mysql": "appdb/MySQL", "appdb-postgres": "appdb/PostgreSQL", "semantic-only": "Semantic only", "semantic-with-fallback": "Semantic with fallback" };
+    const labels = { "appdb-h2": "appdb/H2", "appdb-mysql": "appdb/MySQL", "appdb-postgres": "appdb/PostgreSQL", "semantic-only": "Semantic only", "semantic-with-fallback": "Semantic with fallback" };
     const state = { corpus: "sameQuery", collapsed: new Set(), keyOpen: false, selected: null, sort: "theme" };
     const $ = id => document.getElementById(id);
     const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);

@@ -2,7 +2,6 @@
   "The text of a document that the search index holds."
   (:require
    [metabase.documents.prose-mirror :as prose-mirror]
-   [metabase.search.config :as search.config]
    [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
@@ -21,7 +20,3 @@
           prose-mirror/ast->text
           not-empty)
       (catch Throwable _ nil))))
-
-(defmethod search.config/column->string [:document :document]
-  [value _model _column]
-  (or (document->search-text value) ""))

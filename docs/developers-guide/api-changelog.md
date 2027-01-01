@@ -6,6 +6,14 @@ nav: false
 
 # Breaking changes to the API interface
 
+## Metabase 0.68.0
+
+- The in-place search engine is removed. `GET /api/search` serves `search_engine=in-place`, and an engine override
+  cookie that names it, as if the request named no engine, and logs a warning. `MB_SEARCH_ENGINE=in-place` is ignored
+  with a warning at startup, and search uses the default engine. The `search-engine` setting no longer reports
+  `in-place`. In a remote sync worktree, a search always uses the worktree's index, and returns
+  `503 Service Unavailable` while that index is still being built.
+
 ## Metabase 0.67.0
 
 - `PUT /api/database/:id`, `PUT /api/database/by-name` and `POST /api/database/validate` with the `id` of a database no
