@@ -383,6 +383,73 @@
              (testing "hiding the table in the worktree's existing settings row drops its document"
                (is (false? (in-index? wt-index "table" table-id)))))))))))
 
+;; Main's index then serves the table, so a document left in the worktree's index would show it twice.
+(deftest ^:synchronized build-drops-a-table-that-stops-being-the-worktrees-own-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (doseq [stale-write? [false true]]
+      (testing (if stale-write?
+                 "when another node then writes the document it read before the settings row went"
+                 "when nothing else writes the document")
+        (search.tu/with-sync-search-indexing
+          (mt/with-temp [:model/Table {lost-table :id} {:db_id (mt/id) :name "worktree_lost_during_build"}
+                         :model/Table {kept-table :id} {:db_id (mt/id) :name "worktree_kept_during_build"}]
+            (do-with-worktree-index!
+             (fn [_worktree-id]
+               (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id lost-table :display_name "Lost"}
+                              :model/TableUserSettings _                 {:table_id kept-table :display_name "Kept"}]
+                 (let [upsert!     specialization/batch-upsert-unless-newer!
+                       lost-entry? (fn [{:keys [model model_id]}]
+                                     (= ["table" (str lost-table)] [model (str model_id)]))
+                       lost?       (atom false)]
+                   (with-redefs [specialization/batch-upsert-unless-newer!
+                                 (fn [conn table entries since]
+                                   ;; The build has read the table, and has not written its row yet.
+                                   (when (and (some lost-entry? entries) (compare-and-set! lost? false true))
+                                     (t2/delete! :model/TableUserSettings :id settings-id)
+                                     (written! :model/Table lost-table)
+                                     (when stale-write?
+                                       (t2/with-connection [other-conn (mdb/app-db)]
+                                         ;; An incremental write has a time of its own, not the build's.
+                                         (specialization/batch-upsert! other-conn table
+                                                                       (for [entry (filter lost-entry? entries)]
+                                                                         (assoc entry :updated_at [:clock-timestamp]))))))
+                                   (upsert! conn table entries since))]
+                     (search/build-worktree-index!))
+                   (is (true? @lost?) "the settings row was removed during the build")
+                   (is (= {:lost false, :kept true}
+                          {:lost (in-index? (search.index/active-table) "table" lost-table)
+                           :kept (in-index? (search.index/active-table) "table" kept-table)}))))))))))))
+
+;; Main's documents of the worktree's own tables are left out of its searches, so the table would show nowhere.
+(deftest ^:synchronized reconcile-keeps-a-table-that-becomes-the-worktrees-own-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {restored-table :id} {:db_id (mt/id) :name "worktree_restored_during_reconcile"}
+                     :model/Table {other-table :id}    {:db_id (mt/id) :name "worktree_never_own"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (let [existing-doc-ids (mt/original-fn #'search.ingestion/existing-doc-ids)
+                 restored?        (atom false)
+                 indexed          (fn []
+                                    {:restored (in-index? (search.index/active-table) "table" restored-table)
+                                     :other    (in-index? (search.index/active-table) "table" other-table)})]
+             (mt/with-dynamic-fn-redefs [search.ingestion/existing-doc-ids
+                                         (fn [search-model ids]
+                                           (u/prog1 (existing-doc-ids search-model ids)
+                                             ;; Another node adds a settings row, and indexes the table, once the
+                                             ;; reconcile has found that the table is not the worktree's own.
+                                             (when (compare-and-set! restored? false true)
+                                               (is (= #{} <>))
+                                               (t2/insert! :model/TableUserSettings
+                                                           {:table_id restored-table :display_name "Restored"})
+                                               (written! :model/Table restored-table)
+                                               (is (= {:restored true, :other false} (indexed))))))]
+               (search.ingestion/bulk-ingest! [(search.ingestion/reconcile "table" [restored-table other-table])]))
+             (is (true? @restored?))
+             (is (= {:restored true, :other false} (indexed))))))))))
+
 (deftest ^:synchronized main-database-delete-reaches-worktrees-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
