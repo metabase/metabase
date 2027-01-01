@@ -122,6 +122,15 @@
                                       [:tokens_revoked ms/IntGreaterThanOrEqualToZero]
                                       [:user_ids       [:sequential ::lib.schema.id/user]]]]]]]])
 
+(mr/def :event/oauth-clients-revoked
+  [:map {:closed true}
+   [:user-id ::lib.schema.id/user]
+   [:details [:map {:closed true}
+              [:criteria       :map]
+              [:count          ms/IntGreaterThanOrEqualToZero]
+              [:tokens_revoked ms/IntGreaterThanOrEqualToZero]
+              [:remaining      ms/IntGreaterThanOrEqualToZero]]]])
+
 ;; table events
 
 (mr/def :event/table-read

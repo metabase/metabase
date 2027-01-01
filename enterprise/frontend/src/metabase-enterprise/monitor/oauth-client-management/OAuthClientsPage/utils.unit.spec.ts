@@ -1,7 +1,12 @@
 import { PAGE_SIZE } from "metabase/monitor/constants";
+import { createMockOAuthClient } from "metabase-types/api/mocks";
 
 import type { OAuthClientsUrlState } from "./types";
-import { buildListParams, urlStateConfig } from "./utils";
+import {
+  buildListParams,
+  isOAuthClientRevokedBy,
+  urlStateConfig,
+} from "./utils";
 
 const DEFAULT_STATE: OAuthClientsUrlState = {
   page: 0,
@@ -226,6 +231,40 @@ describe("OAuthClientsPage/utils", () => {
         "sort-column": "live_access_tokens",
         "sort-direction": "asc",
       });
+    });
+  });
+
+  describe("isOAuthClientRevokedBy", () => {
+    const client = createMockOAuthClient({ client_id: "shown" });
+
+    it.each([
+      { description: "revoking everything", request: {}, expected: true },
+      {
+        description: "revoking its id",
+        request: { ids: ["shown"] },
+        expected: true,
+      },
+      {
+        description: "revoking other ids",
+        request: { ids: ["other"] },
+        expected: false,
+      },
+      {
+        description: "revoking by a user it may hold a token for",
+        request: { "user-id": 3 },
+        expected: true,
+      },
+    ])(
+      "is $expected for an active client when $description",
+      ({ request, expected }) => {
+        expect(isOAuthClientRevokedBy(client, request)).toBe(expected);
+      },
+    );
+
+    it("is false for a revoked client, whatever the criteria", () => {
+      expect(isOAuthClientRevokedBy({ ...client, status: "revoked" }, {})).toBe(
+        false,
+      );
     });
   });
 });
