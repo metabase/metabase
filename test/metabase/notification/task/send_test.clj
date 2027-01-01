@@ -205,3 +205,27 @@
               (let [updated-triggers (notification.tu/send-notification-triggers subscription-id)]
                 (is (not-empty updated-triggers))
                 (is (= new-timezone (:timezone (first updated-triggers))))))))))))
+
+(deftest init-send-notification-triggers-repairs-timezone-test
+  (testing "startup moves an existing trigger whose timezone is out of date"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temporary-setting-values [driver/report-timezone "UTC"]
+        (mt/with-temp-scheduler!
+          (task/init! ::task.notification/SendNotifications)
+          (let [[notification]  (models.notification/create-notifications! [{:payload_type  :notification/testing
+                                                                             :subscriptions [{:type          :notification-subscription/cron
+                                                                                              :cron_schedule "0 0 * 1/1 * ? *"}]
+                                                                             :handlers      []}])
+                subscription-id (-> notification models.notification/hydrate-notification :subscriptions first :id)
+                trigger         #(first (notification.tu/send-notification-triggers subscription-id))
+                before          (trigger)]
+            (is (= "UTC" (:timezone before)))
+            ;; an environment variable changes the timezone without a save, so nothing moves the triggers
+            (mt/with-temp-env-var-value! [mb-report-timezone "America/Los_Angeles"]
+              (is (= "UTC" (:timezone (trigger))))
+              (notification.task.send-trigger/init-send-notification-triggers!)
+              (is (=? {:key      (:key before)
+                       :schedule (:schedule before)
+                       :data     (:data before)
+                       :timezone "America/Los_Angeles"}
+                      (trigger))))))))))

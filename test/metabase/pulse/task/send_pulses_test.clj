@@ -298,6 +298,28 @@
                       (pulse-channel-test/pulse->trigger-info pulse-3 daily-at-6pm [pc-3-1])}
                     (all-send-pulse-triggers)))))))))
 
+(deftest init-dashboard-subscription-triggers-repairs-timezone-test
+  (testing "startup moves an existing trigger whose timezone is out of date"
+    (mt/with-temporary-setting-values [driver/report-timezone "UTC"]
+      (pulse-channel-test/with-send-pulse-setup!
+        (mt/with-model-cleanup [:model/PulseChannel]
+          (mt/with-temp [:model/Dashboard {dash-id :id}  {}
+                         :model/Pulse     {pulse-id :id} {:dashboard_id dash-id}]
+            (pulse-channel/create-pulse-channels! [(merge {:pulse_id     pulse-id
+                                                           :channel_type :slack
+                                                           :enabled      true
+                                                           :details      {:channel "#random"}}
+                                                          daily-at-6pm)])
+            (let [trigger #(first (pulse-channel-test/send-pulse-triggers pulse-id :additional-keys [:timezone]))
+                  before  (trigger)]
+              (is (= "UTC" (:timezone before)))
+              ;; an environment variable changes the timezone without a save, so nothing moves the triggers
+              (mt/with-temp-env-var-value! [mb-report-timezone "America/Los_Angeles"]
+                (is (= "UTC" (:timezone (trigger))))
+                (task.send-pulses-trigger/init-dashboard-subscription-triggers!)
+                (is (= (assoc before :timezone "America/Los_Angeles")
+                       (trigger)))))))))))
+
 (deftest send-pulses-exceed-thread-pool-test
   (testing "test that if we have more send-pulse triggers than the number of available threads, all channels will still be sent"
     (pulse-channel-test/with-send-pulse-setup!
