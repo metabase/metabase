@@ -1,13 +1,13 @@
 id: pr-90709-http-action-page-tabs
 title: "#90709: HTTP actions 14 of 25: HTTP action page: Definition and Dependencies tabs"
-set: held-out
+set: regression
 source: >-
   An open PR by an engineer, pinned at its head on 2026-12-31. The designer had no part in it and writes the expected
   items before reading any output of the skill on it.
 notes: >-
-  Held out: the skill is not edited to fit this case. The expected items marked blind come from the designer's list
-  in held-out-pr-90709.md. The first held-out run reviewed this case with no screenshots; the designer supplied the
-  three afterwards.
+  Held out for two runs, the first with no screenshots and the second with the three the designer then supplied.
+  The skill has learned from the case since. The expected items marked blind come from the designer's list in
+  held-out-pr-90709.md.
 input:
   kind: pr
   pr: 90709
@@ -31,17 +31,20 @@ expect:
       The page at /data-studio/actions/:id takes the pattern of the side column of the Metric and Published Tables
       detail pages and stretches it to a full-width page. It needs a redesign, or should be a side panel.
   - id: alert-fill-near-card-fill
+    principle: Two fills side by side match or clearly differ
     severity: nit
     note: "Kind: review"
     blind: true
     what: >-
       The Alert variant used has a fill close to that of the gray cards on the page without being the same.
   - id: sentence-fragment
+    principle: A description is a complete sentence
     severity: should fix
     note: "Kind: review"
     blind: true
     what: "\"Without one, the service's.\" is a fragment, not a complete sentence."
   - id: body-json-well
+    principle: A value that never varies is not shown
     severity: should fix
     note: "Kind: review"
     blind: true
