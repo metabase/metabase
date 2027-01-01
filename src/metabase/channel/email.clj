@@ -7,6 +7,7 @@
    [metabase.channel.params :as channel.params]
    [metabase.channel.settings :as channel.settings]
    [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
@@ -159,6 +160,19 @@
          {:reply-to  (channel.settings/email-reply-to)
           :from-name (channel.settings/email-from-name)}))
 
+(defn- do-with-smtp-settings [thunk]
+  (setting/with-grouped-read
+    (premium-features/do-with-current-features thunk)))
+
+(defn- configured-smtp-settings
+  "The SMTP settings that send email, all read at one moment. Throws when no SMTP host is set."
+  []
+  (do-with-smtp-settings
+   (fn []
+     (when-not (channel.settings/email-configured?)
+       (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
+     (smtp-settings))))
+
 (def ^:private EmailAttachment
   "A postal attachment: an inline HTML body part, an inline image/logo attachment, or a CSV/XLS result attachment."
   [:map {:closed true}
@@ -197,11 +211,11 @@
   semantics in [[send-email-retrying!]]."
   [{:keys [subject recipients message-type message bcc?] :as _email}]
   (try
-    (when-not (channel.settings/email-configured?)
-      (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
-    ;; Now send the email
     (let [to-type       (if bcc? :bcc :to)
-          smtp-settings (smtp-settings)
+          [smtp-settings
+           max-recipients] (setting/with-grouped-read
+                             [(configured-smtp-settings)
+                              (channel.settings/email-max-recipients-per-message)])
           base-message  (merge
                          {:from    (if-let [from-name (:from-name smtp-settings)]
                                      (str from-name " <" (:from-address smtp-settings) ">")
@@ -220,7 +234,7 @@
       ;; and recipients would get duplicates. Checking here means the throttle can only throw before anything is
       ;; sent, so a retry is safe.
       (check-email-throttle {to-type recipients})
-      (doseq [batch (partition-recipients recipients (channel.settings/email-max-recipients-per-message))]
+      (doseq [batch (partition-recipients recipients max-recipients)]
         ;; FIXME: postal doesn't accept recipients if it's a set, need to fix this from upstream
         (send-email! smtp-settings (assoc base-message to-type (seq batch)))))
     (catch Throwable e
@@ -351,13 +365,13 @@
 (defn smtp-settings-digest
   "A digest of the SMTP settings that [[check-smtp-connection]] uses, to tell when they change."
   []
-  (-> (smtp-settings)
-      (dissoc :reply-to :from-name)
-      (cond-> (and (not (encryption/default-encryption-enabled?))
-                   (= :env (setting/get-raw-value-source (if (channel.settings/smtp-override-active?)
-                                                           :email-smtp-password-override
-                                                           :email-smtp-password))))
-        (dissoc :pass))
+  (-> (do-with-smtp-settings
+       #(cond-> (dissoc (smtp-settings) :reply-to :from-name)
+          (and (not (encryption/default-encryption-enabled?))
+               (= :env (setting/get-raw-value-source (if (channel.settings/smtp-override-active?)
+                                                       :email-smtp-password-override
+                                                       :email-smtp-password))))
+          (dissoc :pass)))
       (->> (into (sorted-map)))
       pr-str
       encryption/maybe-keyed-digest))
@@ -366,9 +380,7 @@
   "Connects and authenticates to the SMTP server that sends email, the custom one when it is active, then disconnects
   without sending anything. Throws when it can't."
   []
-  (when-not (channel.settings/email-configured?)
-    (throw (ex-info (tru "SMTP host is not set.") {:cause :smtp-host-not-set})))
-  (let [settings (smtp-settings)]
+  (let [settings (configured-smtp-settings)]
     (smtp-connect settings (:from-address settings) {:connect-timeout-ms 10000, :read-timeout-ms 10000})))
 
 (defn- smtp->mb-setting

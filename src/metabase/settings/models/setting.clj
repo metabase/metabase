@@ -24,6 +24,7 @@
    [metabase.settings.app-db-copy :as settings.app-db-copy]
    [metabase.settings.db :as settings.db]
    [metabase.settings.models.setting.cache :as setting.cache]
+   [metabase.settings.models.setting.snapshot :as setting.snapshot]
    [metabase.settings.schema :as settings.schema]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -412,6 +413,18 @@
                     {:status-code 400
                      :setting     (:name setting)}))))
 
+(defn user-local-values
+  "User-local Settings values (as a map of Setting name -> already-deserialized value). This comes from the
+  value of `User.settings` in the application DB. When bound, any Setting that *can* be User-local will have a value
+  from this map returned preferentially to the site-wide value.
+
+  See [[*user-local-values*]] for implementation details."
+  []
+  (loop [vs *user-local-values*]
+    (if (instance? clojure.lang.IDeref vs)
+      (recur (deref vs))
+      vs)))
+
 (defn- user-local-value [setting-definition-or-name]
   (let [{setting-name :name, :as setting} (resolve-setting setting-definition-or-name)]
     (when (allows-user-local-values? setting)
@@ -615,13 +628,25 @@
           (settings.db/setting-value setting-name-str)
           (core/get cache setting-name-str))))))
 
-(defn- db-or-cache-value*
+(defn- stored-value
   "Look up a single setting key as this thread's transaction sees it, or in the app DB or its cache. Returns the raw
   (possibly empty) string, or nil."
   ^String [setting-name-str]
   (if-some [values (when-not config/*disable-setting-cache* (setting.cache/transaction-view))]
     (core/get values setting-name-str)
     (app-db-or-cache-value setting-name-str)))
+
+(defn- db-or-cache-value*
+  "Look up a single setting key in the snapshot of this thread's grouped read, or with [[stored-value]] outside one.
+  Returns the raw (possibly empty) string, or nil."
+  ^String [setting setting-name-str]
+  (if-some [values (setting.snapshot/current-snapshot)]
+    ;; A Setting with `:cache? false` is read afresh. Binding `*disable-setting-cache*` isn't a reason to: it made
+    ;; [[take-snapshot]] read the app DB already.
+    (if (:cache? setting)
+      (core/get values setting-name-str)
+      (settings.db/setting-value setting-name-str))
+    (stored-value setting-name-str)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *deprecated-db-key-warned*
@@ -635,9 +660,9 @@
   (let [setting (resolve-setting setting-definition-or-name)]
     ;; cannot use db (and cache populated from db) if db is not set up
     (when (and (app-db/db-is-set-up?) (allows-site-wide-values? setting))
-      (or (not-empty (db-or-cache-value* (setting-name setting)))
+      (or (not-empty (db-or-cache-value* setting (setting-name setting)))
           (when-let [deprecated-name (:deprecated-name setting)]
-            (when-let [v (not-empty (db-or-cache-value* (setting-name deprecated-name)))]
+            (when-let [v (not-empty (db-or-cache-value* setting (setting-name deprecated-name)))]
               (let [dep-key (setting-name deprecated-name)
                     [old-warned _] (swap-vals! *deprecated-db-key-warned* conj dep-key)]
                 (when-not (contains? old-warned dep-key)
@@ -1048,20 +1073,25 @@
   [setting new-value]
   ;; Settings that don't use the cache leave the `last-updated` marker alone, because a new one makes other instances
   ;; reload theirs needlessly.
-  (let [cached? (not config/*disable-setting-cache*)]
+  (let [cached? (:cache? setting)]
     (if (app-db/in-transaction?)
       (setting.cache/write-in-transaction! #(write-rows! setting new-value %) cached?)
       (do
         ;; always update the cache entirely when updating a Setting.
         (setting.cache/restore-cache!)
-        (let [writes (write-rows! setting new-value (setting.cache/cache))]
+        (let [writes (cond-> (write-rows! setting new-value (setting.cache/cache))
+                       cached? (assoc setting.cache/settings-last-updated-key nil))]
           (try
-            (doseq [[k v] writes]
-              (setting.cache/update-cache! k v))
+            ;; A reload between invalidating the marker and publishing the writes could confirm a mixed cache.
+            (setting.cache/update-cache! writes)
             (finally
               ;; a change handler can throw, but the rows are stored, so other instances still need to hear of them
               (when cached?
                 (setting.cache/update-settings-last-updated!)))))))))
+
+(defn- check-write-allowed [setting]
+  (when (setting.snapshot/current-snapshot)
+    (throw (ex-info "Settings can't be written during a grouped read" {:setting (:name setting)}))))
 
 (mu/defmethod set-value-of-type! :string
   [_setting-type setting-definition-or-name new-value :- [:maybe :string]]
@@ -1082,6 +1112,8 @@
                (= :only (:user-local setting))
                (not (should-set-user-local-value? setting)))
           (log/warnf "Setting %s can only be set in a user-local way, but there are no *user-local-values*." setting-name))
+        ;; Some callers use set-value-of-type! directly.
+        (check-write-allowed setting)
         (if (should-set-user-local-value? setting)
           ;; If this is user-local and this is being set in the context of an API call, we don't want to update the
           ;; site-wide value or write or read from the cache
@@ -1314,6 +1346,8 @@
         new-value                    (cond-> new-value
                                        (and (= (:type setting) :json) (coll? new-value))
                                        walk/keywordize-keys)]
+    ;; Custom setters can have side effects before they reach the storage layer.
+    (check-write-allowed setting)
     (validate-settable setting bypass-read-only?)
     (binding [config/*disable-setting-cache* (not cache?)]
       (set-with-audit-logging! setting new-value bypass-read-only?))))
@@ -1621,7 +1655,7 @@
   ###### `:cache?`
 
   Should this Setting be cached? (default `true`)? Be careful when disabling this, because it could have a very
-  negative performance impact.
+  negative performance impact. Without it, even [[metabase.settings.core/with-grouped-read]] reads the current value.
 
   ###### `:sensitive?`
 
@@ -1778,6 +1812,33 @@
         (metabase.settings.models.setting/set! k v)
         (log/infof "Skipping unregistered setting: %s" (name k)))))
   settings)
+
+(defn- take-snapshot
+  "The stored values of one moment, for a grouped read. See [[setting.snapshot/current-snapshot]]."
+  []
+  ;; A transaction reads the app DB even when it has a view of its own. The view holds the values from its first write
+  ;; and its own writes, so it can lack what other transactions committed since.
+  (if (app-db/db-is-set-up?)
+    (or (when-not (or config/*disable-setting-cache* (app-db/in-transaction?))
+          (setting.cache/reloaded-values))
+        (settings.db/setting-values-by-key))
+    {}))
+
+(defn do-with-grouped-read
+  "Calls `thunk` with every Setting read, by any getter, coming from the values stored at one moment. It sees this
+  thread's uncommitted writes, initializes no Setting, and refuses writes. A nested call keeps the outer snapshot.
+  A Setting that opts out of the cache is read from the app DB, so it can be newer than the others."
+  [thunk]
+  (if (setting.snapshot/current-snapshot)
+    (thunk)
+    ;; Copy the user-local values, so that a future that outlives the grouped read doesn't see later changes to the
+    ;; caller's atom.
+    (let [local-values (atom (user-local-values))]
+      (setting.snapshot/do-with-snapshot
+       (take-snapshot)
+       #(binding [*disable-init*      true
+                  *user-local-values* (delay local-values)]
+          (thunk))))))
 
 (defn user-facing-value
   "Get the value of a Setting that should be displayed to a User (i.e. via `/api/setting/` endpoints): for Settings set
