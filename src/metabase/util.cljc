@@ -1140,24 +1140,19 @@
   #?(:clj (count (.getBytes (str s) "UTF-8"))
      :cljs (.. (js/TextEncoder.) (encode s) -length)))
 
-#?(:clj
-   (defn ^:private string-character-at
-     [s i]
-     (str (.charAt ^String s i))))
-
 (defn truncate-string-to-byte-count
   "Truncate string `s` to `max-length-bytes` UTF-8 bytes (as opposed to truncating to some number of *characters*)."
   [s max-length-bytes]
   #?(:clj
+     ;; go by code point, not by char: half of a surrogate pair has no UTF-8 encoding of its own
      (loop [i 0, cumulative-byte-count 0]
-       (cond
-         (= cumulative-byte-count max-length-bytes) (subs s 0 i)
-         (> cumulative-byte-count max-length-bytes) (subs s 0 (dec i))
-         (>= i (count s))                           s
-         :else                                      (recur (inc i)
-                                                           (long (+
-                                                                  cumulative-byte-count
-                                                                  (string-byte-count (string-character-at s i)))))))
+       (if (>= i (count s))
+         s
+         (let [next-i          (.offsetByCodePoints ^String s i 1)
+               next-byte-count (+ cumulative-byte-count (long (string-byte-count (subs s i next-i))))]
+           (if (> next-byte-count max-length-bytes)
+             (subs s 0 i)
+             (recur next-i next-byte-count)))))
      :cljs
      (let [buf (js/Uint8Array. max-length-bytes)
            result (.encodeInto (js/TextEncoder.) s buf)] ;; JS obj {read: chars_converted, write: bytes_written}
