@@ -1,0 +1,37 @@
+(ns metabase-enterprise.http-request.core
+  (:require
+   [metabase-enterprise.http-request.identity :refer [sign-identity]]
+   [metabase-enterprise.http-request.render :refer [render-request]]
+   [metabase-enterprise.http-request.response :refer [map-response]]
+   [metabase-enterprise.http-request.send :refer [check-secret-origins send!]]))
+
+(def ^:private default-timeout-ms 10000)
+
+(defn prepare
+  "`request-template` readied for a call from `ctx`: rendered, its identity signed when it has `:sign_identity`, and
+  each secret's origin checked, as `{:rendered :identity :claims :secrets :timeout-ms}`. `opts` holds the `:secrets`
+  it names and what [[sign-identity]] signs; its `:trace`, a volatile or nil, gets `:rendered`, `:mask-values` and
+  `:identity` as they are made, so a test run shows a request that signing or an origin refused."
+  [request-template ctx {:keys [secrets trace] :as opts}]
+  (let [rendered (render-request request-template ctx)
+        _        (when trace (vswap! trace assoc :rendered rendered :mask-values (map :value (vals secrets))))
+        signed   (when (:sign_identity request-template)
+                   (sign-identity (merge (select-keys opts [:user :app :action :request-id])
+                                         (select-keys rendered [:method :url]))))]
+    (when (and trace signed)
+      (vswap! trace #(-> % (assoc :identity (:token signed)) (update :mask-values conj (:token signed)))))
+    (check-secret-origins rendered secrets)
+    {:rendered   rendered
+     :identity   (:token signed)
+     :claims     (:claims signed)
+     :secrets    secrets
+     :timeout-ms (:timeout_ms request-template default-timeout-ms)}))
+
+(defn call!
+  "Send `prepared`, as [[prepare]] returns it, and return the `result` that `response-spec` maps the response to.
+  `opts`: `:trace`, a volatile or nil, which gets the raw `:response`."
+  [{:keys [rendered identity secrets timeout-ms]} response-spec {:keys [trace]}]
+  (let [response (send! rendered (cond-> {:timeout-ms timeout-ms :secrets secrets}
+                                   identity (assoc :identity-header identity)))]
+    (when trace (vswap! trace assoc :response response))
+    (:result (map-response response-spec response (map :value (vals secrets))))))

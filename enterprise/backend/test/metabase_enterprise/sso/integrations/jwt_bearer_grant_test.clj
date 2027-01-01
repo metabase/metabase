@@ -4,6 +4,7 @@
    [buddy.sign.util :as buddy-util]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-request.identity :as http-request.identity]
    [metabase-enterprise.mcp.test-util :as mcp.tu]
    [metabase-enterprise.sso.test-setup :as sso.test-setup]
    [metabase.auth-identity.core :as auth-identity]
@@ -251,6 +252,20 @@
       (testing "an error message not written by Metabase gets the generic description without database details"
         (is (= {:error "invalid_grant", :error_description "The token request is invalid."}
                (refusal {:first_name (apply str (repeat 255 "x"))})))))))
+
+(deftest identity-token-refused-test
+  (testing "the identity header of an HTTP action, signed with the same secret, is refused as an assertion"
+    (with-jwt-bearer-setup!
+      (let [user-id  (mt/user->id :rasta)
+            identity (http-request.identity/sign-identity {:user       {:id     user-id
+                                                                        :email  "rasta@metabase.com"
+                                                                        :groups []}
+                                                           :method     :post
+                                                           :url        "https://crm.example.com/deals"
+                                                           :request-id (str (random-uuid))})]
+        (is (= {:error "invalid_grant" :error_description "The JWT could not be verified."}
+               (:body (token-response 400 {:assertion (:token identity)}))))
+        (is (not (t2/exists? :model/OAuthAccessToken :user_id user-id)))))))
 
 (deftest discovery-test
   (testing "discovery lists the grant while the token endpoint accepts it"
