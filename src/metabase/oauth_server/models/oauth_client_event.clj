@@ -8,7 +8,7 @@
    is recorded when an admin revokes the client, stamped with that admin's `user_id`.
 
    The `grant_revoked` and `approved` rows are not only history: a user's latest of them for a client decides whether
-   that grant's tokens work (`oauth-server.db/revocations-in-force`), so no retention or cleanup job may delete them."
+   that grant's tokens work (`oauth-server.query/revocations-in-force`), so no retention or cleanup job may delete them."
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]

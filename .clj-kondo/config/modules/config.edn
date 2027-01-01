@@ -1673,7 +1673,10 @@
   mcp.oauth-server
   {:team "Security"
    :ns-prefix "metabase.oauth-server"
-   :api #{metabase.oauth-server.api metabase.oauth-server.core metabase.oauth-server.init}
+   :api #{metabase.oauth-server.api
+          metabase.oauth-server.core
+          metabase.oauth-server.display
+          metabase.oauth-server.init}
    :uses #{api
            api-scope
            app-db
@@ -4751,6 +4754,16 @@
            premium-features
            util}
    :model-imports #{:model/NativeQuerySnippet}}
+
+  enterprise/oauth-client-management
+  {:team "Security"
+   :api  #{metabase-enterprise.oauth-client-management.api}
+   :uses #{api
+           funnysql
+           mcp.oauth-server
+           request
+           users
+           util}}
 
   enterprise/permissions
   {:team "Security"
