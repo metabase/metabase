@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import type { Dayjs } from "metabase/dayjs";
+import { memoize } from "metabase/utils/memoize";
 import { getObjectKeys } from "metabase/utils/objects";
 import { parseTimestamp } from "metabase/utils/time-dayjs";
 import { checkNumber, isNotNull } from "metabase/utils/types";
@@ -683,6 +684,10 @@ const interpolateTimeSeriesData = (
       break;
     }
 
+    if (datum[X_AXIS_DATA_KEY] === dataset[i + 1][X_AXIS_DATA_KEY]) {
+      continue;
+    }
+
     const end = parseTimestamp(dataset[i + 1][X_AXIS_DATA_KEY]);
 
     let start = parseTimestamp(datum[X_AXIS_DATA_KEY]);
@@ -815,8 +820,16 @@ export const applyVisualizationSettingsDataTransformations = (
     dataset = getHistogramDataset(dataset, xAxisModel.histogramInterval);
   }
 
+  const xAxisScaleTransforms: TransformFn[] = [];
   if (isTimeSeriesAxis(xAxisModel)) {
     dataset = interpolateTimeSeriesData(dataset, xAxisModel);
+    xAxisScaleTransforms.push(
+      applyXAxisTransformations(memoize(xAxisModel.toEChartsAxisValue)),
+    );
+  } else if (isNumericAxis(xAxisModel)) {
+    xAxisScaleTransforms.push(
+      applyXAxisTransformations(xAxisModel.toEChartsAxisValue),
+    );
   }
 
   return transformDataset(dataset, [
@@ -846,14 +859,7 @@ export const applyVisualizationSettingsDataTransformations = (
         typeof value === "object" ? JSON.stringify(value) : value,
       ),
     },
-    {
-      condition: isNumericAxis(xAxisModel) || isTimeSeriesAxis(xAxisModel),
-      fn: applyXAxisTransformations((value) => {
-        return isNumericAxis(xAxisModel) || isTimeSeriesAxis(xAxisModel)
-          ? xAxisModel.toEChartsAxisValue(value)
-          : value;
-      }),
-    },
+    ...xAxisScaleTransforms,
     getStackedDataLabelTransform(
       settings,
       stackModels.flatMap((stackModel) => stackModel.seriesKeys),
