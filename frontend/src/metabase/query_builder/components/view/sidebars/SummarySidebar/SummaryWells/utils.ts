@@ -36,7 +36,18 @@ export function getCardFrame(field: HTMLElement): DropdownFrame | null {
   };
 }
 
-export function getFieldTexts(wellId: SummaryWellId, hasItems: boolean) {
+export function getFieldTexts(
+  wellId: SummaryWellId,
+  hasItems: boolean,
+  pendingFunctionName?: string,
+) {
+  if (pendingFunctionName != null) {
+    return {
+      label: t`Pick a column for ${pendingFunctionName}`,
+      placeholder: t`Pick a column`,
+      noMatches: t`No matching columns`,
+    };
+  }
   if (wellId === "values") {
     return {
       label: t`Add a value by name`,

@@ -123,7 +123,7 @@
   [cards channels requested]
   (perms/check-has-application-permission :subscription false)
   (let [pulse-data (without-collection-for-dashboard-subscription requested)]
-    (api/create-check :model/Pulse (assoc pulse-data :cards cards))
+    (api/create-check :model/Pulse (assoc pulse-data :cards cards :channels channels))
     ;; Check after the permission checks, so the error tells a caller nothing about a dashboard they cannot read.
     ;; Check `requested`, not `pulse-data`: for a dashboard subscription, `pulse-data` has both collection keys set
     ;; to nil.
@@ -337,7 +337,8 @@
                      [:collection_position {:optional true} [:maybe ms/PositiveInt]]
                      [:archived      {:default false} [:maybe :boolean]]
                      [:parameters    {:optional true} [:maybe [:sequential ::parameters.schema/parameter]]]]]
-  (update-pulse-with-perm-checks! id pulse-updates))
+  ;; the update keeps the recipients that [[maybe-add-recipients]] restores, which the current user may not see
+  (models.pulse/maybe-filter-pulse-recipients (update-pulse-with-perm-checks! id pulse-updates)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -407,6 +408,10 @@
              (and (nil? id)
                   (or (= "placeholder" display)
                       (= "iframe" display)))) cards))
+  ;; Check this before the email addresses below, whose errors tell whether a User exists and has a given address.
+  ;; Someone editing a saved subscription may send to the recipients it has, even those they couldn't add.
+  (let [existing (some->> (:id body) models.pulse/retrieve-pulse vector mi/writable first)]
+    (api/check-403 (models.pulse/recipients-selectable? channels (:channels existing))))
   ;; make sure any email addresses that are specified are allowed before sending the test Pulse.
   (doseq [channel channels]
     (pulse-channel/validate-email-domains channel))

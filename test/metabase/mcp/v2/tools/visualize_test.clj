@@ -22,6 +22,7 @@
    [metabase.mcp.v2.resources :as v2.resources]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.visualize]
+   [metabase.oauth-server.test-util :as oauth-server.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
@@ -155,6 +156,47 @@
                                                  :stages   [(merge {:lib/type     "mbql.stage/mbql"
                                                                     :source-table (mt/id :orders)}
                                                                    stage)]}})))))))))))
+
+;; not ^:parallel: changes the shared venues table
+(deftest visualize-query-refuses-model-over-inactive-table-test
+  (mt/with-temp [:model/Card {model-id :id} {:type          :model
+                                             :dataset_query (let [mp (mt/metadata-provider)]
+                                                              (lib/query mp (lib.metadata/table mp (mt/id :venues))))}]
+    (mt/with-temp-vals-in-db :model/Table (mt/id :venues) {:active false}
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (= (str "A table that this query reads is no longer active, so the query cannot run.\n"
+                    "Tell the user why the query cannot run. "
+                    "Do not retry with another query on the same data. "
+                    "If the query joins other data, a query without it may still run.")
+               (error-text (call! "visualize_query" (str (random-uuid))
+                                  {:query {:lib/type "mbql/query"
+                                           :stages   [{:lib/type "mbql.stage/mbql", :source-card model-id}]}}))))))))
+
+;; not ^:parallel: changes the shared data permissions
+(deftest visualize-query-refuses-handle-that-lost-access-test
+  (mt/with-premium-features #{}
+    (mt/with-model-cleanup [:model/McpQueryHandle]
+      (let [sid     (str (random-uuid))
+            uid     (mt/user->id :rasta)
+            handles (mt/with-current-user uid
+                      {"MBQL 5"      (mint-mbql-handle! sid uid)
+                       "legacy MBQL" (v2.queries/mint-query-handle!
+                                      sid uid
+                                      (u/encode-base64
+                                       (json/encode {:type     "query"
+                                                     :database (mt/id)
+                                                     :query    {:source-table (mt/id :orders)}})))})]
+        (testing "the handles are accepted while the user can run their queries"
+          (mt/with-current-user uid
+            (doseq [[shape handle] handles]
+              (testing shape
+                (is (= handle (:query_handle (payload (call! "visualize_query" sid {:query_handle handle})))))))))
+        (mt/with-no-data-perms-for-all-users!
+          (mt/with-current-user uid
+            (doseq [[shape handle] handles]
+              (testing shape
+                (is (str/includes? (error-text (call! "visualize_query" sid {:query_handle handle}))
+                                   "Tell the user that they need access to that data."))))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest visualize-query-rejects-display-test
@@ -449,41 +491,43 @@
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest visualize-query-payload-resolves-over-the-callback-route-test
-  (testing "GHY-4157: the handle visualize_query emits is resolvable by the iframe that receives it"
-    (mt/with-model-cleanup [:model/McpQueryHandle]
-      (let [user-id (mt/user->id :crowberto)]
-        (mt/with-current-user user-id
-          (let [sid        (str (random-uuid))
-                minted     (mint-mbql-handle! sid user-id)
-                body       (payload (call! "visualize_query" sid {:query_handle minted}))
-                credential (mcp.session/issue-ui-credential sid user-id #{"agent:query:run"})]
-            (testing "the payload names a query in a shape the iframe reads"
-              (is (seq (filter (set (keys body)) ui-app-payload-keys))
-                  (str "structuredContent has no key useMcpApp.tsx acts on: " (pr-str (keys body)))))
-            (testing "and resolving that handle over the callback route yields the query"
-              (let [{:keys [status body]}
-                    (client/client-full-response
-                     :get 200 (str "embed-mcp/queries/" (:query_handle body))
-                     {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
-                                                  "mcp-session-id" sid}}})]
-                (is (= 200 status))
-                (is (string? (:query body))
-                    "the iframe needs a base64 query to build a card from")))))))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4157: the handle visualize_query emits is resolvable by the iframe that receives it"
+      (mt/with-model-cleanup [:model/McpQueryHandle]
+        (let [user-id (mt/user->id :crowberto)]
+          (mt/with-current-user user-id
+            (let [sid        (str (random-uuid))
+                  minted     (mint-mbql-handle! sid user-id)
+                  body       (payload (call! "visualize_query" sid {:query_handle minted}))
+                  credential (mcp.session/issue-ui-credential sid user-id token-id #{"agent:query:run"})]
+              (testing "the payload names a query in a shape the iframe reads"
+                (is (seq (filter (set (keys body)) ui-app-payload-keys))
+                    (str "structuredContent has no key useMcpApp.tsx acts on: " (pr-str (keys body)))))
+              (testing "and resolving that handle over the callback route yields the query"
+                (let [{:keys [status body]}
+                      (client/client-full-response
+                       :get 200 (str "embed-mcp/queries/" (:query_handle body))
+                       {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
+                                                    "mcp-session-id" sid}}})]
+                  (is (= 200 status))
+                  (is (string? (:query body))
+                      "the iframe needs a base64 query to build a card from"))))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest render-drill-through-payload-resolves-over-the-callback-route-test
-  (testing "GHY-4157: a drill handle survives the round trip the iframe makes"
-    (mt/with-model-cleanup [:model/McpQueryHandle]
-      (let [user-id (mt/user->id :crowberto)]
-        (mt/with-current-user user-id
-          (let [sid        (str (random-uuid))
-                ;; The shape `POST /api/embed-mcp/drills` mints: legacy dataset_query, no prompt.
-                drill      (mcp.session/store-handle! sid user-id "ZW5jb2RlZA==")
-                body       (payload (call! "render_drill_through" sid {:query_handle drill}))
-                credential (mcp.session/issue-ui-credential sid user-id #{"agent:query:run"})]
-            (is (= drill (:query_handle body)))
-            (is (=? {:status 200 :body {:query "ZW5jb2RlZA=="}}
-                    (client/client-full-response
-                     :get 200 (str "embed-mcp/queries/" (:query_handle body))
-                     {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
-                                                  "mcp-session-id" sid}}})))))))))
+  (oauth-server.tu/with-access-token-id [token-id (mt/user->id :crowberto)]
+    (testing "GHY-4157: a drill handle survives the round trip the iframe makes"
+      (mt/with-model-cleanup [:model/McpQueryHandle]
+        (let [user-id (mt/user->id :crowberto)]
+          (mt/with-current-user user-id
+            (let [sid        (str (random-uuid))
+                  ;; The shape `POST /api/embed-mcp/drills` mints: legacy dataset_query, no prompt.
+                  drill      (mcp.session/store-handle! sid user-id "ZW5jb2RlZA==")
+                  body       (payload (call! "render_drill_through" sid {:query_handle drill}))
+                  credential (mcp.session/issue-ui-credential sid user-id token-id #{"agent:query:run"})]
+              (is (= drill (:query_handle body)))
+              (is (=? {:status 200 :body {:query "ZW5jb2RlZA=="}}
+                      (client/client-full-response
+                       :get 200 (str "embed-mcp/queries/" (:query_handle body))
+                       {:request-options {:headers {"x-metabase-mcp-ui-auth" credential
+                                                    "mcp-session-id" sid}}}))))))))))

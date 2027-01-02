@@ -19,6 +19,7 @@
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
+   [metabase.search.deadline :as search.deadline]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
@@ -94,15 +95,6 @@
                                (is (= {:active main-table}
                                       (-> (mdb/with-all-worktrees-scope (#'search.index/sync-tracking-atoms!))
                                           (dissoc :next-sync-at)))))
-                             (testing "the missing-index error of a thread working in every worktree shows only main's metadata"
-                               (let [index-names (mdb/with-all-worktrees-scope
-                                                   (try
-                                                     (#'search.index/index-not-found! nil nil)
-                                                     (catch clojure.lang.ExceptionInfo e
-                                                       (into #{} (map (comp keyword :index_name)) (:index-metadata (ex-data e))))))]
-                                 (is (= {:main true, :worktree false}
-                                        {:main     (contains? index-names main-table)
-                                         :worktree (contains? index-names worktree-table)}))))
                              worktree-table)
                            (finally
                              (t2/delete! :model/RemoteSyncWorktree :id worktree-id)))]
@@ -123,15 +115,20 @@
         (let [init (promise)]
           ;; A version of its own, so the lease that the other case may still be releasing does not refuse this one.
           (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
-            (with-redefs [config/is-prod?     true
-                          search.engine/init! (fn [_engine _opts]
-                                                (deliver init {:scope (mdb/worktree-scope), :leased? (search.lease/leased?)}))]
+            (with-redefs [config/is-prod?                  true
+                          search.index/sync-tracking-atoms! (constantly {})
+                          search.engine/init!              (fn [_engine _opts]
+                                                             (deliver init {:scope   (mdb/worktree-scope)
+                                                                            :leased? (search.lease/leased?)}))]
               (is (=? {:search/index-not-found? true}
-                      (mdb/with-all-worktrees-scope
-                        (call #(try
-                                 (#'search.index/index-not-found! nil nil)
-                                 (catch clojure.lang.ExceptionInfo e
-                                   (ex-data e)))))))
+                      (mc/with-bindings {@#'search.index/late-initializations {}
+                                         ;; the other case's run may still be exiting
+                                         @#'search.deadline/active-runs #{}}
+                        (mdb/with-all-worktrees-scope
+                          (call #(try
+                                   (#'search.index/index-not-found! nil nil)
+                                   (catch clojure.lang.ExceptionInfo e
+                                     (ex-data e))))))))
               (is (= {:scope mdb/default-worktree-scope, :leased? true}
                      (deref init 10000 ::timed-out))))))))))
 
@@ -878,14 +875,30 @@
       (mt/with-temp [:model/Table {plain-table :id} {:db_id (mt/id) :name "zqwv_plain"}]
         (written! :model/Table plain-table)
         (do-with-worktree-index!
-         (fn [_worktree-id]
-           (let [handle (search.index/indexes-handle)]
+         (fn [worktree-id]
+           (let [handle  (search.index/indexes-handle)
+                 locked  (promise)
+                 release (promise)]
              ;; as on a node that last synced before another node built main's index, and is not due to sync again
-             (mc/swap! handle assoc mdb/default-worktree-id {:next-sync-at Long/MAX_VALUE})
+             (mc/swap! handle #(-> %
+                                   (assoc mdb/default-worktree-id {:next-sync-at Long/MAX_VALUE})
+                                   (assoc-in [worktree-id :next-sync-at] Long/MAX_VALUE)))
              (try
-               (testing "a worktree search finds main's shared tables when this node tracks no index table of main's"
-                 (is (= #{["table" plain-table]}
-                        (set (map (juxt :model :id) (search.tu/search-results "zqwv" {:search-engine "appdb"}))))))
+               (let [builder (future
+                               (mc/with-slot-lock handle
+                                 (deliver locked true)
+                                 (deref release 30000 nil)))]
+                 (try
+                   (is (true? (deref locked 5000 false)))
+                   (testing "a node that does not track main's index finds main's shared tables without the tracking lock"
+                     (is (= #{["table" plain-table]}
+                            (deref (future
+                                     (set (map (juxt :model :id)
+                                               (search.tu/search-results "zqwv" {:search-engine "appdb"}))))
+                                   10000 ::blocked))))
+                   (finally
+                     (deliver release true)
+                     (deref builder 5000 nil))))
                (finally
                  ;; so main's tracking syncs on its next read
                  (mc/swap! handle dissoc mdb/default-worktree-id))))))))))
@@ -899,15 +912,16 @@
         (written! :model/Table table-id))
       (do-with-worktree-index!
        (fn [_worktree-id]
-         (let [handle (search.index/indexes-handle)
-               gone   :search_index__dropped_elsewhere]
-           (mc/swap! handle assoc-in [mdb/default-worktree-id :active] gone)
-           (testing "a worktree search re-syncs main's index table when another node has dropped the tracked one, and reads it"
-             (is (=? {:hit? true, :main-active #(not= gone %)}
-                     {:hit?        (contains? (set (map (juxt :model :id)
-                                                        (search.tu/search-results "zqwr" {:search-engine "appdb"})))
-                                              ["table" table-id])
-                      :main-active (get-in @handle [mdb/default-worktree-id :active])})))))))))
+         (let [handle     (search.index/indexes-handle)
+               main-state (get @handle mdb/default-worktree-id)]
+           (mc/swap! handle assoc-in [mdb/default-worktree-id :active] :search_index__dropped_elsewhere)
+           (try
+             (testing "a worktree search reads main's current index table when another node has dropped the tracked one"
+               (is (contains? (set (map (juxt :model :id)
+                                        (search.tu/search-results "zqwr" {:search-engine "appdb"})))
+                              ["table" table-id])))
+             (finally
+               (mc/swap! handle assoc mdb/default-worktree-id main-state)))))))))
 
 (deftest ^:synchronized worktree-search-without-main-index-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -918,6 +932,7 @@
      (fn [worktree-id]
        (let [handle           (search.index/indexes-handle)
              database-indexes (mt/original-fn #'search.index/database-indexes)
+             active-name      (mt/original-fn #'search.db/active-index-name)
              main-state       (get @handle mdb/default-worktree-id)]
          (try
            ;; as when main's index is not built yet
@@ -925,7 +940,10 @@
            (mt/with-dynamic-fn-redefs [search.index/database-indexes (fn []
                                                                        (if (= worktree-id (mdb/worktree-id))
                                                                          (database-indexes)
-                                                                         {}))]
+                                                                         {}))
+                                       search.db/active-index-name   (fn [& args]
+                                                                       (when (= worktree-id (mdb/worktree-id))
+                                                                         (apply active-name args)))]
              (testing "a worktree search fails as main's does when main has no index, rather than leave out shared documents"
                (is (=? {:search/index-not-found? true}
                        (try
@@ -935,6 +953,25 @@
                            (u/all-ex-data e)))))))
            (finally
              (mc/swap! handle assoc mdb/default-worktree-id main-state))))))))
+
+(deftest ^:synchronized worktree-search-after-locale-change-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (mt/user->id :rasta)
+    (do-with-worktree-index!
+     (fn [_worktree-id]
+       ;; The first read after a build syncs, so read once here to keep the next read from syncing in the new locale.
+       (search.index/active-table)
+       (binding [i18n/*site-locale-override* (if (= "de" (i18n/site-locale-string)) "fr" "de")]
+         (testing "this node still tracks the worktree's index of the old locale"
+           (is (some? (search.index/active-table))))
+         (testing "a search is unavailable until the worktree's index is built in the new locale"
+           (is (=? {:search/index-not-found? true, :status-code 503}
+                   (try
+                     (search.tu/search-results "orders" {:search-engine "appdb"})
+                     nil
+                     (catch Exception e
+                       (u/all-ex-data e)))))))))))
 
 (deftest ^:synchronized worktree-search-scores-on-one-scale-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -1199,16 +1236,16 @@
        (fn [_]
          (mt/with-temp [:model/Card {rejected-id :id} {:name "Rejected worktree card"}
                         :model/Card {kept-id :id}     {:name "Kept worktree card"}]
-           (let [upsert!     specialization/batch-upsert!
+           (let [upsert!     specialization/batch-upsert-unless-newer!
                  failing-on  (fn [rejected? state]
-                               (fn [conn table entries]
+                               (fn [conn table entries since]
                                  (if (some rejected? entries)
                                    (throw (sql-error state))
-                                   (upsert! conn table entries))))
+                                   (upsert! conn table entries since))))
                  card?       (fn [id] #(= ["card" (str id)] [(:model %) (str (:model_id %))]))
                  ;; The specialization is a multimethod, which with-dynamic-fn-redefs cannot proxy.
                  build!      (fn [rejected? state]
-                               (with-redefs [specialization/batch-upsert! (failing-on rejected? state)]
+                               (with-redefs [specialization/batch-upsert-unless-newer! (failing-on rejected? state)]
                                  (search/build-worktree-index!)))
                  indexed     #(indexed-ids (search.index/active-table) "card")]
              (doseq [state ["23505" "22001" "54000"]]

@@ -4,8 +4,10 @@
    [malli.core :as mc]
    [malli.transform :as mtx]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.registry-test-macro :refer [with-returning-cache-miss-count]]))
 
 (deftest ^:parallel normalize-mbql-clause-impostor-in-visualization-settings-test
   (let [viz-settings
@@ -58,6 +60,15 @@
       (is (= {:column_settings
               {"[\"ref\",[\"expression\",\"expression\"]]" {:number_style "currency"}}}
              (lib/normalize ::lib.schema.visualization/visualization-settings viz-settings))))))
+
+(deftest ^:parallel normalize-drops-nil-column-settings-test
+  (testing "nil column settings, which older serialization imports stored, are dropped (#91373)"
+    (are [settings] (= {:table.pivot_column nil}
+                       (lib/normalize ::lib.schema.visualization/visualization-settings settings))
+      {"column_settings"    nil
+       "table.pivot_column" nil}
+      {:column_settings    nil
+       :table.pivot_column nil})))
 
 (deftest ^:parallel normalize-column-names-and-legacy-refs-test
   (testing "settings that refer to columns keep names, even ones like \"expression\", and normalize legacy refs"
@@ -245,3 +256,25 @@
              (get-in (lib/normalize ::lib.schema.visualization/visualization-settings
                                     {"click_behavior" {"type" "link" "parameterMapping" {"k" mapping}}})
                      [:click_behavior :parameterMapping "k"]))))))
+
+(mr/def ::external-visualization-settings
+  [:schema {:registry lib.schema.id/external-registry} [:ref ::lib.schema.visualization/visualization-settings]])
+
+(deftest ^:parallel recompiled-normalizer-reuses-cached-validators-test
+  (testing "compiling the normalizer again adds nothing to the validator cache (#91531)"
+    (doseq [schema [::lib.schema.visualization/visualization-settings ::external-visualization-settings]]
+      (testing (pr-str schema)
+        ;; the decoder compiles a `:ref` only when it first decodes a value through it
+        (let [compile-normalizer #((mc/decoder schema (mtx/transformer {:name :normalize}))
+                                   {:column_settings {"[\"name\",\"ID\"]" {:column_title "ID"}}})]
+          (compile-normalizer)
+          (is (= 0 (with-returning-cache-miss-count
+                     (compile-normalizer)))))))))
+
+(deftest ^:parallel normalize-keeps-settings-with-exported-ids-test
+  (testing "settings that hold the names and paths serialization writes in place of ids are kept"
+    (let [settings {:column_settings {"[\"ref\",[\"field\",[\"My Database\",\"PUBLIC\",\"ORDERS\",\"ID\"],null]]"
+                                      {:column_title "Order"}}
+                    :click_behavior  {:type "action", :tableId ["My Database" "PUBLIC" "ORDERS"]}}]
+      (is (= settings
+             (lib/normalize ::external-visualization-settings settings))))))

@@ -146,6 +146,10 @@
   "Create a short-lived credential for the MCP Apps UI. It authenticates only the narrow server-side UI request surface,
   never as a core Metabase session.
 
+  `access-token-id` is the id of the OAuthAccessToken that authenticated the minting request. It rides along as the
+  signed `:tid` claim, so the credential stops working when that token is revoked (see
+  [[metabase.mcp.http-handler/options]]).
+
   `token-scopes` is the minting MCP session's scope set. It rides along as a signed claim because it is the only
   record of what the client was actually granted: the credential authenticates as `::scope/mcp-ui`, which
   satisfies no endpoint's declared `:scope`. Both gates on the iframe's request surface spend this claim — see
@@ -156,14 +160,15 @@
   retired with v1.)
 
   Throws a 403 when `token-scopes` holds no MCP scope (see [[mcp.scope/valid-scope?]])."
-  [session-id user-id token-scopes]
+  [session-id user-id access-token-id token-scopes]
   (when-not (some mcp.scope/valid-scope? token-scopes)
     (throw (ex-info "A session with no MCP scope cannot mint an MCP UI credential." {:status-code 403})))
-  (sign-ui-credential session-id user-id (encode-token-scopes token-scopes)))
+  (sign-ui-credential session-id user-id (assoc (encode-token-scopes token-scopes) :tid access-token-id)))
 
 (defn resolve-ui-credential
   "Validate a rendered MCP Apps UI credential and return its claims, or nil. The claims carry `:token-scopes`, the
-  scope set the minting MCP session held.
+  scope set the minting MCP session held. It does not check that the token `:tid` is unrevoked. A credential
+  without that claim, minted by a node that predates it, is invalid for the five minutes it has left.
   Invalid and expired inputs intentionally have the same result and are never logged."
   [credential]
   (try
@@ -172,8 +177,8 @@
       (when (and expected
                  (MessageDigest/isEqual (.getBytes expected StandardCharsets/UTF_8)
                                         (.getBytes signature StandardCharsets/UTF_8)))
-        (let [{:keys [v uid sid exp] :as claims} (json/decode+kw (base64url-decode payload))]
-          (when (and (= v 1) (integer? uid) (string? sid) (integer? exp)
+        (let [{:keys [v uid sid tid exp] :as claims} (json/decode+kw (base64url-decode payload))]
+          (when (and (= v 1) (integer? uid) (string? sid) (integer? tid) (integer? exp)
                      (valid-id? sid)
                      (> exp (.getEpochSecond (Instant/now))))
             (assoc claims :token-scopes (decode-token-scopes claims))))))

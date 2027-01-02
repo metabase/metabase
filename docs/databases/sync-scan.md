@@ -230,6 +230,24 @@ Here's the kind of data that fingerprinting gets and why:
 | Average/median values                                                | Visualization defaults                      |
 | Text length metrics                                                  | Hide long text fields from UI               |
 
+## Limits for tables with lots of fields
+
+Metabase limits how many fields of each table it syncs, scans, and fingerprints, so that a very wide table, like a MongoDB collection with a large or changing schema, doesn't use up Metabase's memory. Each limit defaults to 10,000 fields per table. To change a limit, set its environment variable:
+
+| Step           | Environment variable                                                                                                          | Fields over the limit                                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Sync           | [`MB_SYNC_MAX_FIELDS_PER_TABLE`](../configuring-metabase/environment-variables.md#mb_sync_max_fields_per_table)               | Metabase doesn't add them. If Metabase synced them before, it marks them inactive, like fields that you deleted from your database. |
+| Scan           | [`MB_SCAN_MAX_FIELDS_PER_TABLE`](../configuring-metabase/environment-variables.md#mb_scan_max_fields_per_table)               | Metabase doesn't scan their values, including during a [manual scan of the table](#manually-scanning-column-values).                |
+| Fingerprinting | [`MB_FINGERPRINT_MAX_FIELDS_PER_TABLE`](../configuring-metabase/environment-variables.md#mb_fingerprint_max_fields_per_table) | Metabase doesn't fingerprint them.                                                                                                  |
+
+When a table has more fields than a limit, Metabase logs a warning with the table's name and the environment variable to raise.
+
+The scan and fingerprinting limits keep the fields that Metabase added to the table first. Which fields the sync limit keeps depends on your database.
+
+The scan limit counts only fields with the [visibility](../data-modeling/metadata/metadata-editing.md#field-visibility) **Everywhere**.
+
+If you raise the scan or fingerprinting limit, Metabase loads more fields into memory at once during that step, and can run out of memory.
+
 ## Further reading
 
 Metabase doesn't do any caching or rate limiting during the sync and scan process. If your data appears to be missing or out of date, check out:

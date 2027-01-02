@@ -22,9 +22,7 @@
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.models.interface :as mi]
-   [metabase.permissions.core :as perms]
    [metabase.users.models.user :as user]
-   [metabase.users.settings :as users.settings]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -72,36 +70,17 @@
       (:common_name row)
       (not-empty (str/trim (str (:first_name row) " " (:last_name row))))))
 
-(defn- smart-link-readable?
-  "Whether the current user is allowed to see `row`'s display name. Every model but `user` has
-  a [[mi/can-read?]] implementation to defer to, read off `:can_read` hydrated on the row; user rows are pre-filtered by
-  [[visible-user-rows]], and a sandboxed or impersonated caller resolves nobody but themselves."
-  [model row]
-  (if (= "user" model)
-    (or (= (:id row) api/*current-user-id*)
-        (not (perms/sandboxed-or-impersonated-user?)))
-    (mi/can-read? row)))
-
-(defn- visible-user-rows
-  "The `:model/User` rows among `ids` whose names the current user may see: the mention picker's
-  rule (`GET /api/comment/mentions`, `GET /api/user/recipients`). A superuser sees everyone; anyone
-  else sees active personal accounts in their own tenant, narrowed further by the `user-visibility`
-  setting (`:group` — users sharing a group; `:none` — only themselves). `:model/User` has no
-  `can-read?`, and resolving any id the caller names would let a document author enumerate names and
-  emails (`:common_name` is the email when a user has no name) across tenants."
-  [ids]
-  (let [clauses (cond-> [:and [:in :id ids] [:= :type "personal"] [:= :is_active true]]
-                  (not api/*is-superuser?*)
-                  (conj [:= :tenant_id (:tenant_id @api/*current-user*)]))
-        clauses (if api/*is-superuser?*
-                  clauses
-                  (case (users.settings/user-visibility)
-                    :all   clauses
-                    :group (conj clauses [:in :id (-> (user/same-groups-user-ids api/*current-user-id*)
-                                                      set
-                                                      (conj api/*current-user-id*))])
-                    :none  (conj clauses [:= :id api/*current-user-id*])))]
-    (mcp.db/select-users-where clauses)))
+(defn- readable-smart-link-rows
+  "The `db-model` rows among `ids` whose display names the current user may see. Every model but `:model/User` has a
+  [[mi/can-read?]] implementation to defer to. For users, this is the mention picker's rule
+  (`GET /api/comment/mentions`, `GET /api/user/recipients`): resolving any id the caller names would let a document
+  author enumerate names and emails (`:common_name` is the email when a user has no name) across tenants."
+  [db-model ids]
+  (if (= :model/User db-model)
+    ;; a stored link may carry an id that isn't a number
+    (when-let [visible-ids (not-empty (user/visible-user-ids (into #{} (filter pos-int?) ids)))]
+      (mcp.db/select-by-ids db-model visible-ids))
+    (mi/readable (into [] (remove #(v2.resolve/hidden? db-model %)) (mcp.db/select-by-ids db-model ids)))))
 
 (defn- smart-link-rows
   "`{[model id] row}` for every distinct smart-link target among `links` the current user may
@@ -117,13 +96,7 @@
                         ids      (distinct (map #(get-in % [:attrs :entityId]) model-links))
                         rows     (when db-model
                                    (try
-                                     (filterv #(smart-link-readable? model %)
-                                              (if (= "user" model)
-                                                (remove #(v2.resolve/hidden? db-model %) (visible-user-rows ids))
-                                                (t2/hydrate (into []
-                                                                  (remove #(v2.resolve/hidden? db-model %))
-                                                                  (mcp.db/select-by-ids db-model ids))
-                                                            :can_read)))
+                                     (readable-smart-link-rows db-model ids)
                                      (catch Exception e
                                        (log/warnf e "smart link lookup failed for %s" model)
                                        nil)))]

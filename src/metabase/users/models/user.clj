@@ -1,6 +1,7 @@
 (ns metabase.users.models.user
   (:require
    [clojure.data :as data]
+   [clojure.set :as set]
    [clojure.string :as str]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -25,6 +26,7 @@
    [metabase.users.audit :as users.audit]
    [metabase.users.db :as users.db]
    [metabase.users.schema :as users.schema]
+   [metabase.users.settings :as users.settings]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n :refer [trs tru]]
    [metabase.util.malli :as mu]
@@ -236,21 +238,31 @@
     (= (u/the-id user) api/*current-user-id*) self-updatable-columns
     :else                                     #{}))
 
-(defn- email-change-allowed?
-  "Whether the current user may give `user` the `:email` in `changes`, which only a superuser may for a Google or LDAP
-  user, or for a `user` selected without its `:sso_source`."
-  [{:keys [sso_source email] :as user} changes]
+(defn- can-change-email?
+  "Whether the current user may change the email of `user`. Only a superuser may for a user with an `:sso_source`, or
+  for a `user` selected without its `:sso_source`."
+  [{:keys [sso_source] :as user}]
   (or api/*is-superuser?*
-      (not (contains? changes :email))
-      (= email (:email changes))
-      (and (contains? user :sso_source)
-           (not (#{:google :ldap} sso_source)))))
+      ;; An SSO login finds its account by email, so an SSO user who took the email of a person who has not logged in
+      ;; yet would share that person's account from their first login on.
+      (and (self-or-superuser? user)
+           (contains? user :sso_source)
+           (nil? sso_source))))
+
+(methodical/defmethod t2/batched-hydrate [:model/User :can_change_email]
+  "Whether the current user can change the email of each of `users`, which must be selected with their `:sso_source`."
+  [_model k users]
+  (for [user users]
+    (when user
+      (assoc user k (can-change-email? user)))))
 
 (defmethod mi/can-update? :model/User
   [user changes]
   (boolean (and (mi/can-write? user)
                 (every? (updatable-columns user) (keys changes))
-                (email-change-allowed? user changes))))
+                (or (not (contains? changes :email))
+                    (= (:email user) (:email changes))
+                    (can-change-email? user)))))
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
@@ -410,6 +422,35 @@
   [user-id]
   (map :user_id
        (users.db/same-groups-user-ids user-id (:id (perms/all-users-group)))))
+
+(mu/defn visible-user-filters :- ::users.schema/user-filters
+  "The options of [[filter-clauses]] that match the active Users the current user may see, for example to pick as a
+  recipient or to mention: everyone for a superuser, and for anyone else the Users of their own tenant, narrowed by the
+  `user-visibility` setting to those they share a group with, or to only themselves. [[filter-clauses]] itself narrows
+  them to only the current user when that is a sandboxed or impersonated one.
+
+  To look for specific Users, use [[visible-user-ids]] instead of replacing the `:user-ids` here."
+  []
+  (if api/*is-superuser?*
+    {:tenant-filter :all}
+    (let [visibility (users.settings/user-visibility)]
+      (cond-> {:tenant-filter (:tenant_id @api/*current-user*)}
+        ;; always with the current user, since an empty `:user-ids` filters nothing
+        (not= visibility :all)  (assoc :user-ids #{api/*current-user-id*})
+        (= visibility :group)   (update :user-ids into (same-groups-user-ids api/*current-user-id*))))))
+
+(mu/defn visible-user-ids :- [:set ::lib.schema.id/user]
+  "The ids among `user-ids` of the Users that [[visible-user-filters]] matches, and the current user's own. An id of no
+  User is left out like one of a User they may not see, so a caller cannot tell the two apart."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  (if (empty? user-ids)
+    #{}
+    (let [{visible-ids :user-ids, :keys [tenant-filter]} (visible-user-filters)
+          candidates (cond-> user-ids
+                       visible-ids (set/intersection visible-ids))]
+      (into (set/intersection user-ids #{api/*current-user-id*})
+            (when (seq candidates)
+              (users.db/active-user-ids candidates tenant-filter))))))
 
 (def filter-clauses
   "Honeysql clauses for filtering on users. See [[users.db/filter-clauses]] for the options."

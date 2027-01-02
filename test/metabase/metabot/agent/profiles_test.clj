@@ -1,15 +1,18 @@
 (ns metabase.metabot.agent.profiles-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.api-scope.core :as api-scope]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.scope :as scope]
+   [metabase.metabot.self.schema :as self.schema]
    [metabase.metabot.skills :as skills]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]))
 
 (deftest get-profile-test
@@ -355,6 +358,66 @@
             (is (contains? tools "read_resource"))
             (is (contains? tools "search"))
             (is (not (contains? tools "load_skill")))))))))
+
+(deftest embedded-user-without-nlq-has-no-load-skill-test
+  (testing "An embedded user without the notebook query permission can edit a chart and has no `load_skill`."
+    (let [perms (assoc scope/perm-type-defaults
+                       :permission/metabot             :yes
+                       :permission/metabot-other-tools :yes)]
+      (binding [scope/*current-user-metabot-permissions* perms
+                scope/*current-user-scope*               (scope/user-metabot-perms->scopes perms)]
+        (let [tools (profiles/get-tools-for-profile :embedding_next [])]
+          (is (contains? tools "edit_chart"))
+          (is (not (contains? tools "load_skill"))))))))
+
+(defn- skill-texts
+  "What the model of a user with every Metabot permission reads in `profile`.
+
+  `:texts` holds the system prompt and the tool declarations, without `load_skill`. `:skill-ids` holds the IDs of the
+  skills that the prompt lists or includes."
+  [profile]
+  (let [capabilities ["frontend:navigate_user_v1" "permission:save_questions" "permission:write_sql_queries"]]
+    (binding [scope/*current-user-scope*               api-scope/unrestricted
+              scope/*current-user-metabot-permissions* (update-vals scope/perm-type-defaults (constantly :yes))
+              scope/*current-user-capabilities*        capabilities]
+      (let [profile-tools               (profiles/profile->tools profile capabilities)
+            entries                     (tools/->entries (vals profile-tools) (atom nil) nil (:name profile))
+            {:keys [always-on catalog]} (skills/build-skill-manifest profile (keys profile-tools) capabilities)]
+        {:texts     {:system-prompt (:content (messages/build-system-message {} profile profile-tools))
+                     ;; `load_skill` is left out: its argument description has a skill ID only as an example.
+                     ;; JSON writes a line break as `\n`. Without the replacement, `names-skill?` reads its `n` as a
+                     ;; part of the next word. The same applies to `\r` and `\t`.
+                     :tools         (-> (map self.schema/tool-function (vals (dissoc entries "load_skill")))
+                                        json/encode
+                                        (str/replace #"\\[nrt]" " "))}
+         :skill-ids (into #{} (map (comp name :id)) (concat always-on catalog))}))))
+
+(defn- names-skill?
+  "Whether `text` has the whole `skill-id`, and not only as a part of a longer name."
+  [text skill-id]
+  (boolean (re-find (re-pattern (str "(?<![\\w-])" skill-id "(?![\\w-])")) text)))
+
+(deftest edit-chart-skill-is-gone-test
+  (testing "The skill `edit-chart` does not exist."
+    (is (nil? (skills/get-skill :edit-chart))))
+  (testing "No profile names the skill `edit-chart`."
+    ;; The registry, and not `get-profile`, because `get-profile` can serve `:nlq` with the prompt of `:nlq-fallback`.
+    (doseq [[profile-id profile] @@#'profiles/*profiles
+            [part text]          (:texts (skill-texts profile))]
+      (testing [profile-id part]
+        (is (not (names-skill? text "edit-chart")))))))
+
+(deftest texts-name-only-skills-of-the-profile-test
+  (testing "The prompt and the tools of a profile name only skills that the profile lists or includes."
+    ;; Only registered skills. A text that names a deleted skill needs its own check, as in
+    ;; `edit-chart-skill-is-gone-test`.
+    (let [all-ids (map (comp name :id) (skills/all-skills))]
+      (doseq [[profile-id profile] @@#'profiles/*profiles
+              :let                 [{:keys [texts skill-ids]} (skill-texts profile)]
+              [part text]          texts]
+        (testing [profile-id part]
+          (is (= []
+                 (filterv #(and (names-skill? text %) (not (skill-ids %))) all-ids))))))))
 
 (deftest explorations-profile-disables-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]

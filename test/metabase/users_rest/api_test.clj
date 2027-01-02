@@ -276,6 +276,11 @@
                     (is (= [rasta]
                            (->> ((mt/user-http-request :rasta :get 200 "user/recipients") :data)
                                 (map :email)))))))))
+          (testing "Returns only self when user-visibility is same group and the user is in no group but All Users"
+            (mt/with-temporary-setting-values [user-visibility :group]
+              (mt/with-temp [:model/User {user-id :id} {}]
+                (is (= [user-id]
+                       (map :id (:data (mt/user-http-request user-id :get 200 "user/recipients"))))))))
           (testing "Returns only self when user-visibility is none"
             (mt/with-temporary-setting-values [user-visibility :none]
               (is (= [rasta]
@@ -1651,6 +1656,29 @@
                  (client/client creds :put 403 (format "user/%d" (u/the-id user))
                                 {:email "adifferentemail@metabase.com"}))))))))
 
+(deftest sso-user-cannot-change-own-email-test
+  (testing "PUT /api/user/:id"
+    (doseq [sso-source ["google" "ldap" "jwt" "saml" "oidc" "slack"]]
+      (testing (format "a user from %s" sso-source)
+        (let [email     (u/lower-case-en (mt/random-email))
+              new-email (u/lower-case-en (mt/random-email))]
+          (mt/with-temp [:model/User {user-id :id} {:email email, :sso_source sso-source}]
+            (testing "cannot change their own email"
+              (is (= "You don't have permissions to do that."
+                     (mt/user-http-request user-id :put 403 (str "user/" user-id) {:email new-email})))
+              (is (= email (t2/select-one-fn :email :model/User :id user-id))))
+            (testing "can send their current email along with another change"
+              (is (=? {:email email, :locale "id"}
+                      (mt/user-http-request user-id :put 200 (str "user/" user-id) {:email email, :locale "id"}))))
+            (testing "can have their email changed by a superuser"
+              (is (=? {:email new-email}
+                      (mt/user-http-request :crowberto :put 200 (str "user/" user-id) {:email new-email}))))))))
+    (testing "a user without an SSO source can change their own email"
+      (let [new-email (u/lower-case-en (mt/random-email))]
+        (mt/with-temp [:model/User {user-id :id} {:sso_source nil}]
+          (is (=? {:email new-email}
+                  (mt/user-http-request user-id :put 200 (str "user/" user-id) {:email new-email}))))))))
+
 (deftest update-permissions-test-2
   (testing "PUT /api/user/:id"
     (testing "Google auth users can change their locale"
@@ -1671,6 +1699,18 @@
                      :password "def123"}]
           (client/client creds :put 200 (format "user/%d" (u/the-id user))
                          {:locale "id"}))))))
+
+(deftest can-change-email-test
+  (testing "`can_change_email` of GET /api/user/current agrees with whether PUT /api/user/:id accepts a new email"
+    (let [check! (fn [user-attributes expected]
+                   (mt/with-temp [:model/User {user-id :id} user-attributes]
+                     (is (=? {:can_change_email expected}
+                             (mt/user-http-request user-id :get 200 "user/current")))
+                     (mt/user-http-request user-id :put (if expected 200 403) (str "user/" user-id)
+                                           {:email (mt/random-email)})))]
+      (check! {} true)
+      (check! {:sso_source :jwt} false)
+      (check! {:sso_source :jwt :is_superuser true} true))))
 
 (defn- do-with-preserved-rasta-personal-collection-name! [thunk]
   (let [{collection-name :name, :keys [slug id]} (collection/user->personal-collection (mt/user->id :rasta))]

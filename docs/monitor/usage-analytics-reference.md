@@ -632,6 +632,7 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - notification-unsubscribe-ex
 - notification-unsubscribe-undo-ex
 - notification-update
+- oauth-grant-revoked
 - password-changed
 - password-reset-forced
 - password-reset-initiated

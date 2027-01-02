@@ -10,7 +10,7 @@
 ;; the goal's own words, or common names for the thing, not words only the target card's text would suggest.
 ;; The user may also be an agent, which uses quotes and operators freely, so adapted queries may use any syntax
 ;; the engine supports.
-;; The vector arm keeps cards within cosine distance 0.7 of the query.
+;; The vector arm keeps cards within cosine distance 0.8 of the query.
 ;; With this model, wanted and unrelated cards overlap in distance, so the cutoff admits some unrelated cards and
 ;; drops some wanted ones.
 ;; Sometimes the wanted cards are still the nearest, and a looser cutoff would find them; sometimes an unrelated
@@ -19,7 +19,7 @@
 ;; The keyword arm gives the appdb/PostgreSQL results for most scenarios here.
 ;; With a language other than simple, appdb also indexes an unstemmed copy of the text and the semantic index
 ;; does not, so a half-typed word such as "shippi" finds "Shipping costs" on appdb but not in the keyword arm.
-;; The unstemmed-prefix scenarios use this to give app-db cards that semantic search's own arms miss.
+;; The unstemmed-prefix scenarios give app-db cards that the keyword arm misses and the vector arm finds.
 ;; Both arms are recorded.
 ;; Statistics compare the vector arm alone and semantic search with its app-db fallback.
 ;; The fallback is modelled as PostgreSQL; semantic rewrites record :keyword and :fallback hits separately.
@@ -78,7 +78,7 @@
            :appdb-h2       [:A :B :C]
            :appdb-mysql    [:B :C]
            :appdb-postgres [:B :C]
-           :semantic       {:keyword [:B :C], :vector [:B]}}}
+           :semantic       {:keyword [:B :C], :vector [:B :C]}}}
  {:id     "two-substrings-one-word"
   :focus  "H2 satisfies two required substrings inside one word"
   :note
@@ -109,7 +109,7 @@
            :appdb-h2       [:A :B :C :E]
            :appdb-mysql    [:A :B :E]
            :appdb-postgres [:A :B :E]
-           :semantic       {:keyword [:A :B :E], :vector [:A :B :D :E]}}}
+           :semantic       {:keyword [:A :B :E], :vector [:A :B :C :D :E]}}}
  {:id     "nonfinal-prefix"
   :focus  "only the final PostgreSQL word is prefix-completed"
   :config "simple"
@@ -176,17 +176,12 @@
   [{:id      "orders-without-tests"
     :kind    :exclusion
     :note
-    ["Spelling out the exclusion changes nothing for the vector arm, except that \"Test orders\""
-     "becomes its closest card."]
+    ["Spelling out the exclusion does not help the vector arm, so semantic keeps the scenario query."]
     :focus   "orders, excluding test cards"
     :correct [:A]
     :alternatives
     {:in-place {:query "orders", :hits [:A :B :D]}
-     :appdb-h2 {:query "orders", :hits [:A :B :D]}
-     :semantic {:query    "orders, not test data"
-                :hits     [:A :B :D]
-                :keyword  []
-                :fallback []}}}]}
+     :appdb-h2 {:query "orders", :hits [:A :B :D]}}}]}
  {:id     "phrase-boundary"
   :focus  "ordered phrase, including the name/searchable-text boundary"
   :config "simple"
@@ -222,7 +217,7 @@
            :appdb-h2       [:B :F]
            :appdb-mysql    [:A :B :F]
            :appdb-postgres [:A :B :F]
-           :semantic       {:keyword [:A :B :F], :vector [:A :B :C :F]}}
+           :semantic       {:keyword [:A :B :F], :vector [:A :B :C :D :E :F]}}
   :comparisons
   [{:id      "sales-and-marketing"
     :kind    :and
@@ -247,7 +242,7 @@
            :appdb-h2       [:A]
            :appdb-mysql    [:A]
            :appdb-postgres [:A :B]
-           :semantic       {:keyword [:A :B], :vector [:A]}}
+           :semantic       {:keyword [:A :B], :vector [:A :B]}}
   :comparisons
   [{:id      "the-office-show"
     :kind    :title
@@ -272,7 +267,7 @@
            :appdb-h2       [:A]
            :appdb-mysql    [:A]
            :appdb-postgres [:A]
-           :semantic       {:keyword [:A], :vector [:A]}}}
+           :semantic       {:keyword [:A], :vector [:A :B]}}}
  {:id     "english-stemming"
   :focus  "English stemming of a non-final word"
   :note
@@ -337,7 +332,7 @@
            :appdb-h2       [:C]
            :appdb-mysql    [:C]
            :appdb-postgres [:A :B :C :D]
-           :semantic       {:keyword [:A :B :C :D], :vector [:A :B :C :D]}}
+           :semantic       {:keyword [:A :B :C :D], :vector [:A :B :C :D :F]}}
   :comparisons
   ;; The shortest stem finds every shipping card on substring engines, and "Membership" too.
   [{:id      "shipping-word-forms"
@@ -362,13 +357,12 @@
            :appdb-h2       [:C]
            :appdb-mysql    [:C]
            :appdb-postgres [:C]
-           :semantic       {:keyword [:C], :vector [:A :B :C :D]}}}
+           :semantic       {:keyword [:C], :vector [:A :B :C :D :F]}}}
  {:id     "unstemmed-prefix-only"
-  :focus  "app-db completes a half-typed word that semantic search misses"
+  :focus  "app-db completes a half-typed word that the keyword arm misses"
   :note
   ["English stems \"Shipping\" to \"ship\", so only app-db's unstemmed copy completes \"shippi\". The"
-   "vector arm finds nothing either. Semantic search falls back only after its own arms find"
-   "something, so it returns nothing."]
+   "vector arm finds both shipping cards, and two other cards."]
   :config "english"
   :query  "shippi"
   :docs   {:A {:name "Shipping costs"}
@@ -380,13 +374,13 @@
            :appdb-h2       [:A :B]
            :appdb-mysql    [:A :B]
            :appdb-postgres [:A :B]
-           :semantic       {:keyword [], :vector []}}}
+           :semantic       {:keyword [], :vector [:A :B :C :D]}}}
  {:id     "unstemmed-prefix-fallback"
-  :focus  "the app-db fallback adds cards both semantic arms miss"
+  :focus  "the vector arm finds the planning cards the keyword arm misses"
   :note
   ["English stems \"planning\" to \"plan\" but keeps \"planner\", so the keyword arm completes"
-   "\"plann\" only to \"Capacity planner\". The vector arm finds \"Project plans\". App-db's"
-   "unstemmed copy also finds both planning cards, and the fallback adds them."]
+   "\"plann\" only to \"Capacity planner\". App-db's unstemmed copy also finds both planning cards."
+   "The vector arm returns every card, so the fallback adds nothing."]
   :config "english"
   :query  "plann"
   :docs   {:A {:name "Capacity planner"}
@@ -398,7 +392,7 @@
            :appdb-h2       [:A :B :C]
            :appdb-mysql    [:A :B :C]
            :appdb-postgres [:A :B :C]
-           :semantic       {:keyword [:A], :vector [:D]}}}
+           :semantic       {:keyword [:A], :vector [:A :B :C :D :E]}}}
  {:id     "not-literal"
   :focus  "not is an ordinary word, not a negation operator"
   :config "simple"
@@ -411,7 +405,7 @@
            :appdb-h2       [:B]
            :appdb-mysql    [:B]
            :appdb-postgres [:B]
-           :semantic       {:keyword [:B], :vector [:A :B :D]}}}
+           :semantic       {:keyword [:B], :vector [:A :B :C :D]}}}
  {:id     "english-not-stopword"
   :focus  "same documents/query with English dropping not as a stopword"
   :note
@@ -427,7 +421,7 @@
            :appdb-h2       [:B]
            :appdb-mysql    [:B]
            :appdb-postgres [:A :B]
-           :semantic       {:keyword [:A :B], :vector [:A :B :D]}}}
+           :semantic       {:keyword [:A :B], :vector [:A :B :C :D]}}}
  {:id     "vector-only-match"
   :focus  "vector-only match enters semantic union without lexical overlap"
   :note
@@ -456,7 +450,7 @@
            :appdb-h2       [:A :B :C]
            :appdb-mysql    [:A :B]
            :appdb-postgres []
-           :semantic       {:keyword [], :vector []}}}
+           :semantic       {:keyword [], :vector [:A]}}}
  {:id     "simple-stopword-only"
   :focus  "same stopword-only query with simple configuration"
   :config "simple"
@@ -469,7 +463,7 @@
            :appdb-h2       [:A :B :C]
            :appdb-mysql    [:A :B]
            :appdb-postgres [:A :B]
-           :semantic       {:keyword [:A :B], :vector []}}}
+           :semantic       {:keyword [:A :B], :vector [:A]}}}
  {:id     "percent-punctuation"
   :focus  "percent is literal in substring search but token punctuation in PostgreSQL"
   :note
@@ -555,7 +549,7 @@
   :note
   ["PostgreSQL parses \"2023-2024\" as \"2023\" and \"-2024\", and \"FY2024\" as one word, so it misses"
    "both. Prefix completion still matches the ticket number, as substring search does. The vector"
-   "arm returns exactly the 2024 cards."]
+   "arm finds every 2024 card, and \"Revenue 2023\" too."]
   :config "simple"
   :query  "2024"
   :docs   {:A {:name "Revenue 2024"}
@@ -567,7 +561,7 @@
            :appdb-h2       [:A :B :C :D]
            :appdb-mysql    [:A :C :D]
            :appdb-postgres [:A :D]
-           :semantic       {:keyword [:A :D], :vector [:A :B :C]}}
+           :semantic       {:keyword [:A :D], :vector [:A :B :C :E]}}
   :comparisons
   [{:id      "year-2024"
     :kind    :word-forms
@@ -595,7 +589,7 @@
            :appdb-h2       [:B :C]
            :appdb-mysql    [:B :C]
            :appdb-postgres [:B :C]
-           :semantic       {:keyword [:B :C], :vector [:A :B :D]}}
+           :semantic       {:keyword [:B :C], :vector [:A :B :C :D]}}
   :comparisons
   ;; Only the final PostgreSQL word is completed, so "cafe or café" keeps "Cafeteria" out.
   [{:id      "accent-variants"
@@ -610,7 +604,8 @@
  {:id     "hyphenated-compound"
   :focus  "PostgreSQL indexes a hyphenated word and its parts"
   :note
-  ["Each lexical engine finds only the hyphenated spelling; the vector arm finds all three."]
+  ["Each lexical engine finds only the hyphenated spelling; the vector arm finds all three,"
+   "and two other cards."]
   :config "simple"
   :query  "e-commerce"
   :docs   {:A {:name "E-commerce orders"}
@@ -622,7 +617,7 @@
            :appdb-h2       [:A]
            :appdb-mysql    [:A]
            :appdb-postgres [:A]
-           :semantic       {:keyword [:A], :vector [:A :B :C]}}
+           :semantic       {:keyword [:A], :vector [:A :B :C :D :E]}}
   :comparisons
   ;; PostgreSQL also indexes "E-commerce" as "e" and "commerce", so "e commerce" matches it.
   ;; Substring engines need the shared part, which "Commerce settings" also has.
@@ -651,7 +646,7 @@
            :appdb-h2       [:A :B :C :D :E]
            :appdb-mysql    [:C :D :E]
            :appdb-postgres [:C :D :E]
-           :semantic       {:keyword [:C :D :E], :vector [:A :C :D :E]}}}
+           :semantic       {:keyword [:C :D :E], :vector [:A :B :C :D :E]}}}
  {:id     "english-phrase-stopword"
   :focus  "English stopword inside a positional phrase"
   :config "english"
@@ -672,8 +667,8 @@
     :note
     ["PostgreSQL keeps the stopword's position, so any word can fill it and C matches. The goal"
      "includes \"Salt & pepper shakers\", which a phrase with \"and\" cannot find. Naming shakers and"
-     "grinders finds exactly the sets, except on H2, which cannot express OR and names one."
-     "The original query returns every card through the vector arm."]
+     "grinders finds exactly the sets, except on H2, which cannot express OR and names one, and"
+     "on semantic search, which adds two other salt and pepper cards."]
     :focus   "salt-and-pepper sets"
     :correct [:A :B]
     :alternatives
@@ -682,7 +677,7 @@
      :appdb-mysql    {:query "shakers or grinder", :hits [:A :B]}
      :appdb-postgres {:query "shaker or grinder", :hits [:A :B]}
      :semantic       {:query    "shakers and grinders"
-                      :hits     [:A :B]
+                      :hits     [:A :B :D :E]
                       :keyword  []
                       :fallback []}}}]}
  {:id     "simple-phrase-and"
@@ -753,7 +748,7 @@
            :appdb-h2       [:G]
            :appdb-mysql    [:B :C :D :F :G]
            :appdb-postgres [:B :C :D :F :G]
-           :semantic       {:keyword [:B :C :D :F :G], :vector [:B]}}
+           :semantic       {:keyword [:B :C :D :F :G], :vector [:B :C :F :G]}}
   :comparisons
   [{:id      "customer-or-revenue"
     :kind    :or
@@ -809,7 +804,7 @@
            :appdb-h2       []
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector [:B :C :E]}}}
+           :semantic       {:keyword [], :vector [:A :B :C :D :E :F]}}}
  {:id     "negation-only"
   :focus  "negation-only query is a broad PostgreSQL complement"
   :note
@@ -826,7 +821,7 @@
            :appdb-h2       [:D]
            :appdb-mysql    [:A :E]
            :appdb-postgres [:A :E]
-           :semantic       {:keyword [:A :E], :vector []}}}
+           :semantic       {:keyword [:A :E], :vector [:C :D]}}}
  {:id     "like-escape-percent"
   :focus  "LIKE escape character and percent are both literal query text"
   :config "simple"
@@ -839,7 +834,7 @@
            :appdb-h2       [:A]
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector [:A]}}}
+           :semantic       {:keyword [], :vector [:A :B :C]}}}
  {:id     "or-only-operator"
   :focus  "operator-only or is literal for substring engines but empty for tsquery"
   :note
@@ -855,7 +850,7 @@
            :appdb-h2       [:A :B :C]
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector []}}}
+           :semantic       {:keyword [], :vector [:B]}}}
  ;; Controls: "or" and "and" as words in ordinary titles.
  ;; No document contains the word inside a longer word; see or-only-operator for that trap.
  {:id     "or-word-control"
@@ -881,7 +876,7 @@
            :appdb-h2       [:A :C]
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector []}}}
+           :semantic       {:keyword [], :vector [:A]}}}
  ;; Quoting the word makes PostgreSQL search for it instead of parsing an operator.
  ;; Substring engines search for the quote marks too, so they find nothing.
  ;; "and" behaves the same way.
@@ -896,7 +891,7 @@
            :appdb-h2       []
            :appdb-mysql    [:A :C]
            :appdb-postgres [:A :C]
-           :semantic       {:keyword [:A :C], :vector []}}}
+           :semantic       {:keyword [:A :C], :vector [:A]}}}
  ;; English, the default on an English-locale instance with a PostgreSQL app db, drops "or" as a stopword, so
  ;; PostgreSQL cannot match it even when quoted.
  {:id     "english-quoted-or-word"
@@ -910,7 +905,7 @@
            :appdb-h2       []
            :appdb-mysql    [:A :C]
            :appdb-postgres []
-           :semantic       {:keyword [], :vector []}}}
+           :semantic       {:keyword [], :vector [:A]}}}
  {:id     "field-term-agreement"
   :focus  "ordinary term matches either indexed text field"
   :note
@@ -1029,7 +1024,7 @@
            :appdb-h2       []
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector [:E]}}}
+           :semantic       {:keyword [], :vector [:A :B :E]}}}
  {:id     "vector-paraphrase"
   :focus  "a paraphrase finds nothing, though \"Monthly sales\" is in the catalogue"
   :note
@@ -1066,7 +1061,7 @@
            :appdb-h2       []
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector [:A]}}
+           :semantic       {:keyword [], :vector [:A :B :C]}}
   :comparisons
   ;; Lexical engines need the jargon word.
   [{:id      "churned-customers"
@@ -1091,7 +1086,7 @@
            :appdb-h2       []
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector [:A :B]}}
+           :semantic       {:keyword [], :vector [:A :B :D :E]}}
   :comparisons
   ;; Spelling the acronym out is exact for app-db.
   ;; It moves the vector arm toward every monthly and revenue card, so semantic does best with "MRR".
@@ -1108,7 +1103,8 @@
   :focus  "the vector arm matches a query in another language"
   :note
   ["The query shares no word or stem with any card, so lexical engines find nothing. The vector arm"
-   "returns \"Monthly sales\" at about 0.46, and \"Sales by region\" at 0.68, inside the cutoff."]
+   "returns \"Monthly sales\" at about 0.46, \"Sales by region\" at 0.68 and \"Revenue by region\" at"
+   "0.79."]
   :config "simple"
   :query  "ventas mensuales"
   :docs   {:A {:name "Sales by region"}
@@ -1121,7 +1117,7 @@
            :appdb-h2       []
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector [:A :D]}}}
+           :semantic       {:keyword [], :vector [:A :B :D]}}}
  {:id     "vector-typo"
   :focus  "the vector arm tolerates a misspelling among correct words"
   :note
@@ -1137,7 +1133,7 @@
            :appdb-h2       []
            :appdb-mysql    []
            :appdb-postgres []
-           :semantic       {:keyword [], :vector [:A :C]}}}
+           :semantic       {:keyword [], :vector [:A :B :C]}}}
  {:id     "vector-typo-alone"
   :focus  "the cutoff drops the nearest cards for a lone misspelling"
   :note
@@ -1172,7 +1168,7 @@
            :appdb-mysql    [:A :B :D]
            :appdb-postgres [:A :B :D]
            :semantic       {:keyword [:A :B :D]
-                            :vector  [:A :D]}}}
+                            :vector  [:A :B :D]}}}
  {:id     "short-word-exact"
   :focus  "a quoted short word requires a complete token"
   :note
@@ -1190,7 +1186,7 @@
            :appdb-mysql    [:A :D]
            :appdb-postgres [:A :D]
            :semantic       {:keyword [:A :D]
-                            :vector  [:A :D]}}}
+                            :vector  [:A :B :D]}}}
  {:id     "short-word-first"
   :focus  "a short non-final word stays exact"
   :note
@@ -1244,7 +1240,7 @@
            :appdb-mysql    [:A :B :C]
            :appdb-postgres [:A :B :C]
            :semantic       {:keyword [:A :B :C]
-                            :vector  []}}}
+                            :vector  [:A :B :C]}}}
  {:id     "letter-number-prefix"
   :focus  "a short mixed letter-number token"
   :note
@@ -1260,7 +1256,7 @@
            :appdb-mysql    [:A :B]
            :appdb-postgres [:A :B]
            :semantic       {:keyword [:A :B]
-                            :vector  [:A :C]}}}
+                            :vector  [:A :B :C :D]}}}
  {:id     "cjk-prefix"
   :focus  "prefix versus internal substring in Chinese text without spaces"
   :note
@@ -1278,12 +1274,12 @@
            :appdb-mysql    [:A :B :D]
            :appdb-postgres [:A :B :D]
            :semantic       {:keyword [:A :B :D]
-                            :vector  [:A :B :C :D]}}}
+                            :vector  [:A :B :C :D :E]}}}
  {:id     "cjk-exact"
   :focus  "closing quotes requires the complete Chinese token"
   :note
-  ["Closing quotes requires the entire token on appdb. The vector arm still retrieves longer titles"
-   "about orders."]
+  ["Closing quotes requires the entire token on appdb. The vector arm still retrieves every card,"
+   "including one about customers."]
   :config "simple"
   :query  "\"订单\""
   :docs   {:A {:name "订单状态"}
@@ -1296,7 +1292,7 @@
            :appdb-mysql    [:D]
            :appdb-postgres [:D]
            :semantic       {:keyword [:D]
-                            :vector  [:A :B :C :D]}}}
+                            :vector  [:A :B :C :D :E]}}}
  {:id     "version-identifier"
   :focus  "dots within a version identifier versus separate words"
   :note
@@ -1350,7 +1346,7 @@
            :appdb-mysql    [:A]
            :appdb-postgres [:A]
            :semantic       {:keyword [:A]
-                            :vector  [:A :B :C]}}}
+                            :vector  [:A :B :C :D]}}}
  {:id     "unicode-decomposed-accent"
   :focus  "decomposed accent queried against both Unicode spellings"
   :note
@@ -1367,7 +1363,7 @@
            :appdb-mysql    [:B]
            :appdb-postgres [:B]
            :semantic       {:keyword [:B]
-                            :vector  [:A :B :C]}}}
+                            :vector  [:A :B :C :D]}}}
  {:id     "unicode-apostrophe"
   :focus  "curly apostrophe versus ASCII apostrophe and separate words"
   :note

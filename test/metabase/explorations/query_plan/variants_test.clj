@@ -489,4 +489,10 @@
   (testing "and nil when the query throws, so the caller can skip caching it"
     (is (nil? (#'variants/run-top-k-discovery (mt/metadata-provider)
                                               {:id 9000113 :dataset_query {:not-a "query"}}
-                                              (category-target) category-dim 2)))))
+                                              (category-target) category-dim 2))))
+  (testing "and nil when the QP returns a failed result instead of throwing"
+    (mt/with-no-data-perms-for-all-users!
+      (mt/with-test-user :rasta
+        (is (nil? (#'variants/run-top-k-discovery (mt/metadata-provider)
+                                                  (products-count-card 9000114)
+                                                  (category-target) category-dim 2)))))))

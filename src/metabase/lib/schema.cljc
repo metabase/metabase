@@ -25,6 +25,7 @@
    [metabase.lib.schema.info :as info]
    [metabase.lib.schema.join :as join]
    [metabase.lib.schema.literal :as literal]
+   [metabase.lib.schema.mbql-clause :as mbql-clause]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.middleware-options :as lib.schema.middleware-options]
    [metabase.lib.schema.order-by :as order-by]
@@ -45,6 +46,8 @@
          metabase.lib.schema.expression.temporal/keep-me
          metabase.lib.schema.expression.window/keep-me
          metabase.lib.schema.filter/keep-me)
+
+(mbql-clause/complete-clause-schema!)
 
 (mr/def ::column-unique-key
   [:re

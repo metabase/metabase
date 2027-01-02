@@ -1145,12 +1145,21 @@
   []
   (format "ws_pcdb_%d_%s" (.getEpochSecond (java.time.Instant/now)) (u/lower-case-en (mt/random-name))))
 
+(def ^:private public-create-test-db-pattern
+  #"ws_pcdb_(\d+)_[a-z]+")
+
+(defn- public-create-test-database?
+  "Is `db-name` a temporary database created by [[workspace-public-create-other-database-live-test]]?"
+  [db-name]
+  (boolean (or (str/starts-with? db-name "ws_pc_db_")
+               (re-matches public-create-test-db-pattern db-name))))
+
 (defn- leaked-public-create-database?
   "Is `db-name` a database that an earlier run of [[workspace-public-create-other-database-live-test]] left behind?
   A `ws_pc_db_` name comes from a run whose cleanup always failed; a `ws_pcdb_` name counts once it is 3 hours old."
   [db-name]
   (or (str/starts-with? db-name "ws_pc_db_")
-      (when-let [[_ created] (re-matches #"ws_pcdb_(\d+)_[a-z]+" db-name)]
+      (when-let [[_ created] (re-matches public-create-test-db-pattern db-name)]
         (< (parse-long created)
            (- (.getEpochSecond (java.time.Instant/now)) (* 3 60 60))))))
 
@@ -1166,6 +1175,19 @@
          (catch Throwable t
            (log/warnf t "Could not drop leaked test database %s" db-name)))))
 
+(defn- check-no-public-create-excluding-peer-test-dbs!
+  "Run `redshift/check-no-public-create-in-cluster!` while skipping other runs' temporary test databases. Concurrent CI
+  jobs on the shared Redshift cluster create and drop their own temporary databases mid-check, which can otherwise make
+  a vanished peer database show up in `:unverifiable` or hold a connection that blocks the peer's `DROP DATABASE`. Our
+  own `own-db-name` and every permanent database are still checked."
+  [database conn own-db-name]
+  (let [orig-local-databases (mt/original-fn #'redshift/local-databases)]
+    (mt/with-dynamic-fn-redefs
+      [redshift/local-databases (fn [c]
+                                  (remove #(and (not= % own-db-name) (public-create-test-database? %))
+                                          (orig-local-databases c)))]
+      (#'redshift/check-no-public-create-in-cluster! database conn))))
+
 (deftest ^:synchronized workspace-public-create-other-database-live-test
   ;; a new database's `public` grants CREATE to PUBLIC by default, and every user may connect to it: init must find
   ;; it from a connection to another database
@@ -1179,7 +1201,7 @@
         (let [error (try
                       (jdbc/with-db-transaction [conn admin-spec]
                         (#'redshift/start-workspace-transaction! conn)
-                        (#'redshift/check-no-public-create-in-cluster! (mt/db) conn))
+                        (check-no-public-create-excluding-peer-test-dbs! (mt/db) conn db2-name))
                       nil
                       (catch clojure.lang.ExceptionInfo e
                         e))]
@@ -1565,6 +1587,52 @@
       (let [{:keys [error]} (mt/with-dynamic-fn-redefs [redshift/do-in-other-database (constantly [])]
                               (run-with-fake-jdbc answer init!))]
         (is (nil? error))))))
+
+(deftest workspace-public-create-other-database-test-skips-peer-test-dbs-test
+  (let [own-db    "ws_pcdb_1798630465_ownrandomnameaaaaaaa"
+        peer-db   "ws_pcdb_1798630460_ayvrzyrspbmjjpnlmdff"
+        legacy-db "ws_pc_db_legacyrandomnameaaaaaa"
+        answer    (answer-with {"SELECT current_database()" [{:db "testdb"}]
+                                "svv_redshift_databases"    [{:database_name "dev"}
+                                                             {:database_name legacy-db}
+                                                             {:database_name "testdb"}
+                                                             {:database_name peer-db}
+                                                             {:database_name own-db}]})]
+    (testing "skips concurrent runs' temporary databases without connecting to them"
+      (log.capture/with-log-messages-for-level [_messages [metabase.driver.redshift :warn]]
+        (let [checked             (atom [])
+              {:keys [log error]} (mt/with-dynamic-fn-redefs
+                                    [redshift/do-in-other-database
+                                     (fn [_database db _f]
+                                       (swap! checked conj db)
+                                       (cond
+                                         (= db own-db) ["public"]
+                                         (= db "dev")  []
+                                         :else         (throw (java.sql.SQLException.
+                                                               (format "FATAL: database \"%s\" does not exist" db)
+                                                               "3D000"))))]
+                                    (run-with-fake-jdbc
+                                     answer
+                                     #(check-no-public-create-excluding-peer-test-dbs! {:id 1} {:connection nil} own-db)))]
+          (is (some (fn [[kind sql]] (and (= :query kind) (str/includes? sql "WHERE database_type = 'local'"))) log))
+          (is (= ["dev" own-db] @checked))
+          (is (=? {:status-code 412, :schemas [(str own-db ".public")], :unverifiable []} (ex-data error)))
+          (is (str/includes? (ex-message error)
+                             (format "`REVOKE CREATE ON SCHEMA \"public\" FROM PUBLIC;` in database \"%s\"" own-db))))))
+    (testing "still checks permanent databases and our own test database"
+      (doseq [failing-db ["dev" own-db]]
+        (testing failing-db
+          (log.capture/with-log-messages-for-level [_messages [metabase.driver.redshift :warn]]
+            (let [{:keys [error]} (mt/with-dynamic-fn-redefs
+                                    [redshift/do-in-other-database
+                                     (fn [_database db _f]
+                                       (if (= db failing-db)
+                                         (throw (java.sql.SQLException. "connection refused" "08001"))
+                                         (if (= db own-db) ["public"] [])))]
+                                    (run-with-fake-jdbc
+                                     answer
+                                     #(check-no-public-create-excluding-peer-test-dbs! {:id 1} {:connection nil} own-db)))]
+              (is (=? {:status-code 412, :unverifiable [failing-db]} (ex-data error))))))))))
 
 (deftest ^:parallel workspace-public-create-error-test
   (testing "no finding, no error"

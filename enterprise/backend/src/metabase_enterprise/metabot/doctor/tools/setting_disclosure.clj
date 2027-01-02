@@ -149,7 +149,6 @@
    :metabot-name                                       :show
    :metabot-nlq-system-prompt                          :withheld
    :metabot-quota-reached-message                      :withheld
-   :metabot-slack-signing-secret                       :secret
    :metabot-sql-system-prompt                          :withheld
    :metaplow-url                                       :show
    :mfa-challenge-signing-key                          :secret
@@ -207,13 +206,11 @@
    ;; Unsubscribe links are signed with it.
    :site-uuid-for-unsubscribing-url                    :secret
    :site-uuid-for-version-info-fetching                :withheld
-   :slack-app-token                                    :secret
    :slack-bug-report-channel                           :show
    :slack-cached-channels-and-usernames                :withheld
    :slack-connect-attribute-team-id                    :show
    :slack-connect-authentication-mode                  :show
    :slack-connect-client-id                            :show
-   :slack-connect-client-secret                        :secret
    :slack-files-channel                                :show
    :snowplow-url                                       :show
    :source-address-header                              :show

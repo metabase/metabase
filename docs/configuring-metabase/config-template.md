@@ -348,6 +348,7 @@ config:
     scim-enabled: null
     sdk-encryption-validation-key: null
     search-language: null
+    search-reindex-timeout-minutes: 60
     search-typeahead-enabled: true
     send-new-sso-user-admin-email?: null
     session-cookie-samesite: lax

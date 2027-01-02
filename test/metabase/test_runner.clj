@@ -23,6 +23,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.test.initialize :as initialize]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.test.util.schema-registry :as test.schema-registry]
    [metabase.util :as u]
    [metabase.util.date-2]
    [metabase.util.i18n.impl]
@@ -190,7 +191,10 @@
 
 ;; runs once at runner startup before any tests execute, so the thread-safety naming rule is moot
 #_{:clj-kondo/ignore [:metabase/test-helpers-use-non-thread-safe-functions]}
-(defn- initialize-all-fixtures []
+(defn- initialize-all-fixtures [runner]
+  ;; not at the REPL, where loading a namespace again redefines its schemas
+  (when (= runner :cli)
+    (test.schema-registry/refuse-redefining!))
   (let [steps (initialize/all-components)]
     (analytics.core/setup!)
     (log/info "Initialized prometheus collector")
@@ -225,11 +229,11 @@
 (defn find-and-run-tests-repl
   "Find and run tests from the REPL."
   [options]
-  (initialize-all-fixtures)
+  (initialize-all-fixtures :repl)
   (hawk/find-and-run-tests-repl (parse-options options)))
 
 (defn find-and-run-tests-cli
   "Entrypoint for `clojure -X:test`."
   [options]
-  (initialize-all-fixtures)
+  (initialize-all-fixtures :cli)
   (hawk/find-and-run-tests-cli (parse-options options)))

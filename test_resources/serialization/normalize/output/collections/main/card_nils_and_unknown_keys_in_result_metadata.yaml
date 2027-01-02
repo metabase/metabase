@@ -124,7 +124,6 @@ result_metadata:
   settings:
     card.title: null
     click_behavior: null
-    column_settings: null
     funnel.dimension: null
     funnel.metric: null
     funnel.rows: null

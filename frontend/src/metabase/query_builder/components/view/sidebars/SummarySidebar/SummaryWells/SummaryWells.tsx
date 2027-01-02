@@ -22,9 +22,15 @@ import type {
   SummaryFieldSection,
   SummaryQueryChangeOptions,
   SummaryValueItem,
+  SummaryWellFunctions,
   SummaryWellId,
 } from "../types";
-import { canDropOnWell, getWellFieldSections } from "../utils";
+import {
+  canDropOnWell,
+  getColumnFunctionItems,
+  getFunctionFieldSections,
+  getWellFieldSections,
+} from "../utils";
 
 import { DimensionChip } from "./DimensionChip";
 import {
@@ -94,6 +100,14 @@ export function SummaryWells({
     () => getWellFieldSections(sections, "values"),
     [sections],
   );
+  const valueFunctions = useMemo(
+    (): SummaryWellFunctions => ({
+      items: getColumnFunctionItems(query, stageIndex),
+      getSections: (operator) =>
+        getFunctionFieldSections(query, stageIndex, valueSections, operator),
+    }),
+    [query, stageIndex, valueSections],
+  );
   const dimensionSections = useMemo(
     () => getWellFieldSections(sections, "columns"),
     [sections],
@@ -135,6 +149,7 @@ export function SummaryWells({
           formulaInput={formulaInputs?.values}
           formulaGenerator={formulaGenerator}
           sections={valueSections}
+          functions={valueFunctions}
           hasItems={valueItems.length > 0}
           autoFocus
           onPick={(field) => onPick("values", field)}

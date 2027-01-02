@@ -106,6 +106,13 @@
   [request]
   (some-> request (get-in [:headers "x-metabase-embedded"]) Boolean/parseBoolean))
 
+(defn login-session?
+  "Whether a login session authenticated `request`, rather than an API key, a bearer token, a full-app embedding session
+  or nothing."
+  [request]
+  (boolean (and (:metabase/authed-session-key-hash request)
+                (not= :full-app-embed (:metabase-session-type request)))))
+
 (defn referer
   "The `Referer` header from a Ring `request`, or nil. Best-effort — browsers may strip it under
   `Referrer-Policy: no-referrer` or cross-origin restrictions."

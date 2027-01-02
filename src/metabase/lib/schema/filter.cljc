@@ -5,7 +5,6 @@
   (:require
    [metabase.lib.schema.common :as common]
    [metabase.lib.schema.expression :as expression]
-   [metabase.lib.schema.id :as id]
    [metabase.lib.schema.literal :as literal]
    [metabase.lib.schema.mbql-clause :as mbql-clause]
    [metabase.lib.schema.temporal-bucketing :as temporal-bucketing]
@@ -180,16 +179,6 @@
    #_bucket        [:ref ::temporal-bucketing/unit.date-time.interval]
    #_offset-value  :int
    #_offset-bucket [:ref ::temporal-bucketing/unit.date-time.interval]])
-
-;; segments are guaranteed to return valid filter clauses and thus booleans, right?
-(mbql-clause/define-mbql-clause :segment :- :type/Boolean
-  [:tuple
-   [:= {:decode/normalize common/normalize-keyword} :segment]
-   ::common/options
-   [:multi
-    {:dispatch string?}
-    [true  ::common/non-blank-string]
-    [false ::id/segment]]])
 
 (mr/def ::operator
   [:map {:closed true}

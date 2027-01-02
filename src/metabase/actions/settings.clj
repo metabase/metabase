@@ -72,4 +72,4 @@
   :type             :boolean
   :visibility       :public
   :database-local   :only
-  :export?          true)
+  :export?          false)

@@ -8,10 +8,12 @@
    [medley.core :as m]
    [metabase.appearance.core :as appearance]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.channel.settings :as channel.settings]
    [metabase.driver.h2 :as h2]
    [metabase.login-history.db :as login-history.db]
    [metabase.request.core :as request]
    [metabase.request.settings :as request.settings]
+   [metabase.server.settings :as server.settings]
    [metabase.session.api :as api.session]
    [metabase.session.models.session :as session]
    [metabase.settings.core :as setting :refer [defsetting]]
@@ -20,7 +22,7 @@
    [metabase.sso.ldap :as ldap]
    [metabase.sso.ldap-test-util :as ldap.test]
    [metabase.sso.ldap.default-implementation]
-   [metabase.sso.settings]
+   [metabase.sso.settings :as sso.settings]
    [metabase.test :as mt]
    [metabase.test.data.users :as test.users]
    [metabase.test.fixtures :as fixtures]
@@ -467,7 +469,7 @@
         (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
                                     (let [orig (mt/original-fn #'api.session/forgot-password-impl)]
                                       (fn [& args] (u/deref-with-timeout (apply orig args) 1000)))
-                                    metabase.sso.settings/sso-source-enabled? (constantly false)]
+                                    sso.settings/sso-source-enabled? (constantly false)]
           (mt/with-temp [:model/User sso-user {:first_name "sso"
                                                :last_name  "user"
                                                :email      (str (name sso-source) "-user@example.com")
@@ -488,7 +490,7 @@
         (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
                                     (let [orig (mt/original-fn #'api.session/forgot-password-impl)]
                                       (fn [& args] (u/deref-with-timeout (apply orig args) 1000)))
-                                    metabase.sso.settings/sso-source-enabled? (fn [src] (= (keyword src) sso-source))]
+                                    sso.settings/sso-source-enabled? (fn [src] (= (keyword src) sso-source))]
           (mt/with-temp [:model/User sso-user {:first_name "sso"
                                                :last_name  "user"
                                                :email      (str (name sso-source) "-user@example.com")
@@ -1054,6 +1056,50 @@
       (is (= nil
              (-> (mt/client :get 200 "session/properties" (mt/user->credentials :rasta))
                  keys #{:premium-embedding-token}))))))
+
+(def ^:private slack-secret-keys
+  #{:slack-app-token :metabot-slack-signing-secret :slack-connect-client-secret})
+
+(def ^:private stored-slack-app-token "test-slack-app-token-781236542736-GkwFDQoHqzXDVsC6")
+
+(deftest properties-skip-slack-secrets-test
+  (mt/with-temporary-raw-setting-values [slack-app-token              stored-slack-app-token
+                                         metabot-slack-signing-secret "8f742231b10e8888abcd99yyyzzz85a5"
+                                         slack-connect-client-secret  "1234567890abcdef1234567890abcdef"]
+    (testing "GET /session/properties leaves the Slack secrets out"
+      (testing "for an admin"
+        (let [props (mt/user-http-request :crowberto :get 200 "session/properties")]
+          (is (empty? (filter slack-secret-keys (keys props))))
+          (is (true? (:slack-configured? props)))))
+      (testing "for a settings manager"
+        (mt/with-dynamic-fn-redefs [metabase.settings.models.setting/has-advanced-setting-access? (constantly true)]
+          (let [props (mt/user-http-request :lucky :get 200 "session/properties")]
+            (is (empty? (filter slack-secret-keys (keys props))))
+            (is (true? (:slack-configured? props)))))))
+    (testing "the bootstrapped page settings leave the Slack secrets out"
+      (is (empty? (filter slack-secret-keys
+                          (keys (setting/user-readable-values-map
+                                 #{:public :authenticated :settings-manager :admin-write-authed-read :admin}))))))
+    (testing "Backend code still reads the stored secrets"
+      (is (= stored-slack-app-token
+             (channel.settings/unobfuscated-slack-app-token)))
+      (is (= "8f742231b10e8888abcd99yyyzzz85a5"
+             (server.settings/unobfuscated-metabot-slack-signing-secret)))
+      (is (= "1234567890abcdef1234567890abcdef"
+             (sso.settings/unobfuscated-slack-connect-client-secret)))))
+  (testing "metabot-slack-configured? tells an admin whether all three Metabot Slack credentials are stored"
+    (mt/with-temporary-raw-setting-values [slack-connect-client-id      "123.456"
+                                           slack-connect-client-secret  "1234567890abcdef1234567890abcdef"
+                                           metabot-slack-signing-secret "8f742231b10e8888abcd99yyyzzz85a5"]
+      (is (true? (:metabot-slack-configured? (mt/user-http-request :crowberto :get 200 "session/properties")))))
+    (mt/with-temporary-raw-setting-values [slack-connect-client-id      "123.456"
+                                           slack-connect-client-secret  nil
+                                           metabot-slack-signing-secret "8f742231b10e8888abcd99yyyzzz85a5"]
+      (is (false? (:metabot-slack-configured? (mt/user-http-request :crowberto :get 200 "session/properties"))))))
+  (testing "slack-configured? is false for a settings manager when no token is stored"
+    (mt/with-temporary-raw-setting-values [slack-app-token nil]
+      (mt/with-dynamic-fn-redefs [metabase.settings.models.setting/has-advanced-setting-access? (constantly true)]
+        (is (false? (:slack-configured? (mt/user-http-request :lucky :get 200 "session/properties"))))))))
 
 (deftest properties-skip-include-in-list?=false
   (testing "GET /session/properties"

@@ -21,6 +21,7 @@
    [metabase.metabot.tools.charts.edit :as edit-chart-tools]
    [metabase.metabot.tools.charts.fit :as fit]
    [metabase.metabot.tools.construct :as construct]
+   [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.shared.instructions :as instructions]
@@ -288,8 +289,7 @@
   (let [orders-count (lib/aggregate (lib/query meta/metadata-provider (meta/table-metadata :orders)) (lib/count))
         failure      (fn [& message]
                        {:output (str (apply str message)
-                                     "\nTo keep this chart type, call `construct_notebook_query` with a query that "
-                                     "returns the columns it needs.")
+                                     "\nTo keep this chart type, use a query that returns the columns it needs.")
                         :error  {:class :recoverable :code ::fit/incompatible-chart-type}})
         line-failure (failure "Chart type \"line\" can't show this query's columns. It needs 1 or 2 columns to group "
                               "by and at least 1 number to measure. The query returns 1 column: 0 to group by and 1 "
@@ -445,3 +445,14 @@
               (invoke "edit_chart"
                       (assoc chart-args :chart_id "c-1" :new_viz_settings {:chart_type "pie"})
                       {}))))))
+
+(deftest ^:parallel edit-chart-description-keeps-must-stay-text-test
+  (testing "The description of `edit_chart` says what cannot change and what to keep."
+    (let [description (:description (tools.core/declaration metabot.tools/edit-chart-tool))]
+      (doseq [text ["Only the type can be set"
+                    "not the data, colors, labels"
+                    "The result is a new chart without the old chart's custom colors or settings"
+                    "Keep the chart's title and description"
+                    "if the chart is saved"]]
+        (testing text
+          (is (str/includes? description text)))))))

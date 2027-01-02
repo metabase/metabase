@@ -91,7 +91,7 @@
   Primarily used in test to disable retired setting check."
   false)
 
-(declare admin-writable-site-wide-settings get-value-of-type set-value-of-type!)
+(declare get-value-of-type set-value-of-type!)
 
 (methodical/defmethod t2/table-name :model/Setting [_model] :setting)
 
@@ -99,17 +99,6 @@
   (derive :metabase/model))
 
 (methodical/defmethod t2/primary-keys :model/Setting [_model] [:key])
-
-(declare export?)
-
-(defn exportable-settings
-  "The site-wide settings an admin can write, that serialization exports, as `{:key :value}` maps with string values:
-  the ones whose value isn't set by an environment variable."
-  []
-  (for [{:keys [key value is_env_setting]} (admin-writable-site-wide-settings
-                                            :getter (partial get-value-of-type :string))
-        :when (and (export? key) (not is_env_setting))]
-    {:key key :value value}))
 
 (defn- export-keys
   "Exports the keys of Settings as strings."
@@ -1494,7 +1483,9 @@
 
   ###### `:export?`
 
-  Whether this Setting is included when producing a serializing settings export.
+  Whether this Setting is included in the `settings.yaml` of a serialization export, and whether an import sets it.
+  See [[unexportable-reason]] for the other conditions.
+  It does not apply to Database-local values: the export of their Database decides which of those to include.
 
   ###### `:getter`
 
@@ -1698,10 +1689,17 @@
 (defn- set-via-env-var? [setting]
   (some? (env-var-value setting)))
 
-(defn export?
-  "Whether the Setting with `setting-name` should be exported."
-  [setting-name]
-  (:export? (core/get @registered-settings (keyword setting-name))))
+(defn unexportable-reason
+  "Why a serialization export never contains the setting, as text for a log message, or nil when it can contain it.
+  An export also leaves out a value that an environment variable sets, which this does not check.
+  Resolves a name the way a write does, so a snake_case or deprecated name is the setting it names.
+  Throws for an unknown setting."
+  [setting-definition-or-name]
+  (let [setting (resolve-setting setting-definition-or-name)]
+    (cond
+      (= (:visibility setting) :internal)      "it is internal"
+      (not (:export? setting))                 "it is not exported"
+      (not (allows-site-wide-values? setting)) "it has no site-wide value")))
 
 (defn- user-facing-info
   [{:keys [default description], k :name, :as setting} & {:as options}]
@@ -1772,23 +1770,17 @@
               (:include-in-list? setting)))
        options))))
 
-(defn admin-writable-site-wide-settings
-  "Returns a sequence of site-wide Settings maps, similar to [[writable-settings]]. However, this function
-  excludes User-local Settings in addition to Database-local Settings. Settings that are optionally user-local will
-  be included with their site-wide value, if a site-wide value is set.
-
-  `options` are passed to [[user-facing-value]].
-
-  This is used in [[metabase-enterprise.serialization.dump/dump-settings]] to serialize site-wide Settings."
-  [& {:as options}]
+(defn exportable-settings
+  "The settings that serialization exports, as `{:key :value}` maps with string values.
+  Leaves out those with an [[unexportable-reason]], and those whose value an environment variable sets."
+  []
   ;; ignore User-local and Database-local values
-  (binding [*user-local-values* (delay (atom nil))
+  (binding [*user-local-values*     (delay (atom nil))
             *database-local-values* nil]
-    (user-facing-settings-matching
-     (fn [setting]
-       (and (not= (:visibility setting) :internal)
-            (allows-site-wide-values? setting)))
-     options)))
+    (into []
+          (comp (remove :is_env_setting)
+                (map #(select-keys % [:key :value])))
+          (user-facing-settings-matching (comp nil? unexportable-reason) {:getter (partial get-value-of-type :string)}))))
 
 (defn can-read-setting?
   "Returns true if a setting can be read according to the provided set of `allowed-visibilities`, and false otherwise.

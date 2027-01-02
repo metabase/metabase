@@ -179,7 +179,7 @@
                                         {:type :tool-input :id "msg-1-call-1" :function "load_skill"
                                          :arguments {:ids ["construct-notebook-query-core"]}}
                                         {:type :tool-input :id "msg-1-call-2" :function "load_skill"
-                                         :arguments {:ids ["edit-chart"]}}])
+                                         :arguments {:ids ["write-dashboard"]}}])
                 (answer "msg-2" "There are 18,760 orders.")]}
    {:message  "And last month?"
     :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
@@ -546,7 +546,7 @@
 
 (def ^:private denied-skill-message
   "The `:user-message` of the call that fails in [[terminal-error-turns]]."
-  "You can't load the chart instructions here.")
+  "You can't load the dashboard instructions here.")
 
 (def ^:private terminal-error-turns
   "Two turns. The one LLM call of the first turn calls `load_skill` twice, in parallel. The second call fails with an
@@ -557,7 +557,7 @@
                                       {:type :tool-input :id "msg-1-call-1" :function "load_skill"
                                        :arguments {:ids ["construct-notebook-query-core"]}}
                                       {:type :tool-input :id "msg-1-call-2" :function "load_skill"
-                                       :arguments {:ids ["edit-chart"]}}])}
+                                       :arguments {:ids ["write-dashboard"]}}])}
    {:message  "And last month?"
     :context  {:current_time_with_timezone "2026-10-20T10:05:00+00:00"}
     :response (answer "msg-2" "Last month there were 1,412.")}])
@@ -567,7 +567,7 @@
   (let [get-skill  (mt/original-fn #'skills/get-skill-by-id-string)
         requests   (mt/with-dynamic-fn-redefs [skills/get-skill-by-id-string
                                                (fn [id]
-                                                 (if (= "edit-chart" id)
+                                                 (if (= "write-dashboard" id)
                                                    (tools/unrecoverable! ::denied {:user-message denied-skill-message})
                                                    (get-skill id)))]
                      (run-turns! terminal-error-turns))
@@ -930,27 +930,31 @@
   (let [table (t2/select-one :model/Table :id (mt/id :orders))]
     [(t2/select-one-fn :name :model/Database :id (mt/id)) (:schema table) (:name table)]))
 
-(defn- build-orders-by-month
-  "A response that calls `construct_notebook_query` for the count of ORDERS by month of CREATED_AT, as a line chart."
-  [id]
+(defn- orders-by-month-query
+  "The count of ORDERS by month of CREATED_AT, as the LLM writes the `query` of a tool call."
+  []
   (let [orders (orders-fk)]
-    (mut/mock-llm-response
-     [{:type :start :id id}
-      {:type      :tool-input
-       :id        "call-construct"
-       :function  "construct_notebook_query"
-       :arguments {:reasoning     "The user wants the number of orders in each month."
-                   :query         {:lib/type "mbql/query"
-                                   :database (first orders)
-                                   :stages   [{:lib/type     "mbql.stage/mbql"
-                                               :source-table orders
-                                               :aggregation  [["count" {}]]
-                                               :breakout     [["field" {"temporal-unit" "month"}
-                                                               (conj orders "CREATED_AT")]]}]}
-                   :title         "Orders by month"
-                   :description   "The number of orders in each month."
-                   :visualization {:chart_type "line"}
-                   :show_chart    true}}])))
+    {:lib/type "mbql/query"
+     :database (first orders)
+     :stages   [{:lib/type     "mbql.stage/mbql"
+                 :source-table orders
+                 :aggregation  [["count" {}]]
+                 :breakout     [["field" {"temporal-unit" "month"} (conj orders "CREATED_AT")]]}]}))
+
+(defn- build-orders-by-month
+  "A response that calls `construct_notebook_query` for the [[orders-by-month-query]], as a line chart."
+  [id]
+  (mut/mock-llm-response
+   [{:type :start :id id}
+    {:type      :tool-input
+     :id        "call-construct"
+     :function  "construct_notebook_query"
+     :arguments {:reasoning     "The user wants the number of orders in each month."
+                 :query         (orders-by-month-query)
+                 :title         "Orders by month"
+                 :description   "The number of orders in each month."
+                 :visualization {:chart_type "line"}
+                 :show_chart    true}}]))
 
 (defn- build-turn
   "A first turn in which the LLM builds the count of ORDERS by month, and then answers. `context` is the turn's."
@@ -1091,6 +1095,29 @@
   [id function arguments]
   (mut/mock-llm-response [{:type :start :id id}
                           {:type :tool-input :id id :function function :arguments arguments}]))
+
+(deftest later-turn-names-the-chart-after-run-query-ran-its-query-again-test
+  (let [built    (atom nil)
+        requests (run-turns! [(assoc (build-turn)
+                                     :responses [(build-orders-by-month "msg-1-call")
+                                                 (tool-call "msg-1-run" "run_query" {:query (orders-by-month-query)})
+                                                 (answer "msg-1" "Here is the chart.")])
+                              {:message  "Make it a bar chart."
+                               :context  (viewing-the-built-chart {:built        built
+                                                                   :item-id      (str (random-uuid))
+                                                                   :display-type "line"})
+                               :response (answer "msg-2" "Done.")}])
+        [chart-id query-id] @built
+        run-id   (some #(when (= :tool-output (:type %))
+                          (second (re-find #"^<query_results query_id=\"([^\"]+)\"" (:output (:result %)))))
+                       (:input (last requests)))
+        message  (last (user-messages (last requests)))]
+    (testing "precondition: the run stored the query again, under a second ID"
+      (is (string? run-id))
+      (is (not= query-id run-id)))
+    (testing "the next turn names the chart on screen, with the query that it shows"
+      (is (str/includes? message (built-chart-line chart-id "line" query-id)))
+      (is (not (query-text? message))))))
 
 (deftest next-turn-tools-use-the-short-line-ids-test
   (mt/with-model-cleanup [:model/Card]

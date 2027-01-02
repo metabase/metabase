@@ -25,16 +25,17 @@
 
 (deftest describe-fields-sync-with-composite-pks-test
   (testing "Make sure syncing a table that has a composite pks works"
-    (mt/test-driver (mt/normal-drivers-with-feature :describe-fields)
+    (mt/test-drivers (mt/normal-driver-select {:+features [:describe-fields :metadata/key-constraints]})
       (mt/dataset dataset-definition-test/composite-pk
         (let [songs (t2/select-one :model/Table :id (mt/id :songs))
-              fk-metadata (driver/describe-fields driver/*driver* (lib.metadata/database (mt/metadata-provider))
-                                                  :table-names [(:name songs)]
-                                                  :schema-names [(:schema songs)])]
-          (is (= #{{:name "song_id", :pk? true} {:name "artist_id", :pk? true}}
+              fields (driver/describe-fields driver/*driver* (lib.metadata/database (mt/metadata-provider))
+                                             :table-names [(:name songs)]
+                                             :schema-names [(:schema songs)])]
+          (is (= #{{:name (mt/format-name "song_id"), :pk? true}
+                   {:name (mt/format-name "artist_id"), :pk? true}}
                  (into #{}
                        (map #(select-keys % [:name :pk?]))
-                       fk-metadata))))))))
+                       fields))))))))
 
 (deftest ^:parallel table-rows-sample-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})

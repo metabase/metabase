@@ -277,7 +277,8 @@ function metricDimensionKey(query: ExplorationQuery): MetricDimensionKey {
 
 // Variant pages (hour-of-day, top-n, etc.) are bonus charts, not research-plan
 // rows. If the planned default for the same metric+dimension exists, hide a
-// failed variant rather than showing an error the user didn't ask for.
+// failed variant rather than showing an error the user didn't ask for. A variant
+// with at least one usable chart stays.
 function shouldOmitFailedVariantPage(
   queries: ExplorationQuery[],
   status: ExplorationQueryStatus,
@@ -287,8 +288,12 @@ function shouldOmitFailedVariantPage(
     return false;
   }
   const query = queries[0];
+  const hasUsableChart = queries.some(
+    (q) => q.status === "done" && q.row_count !== 0,
+  );
   return (
     query != null &&
+    !hasUsableChart &&
     query.query_type !== "default" &&
     defaultCombos.has(metricDimensionKey(query))
   );

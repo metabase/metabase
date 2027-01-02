@@ -26,7 +26,12 @@ export type SummaryQueryChangeOptions = {
 
 export type SummaryField =
   | { kind: "count" }
-  | { kind: "column"; column: Lib.ColumnMetadata }
+  | {
+      kind: "column";
+      column: Lib.ColumnMetadata;
+      /** The function Summarize by applies to the column, instead of its default one. */
+      operator?: Lib.AggregationOperator;
+    }
   | { kind: "metric"; metric: Lib.MetricMetadata }
   | { kind: "measure"; measure: Lib.MeasureMetadata };
 
@@ -35,6 +40,20 @@ export type SummaryFieldItem = {
   name: string;
   icon: IconName;
   field: SummaryField;
+};
+
+/** An aggregation function that takes a column, offered by the Summarize by typeahead. */
+export type SummaryFunctionItem = {
+  /** The short name of the operator, such as `avg`. The typeahead matches it too. */
+  key: string;
+  name: string;
+  operator: Lib.AggregationOperator;
+};
+
+/** The functions that a well offers, and the columns that each one takes. */
+export type SummaryWellFunctions = {
+  items: SummaryFunctionItem[];
+  getSections: (operator: Lib.AggregationOperator) => SummaryFieldSection[];
 };
 
 export type SummaryFieldSection = {

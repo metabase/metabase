@@ -889,6 +889,14 @@
           (is (api/update-check google {:email (:email google)}))
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You don't have permissions to do that."
                                 (api/update-check google {:email "changed@example.com"})))))
+      (testing "a user of any other SSO source, known or not, does not change their own email"
+        (mt/with-current-user google-id
+          (doseq [sso-source [:ldap :jwt :saml :oidc :slack :scim :some-future-source]
+                  :let       [user (assoc google :sso_source sso-source)]]
+            (testing sso-source
+              (is (api/update-check user {:email (:email user)}))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You don't have permissions to do that."
+                                    (api/update-check user {:email "changed@example.com"})))))))
       (testing "a user selected without its SSO source does not change their email"
         (mt/with-current-user google-id
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You don't have permissions to do that."
@@ -1123,3 +1131,31 @@
         (perms-group-membership/remove-users-from-groups! [user-id] [(perms-group/admin)])
         (is (false? (t2/select-one-fn :is_superuser :model/User :id user-id)))
         (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id)))))))
+
+(deftest visible-user-ids-test
+  (mt/when-ee-evailable
+   (mt/with-premium-features #{:email-restrict-recipients}
+     (mt/with-temp [:model/User                       {caller-id :id}   {}
+                    :model/User                       {sharing-id :id}  {}
+                    :model/User                       {other-id :id}    {}
+                    :model/User                       {inactive-id :id} {:is_active false}
+                    :model/User                       {loner-id :id}    {}
+                    :model/PermissionsGroup           {group-id :id}    {}
+                    :model/PermissionsGroupMembership _                 {:user_id caller-id, :group_id group-id}
+                    :model/PermissionsGroupMembership _                 {:user_id sharing-id, :group_id group-id}
+                    :model/PermissionsGroupMembership _                 {:user_id inactive-id, :group_id group-id}]
+       (let [ids      #{caller-id sharing-id other-id inactive-id loner-id Integer/MAX_VALUE}
+             visible  (fn [user-id visibility]
+                        (mt/with-temporary-setting-values [user-visibility visibility]
+                          (mt/with-current-user user-id
+                            (user/visible-user-ids ids))))]
+         (is (= #{caller-id sharing-id other-id loner-id} (visible caller-id :all)))
+         (is (= #{caller-id sharing-id} (visible caller-id :group)))
+         (is (= #{caller-id} (visible caller-id :none)))
+         (testing "a user in no group but All Users sees only themselves, not everyone"
+           (is (= #{loner-id} (visible loner-id :group))))
+         (testing "the setting doesn't narrow what a superuser sees"
+           (is (= #{caller-id sharing-id other-id loner-id} (visible (mt/user->id :crowberto) :none))))
+         (testing "no ids match no users"
+           (mt/with-current-user caller-id
+             (is (= #{} (user/visible-user-ids #{}))))))))))

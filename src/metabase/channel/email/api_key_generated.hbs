@@ -1,0 +1,20 @@
+{{> _header }}
+  <p>
+    <strong>{{payload.event_info.actor}}</strong> {{payload.event_info.action}} the API key
+    <strong>{{payload.event_info.key-name}}</strong> on <strong>{{context.site_name}}</strong>.
+  </p>
+  <p>
+    {{#if payload.event_info.group-name}}
+      <strong>Permission group</strong> {{payload.event_info.group-name}}<br>
+    {{/if}}
+    <strong>Time</strong> {{payload.event_info.timestamp}}
+    {{#if payload.event_info.ip-address}}<br><strong>Source IP</strong> {{payload.event_info.ip-address}}{{/if}}
+  </p>
+  <p>
+    If you expected this change, no action is needed.
+    Otherwise, delete the key and review the account that made the change.
+  </p>
+  <a style="{{context.style.button}}" href="{{context.site_url}}/admin/settings/authentication/api-keys">
+    Manage API keys
+  </a>
+{{> _footer }}

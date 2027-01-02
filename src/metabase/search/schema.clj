@@ -14,7 +14,9 @@
 (mr/def ::rebuild-context
   [:map {:closed true}
    [:coordinate ::index-coordinate]
-   [:table :keyword]])
+   [:table :keyword]
+   ;; The app DB's time before the destination could be written to, see `metabase.search.appdb.index/rebuild-context`.
+   [:since {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]])
 
 (mr/def ::document-source
   [:maybe [:or (ms/InstanceOfClass clojure.lang.IReduceInit)
@@ -22,21 +24,22 @@
 
 (def ^:private properties
   "The schema of each property of a SearchIndexMetadata."
-  {:id         ms/PositiveInt
-   :engine     [:or :keyword :string]
-   :version    :string
-   :index_name :string
-   :status     [:or :keyword :string]
-   :created_at ms/TemporalInstant
-   :updated_at ms/TemporalInstant
-   :lang_code  :string})
+  {:id           ms/PositiveInt
+   :engine       [:or :keyword :string]
+   :version      :string
+   :index_name   :string
+   :status       [:or :keyword :string]
+   :created_at   ms/TemporalInstant
+   :updated_at   ms/TemporalInstant
+   :completed_at ms/TemporalInstant
+   :lang_code    :string})
 
 (mr/def ::search-index-metadata.update
   "A SearchIndexMetadata by its `id` with the columns to change, each optional."
   (mu/map-of
    properties
    {:required [:id]
-    :optional [:engine :version :index_name :status :created_at :updated_at :lang_code]}))
+    :optional [:engine :version :index_name :status :created_at :updated_at :completed_at :lang_code]}))
 
 (mr/def ::search-index-metadata.create
   "What creating a SearchIndexMetadata takes: the columns of an update without the `:id` and the timestamps, and the

@@ -45,6 +45,13 @@
                       ::models.notification/CreateNotificationRecipientParams)
    {:with-id? false}))
 
+(mr/def ::SendNotificationParams
+  "Notification schema for a send request. The `:id`, when there is one, is of the saved notification that the body is
+  an edit of: only the permission check uses it."
+  [:merge
+   [:map {:closed true} [:id {:optional true} ms/PositiveInt]]
+   ::CreateNotificationParams])
+
 (mr/def ::NotificationApiUpdateInput
   "Notification schema for an update request, restricted to what an update writes. On PUT
   the URL, not the body, identifies the target (RFC 9110 §9.3.4), so a client-sent id is stripped."
@@ -110,6 +117,11 @@
       api/check-404
       models.notification/hydrate-notification))
 
+(defn- redact-recipient-details
+  "The hydrated `notification` as an endpoint returns it to the current user."
+  [notification]
+  (first (models.notification/redact-recipient-details [notification])))
+
 (defn- card-notification?
   [notification]
   (= :notification/card (:payload_type notification)))
@@ -151,12 +163,13 @@
     [:card_id                 {:optional true} ms/PositiveInt]
     [:include_inactive        {:optional true} ms/BooleanValue]
     [:payload_type            {:optional true} [:maybe (into [:enum] models.notification/notification-types)]]]]
-  (list-notifications {:creator_id              creator_id
-                       :recipient_id            recipient_id
-                       :creator_or_recipient_id creator_or_recipient_id
-                       :card_id                 card_id
-                       :include_inactive        include_inactive
-                       :payload_type            payload_type}))
+  (models.notification/redact-recipient-details
+   (list-notifications {:creator_id              creator_id
+                        :recipient_id            recipient_id
+                        :creator_or_recipient_id creator_or_recipient_id
+                        :card_id                 card_id
+                        :include_inactive        include_inactive
+                        :payload_type            payload_type})))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -166,7 +179,8 @@
   "Get a notification by id."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (-> (get-notification id)
-      api/read-check))
+      api/read-check
+      redact-recipient-details))
 
 (defn- email-recipients
   "The user and raw-value recipients of the email handlers of `notification`."
@@ -229,12 +243,13 @@
 (api.macros/defendpoint :post "/" :- ::models.notification/FullyHydratedNotification
   "Create a new notification, return the created notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (create-notification!
-   (-> body
-       (update :payload_type keyword)
-       (assoc :creator_id api/*current-user-id*)
-       (assoc-in [:payload :disable_links]
-                 (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))))
+  (redact-recipient-details
+   (create-notification!
+    (-> body
+        (update :payload_type keyword)
+        (assoc :creator_id api/*current-user-id*)
+        (assoc-in [:payload :disable_links]
+                  (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))))))
 
 (defn- notify-notification-updates!
   "Send notification emails based on changes between updated and existing notification"
@@ -316,7 +331,7 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query
    body :- ::NotificationApiUpdateInput]
-  (update-notification! id body))
+  (redact-recipient-details (update-notification! id body)))
 
 (api.macros/defendpoint :post "/:id/send" :- ::SendNotificationResponse
   "Send a notification by id."
@@ -341,14 +356,23 @@
                                           %))
        (m/update-existing :subscriptions #(map (fn [x] (t2/instance :model/NotificationSubscription x)) %))))
 
+(defn- check-can-send
+  "Check that the current user may send the unsaved `notification`. When they are editing the saved one with `id`, they
+  may send whatever they may save, which includes the recipients it has that they couldn't add."
+  [id notification]
+  (if-let [existing (some->> id notification.db/notification models.notification/hydrate-notification vector mi/writable first)]
+    (api/update-check existing notification)
+    (api/create-check :model/Notification notification)))
+
 (api.macros/defendpoint :post "/send" :- ::SendNotificationResponse
-  "Send an unsaved notification."
-  [_route _query body :- ::CreateNotificationParams request]
+  "Send an unsaved notification, or unsaved edits of the one with the `id` in the body."
+  [_route _query {:keys [id], :as body} :- ::SendNotificationParams request]
   (check-no-resource-templates! (:handlers body))
   (check-inline-channels! (:handlers body))
-  (api/create-check :model/Notification body)
+  (check-can-send id (dissoc body :id))
   (models.notification/validate-email-handlers! (:handlers body))
   (let [notification (-> body
+                         (dissoc :id)
                          (assoc :creator_id api/*current-user-id*)
                          (assoc-in [:payload :disable_links]
                                    (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request))

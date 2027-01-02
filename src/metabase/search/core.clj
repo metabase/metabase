@@ -5,6 +5,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.lib-be.core :as lib-be]
@@ -144,7 +145,7 @@
   ;; In-place search keeps no index, so it never takes a lease.
   (for [engine (map name (remove #{:search.engine/in-place} (search.engine/known-engines)))
         event  [:acquired :busy :taken-over :heartbeat-error :lost :coordinate-obsolete :release-error
-                :refused-in-transaction :cleanup-error]]
+                :refused-in-transaction :cleanup-error :timeout :worker-stuck]]
     {:engine engine, :event event}))
 
 (defmethod analytics.core/pull-collector ::engine-gauges [_]
@@ -182,7 +183,7 @@
     (let [{:keys [acquired?] :as outcome}
           (search.lease/do-with-lease (search.lease/coordinates engine) thunk)]
       (when-not acquired?
-        (log/infof "Skipping search %s for %s; another node holds its lease" operation engine))
+        (log/infof "Skipping search %s for %s; a rebuild is already running" operation engine))
       outcome)))
 
 (defn check-for-removed-env-vars!
@@ -413,6 +414,17 @@
   "Enqueue re-indexing derived from the updated `instances`, each only for the hooks its changes touch."
   [instances]
   (enqueue-hook-selectors! instances false))
+
+(defn reindex-collection-subtrees!
+  "Enqueue the re-indexing of the Collections under the moved `collections`, each with its `:id` and new `:location`,
+  and of the documents in those Collections."
+  [collections]
+  (when (supports-index?)
+    (when-let [updates (seq (for [collection collections
+                                  :let [pattern (str (collection/children-location collection) "%")]
+                                  [search-model column] (search.spec/collection-location-columns)]
+                              [search-model [:like column pattern]]))]
+      (search.ingestion/ingest-maybe-async! updates))))
 
 (defn bulk-update!
   "Enqueue re-indexing derived from `instances` unconditionally, e.g. the pre-images of deleted rows."

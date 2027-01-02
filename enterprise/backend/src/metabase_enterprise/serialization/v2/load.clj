@@ -5,7 +5,6 @@
    [clojure.string :as str]
    [metabase-enterprise.serialization.settings :as serialization.settings]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
-   [metabase.channel.settings :as channel.settings]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
@@ -14,22 +13,18 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private skipped-settings
-  "Settings an import never sets. A real export never contains the SMTP settings, and setting the server from an
-  archive would send the stored password to it."
-  (into #{:workspaces-enabled}
-        (mapcat keys)
-        [channel.settings/smtp-setting-keys channel.settings/smtp-override-setting-keys]))
-
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips, and never setting the [[skipped-settings]]."
+  errors of those it could not set, which it leaves out.
+  Skips those an export never contains (see [[setting/unexportable-reason]]), logging why, so an archive from a version
+  that still exported one imports."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (if (skipped-settings (u/->kebab-case-en (keyword key)))
-                    (log/warnf "Skipping Setting %s: an import does not set it" key)
+                  ;; an archive can be edited by hand, and an unexported setting can decide where a credential is sent
+                  (if-let [reason (setting/unexportable-reason key)]
+                    (log/warnf "Skipping Setting %s: %s" key reason)
                     (setting/set-string! (keyword key) (some-> value str)))
                   nil
                   (catch Exception e

@@ -22,6 +22,7 @@
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.util :as perms-util]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
@@ -2019,6 +2020,85 @@
          (finally
            (perms/revoke-application-permissions! (perms-group/all-users) :monitoring)
            (perms/grant-application-permissions! (perms-group/all-users) :subscription)))))))
+
+(deftest pulse-recipient-visibility-test
+  (mt/when-ee-evailable
+   (testing "a non-admin can't read the names and emails of users they can't see by making them recipients"
+     (mt/with-premium-features #{:email-restrict-recipients}
+       (do-with-update-fixture!
+        (fn [{:keys [pulse-id recipient-id new-recipient-id readable-card-id writable-collection-id]}]
+          (let [channels (fn [& user-ids]
+                           [{:enabled       true
+                             :channel_type  "email"
+                             :schedule_type "daily"
+                             :schedule_hour 8
+                             :recipients    (for [id user-ids] {:id id})}])
+                body     (fn [& user-ids]
+                           {:name          "Recipient visibility"
+                            :collection_id writable-collection-id
+                            :cards         [{:id readable-card-id :include_csv false :include_xls false :dashboard_card_id nil}]
+                            :channels      (apply channels user-ids)})
+                rasta-id (mt/user->id :rasta)]
+            (mt/with-model-cleanup [:model/Pulse]
+              (mt/with-temporary-setting-values [user-visibility :none]
+                (testing "POST /api/pulse, with a user that exists and one that doesn't"
+                  (mt/user-http-request :rasta :post 200 "pulse" (body rasta-id))
+                  (mt/user-http-request :rasta :post 403 "pulse" (body rasta-id new-recipient-id))
+                  (mt/user-http-request :rasta :post 403 "pulse" (body Integer/MAX_VALUE)))
+                (testing "a second email channel is checked too"
+                  (mt/user-http-request :rasta :post 403 "pulse"
+                                        (update (body rasta-id) :channels into (channels new-recipient-id))))
+                (testing "POST /api/pulse/test"
+                  (mt/user-http-request :rasta :post 403 "pulse/test" (dissoc (body new-recipient-id) :collection_id))
+                  (mt/user-http-request :rasta :post 403 "pulse/test" (dissoc (body Integer/MAX_VALUE) :collection_id))
+                  (testing "with the id of a saved pulse"
+                    (let [send-test! (fn [user expected-status & user-ids]
+                                       (mt/user-http-request user :post expected-status "pulse/test"
+                                                             (-> (apply body user-ids)
+                                                                 (dissoc :collection_id)
+                                                                 (assoc :id pulse-id))))]
+                      (testing "its creator can send to a recipient it has, but not to another"
+                        (send-test! :rasta 200 recipient-id)
+                        (send-test! :rasta 403 recipient-id new-recipient-id))
+                      (testing "someone who can't edit it gets no more than for an unsaved one"
+                        (mt/with-non-admin-groups-no-root-collection-perms
+                          (mt/with-temp [:model/Pulse                 {other-pulse-id :id} {:creator_id (mt/user->id :crowberto)
+                                                                                            :collection_id nil}
+                                         :model/PulseChannel          {channel-id :id}     {:pulse_id other-pulse-id}
+                                         :model/PulseChannelRecipient _                    {:pulse_channel_id channel-id
+                                                                                            :user_id new-recipient-id}]
+                            (mt/user-http-request :rasta :post 403 "pulse/test"
+                                                  (-> (body new-recipient-id)
+                                                      (dissoc :collection_id)
+                                                      (assoc :id other-pulse-id)))))))))
+                (testing "PUT /api/pulse/:id"
+                  (mt/user-http-request :rasta :put 403 (str "pulse/" pulse-id)
+                                        {:channels (channels recipient-id new-recipient-id)})
+                  (testing "keeps a recipient the pulse has"
+                    (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
+                                          {:channels (channels recipient-id rasta-id)})))
+                (testing "an admin can add anyone"
+                  (mt/user-http-request :crowberto :post 200 "pulse" (body new-recipient-id))))))))))))
+
+(deftest update-pulse-response-hides-recipients-test
+  (testing "PUT /api/pulse/:id doesn't return the recipients that GET hides, and keeps them"
+    (do-with-update-fixture!
+     (fn [{:keys [pulse-id recipient-id]}]
+       (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly true)]
+         (is (= []
+                (->> (mt/user-http-request :rasta :put 200 (str "pulse/" pulse-id)
+                                           {:channels [{:enabled       true
+                                                        :channel_type  "email"
+                                                        :schedule_type "daily"
+                                                        :schedule_hour 9
+                                                        :recipients    []}]})
+                     :channels
+                     (mapcat :recipients)))))
+       (is (= [recipient-id]
+              (->> (mt/user-http-request :crowberto :get 200 (str "pulse/" pulse-id))
+                   :channels
+                   (mapcat :recipients)
+                   (map :id))))))))
 
 (deftest tenant-hidden-recipients-survive-update-test
   (mt/when-ee-evailable

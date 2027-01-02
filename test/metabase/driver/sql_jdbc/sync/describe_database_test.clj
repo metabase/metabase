@@ -196,8 +196,9 @@
   [_driver _feature _database]
   true)
 
-;;; These drivers are tested separately because they take too long and flake in CI
-(doseq [driver [:bigquery-cloud-sdk :redshift :databricks]]
+;;; These drivers are tested separately: Athena because its test connection sets `:dbname`, which ignores the schema
+;;; filter, and the others because they take too long and flake in CI
+(doseq [driver [:bigquery-cloud-sdk :redshift :databricks :athena]]
   (defmethod driver/database-supports? [driver ::database-schema-filtering-test]
     [_driver _feature _database]
     false))

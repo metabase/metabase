@@ -1564,7 +1564,8 @@
    :api  #{metabase.source-swap.core
            metabase.source-swap.schema
            metabase.source-swap.util}
-   :uses #{driver
+   :uses #{analytics.interface
+           driver
            lib
            lib.metadata
            lib.schema
@@ -1671,10 +1672,7 @@
   mcp.oauth-server
   {:team "Security"
    :ns-prefix "metabase.oauth-server"
-   :api #{metabase.oauth-server.api
-          metabase.oauth-server.api.admin
-          metabase.oauth-server.core
-          metabase.oauth-server.init}
+   :api #{metabase.oauth-server.api metabase.oauth-server.core metabase.oauth-server.init}
    :uses #{api
            api-scope
            app-db
@@ -2093,6 +2091,7 @@
                     :model/Dashboard
                     :model/DashboardCard
                     :model/DashboardTab
+                    :model/PermissionsGroup
                     :model/TaskHistory
                     :model/TaskRun
                     :model/User}}
@@ -4437,6 +4436,7 @@
            sync
            util
            warehouses
+           warehouses.secrets
            workspaces}
    :model-exports #{:model/DatabaseRouter}
    :model-imports #{:model/Database :model/Transform}}
@@ -5061,7 +5061,6 @@
            api
            app-db
            appearance
-           channel
            collections
            lib.schema
            logger

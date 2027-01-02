@@ -13,8 +13,10 @@
    [metabase.explorations.query-plan.mbql :as qp.mbql]
    [metabase.lib.core :as lib]
    [metabase.query-processor.core :as qp]
+   [metabase.query-processor.schema :as qp.schema]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru trun]]))
+   [metabase.util.i18n :refer [tru trun]]
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -95,6 +97,21 @@
 ;; Discovery query + in-process cache
 ;; ---------------------------------------------------------------------------
 
+(mu/defn process-query :- [:map
+                           [:status    [:= :completed]]
+                           [:row_count :int]
+                           [:data      :map]]
+  "Run `query` as the current user and return its result. Throws when the query does not complete."
+  [query :- ::qp.schema/any-query]
+  (let [result (qp/process-query (qp/userland-query-with-default-constraints query {:context :exploration}))]
+    ;; the QP returns a failed userland query as a `:status :failed` map, and a canceled one without a status
+    (when-not (= (:status result) :completed)
+      (throw (ex-info (or (:error result) "Exploration query did not complete")
+                      ;; `u/auto-retry` would run a query that timed out a second time
+                      {:status                             (:status result)
+                       :metabase.util.jvm/no-auto-retry? true})))
+    result))
+
 (defn- run-top-k-discovery
   "Single QP query that breaks the metric out by `target` (with the dim's
   default bucket applied), orders by the aggregation descending, and limits
@@ -109,9 +126,7 @@
                        (lib/order-by base (lib/aggregation-ref base 0) :desc)
                        base)
           limited    (lib/limit ordered k)
-          {:keys [data]} (qp/process-query
-                          (qp/userland-query-with-default-constraints
-                           limited {:context :exploration}))
+          {:keys [data]} (process-query limited)
           dim-idx    (first (keep-indexed (fn [i c]
                                             (when (= :breakout (:source c)) i))
                                           (:cols data)))]

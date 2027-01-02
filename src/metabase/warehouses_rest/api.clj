@@ -751,7 +751,7 @@
                [402 (tru (str "The cache TTL database setting is only enabled if you have a premium token with the "
                               "cache granular controls feature."))]))
   (let [details-or-error (driver.u/with-database-log-context {:name name}
-                           (warehouses/test-connection-details engine details))
+                           (warehouses/test-connection-details engine (secret/without-secret-ids details engine)))
         valid?           (not= (:valid details-or-error) false)]
     (if valid?
       ;; no error, proceed with creation. If record is inserted successfully, publish a `:database-create` event.
@@ -815,11 +815,156 @@
           details
           (database/sensitive-fields-for-db database)))
 
+(defn- form-fields
+  [engine]
+  (when-let [properties (get-method driver/connection-properties engine)]
+    (vals (driver.u/collect-all-props-by-name (driver.u/connection-props-server->client engine (properties engine))))))
+
+(defn- secret-keys [secret-name]
+  (mapv #(keyword (str secret-name %)) ["-value" "-path" "-id" "-options"]))
+
+(defn- password-keys
+  "Maps the form field of each password of `engine` to the details keys that can hold it, several for a Secret."
+  [engine]
+  (let [fields (into (disj driver.u/default-sensitive-fields
+                           :tunnel-private-key :access-token :refresh-token :service-account-json)
+                     (comp (filter #(= :password (keyword (:type %)))) (map (comp keyword :name)))
+                     (form-fields engine))]
+    (into (u/index-by identity vector fields)
+          (comp (map secret-keys) (filter (comp fields first)) (map (juxt first identity)))
+          (keys (secret/secret-conn-props-by-name engine)))))
+
+(defn- effective-details
+  "The details that the connection `details-key` of `database` uses. A writable or admin connection inherits from
+  `:details` what it does not have itself, and a Secret only as a whole. A null id means that it has no such Secret."
+  [engine {main :details :as database} details-key]
+  (let [overlay (when (not= details-key :details) (get database details-key))]
+    (reduce (fn [details [_ _ id-key :as ks]]
+              (let [own? (or (contains? overlay id-key)
+                             (some #(not (contains? #{nil secret/protected-password} (get overlay %))) (pop ks)))]
+                (merge (apply dissoc details ks) (select-keys (if own? overlay main) ks))))
+            (merge main overlay)
+            (map secret-keys (keys (secret/secret-conn-props-by-name engine))))))
+
+(defn- comparable-details
+  "The [[effective-details]] as the API returns them and as an untouched form sends them back, so with the default of
+  each empty field. Without preferences, and without the settings of a tunnel or of SSL that is off."
+  [engine database details-key]
+  (let [hydrated (secret/to-json-hydrate-redacted-secrets
+                  (assoc (select-keys database [:details :write_data_details :admin_details]) :engine engine))
+        details  (effective-details engine hydrated details-key)
+        ;; the form has no authentication provider without its feature
+        defaults (into {:use-auth-provider false}
+                       (for [{field :name, field-type :type, :keys [default]} (form-fields engine)]
+                         [(keyword field) (cond-> default (#{:boolean :section :hidden} (keyword field-type)) boolean)]))
+        ;; the form of Metabase Cloud sends a file without the `-options` that say that it is an uploaded one
+        defaults (into defaults (for [[value path _ options] (map secret-keys (keys (secret/secret-conn-props-by-name engine)))
+                                      :when (or (get details value) (and (contains? details value) (get details path)))] [options "uploaded"]))
+        ignored? #(or (re-matches database/preference-pattern (name %))
+                      (and (not (:tunnel-enabled details)) (str/starts-with? (name %) "tunnel-"))
+                      (and (= engine :postgres) (not (:ssl details)) (str/starts-with? (name %) "ssl-")))] ; Postgres drops them then, but Presto does not
+    (into {}
+          (for [[k v] (merge defaults details)
+                :let  [field? (contains? defaults k)
+                       ;; a driver can read "" as true, so it counts in a yes/no field, and in one that is not of the form
+                       empty? (or (nil? v) (and (= v "") (not (boolean? (get defaults k)))))
+                       v      (if (and field? empty?) (get defaults k) v)]
+                :when (not (or (ignored? k) (and field? (nil? v))))]
+            [k (cond (keyword? v) (u/qualified-name v) (number? v) (str v) :else v)]))))
+
+(defn- refuse-saved-password
+  "Throws a 400. A writable or admin connection that a main edit would affect gets no `:errors` for `field`, since the
+  form would mark the field of the main connection."
+  [field affected-connection]
+  (let [[message errors] (case affected-connection
+                           :write_data_details [(tru "This change would affect the writable connection, which uses a saved password. Change or remove the writable connection first.") {}]
+                           :admin_details      [(tru "This change would affect the admin connection, which uses a saved password. Change or remove the admin connection first.") {}]
+                           [(tru "Re-enter the saved password to change these connection settings.") {field (tru "Re-enter this value.")}])]
+    (throw (ex-info message {:status-code 400, :message message, :errors errors}))))
+
+(defn- saved-password
+  "What the connection `details-key` of `database` has, or inherits, as the password with the details keys `ks`. An id
+  or a path stands for a stored Secret. Nil if there is no password."
+  [engine database details-key [_ _ id-key :as ks]]
+  (not-empty (into {} (remove (comp #(contains? #{nil "" secret/protected-password} %) val))
+                   (select-keys (comparable-details engine database details-key) (if id-key (pop ks) ks)))))
+
+(defn- with-submitted-password
+  "`details` with only the password that the request `submitted` holds for `field`, and not the saved one. A path is
+  refused while one is `saved?`."
+  [engine submitted saved? details [field [_ path-key id-key options-key :as ks]]]
+  (let [sent   (get submitted field)
+        path   (when (and path-key (str/blank? (str sent))) (not-empty (get submitted path-key)))
+        secret (if path {path-key path, options-key "local"} {field sent, options-key "uploaded"})]
+    (when (or (= sent secret/protected-password) (and path (saved? ks)))
+      (refuse-saved-password (if path path-key field) nil))
+    (if id-key
+      (let [value (or path (when (string? sent)
+                             (secret/value-as-string engine secret (str/replace (name field) #"-value$" ""))))]
+        ;; a null id makes a save delete the stored Secret, and stops a writable or admin connection from inheriting one,
+        ;; also when `secret` turns out to be a placeholder in another form, such as a list of bytes
+        (merge (apply dissoc details ks) {id-key nil} (when value secret)))
+      (cond-> details (not (contains? submitted field)) (dissoc field)))))
+
+(defn- settle-edited-connection
+  "`details`, those of a connection that the request has. It keeps its own password, and it inherits the main one while
+  its settings equal those of the main connection. With other settings that changed, a null stops it from inheriting."
+  [details {:keys [details-key field own? password same-password? changed? like-main?]}]
+  (cond
+    (or own? like-main? (not password)) details
+    changed?                            (assoc details field nil)
+    same-password?                      details
+    :else                               (refuse-saved-password field details-key)))
+
+(defn- check-other-connection
+  "Refuses the request if a connection that it leaves out would move with its own password, or, unless its settings
+  equal those of the main connection, would move with an inherited password or get another one."
+  [{:keys [details-key field own? password same-password? changed? like-main?]}]
+  (let [moves? (and changed? password)]
+    (when (if own? moves? (and (not like-main?) (or moves? (not same-password?))))
+      (refuse-saved-password field details-key))))
+
+(defn- resolve-connection
+  "`proposed`, the Database `stored` as an edit changes it so far, with the change of the connection `details-key` in
+  the request `body`. A saved password stays only while the settings that it is used with stay the same. Otherwise only
+  the passwords in `body` are used, and a placeholder, or a connection that `body` leaves out and would break, is a 400."
+  [stored engine body proposed details-key]
+  (let [submitted       (some-> (get body details-key) (secret/without-secret-ids engine))
+        engine-changed? (not= engine (:engine stored))
+        proposed        (cond-> proposed
+                          (or submitted (and (contains? body details-key) (not= details-key :details)))
+                          (assoc details-key (upsert-sensitive-fields stored submitted details-key engine-changed?)))
+        passwords       (merge (u/index-by identity vector (keys (password-keys (:engine stored)))) (password-keys engine))
+        settings        #(apply dissoc (comparable-details engine %1 %2) (mapcat val passwords))
+        changed?        (or engine-changed? (not= (settings proposed details-key) (settings stored details-key)))
+        like-main?      (= (settings proposed details-key) (settings proposed :details))
+        saved?          #(saved-password engine stored details-key %)
+        proposed        (cond-> proposed
+                          (and submitted changed?)
+                          (update details-key #(reduce (partial with-submitted-password engine submitted saved?) % passwords)))]
+    (reduce
+     (fn [proposed [field ks]]
+       (let [password (saved-password engine proposed details-key ks)
+             facts    {:details-key details-key, :field field, :changed? changed?, :like-main? like-main?
+                       :password    password, :same-password? (= password (saved? ks))
+                       :own?        (some #(some? (get-in proposed [details-key %])) (if (next ks) (pop ks) ks))}]
+         (if submitted
+           (update proposed details-key settle-edited-connection facts)
+           (do (check-other-connection facts) proposed))))
+     proposed (when (get proposed details-key) passwords))))
+
 (defn- test-existing-database-details
-  "Like [[warehouses/test-connection-details]], but for `details` that are an edit of the existing `database`."
+  "Like [[warehouses/test-connection-details]], but for `details` that are an edit of the existing `database`.
+  Their marker, if any, says that they are those of the writable or admin connection."
   [database engine details]
   (let [engine-changed? (not= (keyword engine) (:engine database))
-        details         (upsert-sensitive-fields database details :details engine-changed?)]
+        details-key     (cond (:write-data-connection details) :write_data_details
+                              (:admin-connection details)      :admin_details
+                              :else                            :details)
+        ;; the main connection first, since a writable or admin connection can inherit its password
+        would-be        (reduce (partial resolve-connection database (keyword engine) {details-key details})
+                                database (distinct [:details details-key]))
+        details         (effective-details (keyword engine) would-be details-key)]
     ;; testing an existing Database's own engine is fine; we only want to prevent creating new H2/SQLite Databases
     (binding [driver.settings/*allow-testing-h2-connections*     (or (not engine-changed?)
                                                                      driver.settings/*allow-testing-h2-connections*)
@@ -850,7 +995,7 @@
   (let [database         (when id (api/write-check (warehouses-rest.db/database id)))
         details-or-error (if database
                            (test-existing-database-details database engine details)
-                           (warehouses/test-connection-details engine details))]
+                           (warehouses/test-connection-details engine (secret/without-secret-ids details engine)))]
     ;; details that come back without a `:valid` key at all are... valid!
     (update details-or-error :valid (comp not false?))))
 
@@ -940,6 +1085,22 @@
    [:settings           {:optional true} [:maybe ::warehouses.schema/database.local-settings]]
    [:is_stub            {:optional true} [:maybe :boolean]]])
 
+(defn- write-database-update!
+  "Write `updates` to the Database that was read as `existing-database`. When they set the engine or connection details
+  and another request has changed any of those since that read, throw a 409 instead of overwriting that change."
+  [{:keys [id] :as existing-database} updates]
+  (database/call-locking-databases
+   (constantly [id])
+   (fn []
+     (let [current    (api/check-404 (warehouses-rest.db/database id))
+           connection #(select-keys % [:engine :details :write_data_details :admin_details])]
+       (when (and (seq (connection updates))
+                  (not= (connection current) (connection existing-database)))
+         (throw (ex-info (tru (str "The connection settings of this database changed while this change was being saved. "
+                                   "Reload the page and try again."))
+                         {:status-code 409, :error-code "connection-changed"})))
+       (database/update-databases! [(assoc updates :id id)] {:databases [current]})))))
+
 (mu/defn- update-database!
   "Update the Database with `id` from `body`, returning what `PUT /api/database/:id` returns."
   [id :- ::lib.schema.id/database
@@ -974,36 +1135,24 @@
         incoming-write-data-details     write_data_details
         incoming-admin-details          admin_details
         engine-changed?                 (some-> engine keyword (not= (:engine existing-database)))
-        details-with-secrets            (when incoming-details
-                                          (upsert-sensitive-fields existing-database incoming-details :details engine-changed?))
-        write-data-details-with-secrets (when  write_data_details
-                                          (upsert-sensitive-fields existing-database write_data_details :write_data_details engine-changed?))
-        admin-details-with-secrets      (when admin_details
-                                          (upsert-sensitive-fields existing-database admin_details :admin_details engine-changed?))
+        new-engine                      (or (some-> engine keyword) (:engine existing-database))
+        {write-data-details-with-secrets :write_data_details, admin-details-with-secrets :admin_details, :as would-be-database}
+        (reduce (partial resolve-connection existing-database new-engine body)
+                existing-database [:details :write_data_details :admin_details])
+        details-with-secrets            (when incoming-details (:details would-be-database))
         ;; verify that we can connect to the database if details OR `:engine` have changed.
         details-changed?                (some-> details-with-secrets (not= (:details existing-database)))
         write-details-changed?          (some-> write-data-details-with-secrets (not= (:write_data_details existing-database)))
         admin-details-changed?          (some-> admin-details-with-secrets (not= (:admin_details existing-database)))
-        test-connection                 (fn [engine details]
+        test-connection                 (fn [details-key]
                                           (driver.u/with-database-log-context existing-database
-                                            (warehouses/test-database-connection engine details)))
-        main-conn-error                 (when (or details-changed? engine-changed?)
-                                          (test-connection (or engine (:engine existing-database))
-                                                           (or details-with-secrets (driver.conn/default-details existing-database))))
-        write-conn-error                (when (or write-details-changed? engine-changed?)
-                                          (let [would-be-database (cond-> existing-database
-                                                                    details-with-secrets            (assoc :details details-with-secrets)
-                                                                    write-data-details-with-secrets (assoc :write_data_details write-data-details-with-secrets))]
-                                            (test-connection (or engine (:engine would-be-database))
-                                                             (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                    (driver.conn/details-for-exact-type would-be-database :write-data)))))
-        admin-conn-error                (when (or admin-details-changed? engine-changed?)
-                                          (let [would-be-database (cond-> existing-database
-                                                                    details-with-secrets       (assoc :details details-with-secrets)
-                                                                    admin-details-with-secrets (assoc :admin_details admin-details-with-secrets))]
-                                            (test-connection (or engine (:engine would-be-database))
-                                                             (merge (driver.conn/details-for-exact-type would-be-database :default)
-                                                                    (driver.conn/details-for-exact-type would-be-database :admin)))))
+                                            (warehouses/test-database-connection
+                                             new-engine (effective-details new-engine would-be-database details-key))))
+        ;; a connection is not used without its feature, so it is not tested then
+        engine-changes?                 #(and engine-changed? (driver.conn/details-for-exact-type existing-database %))
+        main-conn-error                 (when (or details-changed? engine-changed?) (test-connection :details))
+        write-conn-error                (when (or write-details-changed? (engine-changes? :write-data)) (test-connection :write_data_details))
+        admin-conn-error                (when (or admin-details-changed? (engine-changes? :admin)) (test-connection :admin_details))
         full-sync?                      (some-> is_full_sync boolean)
         on-demand?                      (boolean is_on_demand)]
     (if-let [conn-error (or main-conn-error write-conn-error admin-conn-error)]
@@ -1057,8 +1206,9 @@
             (setting/validate-settable-for-db setting-kw pending-db driver-supports?)
             (catch Exception e
               (throw (ex-info (ex-message e) (assoc (ex-data e) :status-code 400) e)))))
-        (database/update-databases! [(assoc (cond-> updates
-                                              (premium-features/enable-cache-granular-controls?) (assoc :cache_ttl cache_ttl)) :id (:id existing-database))] {:databases [existing-database]})
+        (write-database-update! existing-database
+                                (cond-> updates
+                                  (premium-features/enable-cache-granular-controls?) (assoc :cache_ttl cache_ttl)))
         (let [db (warehouses-rest.db/database id)]
           (sync/start-initial-sync! db existing-database)
           (-> db
@@ -1074,7 +1224,10 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
-  "Update a `Database`."
+  "Update a `Database`.
+
+  A 409 with the `error-code` `connection-changed` means that another request changed the connection settings or the
+  engine after this request read them. Nothing in this request was saved."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -1086,8 +1239,8 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/by-name"
-  "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a
-  name that several Databases the user can read share."
+  "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 also refuses
+  a name that several Databases the user can read share."
   [_route-params
    {:keys [db]} :- ByNameQuery
    body :- UpdateDatabaseBody]
