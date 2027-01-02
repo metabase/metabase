@@ -58,6 +58,10 @@ function dragToWell(alias: string, wellId: SummaryWellId) {
         horizontal: wellRect.left + wellRect.width / 2 - draggedRect.left,
         vertical: wellRect.top + wellRect.height / 2 - draggedRect.top,
         useMouseEvents: true,
+        // The well takes the item only if the drag is over it at the time of the drop
+        onBeforeDragEnd: () => {
+          summaryWell(wellId).should("have.attr", "data-drop", "over");
+        },
       });
     });
   });

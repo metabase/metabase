@@ -1235,12 +1235,6 @@ describe("issue 69160", () => {
     }).blur();
   });
 
-  const options = {
-    force: true,
-    isPrimary: true,
-    button: 0,
-  };
-
   it("should be possible to reorder parameters when there are snippets in the query (metabase#69160)", () => {
     cy.log("reorder parameters");
     cy.findByTestId("native-query-top-bar")
@@ -1248,10 +1242,10 @@ describe("issue 69160", () => {
       .first()
       .as("param");
 
-    cy.get("@param").trigger("mousedown", 5, 5, options).wait(200);
-    cy.get("@param").trigger("mousemove", 20, 20, options).wait(200);
-    cy.get("@param").trigger("mousemove", 200, 0, options).wait(200);
-    cy.get("@param").trigger("mouseup", options).wait(200);
+    H.moveDnDKitElementByAlias("@param", {
+      horizontal: 200,
+      useMouseEvents: true,
+    });
 
     cy.findByTestId("native-query-top-bar")
       .findAllByRole("textbox")
