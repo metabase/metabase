@@ -91,6 +91,45 @@ interface MetricData {
   value: RowValue;
 }
 
+/**
+ * The trend reads the last row as the latest period and the rows before it as
+ * earlier ones, so a question sorted newest first would show its oldest period.
+ * Rows are put in date order, oldest first, unless they already are. Rows
+ * without a valid date keep their place before the others.
+ */
+function sortRowsByDate(series: Series): Series {
+  const [first, ...rest] = series;
+  const { rows, cols } = first.data;
+  const dimensionColIndex = cols.findIndex(
+    (col) => isDate(col) || isAbsoluteDateTimeUnit(col.unit),
+  );
+  if (dimensionColIndex === -1) {
+    return series;
+  }
+
+  const times = rows.map((row) => {
+    const value = row[dimensionColIndex];
+    const time =
+      typeof value === "string" || typeof value === "number"
+        ? dayjs(value).valueOf()
+        : NaN;
+    return Number.isNaN(time) ? -Infinity : time;
+  });
+  if (times.every((time, index) => index === 0 || times[index - 1] <= time)) {
+    return series;
+  }
+
+  const order = rows.map((_row, index) => index);
+  order.sort((a, b) => times[a] - times[b] || a - b);
+  return [
+    {
+      ...first,
+      data: { ...first.data, rows: order.map((index) => rows[index]) },
+    },
+    ...rest,
+  ];
+}
+
 export function computeTrend(
   series: Series,
   insights: Insight[] | null | undefined,
@@ -98,6 +137,7 @@ export function computeTrend(
   { getColor }: { getColor: ColorGetter },
 ): ComputeTrendResult {
   try {
+    series = sortRowsByDate(series);
     const comparisons = settings["scalar.comparisons"] || [];
     const currentMetricData = getCurrentMetricData({
       series,
