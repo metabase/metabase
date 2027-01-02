@@ -135,6 +135,11 @@
              (get (sql-jdbc.conn/data-warehouse-connection-pool-properties :h2 (lib.metadata/database (mt/metadata-provider)))
                   "checkoutTimeout"))))))
 
+(deftest checkout-timeout-default-test
+  (testing "A query must not wait forever for a connection by default (#80369)"
+    (mt/with-temp-env-var-value! [mb-jdbc-data-warehouse-connection-pool-checkout-timeout-ms nil]
+      (is (pos? (driver.settings/jdbc-data-warehouse-connection-pool-checkout-timeout-ms))))))
+
 (deftest max-pending-checkouts-env-var-test
   (testing "We should be able to set jdbc-data-warehouse-connection-pool-max-pending-checkouts via env var"
     (mt/with-temp-env-var-value! [mb-jdbc-data-warehouse-connection-pool-max-pending-checkouts "25"]
