@@ -623,7 +623,7 @@ export const FIELD_VISIBILITY_TYPES = [
       return t`Do not include`;
     },
     get description() {
-      return t`This field won't be visible or selectable in questions created with the GUI interfaces. It will still be accessible in SQL/native queries.`;
+      return t`This field won't be selectable in the query builder. It will still be available in SQL/native queries and in saved questions that already include it.`;
     },
   },
 ];

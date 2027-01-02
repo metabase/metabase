@@ -70,7 +70,7 @@ describe("FieldVisibilityPicker", () => {
     ).toBeInTheDocument();
     expect(
       dropdown.getByText(
-        "This field won't be visible or selectable in questions created with the GUI interfaces. It will still be accessible in SQL/native queries.",
+        "This field won't be selectable in the query builder. It will still be available in SQL/native queries and in saved questions that already include it.",
       ),
     ).toBeInTheDocument();
   });
