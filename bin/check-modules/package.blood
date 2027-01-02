@@ -1,0 +1,5 @@
+Package {
+    name: "check_modules"
+    version: "0.1.0"
+    entry: "check_modules.main"
+}

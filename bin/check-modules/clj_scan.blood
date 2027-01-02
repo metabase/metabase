@@ -1,0 +1,800 @@
+namespace check_modules
+
+pub struct ScannedFile {
+    filename: str,
+    read_error: Option<str>,
+    ns_name: Option<str>,
+    static_requires: Vec<str>,
+    dynamic_requires: Vec<str>,
+    // Requires suppressed via inline `#_{:clj-kondo/ignore [:metabase/modules]}` (honored by `--files` lint mode)
+    lint_ignored_requires: Vec<str>,
+    model_defs: Vec<str>,
+    model_refs: Vec<str>,
+}
+
+priv struct CljScanner {
+    src: str,
+    pos: u64,
+    len: u64,
+    depth: u64,
+    ns_name: Option<str>,
+    static_requires: Vec<str>,
+    dynamic_requires: Vec<str>,
+    lint_ignored_requires: Vec<str>,
+    model_defs: Vec<str>,
+    model_refs: Vec<str>,
+}
+
+priv fn clj_is_ws(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == ','
+}
+
+priv fn clj_is_delim(b: u8) -> bool {
+    clj_is_ws(b)
+        || b == '('
+        || b == ')'
+        || b == '['
+        || b == ']'
+        || b == '{'
+        || b == '}'
+        || b == '"'
+        || b == ';'
+        || b == '^'
+        || b == '@'
+        || b == '`'
+        || b == '~'
+}
+
+priv fn is_ascii_upper(b: u8) -> bool {
+    b >= 'A' && b <= 'Z'
+}
+
+priv fn span_eq(src: str, start: u64, end: u64, target: str) -> bool {
+    let n = end - start
+    if n != target.len() { return false }
+    for i in 0..n {
+        if src.byte(start + i) != target.byte(i) { return false }
+    }
+    true
+}
+
+priv fn span_starts_with(src: str, start: u64, end: u64, prefix: str) -> bool {
+    let plen = prefix.len()
+    if end - start < plen { return false }
+    for i in 0..plen {
+        if src.byte(start + i) != prefix.byte(i) { return false }
+    }
+    true
+}
+
+priv fn span_ends_with(src: str, start: u64, end: u64, suffix: str) -> bool {
+    let slen = suffix.len()
+    if end - start < slen { return false }
+    let base = end - slen
+    for i in 0..slen {
+        if src.byte(base + i) != suffix.byte(i) { return false }
+    }
+    true
+}
+
+priv fn span_is_require_symbol(src: str, start: u64, end: u64) -> bool {
+    let n = end - start
+    if n == 7 { return span_eq(src, start, end, "require") }
+    if n == 17 { return span_eq(src, start, end, "requiring-resolve") }
+    if n == 19 { return span_eq(src, start, end, "classloader/require") }
+    if n == 20 { return span_eq(src, start, end, "clojure.core/require") }
+    if n == 30 { return span_eq(src, start, end, "clojure.core/requiring-resolve") }
+    if n == 33 {
+        return span_eq(src, start, end, "metabase.classloader.core/require")
+            || span_eq(src, start, end, "metabase.classloader.impl/require")
+    }
+    false
+}
+
+priv fn span_is_model_ref_kw(src: str, start: u64, end: u64) -> bool {
+    // `:model/UpperCase...` — len > 7 and byte(7) is A-Z
+    end - start > 7
+        && src.byte(start) == ':'
+        && span_starts_with(src, start, end, ":model/")
+        && is_ascii_upper(src.byte(start + 7))
+}
+
+priv fn span_strip_var_name(src: str, start: u64, end: u64) -> str {
+    for i in start..end {
+        if src.byte(i) == '/' {
+            return src[start..i].clone()
+        }
+    }
+    src[start..end].clone()
+}
+
+priv fn CljScanner.skip_ws_comments_only(mut s: CljScanner) {
+    loop () {
+        while s.pos < s.len && clj_is_ws(s.src.byte(s.pos)) {
+            s.pos += 1
+        }
+        if s.pos < s.len && s.src.byte(s.pos) == ';' {
+            while s.pos < s.len && s.src.byte(s.pos) != '\n' {
+                s.pos += 1
+            }
+            continue
+        }
+        break
+    }
+}
+
+priv fn CljScanner.skip_string(mut s: CljScanner) {
+    s.pos += 1
+    while s.pos < s.len {
+        let b = s.src.byte(s.pos)
+        if b == '"' {
+            s.pos += 1
+            return
+        }
+        if b == '\\' {
+            s.pos += 2
+            if s.pos > s.len { s.pos = s.len }
+        } else {
+            s.pos += 1
+        }
+    }
+}
+
+priv fn CljScanner.skip_char_literal(mut s: CljScanner) {
+    s.pos += 1
+    if s.pos < s.len {
+        s.pos += 1
+        while s.pos < s.len && !clj_is_delim(s.src.byte(s.pos)) {
+            s.pos += 1
+        }
+    }
+}
+
+priv fn CljScanner.read_token_span(mut s: CljScanner) -> (u64, u64) {
+    let start = s.pos
+    while s.pos < s.len && !clj_is_delim(s.src.byte(s.pos)) {
+        s.pos += 1
+    }
+    (start, s.pos)
+}
+
+priv fn CljScanner.read_token(mut s: CljScanner) -> str {
+    let (a, b) = s.read_token_span()
+    s.src[a..b].clone()
+}
+
+priv fn CljScanner.skip_form(mut s: CljScanner) {
+    if s.depth > 512 { s.pos = s.len; return }
+    s.depth += 1
+    defer { s.depth -= 1 }
+    s.skip_ws_and_discards()
+    if s.pos >= s.len { return }
+    let b = s.src.byte(s.pos)
+    if b == '"' { s.skip_string(); return }
+    if b == '\\' { s.skip_char_literal(); return }
+    if b == '^' || b == '\'' || b == '@' || b == '`' {
+        s.pos += 1
+        s.skip_form()
+        if b == '^' { s.skip_form() }
+        return
+    }
+    if b == '~' {
+        s.pos += 1
+        if s.pos < s.len && s.src.byte(s.pos) == '@' { s.pos += 1 }
+        s.skip_form()
+        return
+    }
+    if b == '#' {
+        if s.pos + 1 >= s.len { s.pos += 1; return }
+        let next = s.src.byte(s.pos + 1)
+        if next == '_' { s.pos += 2; s.skip_form(); s.skip_form(); return }
+        if next == '"' { s.pos += 1; s.skip_string(); return }
+        if next == '#' { s.pos += 2; let _ = s.read_token_span(); return }
+        if next == '\'' || next == '=' { s.pos += 2; s.skip_form(); return }
+        if next == '(' { s.pos += 1; s.skip_delimited(')'); return }
+        if next == '{' { s.pos += 1; s.skip_delimited('}'); return }
+        if next == '?' {
+            s.pos += 2
+            if s.pos < s.len && s.src.byte(s.pos) == '@' { s.pos += 1 }
+            s.skip_form()
+            return
+        }
+        if next == ':' {
+            s.pos += 1
+            let _ = s.read_token_span()
+            s.skip_form()
+            return
+        }
+        if next == '!' {
+            while s.pos < s.len && s.src.byte(s.pos) != '\n' { s.pos += 1 }
+            return
+        }
+        s.pos += 1
+        let _ = s.read_token_span()
+        s.skip_form()
+        return
+    }
+    if b == '(' { s.skip_delimited(')'); return }
+    if b == '[' { s.skip_delimited(']'); return }
+    if b == '{' { s.skip_delimited('}'); return }
+    if b == ')' || b == ']' || b == '}' { s.pos += 1; return }
+    let _ = s.read_token_span()
+}
+
+priv fn CljScanner.skip_delimited(mut s: CljScanner, close: u8) {
+    s.pos += 1
+    while s.pos < s.len {
+        s.skip_ws_and_discards()
+        if s.pos >= s.len { return }
+        if s.src.byte(s.pos) == close { s.pos += 1; return }
+        s.skip_form()
+    }
+}
+
+priv fn span_contains_substr(src: str, start: u64, end: u64, needle: str) -> bool {
+    let nlen = needle.len()
+    if nlen == 0 { return true }
+    if end - start < nlen { return false }
+    let limit = end - nlen
+    for i in start..=limit {
+        let matched = for j in 0..nlen {
+            if src.byte(i + j) != needle.byte(j) { break false }
+        } else { true }
+        if matched { return true }
+    }
+    false
+}
+
+// Skips whitespace, comments, and `#_` discards, returning true if any skipped `#_{...}`
+// discard carried a `:clj-kondo/ignore` suppressing `:metabase/modules` (or `true`).
+priv fn CljScanner.skip_ws_and_discards_flag(mut s: CljScanner) -> bool {
+    let ignored_modules = false
+    loop () {
+        s.skip_ws_comments_only()
+        if s.pos + 1 < s.len && s.src.byte(s.pos) == '#' && s.src.byte(s.pos + 1) == '_' {
+            s.pos += 2
+            let d_start = s.pos
+            s.skip_form()
+            let d_end = s.pos
+            if span_contains_substr(s.src, d_start, d_end, ":clj-kondo/ignore") {
+                if span_contains_substr(s.src, d_start, d_end, ":metabase/modules")
+                    || span_contains_substr(s.src, d_start, d_end, "true")
+                {
+                    ignored_modules = true
+                }
+            }
+            continue
+        }
+        if s.pos + 1 < s.len && s.src.byte(s.pos) == '#' && s.src.byte(s.pos + 1) == '!' {
+            while s.pos < s.len && s.src.byte(s.pos) != '\n' { s.pos += 1 }
+            continue
+        }
+        break
+    }
+    ignored_modules
+}
+
+priv fn CljScanner.skip_ws_and_discards(mut s: CljScanner) {
+    let _ = s.skip_ws_and_discards_flag()
+}
+
+priv fn CljScanner.skip_metadata_flag(mut s: CljScanner) -> bool {
+    let ignored = false
+    loop () {
+        if s.skip_ws_and_discards_flag() { ignored = true }
+        if s.pos < s.len && s.src.byte(s.pos) == '^' {
+            s.pos += 1
+            s.skip_form()
+            continue
+        }
+        break
+    }
+    ignored
+}
+
+priv fn CljScanner.skip_metadata(mut s: CljScanner) {
+    let _ = s.skip_metadata_flag()
+}
+
+priv fn CljScanner.record_static_req(mut s: CljScanner, ns: str, lint_ignored: bool) {
+    if !ns.is_empty() && ns.byte(0) != ':' {
+        if lint_ignored {
+            s.lint_ignored_requires.push(ns.clone())
+        }
+        s.static_requires.push(ns.clone())
+    }
+}
+
+priv fn CljScanner.parse_libspec(mut s: CljScanner, prefix: str, parent_ignored: bool) {
+    let local_ignored = s.skip_metadata_flag()
+    let ignored = parent_ignored || local_ignored
+    if s.pos >= s.len { return }
+    let b = s.src.byte(s.pos)
+    if b == '#' && s.pos + 1 < s.len && s.src.byte(s.pos + 1) == '?' {
+        s.parse_ns_reader_cond_libspecs(prefix, ignored)
+        return
+    }
+    if b == '[' || b == '(' {
+        let close: u8 = if b == '[' { ']' } else { ')' }
+        s.pos += 1
+        if s.skip_metadata_flag() { ignored = true }
+        if s.pos >= s.len || s.src.byte(s.pos) == close {
+            if s.pos < s.len { s.pos += 1 }
+            return
+        }
+        let first = s.read_token()
+        if first.is_empty() || first.byte(0) == ':' {
+            while s.pos < s.len {
+                s.skip_ws_and_discards()
+                if s.pos >= s.len || s.src.byte(s.pos) == close {
+                    if s.pos < s.len { s.pos += 1 }
+                    return
+                }
+                s.skip_form()
+            }
+            return
+        }
+        let full = if prefix.is_empty() { first } else { "$prefix.$first" }
+        s.skip_metadata()
+        if s.pos >= s.len || s.src.byte(s.pos) == close {
+            if s.pos < s.len { s.pos += 1 }
+            s.record_static_req(full, ignored)
+            return
+        }
+        let nb = s.src.byte(s.pos)
+        if nb == ':' {
+            // Standard libspec [ns :as alias :refer [...]] — skip recording if `:as-alias` is present
+            // (matches clojure.tools.namespace.parse/deps-from-ns-decl).
+            let has_as_alias = false
+            while s.pos < s.len {
+                s.skip_ws_and_discards()
+                if s.pos >= s.len || s.src.byte(s.pos) == close {
+                    if s.pos < s.len { s.pos += 1 }
+                    break
+                }
+                if s.src.byte(s.pos) == ':' {
+                    let (oa, ob) = s.read_token_span()
+                    if span_eq(s.src, oa, ob, ":as-alias") {
+                        has_as_alias = true
+                    }
+                    // skip option value
+                    s.skip_ws_and_discards()
+                    if s.pos < s.len && s.src.byte(s.pos) != close {
+                        s.skip_form()
+                    }
+                } else {
+                    s.skip_form()
+                }
+            }
+            if !has_as_alias {
+                s.record_static_req(full, ignored)
+            }
+            return
+        }
+        while s.pos < s.len {
+            let sub_ign = s.skip_ws_and_discards_flag()
+            if s.pos >= s.len || s.src.byte(s.pos) == close {
+                if s.pos < s.len { s.pos += 1 }
+                return
+            }
+            s.parse_libspec(full, ignored || sub_ign)
+        }
+        return
+    }
+    if !clj_is_delim(b) {
+        let tok = s.read_token()
+        if !tok.is_empty() && tok.byte(0) != ':' {
+            let full = if prefix.is_empty() { tok } else { "$prefix.$tok" }
+            s.record_static_req(full, ignored)
+        }
+        return
+    }
+    s.skip_form()
+}
+
+priv fn CljScanner.parse_ns_reader_cond_libspecs(mut s: CljScanner, prefix: str, parent_ignored: bool) {
+    s.pos += 2
+    let splicing = s.pos < s.len && s.src.byte(s.pos) == '@'
+    if splicing { s.pos += 1 }
+    s.skip_ws_and_discards()
+    if s.pos >= s.len || s.src.byte(s.pos) != '(' { return }
+    s.pos += 1
+    let matched = false
+    while s.pos < s.len {
+        s.skip_ws_and_discards()
+        if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+            if s.pos < s.len { s.pos += 1 }
+            return
+        }
+        let (fa, fb) = s.read_token_span()
+        let feat_ign = s.skip_ws_and_discards_flag()
+        if !matched && (span_eq(s.src, fa, fb, ":clj") || span_eq(s.src, fa, fb, ":default")) {
+            matched = true
+            if splicing && s.pos < s.len && (s.src.byte(s.pos) == '[' || s.src.byte(s.pos) == '(') {
+                let close: u8 = if s.src.byte(s.pos) == '[' { ']' } else { ')' }
+                s.pos += 1
+                while s.pos < s.len {
+                    let item_ign = s.skip_ws_and_discards_flag()
+                    if s.pos >= s.len || s.src.byte(s.pos) == close {
+                        if s.pos < s.len { s.pos += 1 }
+                        break
+                    }
+                    s.parse_libspec(prefix, parent_ignored || feat_ign || item_ign)
+                }
+            } else {
+                s.parse_libspec(prefix, parent_ignored || feat_ign)
+            }
+        } else {
+            s.skip_form()
+        }
+    }
+}
+
+priv fn CljScanner.parse_ns_clause(mut s: CljScanner, parent_ignored: bool) {
+    let clause_ignored = s.skip_metadata_flag() || parent_ignored
+    if s.pos >= s.len { return }
+    let b = s.src.byte(s.pos)
+    if b == '#' && s.pos + 1 < s.len && s.src.byte(s.pos + 1) == '?' {
+        s.pos += 2
+        let splicing = s.pos < s.len && s.src.byte(s.pos) == '@'
+        if splicing { s.pos += 1 }
+        s.skip_ws_and_discards()
+        if s.pos >= s.len || s.src.byte(s.pos) != '(' { return }
+        s.pos += 1
+        let matched = false
+        while s.pos < s.len {
+            s.skip_ws_and_discards()
+            if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+                if s.pos < s.len { s.pos += 1 }
+                return
+            }
+            let (fa, fb) = s.read_token_span()
+            let feat_ign = s.skip_ws_and_discards_flag()
+            if !matched && (span_eq(s.src, fa, fb, ":clj") || span_eq(s.src, fa, fb, ":default")) {
+                matched = true
+                if splicing && s.pos < s.len && (s.src.byte(s.pos) == '[' || s.src.byte(s.pos) == '(') {
+                    let close: u8 = if s.src.byte(s.pos) == '[' { ']' } else { ')' }
+                    s.pos += 1
+                    while s.pos < s.len {
+                        let item_ign = s.skip_ws_and_discards_flag()
+                        if s.pos >= s.len || s.src.byte(s.pos) == close {
+                            if s.pos < s.len { s.pos += 1 }
+                            break
+                        }
+                        s.parse_ns_clause(clause_ignored || feat_ign || item_ign)
+                    }
+                } else {
+                    s.parse_ns_clause(clause_ignored || feat_ign)
+                }
+            } else {
+                s.skip_form()
+            }
+        }
+        return
+    }
+    if b != '(' { s.skip_form(); return }
+    s.pos += 1
+    s.skip_metadata()
+    if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+        if s.pos < s.len { s.pos += 1 }
+        return
+    }
+    let (ka, kb) = s.read_token_span()
+    if span_eq(s.src, ka, kb, ":require")
+        || span_eq(s.src, ka, kb, ":use")
+        || span_eq(s.src, ka, kb, ":require-macros")
+    {
+        while s.pos < s.len {
+            let item_ign = s.skip_ws_and_discards_flag()
+            if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+                if s.pos < s.len { s.pos += 1 }
+                return
+            }
+            s.parse_libspec("", clause_ignored || item_ign)
+        }
+        return
+    }
+    while s.pos < s.len {
+        s.skip_ws_and_discards()
+        if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+            if s.pos < s.len { s.pos += 1 }
+            return
+        }
+        s.skip_form()
+    }
+}
+
+priv fn CljScanner.parse_ns_form_body(mut s: CljScanner, ns_ignored: bool) {
+    s.skip_metadata()
+    if s.pos >= s.len || clj_is_delim(s.src.byte(s.pos)) {
+        while s.pos < s.len {
+            s.skip_ws_and_discards()
+            if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+                if s.pos < s.len { s.pos += 1 }
+                return
+            }
+            s.skip_form()
+        }
+        return
+    }
+    let name = s.read_token()
+    if s.ns_name.is_none() {
+        s.ns_name = .Some(move name)
+    }
+    while s.pos < s.len {
+        let item_ign = s.skip_ws_and_discards_flag()
+        if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+            if s.pos < s.len { s.pos += 1 }
+            return
+        }
+        s.parse_ns_clause(ns_ignored || item_ign)
+    }
+}
+
+// Zero-allocation direct-child representation using byte spans!
+@derive(Copy)
+priv enum ChildSpan {
+    Token { start: u64, end: u64 },
+    QuotedSym { start: u64, end: u64 },
+    Other,
+}
+
+priv fn CljScanner.scan_form(mut s: CljScanner, top_level: bool, inherited_ignored: bool) -> ChildSpan {
+    if s.depth > 512 { s.pos = s.len; return .Other }
+    s.depth += 1
+    defer { s.depth -= 1 }
+    let lint_ignored = s.skip_ws_and_discards_flag() || inherited_ignored
+    if s.pos >= s.len { return .Other }
+    let b = s.src.byte(s.pos)
+
+    if b == '"' { s.skip_string(); return .Other }
+    if b == '\\' { s.skip_char_literal(); return .Other }
+    if b == '^' {
+        // Matches rewrite-clj `:meta` wrapper: scan both meta and target for nested forms/models,
+        // but return `.Other` since the outer node tag is `:meta` rather than `:token`/`:quote`.
+        s.pos += 1
+        let _ = s.scan_form(false, false)
+        let _ = s.scan_form(top_level, lint_ignored)
+        return .Other
+    }
+    if b == '\'' {
+        s.pos += 1
+        s.skip_ws_and_discards()
+        if s.pos < s.len && !clj_is_delim(s.src.byte(s.pos)) && s.src.byte(s.pos) != '#' && s.src.byte(s.pos) != '\'' {
+            let (a, e) = s.read_token_span()
+            if span_is_model_ref_kw(s.src, a, e) {
+                s.model_refs.push(s.src[a..e].clone())
+            }
+            if e > a
+                && s.src.byte(a) != ':'
+                && !is_digit(s.src.byte(a))
+                && !span_eq(s.src, a, e, "true")
+                && !span_eq(s.src, a, e, "false")
+                && !span_eq(s.src, a, e, "nil")
+            {
+                return ChildSpan.QuotedSym { start: a, end: e }
+            }
+            return .Other
+        }
+        let _ = s.scan_form(false, false)
+        return .Other
+    }
+    if b == '@' || b == '`' {
+        s.pos += 1
+        let _ = s.scan_form(false, false)
+        return .Other
+    }
+    if b == '~' {
+        s.pos += 1
+        if s.pos < s.len && s.src.byte(s.pos) == '@' { s.pos += 1 }
+        let _ = s.scan_form(false, false)
+        return .Other
+    }
+    if b == '#' {
+        if s.pos + 1 >= s.len { s.pos += 1; return .Other }
+        let next = s.src.byte(s.pos + 1)
+        if next == '_' {
+            s.pos += 2
+            s.skip_form()
+            return s.scan_form(top_level, lint_ignored)
+        }
+        if next == '"' { s.pos += 1; s.skip_string(); return .Other }
+        if next == '#' { s.pos += 2; let _ = s.read_token_span(); return .Other }
+        if next == '\'' || next == '=' { s.pos += 2; let _ = s.scan_form(false, false); return .Other }
+        if next == '(' { s.pos += 1; s.scan_list(false, lint_ignored); return .Other }
+        if next == '{' { s.pos += 1; s.scan_coll('}'); return .Other }
+        if next == '?' {
+            s.pos += 2
+            if s.pos < s.len && s.src.byte(s.pos) == '@' { s.pos += 1 }
+            s.skip_ws_and_discards()
+            if s.pos < s.len && s.src.byte(s.pos) == '(' { s.scan_coll(')') }
+            return .Other
+        }
+        if next == ':' {
+            // Namespaced map #:ns{...} — if ns is `:model`, qualify bare :UpperCase keys!
+            s.pos += 1
+            let (qa, qb) = s.read_token_span()
+            let is_model_ns = span_eq(s.src, qa, qb, ":model")
+            s.skip_ws_and_discards()
+            if is_model_ns && s.pos < s.len && s.src.byte(s.pos) == '{' {
+                s.scan_model_ns_map()
+            } else {
+                let _ = s.scan_form(false, false)
+            }
+            return .Other
+        }
+        if next == '!' {
+            while s.pos < s.len && s.src.byte(s.pos) != '\n' { s.pos += 1 }
+            return .Other
+        }
+        s.pos += 1
+        let _ = s.read_token_span()
+        let _ = s.scan_form(false, false)
+        return .Other
+    }
+    if b == '(' { s.scan_list(top_level, lint_ignored); return .Other }
+    if b == '[' { s.scan_coll(']'); return .Other }
+    if b == '{' { s.scan_coll('}'); return .Other }
+    if b == ')' || b == ']' || b == '}' { s.pos += 1; return .Other }
+
+    let (a, e) = s.read_token_span()
+    if span_is_model_ref_kw(s.src, a, e) {
+        s.model_refs.push(s.src[a..e].clone())
+    }
+    ChildSpan.Token { start: a, end: e }
+}
+
+priv fn CljScanner.scan_coll(mut s: CljScanner, close: u8) {
+    s.pos += 1
+    while s.pos < s.len {
+        let ign = s.skip_ws_and_discards_flag()
+        if s.pos >= s.len { return }
+        if s.src.byte(s.pos) == close { s.pos += 1; return }
+        let _ = s.scan_form(false, ign)
+    }
+}
+
+priv fn CljScanner.scan_model_ns_map(mut s: CljScanner) {
+    // positioned at '{' of #:model{...}
+    s.pos += 1
+    let is_key = true
+    while s.pos < s.len {
+        let ign = s.skip_ws_and_discards_flag()
+        if s.pos >= s.len { return }
+        if s.src.byte(s.pos) == '}' { s.pos += 1; return }
+        let item = s.scan_form(false, ign)
+        if is_key {
+            if item is ChildSpan.Token { start, end } {
+                // Unqualified keyword `:UpperCase...` (no `/` and not `::`) gets qualified as `:model/...`
+                if end - start >= 2
+                    && s.src.byte(start) == ':'
+                    && s.src.byte(start + 1) != ':'
+                    && is_ascii_upper(s.src.byte(start + 1))
+                {
+                    let has_slash = for i in (start + 1)..end {
+                        if s.src.byte(i) == '/' { break true }
+                    } else { false }
+                    if !has_slash {
+                        let tail = s.src[(start + 1)..end].clone()
+                        s.model_refs.push(":model/$tail")
+                    }
+                }
+            }
+        }
+        is_key = !is_key
+    }
+}
+
+priv fn CljScanner.scan_list(mut s: CljScanner, top_level: bool, list_lint_ignored: bool) {
+    s.pos += 1
+    s.skip_ws_and_discards()
+    if s.pos >= s.len || s.src.byte(s.pos) == ')' {
+        if s.pos < s.len { s.pos += 1 }
+        return
+    }
+
+    let saved = s.pos
+    if !clj_is_delim(s.src.byte(s.pos)) && s.src.byte(s.pos) != '#' && s.src.byte(s.pos) != '\'' {
+        let (ha, hb) = s.read_token_span()
+        if span_eq(s.src, ha, hb, "comment") {
+            while s.pos < s.len {
+                s.skip_ws_and_discards()
+                if s.pos >= s.len { return }
+                if s.src.byte(s.pos) == ')' { s.pos += 1; return }
+                s.skip_form()
+            }
+            return
+        }
+        if top_level && span_eq(s.src, ha, hb, "ns") && s.ns_name.is_none() {
+            s.parse_ns_form_body(list_lint_ignored)
+            return
+        }
+        s.pos = saved
+    }
+
+    // Track only what we need without heap-allocating for ordinary lists!
+    let idx: u64 = 0
+    let first_tok_a: u64 = 0
+    let first_tok_b: u64 = 0
+    let first_is_tok = false
+    let second_is_table_name = false
+    let has_req = false
+    let quoted_starts: Vec<u64> = []
+    let quoted_ends: Vec<u64> = []
+
+    while s.pos < s.len {
+        let child_ign = s.skip_ws_and_discards_flag()
+        if s.pos >= s.len { break }
+        if s.src.byte(s.pos) == ')' { s.pos += 1; break }
+        let child = s.scan_form(false, child_ign)
+        match child {
+            ChildSpan.Token { start, end } => {
+                if idx == 0 {
+                    first_is_tok = true
+                    first_tok_a = start
+                    first_tok_b = end
+                } else if idx == 1 && first_is_tok {
+                    if span_eq(s.src, start, end, "t2/table-name") {
+                        second_is_table_name = true
+                    }
+                } else if idx == 2 && second_is_table_name {
+                    if span_ends_with(s.src, first_tok_a, first_tok_b, "/defmethod")
+                        && span_starts_with(s.src, start, end, ":model/")
+                    {
+                        s.model_defs.push(s.src[start..end].clone())
+                    }
+                }
+                if first_is_tok && !has_req && span_is_require_symbol(s.src, start, end) {
+                    has_req = true
+                }
+            },
+            ChildSpan.QuotedSym { start, end } => {
+                if idx > 0 && first_is_tok {
+                    quoted_starts.push(start)
+                    quoted_ends.push(end)
+                }
+            },
+            ChildSpan.Other => (),
+        }
+        idx += 1
+    }
+
+    if has_req && !quoted_starts.is_empty() {
+        for i in 0..quoted_starts.len() {
+            let req = span_strip_var_name(s.src, quoted_starts[i], quoted_ends[i])
+            if list_lint_ignored {
+                s.lint_ignored_requires.push(req.clone())
+            }
+            s.dynamic_requires.push(move req)
+        }
+    }
+}
+
+pub fn scan_clojure_source(move filename: str, move src: str) -> ScannedFile {
+    let n = src.len()
+    let s = CljScanner {
+        src,
+        pos: 0,
+        len: n,
+        depth: 0,
+        ns_name: .None,
+        static_requires: [],
+        dynamic_requires: [],
+        lint_ignored_requires: [],
+        model_defs: [],
+        model_refs: [],
+    }
+    while s.pos < s.len {
+        let _ = s.scan_form(true, false)
+    }
+    ScannedFile {
+        filename,
+        read_error: .None,
+        ns_name: s.ns_name,
+        static_requires: s.static_requires,
+        dynamic_requires: s.dynamic_requires,
+        lint_ignored_requires: s.lint_ignored_requires,
+        model_defs: s.model_defs,
+        model_refs: s.model_refs,
+    }
+}
