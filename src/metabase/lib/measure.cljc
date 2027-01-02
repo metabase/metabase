@@ -29,12 +29,17 @@
   [{:keys [id], measure-name :name}]
   (lib.options/ensure-uuid [:measure {:display-name measure-name} id]))
 
-(defn- measure-aggregation
-  "Get the aggregation clause from a measure's definition."
+(defn measure-definition
+  "Return the normalized final stage from a measure's `:definition`."
   [{:keys [definition]}]
   (when definition
     (let [normalized (lib.normalize/normalize ::lib.schema/query definition)]
-      (first (:aggregation (lib.util/query-stage normalized -1))))))
+      (lib.util/query-stage normalized -1))))
+
+(defn- measure-aggregation
+  "Get the aggregation clause from a measure's definition."
+  [measure-metadata]
+  (first (:aggregation (measure-definition measure-metadata))))
 
 (defmethod lib.metadata.calculation/type-of-method :metadata/measure
   [_query _stage-number measure-metadata]
