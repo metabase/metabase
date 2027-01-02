@@ -135,7 +135,8 @@
     ;; Native models don't actual get filtered even when linked to dashboard filters, but that's not a regression.
     ;; This can be fixed properly once this middleware is powered by Lib. See #40011.
     (and (seq parameters)
-         (:metadata/model-metadata info)
+         (or (:metadata/own-model-query? info)
+             (:metadata/model-metadata info))
          (not (lib/native-stage? (lib/query-stage query -1))))
     lib/append-stage
 

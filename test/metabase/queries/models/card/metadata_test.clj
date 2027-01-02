@@ -196,3 +196,37 @@
                                                     :result_metadata [{:name "NAME" :display_name "Venue Name" :base_type :type/Text}]}]
             (is (= [["NAME" "Venue Name" :type/Text]]
                    (mapv (juxt :name :display_name :base_type) (stored card-id))))))))))
+
+(deftest ^:parallel update-mbql-model-replacing-field-with-aggregation-drops-stale-field-id-test
+  (testing "Recomputing an MBQL Model keeps curated overrides without copying a stale Field :id onto an aggregation"
+    (let [mp            (mt/metadata-provider)
+          venues        (lib.metadata/table mp (mt/id :venues))
+          name-field    (lib.metadata/field mp (mt/id :venues :name))
+          price-field   (lib.metadata/field mp (mt/id :venues :price))
+          absent        (symbol "nil #_\"key is not present.\"")
+          original-q    (-> (lib/query mp venues)
+                            (lib/with-fields [name-field price-field]))
+          original-meta (mapv (fn [col]
+                                (if (= (:name col) "PRICE")
+                                  (assoc col :display_name "Curated Price", :semantic_type :type/Currency)
+                                  col))
+                              (card.metadata/infer-metadata original-q))
+          edited-q      (-> (lib/query mp venues)
+                            (lib/breakout name-field)
+                            (lib/aggregate (lib/with-expression-name (lib/count) "PRICE")))
+          recomputed    (:metadata (card.metadata/maybe-async-result-metadata
+                                    {:original-query    original-q
+                                     :query             edited-q
+                                     :original-metadata original-meta
+                                     :model?            true}))]
+      (is (=? [{:name          "NAME"
+                :display_name  "Name"
+                :semantic_type :type/Name
+                :id            (mt/id :venues :name)
+                :source        :breakout}
+               {:name          "PRICE"
+                :display_name  "Curated Price"
+                :semantic_type :type/Currency
+                :id            absent
+                :source        :aggregation}]
+              recomputed)))))

@@ -117,7 +117,12 @@
           filter-stage-added?     (and explicit-stage-numbers?
                                        (= (inc (last-stage-number dataset-query))
                                           (apply max stage-numbers)))
+          model-stage-metadata    (when (and (= card-type :model) (seq (:result_metadata card)))
+                                    (lib/columns->stage-metadata (:result_metadata card) {:model? true}))
           query                   (cond-> dataset-query
+                                    model-stage-metadata
+                                    (lib/update-query-stage -1 assoc :lib/stage-metadata model-stage-metadata)
+
                                     (and explicit-stage-numbers?
                                          (or
                                           ;; stage-number 0 means filtering the results of models and metrics
@@ -454,9 +459,8 @@
                              :card-name              (:name card)
                              :dashboard-id           dashboard-id
                              :visualization-settings merged-viz}
-                      (and (= (:type card) :model) (seq (:result_metadata card)))
-                      (assoc :metadata/model-metadata (:result_metadata card)
-                             :metadata/own-model-query? true))]
+                      (= (:type card) :model)
+                      (assoc :metadata/own-model-query? true))]
     (when (seq parameters)
       (validate-card-parameters card-id (:dataset_query card) (lib/normalize ::lib.schema.parameter/parameters parameters)))
     (log/tracef "Running query for Card %d (dashcard %s)" card-id dashcard-id)

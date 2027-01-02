@@ -13,7 +13,6 @@
    [metabase.query-processor.metadata :as qp.metadata]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
-   [metabase.query-processor.util :as qp.util]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -62,20 +61,40 @@ saved later when it is ready."
    [:entity-id         {:optional true} [:maybe ms/NanoIdString]]
    [:valid-metadata?   {:optional true} [:maybe :boolean]]])
 
+(defn- blend-model-result-metadata
+  "Overlay saved Model column customizations from `saved-metadata` onto `fresh-metadata` (both in persisted
+  `snake_case` `result_metadata` format). Preserves `:id` only when `native-model?` is true."
+  [fresh-metadata saved-metadata native-model?]
+  (if-not (and (seq fresh-metadata) (seq saved-metadata))
+    (or (not-empty fresh-metadata) saved-metadata)
+    (let [preserved-keys (into #{}
+                               (map u/->snake_case_en)
+                               (lib/model-preserved-keys native-model?))
+          fresh-kebab    (mapv #(update-keys % u/->kebab-case-en) fresh-metadata)
+          saved-kebab    (mapv #(update-keys % u/->kebab-case-en) saved-metadata)]
+      (mapv (fn [fresh-col fresh-col-kebab]
+              (if-some [saved-col-kebab (lib/match-stage-metadata-column fresh-col-kebab fresh-kebab saved-kebab)]
+                (let [overrides (-> (update-keys saved-col-kebab u/->snake_case_en)
+                                    (u/select-non-nil-keys preserved-keys))
+                      clear-fk? (and (contains? saved-col-kebab :semantic-type)
+                                     (not= (:semantic-type saved-col-kebab) :type/FK))]
+                  (cond-> (merge fresh-col overrides)
+                    clear-fk? (assoc :fk_target_field_id nil)))
+                fresh-col))
+            fresh-metadata
+            fresh-kebab))))
+
 (mu/defn- maybe-async-model-result-metadata :- ::maybe-async-result-metadata
   [{:keys [query metadata original-metadata valid-metadata?]} :- ModelResultMetadataOptions]
   (log/debug "Querying for metadata and blending model metadata")
-  (let [futur     (-> query
-                      legacy-result-metadata-future)
+  (let [native?   (boolean (some-> query lib-be/normalize-query (lib/native-stage? -1)))
+        futur     (legacy-result-metadata-future query)
         metadata' (if valid-metadata?
                     (lib/normalize ::qp.schema/result-metadata.columns metadata)
                     original-metadata)
         result    (deref futur metadata-sync-wait-ms ::timed-out)
         combiner  (fn [result]
-                    (-> result
-                        ;; existing usage, don't use this going forward
-                        #_{:clj-kondo/ignore [:deprecated-var]}
-                        (qp.util/combine-metadata metadata')))]
+                    (blend-model-result-metadata result metadata' native?))]
     (cond
       (= result ::timed-out)
       {:metadata-future (future
@@ -172,15 +191,14 @@ saved later when it is ready."
   "Does a fresh [[infer-metadata]] for the provided query.
 
   - If the `card` is not a model, that fresh metadata is returned directly.
-  - If the `card` **is** a model, then the fresh metadata is returned, but any existing `:result_metadata` is included
-  so model metadata overrides (eg. new display_name or field types) are preserved in the result."
+  - If the `card` **is** a model, then the fresh metadata is returned, but any existing `:result_metadata` is attached
+  as `:lib/stage-metadata` on the Model's last stage so overrides (e.g. `:display_name` or `:semantic_type`) survive."
   [query card]
-  (let [model?         (= (:type card) :model)
-        model-metadata (when model? (:result_metadata card))
-        ;; If this is a model, include that model metadata so QP will infer correctly overridden metadata.
+  (let [stage-metadata (when (and (= (:type card) :model) (seq (:result_metadata card)))
+                         (lib/columns->stage-metadata (:result_metadata card) {:model? true}))
         query          (cond-> query
-                         model-metadata (update :info merge {:metadata/model-metadata   model-metadata
-                                                             :metadata/own-model-query? true}))]
+                         stage-metadata (-> lib-be/normalize-query
+                                            (lib/update-query-stage -1 assoc :lib/stage-metadata stage-metadata)))]
     (infer-metadata query)))
 
 (defn untyped-metadata?

@@ -312,7 +312,7 @@ describe("new column shortcuts in the data view", () => {
               [
                 "field",
                 expect.objectContaining({
-                  "inherited-temporal-unit": "month",
+                  "base-type": "type/DateTime",
                 }),
                 "CREATED_AT",
               ],

@@ -20,7 +20,6 @@
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.card :as lib.card]
    [metabase.lib.convert :as lib.convert]
-   [metabase.lib.expression :as lib.expression]
    [metabase.lib.field.util :as lib.field.util]
    [metabase.lib.join :as lib.join]
    [metabase.lib.join.util :as lib.join.util]
@@ -176,31 +175,6 @@
              :base-type      base-type
              :effective-type base-type}
       (:name col) (assoc :name (:name col)))))
-
-;;; TODO (Cam 6/17/25) -- move this into [[metabase.lib.expression]] or something and have it be part of the mainline
-;;; methods for metadata calculation
-(mu/defn- add-converted-timezone :- [:sequential ::kebab-cased-map]
-  "Add `:converted-timezone` to columns that are from `:convert-timezone` expressions (or expressions wrapping them) --
-  this is used by [[metabase.query-processor.middleware.format-rows/format-rows-xform]]."
-  [query :- ::lib.schema/query
-   cols  :- [:sequential ::kebab-cased-map]]
-  (mapv (fn [col]
-          (let [converted-timezone (when-let [expression-name ((some-fn :lib/expression-name :lib/original-expression-name) col)]
-                                     ;; don't look inside expressions that happened inside of joins,
-                                     ;; `lib.expression/resolve-expression` is unfortunately not smart enough to
-                                     ;; figure out how to find them and will just log a noisy error
-                                     (when-not (:lib/original-join-alias col)
-                                       (when-let [expr (try
-                                                         (lib.expression/resolve-expression query expression-name)
-                                                         (catch #?(:clj Throwable :cljs :default) e
-                                                           (log/errorf "Column metadata has invalid :lib/expression-name (this was probably incorrectly propagated from a previous stage) (QUE-1342): %s" (ex-message e))
-                                                           nil))]
-                                         (match/match-one expr
-                                           [:convert-timezone _opts _expr source-tz & _]
-                                           source-tz))))]
-            (cond-> col
-              converted-timezone (assoc :converted-timezone converted-timezone))))
-        cols))
 
 (defn- any-join-alias [col]
   ((some-fn lib.join.util/current-join-alias :lib/original-join-alias) col))
@@ -394,28 +368,21 @@
   (for [col (lib.field.util/add-deduplicated-names cols)]
     (assoc col :name (:lib/deduplicated-name col))))
 
-;;; TODO (Cam 6/13/25) -- duplicated/overlapping responsibility with [[metabase.lib.card/merge-model-metadata]] as
-;;; well as [[metabase.lib.field/previous-stage-metadata]] -- find a way to deduplicate these
 (mu/defn- merge-model-metadata :- [:sequential ::kebab-cased-map]
-  "Merge in snake-cased `:metadata/model-metadata`."
+  "Fallback for callers that explicitly pass `:metadata/model-metadata` in query `:info` without attaching
+  `:lib/stage-metadata` to the Model's stage."
   [query :- ::lib.schema/query
    cols  :- [:sequential ::kebab-cased-map]]
-  (let [model-metadata (some->> (get-in query [:info :metadata/model-metadata])
-                                (lib.card/->card-metadata-columns query))]
+  (let [has-model-stage-metadata? (boolean (some #(get-in % [:lib/stage-metadata :lib/model?]) (:stages query)))
+        model-metadata            (when-not has-model-stage-metadata?
+                                    (some->> (get-in query [:info :metadata/model-metadata])
+                                             (lib.card/->card-metadata-columns query)))]
     (if-not (seq model-metadata)
-      cols ; If not a model, nothing to change
-      (let [last-stage (lib.util/query-stage query -1)
-            ;; Assumption: we're in a call path in which fetch-source-query has added this field.
-            ;; Fallback: for direct model queries (e.g. viewing a native model), fetch-source-query
-            ;; doesn't run because there's no :source-card to resolve. In that case, check if the
-            ;; query stage itself is native.
-            native-model? (if (contains? last-stage :source-query/native-model?)
-                            (:source-query/native-model? last-stage)
-                            (lib.util/native-stage? last-stage))
-            ;; Set explicitly by [[metabase.query-processor.card]] when the card is run
-            ;; directly. When true, aggregation columns are merged and temporal/binning
-            ;; suffixes are NOT re-appended (preserving user-customized names).
-            ;; When absent/false, this is an outer query using the model as source.
+      cols
+      (let [last-stage       (lib.util/query-stage query -1)
+            native-model?    (if (contains? last-stage :source-query/native-model?)
+                               (:source-query/native-model? last-stage)
+                               (lib.util/native-stage? last-stage))
             own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))]
         (lib.card/merge-model-metadata cols model-metadata {:native-model?    native-model?
                                                             :own-model-query? own-model-query?})))))
@@ -425,46 +392,30 @@
         (lib.field.util/add-source-and-desired-aliases-xform query)
         cols))
 
-(defn- add-nested-display-names
-  "Compute nested display-names for columns with `:parent-id`. Raw field metadata from the metadata provider has leaf
-  display-names (e.g. \"Child\"), but QP results should have the full nested path (e.g. \"Grandparent: Parent: Child\")."
-  [query cols]
-  (mapv (fn [col]
-          (if (:parent-id col)
-            (assoc col :display-name (lib.metadata.calculation/display-name query -1 col))
-            col))
-        cols))
-
 (defn- remove-field-ids-from-expressions
   "Strip the `:id`/`:table-id` that [[metabase.lib.expression/metadata-method]] propagates onto a plain-field
-  expression's metadata (#70233) before it ends up in *persisted* results metadata.
-
-  That propagation only exists to let numeric `:field` ID refs resolve against the expression later in the *same*
-  query. It must not survive into a Card's saved `result_metadata`: once a Card is used as the source table for
-  another query, its columns come back with `:lib/source :source/card`, not `:source/expressions`, so none of the
-  'this is actually an expression' special-casing applies anymore -- the column just looks like an ordinary
-  Field-backed column that happens to share an `:id` with whatever Field the expression wrapped, which confuses
-  downstream ref-building and display-name resolution."
+  expression's metadata (#70233) before it ends up in persisted results metadata."
   [cols]
-  (mapv (fn [col]
-          (cond-> col
-            (= (:lib/source col) :source/expressions) (dissoc :id :table-id)))
-        cols))
+  (mapv lib.field.util/strip-expression-field-ids cols))
 
 (mu/defn- add-extra-metadata :- [:sequential ::kebab-cased-map]
   "Add extra metadata to the [[lib/returned-columns]] that only comes back with QP results metadata."
   [query        :- ::lib.schema/query
    initial-cols :- ::initial-cols]
   (binding [lib.metadata.calculation/*display-name-style* :long]
-    (let [lib-cols (doall (lib.metadata.calculation/returned-columns
-                           query
-                           -1
-                           (lib.util/query-stage query -1)
-                           {:include-remaps? (not (get-in query [:middleware :disable-remaps?]))}))
-          ;; generate barebones cols if lib was unable to calculate metadata here.
-          lib-cols (if (empty? lib-cols)
-                     (mapv basic-native-col initial-cols)
-                     lib-cols)]
+    (let [last-stage      (lib.util/query-stage query -1)
+          live-native?    (and (lib.util/native-stage? last-stage) (seq initial-cols))
+          lib-cols        (if live-native?
+                            (let [base-cols (add-source-and-desired-aliases query (mapv basic-native-col initial-cols))]
+                              (if-some [stage-metadata (:lib/stage-metadata last-stage)]
+                                (lib.card/apply-stage-metadata query -1 base-cols stage-metadata {:native? true})
+                                base-cols))
+                            (let [include-remaps? (not (get-in query [:middleware :disable-remaps?]))
+                                  calculated      (doall (lib.metadata.calculation/returned-columns
+                                                          query -1 last-stage {:include-remaps? include-remaps?}))]
+                              (if (empty? calculated)
+                                (mapv basic-native-col initial-cols)
+                                calculated)))]
       (->> initial-cols
            (map (fn [col]
                   (update-keys col u/->kebab-case-en)))
@@ -472,13 +423,11 @@
               (cond-> cols
                 (seq lib-cols) (merge-cols lib-cols))))
            remove-field-ids-from-expressions
-           (add-converted-timezone query)
            (remove-implicit-join-aliases query)
            add-legacy-source
            deduplicate-names
            (add-legacy-field-refs query)
            (merge-model-metadata query)
-           (add-nested-display-names query)
            (add-source-and-desired-aliases query)))))
 
 (defn- add-unit [col]
@@ -496,7 +445,14 @@
 ;;; keep it around but I don't have time to update a million tests. Why do columns have `:lib/uuid` anyway? They
 ;;; should maybe have `:lib/source-uuid` but I don't think they should have `:lib/uuid`.
 (defn- remove-lib-uuids [col]
-  (dissoc col :lib/uuid :lib/source-uuid :lib/original-ref-style-for-result-metadata-purposes))
+  (dissoc col
+          :lib/uuid
+          :lib/source-uuid
+          :lib/original-ref-style-for-result-metadata-purposes
+          :lib/source-display-name
+          :lib/long-display-name
+          :lib/join-display-name
+          :lib/display-name-overridden?))
 
 (mu/defn- col->legacy-metadata :- ::kebab-cased-map
   "Convert Lib-style `:metadata/column` column metadata to the `snake_case` legacy format we've come to know and love

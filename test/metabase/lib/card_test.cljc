@@ -605,7 +605,7 @@
     (testing (str "returned-columns for a card should NEVER return `:lib/join-alias`, because the join"
                   " happened within the Card itself.")
       (is (=? [{:name                             "CREATED_AT"
-                :display-name                     "Created At: Month"
+                :display-name                     "Products → Created At: Month"
                 :lib/card-id                      1
                 :lib/source                       :source/card
                 :lib/original-join-alias          "Products"
@@ -613,7 +613,7 @@
                 :lib/temporal-unit (symbol "nil #_\"key is not present.\"")
                 :inherited-temporal-unit          :month}
                {:name                         "count"
-                :display-name                 "Distinct values of ID"
+                :display-name                 "Distinct values of Products → ID"
                 :lib/card-id                  1
                 :lib/source                   :source/card
                 :lib/original-join-alias      (symbol "nil #_\"key is not present.\"")

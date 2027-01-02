@@ -108,7 +108,7 @@
                     :display_name "Question 54 → ID"}
                    {:name "ADDRESS"
                     :field_ref [:field (mt/id :people :address) {:join-alias "Question 54"}]
-                    :display_name "Question 54 → Address"}]
+                    :display_name "Question 54 → People → Address"}]
                   (qp.preprocess/query->expected-cols query))))))))
 
 (deftest ^:parallel deduplicate-column-names-test
@@ -133,7 +133,7 @@
           expected-display-names ["Example Timestamp"
                                   "Example Date"
                                   "Example Week Number"
-                                  "Example Week: Week"]
+                                  "Example Week"]
           mp (as-> meta/metadata-provider mp
                (lib.tu/mock-metadata-provider
                 mp
@@ -346,7 +346,8 @@
       (is (=? {:stages [{}
                         {:fields [[:field {:base-type :type/BigInteger} "ID"]
                                   [:field {:base-type :type/Float} "People__LONGITUDE"]
-                                  [:field {:base-type :type/Date, :inherited-temporal-unit :default} "People__BIRTH_DATE"]
+                                  [:field {:base-type               :type/Date
+                                           :inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "People__BIRTH_DATE"]
                                   [:field {:base-type :type/Float} "Products__PRICE"]]}]}
               (qp.preprocess/preprocess query)))
       (is (= [;; orders.id, from :fields
@@ -503,7 +504,7 @@
       (is (=? {:stages [{}
                         {:joins  [{:fields [[:field {:join-alias "Q2"} (meta/id :people :birth-date)]
                                             [:field {:base-type :type/Integer, :join-alias "Q2"} "count"]]}]
-                         :fields [[:field {:inherited-temporal-unit :month} "CREATED_AT"]
+                         :fields [[:field {:inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT"]
                                   [:field {:base-type :type/Integer} "count"]
                                   ;; TODO (Cam 9/11/25) -- this should use a name ref as well, once we convert the
                                   ;; `resolve-joins` middleware this should be fixed

@@ -65,11 +65,14 @@
     [#{:field :expression} & _]
     (if-let [col (when-not (some #{:expressions} &parents)
                    (lib.equality/find-matching-column &match first-stage-cols))]
-      (-> col
-          lib/update-keys-for-col-from-previous-stage
-          update-temporal-bucket
-          lib/ref
-          (cond-> (:lib/external-remap col) (lib/update-options assoc ::externally-remapped-field true)))
+      (let [temporal-unit ((some-fn :lib/temporal-unit :inherited-temporal-unit) col)]
+        (-> col
+            lib/update-keys-for-col-from-previous-stage
+            update-temporal-bucket
+            lib/ref
+            (cond->
+             temporal-unit              (lib/update-options assoc ::temporal-unit temporal-unit)
+             (:lib/external-remap col) (lib/update-options assoc ::externally-remapped-field true))))
       (lib/fresh-uuids &match))))
 
 (def ^:private granularity
@@ -97,7 +100,8 @@
   (let [temporal-unit (:temporal-unit temporal-attributes)]
     (if (and (some? temporal-unit) (not= temporal-unit :default))
       temporal-unit
-      (or (:original-temporal-unit temporal-attributes)
+      (or (::temporal-unit temporal-attributes)
+          (:original-temporal-unit temporal-attributes)
           (:inherited-temporal-unit temporal-attributes)
           temporal-unit))))
 
@@ -167,7 +171,8 @@
   (let [query            (assoc-in query path first-stage)
         first-stage-cols (lib.walk/apply-f-for-stage-at-path lib/returned-columns query path)]
     (-> stage
-        (dissoc :joins :source-table :source-card :lib/stage-metadata :filters :table-sample)
+        (dissoc :joins :source-table :source-card :filters :table-sample)
+        (cond-> (:source-card stage) (dissoc :lib/stage-metadata))
         (update-second-stage-refs first-stage-cols)
         (dissoc :expressions)
         add-implicit-breakout-order-bys)))

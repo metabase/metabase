@@ -273,14 +273,14 @@
               :lib/source :source/previous-stage
               :effective-type :type/BigInteger
               :lib/source-column-alias "Cat__ID"
-              :display-name "ID"}
+              :display-name "Cat → ID"}
              {:base-type :type/Text
               :semantic-type :type/Name
               :name "NAME"
               :lib/source :source/previous-stage
               :effective-type :type/Text
               :lib/source-column-alias "Cat__NAME"
-              :display-name "Name"}]
+              :display-name "Cat → Name"}]
             (lib/visible-columns query)))))
 
 (deftest ^:parallel expression-breakout-visible-column
@@ -486,10 +486,10 @@
       ;; should include ID as well.
       ;;
       ;; we always use LONG display names when the column comes from a previous stage.
-      (is (=? [{:id (meta/id :products :id),    :display-name "Card → ID"}
+      (is (=? [{:id (meta/id :products :id),    :display-name "Card → Product → ID"}
                {:id (meta/id :orders :total),   :display-name "Card → Total"}
                {:id (meta/id :orders :tax),     :display-name "Card → Tax"}
-               {:id (meta/id :products :vendor) :display-name "Card → Vendor"}]
+               {:id (meta/id :products :vendor) :display-name "Card → Product → Vendor"}]
               (lib.metadata.calculation/returned-columns query))))))
 
 (deftest ^:parallel deduplicate-field-from-join-test
@@ -1062,3 +1062,169 @@
         {:lib/source               :source/previous-stage
          :lib/source-column-alias  "Total_number_of_people_from_each_state_separated_by_00028d48"
          :lib/desired-column-alias "Total_number_of_people_from_each_state_separated_by_00028d48"}))))
+
+(deftest ^:parallel layered-display-name-chaining-across-stages-test
+  (testing "Each stage exports a finalized long display name and subsequent stages append their own decorations"
+    (let [mp          meta/metadata-provider
+          orders      (lib.metadata/table mp (meta/id :orders))
+          products    (lib.metadata/table mp (meta/id :products))
+          join-clause (-> (lib/join-clause
+                           products
+                           [(lib/= (lib.metadata/field mp (meta/id :orders :product-id))
+                                   (lib.metadata/field mp (meta/id :products :id)))])
+                          (lib/with-join-alias "Products"))
+          q1          (as-> (lib/query mp orders) q
+                        (lib/join q join-clause)
+                        (lib/breakout q (-> (m/find-first #(and (= (:lib/join-alias %) "Products")
+                                                                (= (:name %) "CREATED_AT"))
+                                                          (lib/breakoutable-columns q))
+                                            (lib/with-temporal-bucket :month)))
+                        (lib/breakout q (-> (lib.metadata/field mp (meta/id :orders :created-at))
+                                            (lib/with-temporal-bucket :month)))
+                        (lib/breakout q (-> (lib.metadata/field mp (meta/id :orders :total))
+                                            (lib/with-binning {:strategy :num-bins, :num-bins 10})))
+                        (lib/breakout q (m/find-first #(and (= (:fk-field-id %) (meta/id :orders :user-id))
+                                                            (= (:name %) "LATITUDE"))
+                                                      (lib/breakoutable-columns q)))
+                        (lib/aggregate q (lib/count)))
+          model-meta  (->> (lib.metadata.result-metadata/returned-columns q1)
+                           (mapv (fn [col]
+                                   (if (= (:display-name col) "Products → Created At: Month")
+                                     (assoc col :display-name "Launch Month")
+                                     col))))
+          mp2         (lib.tu/mock-metadata-provider
+                       mp
+                       {:cards [{:id              101
+                                 :name            "Order Summary"
+                                 :type            :model
+                                 :database-id     (meta/id)
+                                 :dataset-query   q1
+                                 :result-metadata model-meta}]})
+          card-101    (lib.metadata/card mp2 101)
+          q2          (as-> (lib/query mp2 card-101) q
+                        (let [cols    (lib/breakoutable-columns q)
+                              launch  (m/find-first #(= (:display-name %) "Launch Month") cols)
+                              created (m/find-first #(= (:display-name %) "Created At: Month") cols)
+                              total   (m/find-first #(= (:display-name %) "Total: 10 bins") cols)
+                              lat     (m/find-first #(= (:display-name %) "User → Latitude") cols)]
+                          (-> q
+                              (lib/breakout (lib/with-temporal-bucket launch :year))
+                              ;; same-unit re-bucketing on an already-suffixed column is idempotent
+                              (lib/breakout (lib/with-temporal-bucket created :month))
+                              (lib/breakout (lib/with-temporal-bucket created :year))
+                              (lib/breakout (lib/with-binning total {:strategy :num-bins, :num-bins 50}))
+                              (lib/breakout (lib/with-binning lat {:strategy :bin-width, :bin-width 1.0}))))
+                        (lib/append-stage q)
+                        (let [lhs (m/find-first #(= (:display-name %) "Created At: Month")
+                                                (lib/visible-columns q))
+                              rhs (m/find-first #(= (:display-name %) "Created At: Month")
+                                                (lib/returned-columns (lib/query mp2 card-101)))]
+                          (lib/join q (-> (lib/join-clause card-101 [(lib/= lhs rhs)])
+                                          (lib/with-join-alias "Baseline")
+                                          (lib/with-join-fields :all)))))]
+      (testing "Stage 0 appends bucketing and binning onto Model display names while keeping original leaf names"
+        (is (= [["Launch Month: Year" "Created At"]
+                ["Created At: Month" "Created At"]
+                ["Created At: Month: Year" "Created At"]
+                ["Total: 10 bins: 50 bins" "Total"]
+                ["User → Latitude: 1°" "Latitude"]]
+               (mapv (juxt :display-name :lib/original-display-name)
+                     (lib/returned-columns q2 0)))))
+      (testing "Stage 1 prefixes joined Card columns onto their finalized display names"
+        (is (= [["Launch Month: Year" "Created At"]
+                ["Created At: Month" "Created At"]
+                ["Created At: Month: Year" "Created At"]
+                ["Total: 10 bins: 50 bins" "Total"]
+                ["User → Latitude: 1°" "Latitude"]
+                ["Baseline → Launch Month" "Created At"]
+                ["Baseline → Created At: Month" "Created At"]
+                ["Baseline → Total: 10 bins" "Total"]
+                ["Baseline → User → Latitude" "Latitude"]
+                ["Baseline → Count" "Count"]]
+               (binding [lib.metadata.calculation/*display-name-style* :long]
+                 (mapv (juxt :display-name :lib/original-display-name)
+                       (lib/returned-columns q2 1)))))))))
+
+(deftest ^:parallel no-inherited-or-original-options-on-cross-stage-field-refs-test
+  (testing "Cross-stage :field refs omit :inherited-temporal-unit, :lib/original-binning, and :lib/original-effective-type"
+    (let [mp          meta/metadata-provider
+          orders      (lib.metadata/table mp (meta/id :orders))
+          products    (lib.metadata/table mp (meta/id :products))
+          absent      (symbol "nil #_\"key is not present.\"")
+          join-clause (-> (lib/join-clause
+                           products
+                           [(lib/= (lib.metadata/field mp (meta/id :orders :product-id))
+                                   (lib.metadata/field mp (meta/id :products :id)))])
+                          (lib/with-join-alias "Products"))
+          query       (as-> (lib/query mp orders) q
+                        (lib/join q join-clause)
+                        (lib/breakout q (-> (lib.metadata/field mp (meta/id :orders :created-at))
+                                            (lib/with-temporal-bucket :month)))
+                        (lib/breakout q (-> (lib.metadata/field mp (meta/id :orders :created-at))
+                                            (lib/with-temporal-bucket :day-of-month)))
+                        (lib/breakout q (-> (lib.metadata/field mp (meta/id :orders :total))
+                                            (lib/with-binning {:strategy :num-bins, :num-bins 10})))
+                        (lib/breakout q (m/find-first #(and (= (:lib/join-alias %) "Products")
+                                                            (= (:name %) "CATEGORY"))
+                                                      (lib/breakoutable-columns q)))
+                        (lib/append-stage q))
+          stage-1-cols (lib/visible-columns query -1)
+          month-col    (m/find-first #(= (:display-name %) "Created At: Month") stage-1-cols)
+          dom-col      (m/find-first #(= (:display-name %) "Created At: Day of month") stage-1-cols)
+          binned-col   (m/find-first #(= (:display-name %) "Total: 10 bins") stage-1-cols)
+          joined-col   (m/find-first #(= (:display-name %) "Products → Category") stage-1-cols)]
+      (doseq [col [month-col dom-col binned-col joined-col]]
+        (testing (:display-name col)
+          (is (=? [:field
+                   {:inherited-temporal-unit     absent
+                    :lib/original-binning        absent
+                    :lib/original-effective-type absent}
+                   string?]
+                  (lib/ref col)))))
+      (testing "Date-truncated column still offers temporal buckets in Stage 1, whereas integer extraction does not"
+        (is (seq (lib/available-temporal-buckets query -1 month-col)))
+        (is (= [] (lib/available-temporal-buckets query -1 dom-col))))
+      (testing "Re-bucketing a date-truncated column in Stage 1 sets :lib/original-effective-type for that stage"
+        (is (=? [:field
+                 {:temporal-unit               :day-of-week
+                  :effective-type              :type/Integer
+                  :lib/original-effective-type :type/DateTimeWithLocalTZ
+                  :inherited-temporal-unit     absent}
+                 "CREATED_AT"]
+                (lib/ref (lib/with-temporal-bucket month-col :day-of-week))))))))
+
+(deftest ^:parallel converted-timezone-propagates-across-stages-and-joins-test
+  (testing ":convert-timezone expressions preserve :converted-timezone across stages and joins"
+    (let [mp      meta/metadata-provider
+          orders  (lib.metadata/table mp (meta/id :orders))
+          expr-q  (-> (lib/query mp orders)
+                      (lib/expression "Local Created"
+                                      (lib/convert-timezone
+                                       (lib.metadata/field mp (meta/id :orders :created-at))
+                                       "America/New_York"
+                                       "UTC"))
+                      lib/append-stage)
+          mp2     (lib.tu/mock-metadata-provider
+                   mp
+                   {:cards [{:id            201
+                             :name          "Localized Orders"
+                             :database-id   (meta/id)
+                             :dataset-query expr-q}]})
+          card    (lib.metadata/card mp2 201)
+          join-q  (as-> (lib/query mp2 orders) q
+                    (lib/join q (-> (lib/join-clause
+                                     card
+                                     [(lib/= (lib.metadata/field mp2 (meta/id :orders :id))
+                                             (m/find-first #(= (:name %) "ID")
+                                                           (lib/returned-columns (lib/query mp2 card))))])
+                                    (lib/with-join-alias "Localized")
+                                    (lib/with-join-fields :all))))]
+      (is (= "America/New_York"
+             (:converted-timezone (m/find-first #(= (:name %) "Local Created")
+                                                (lib/returned-columns expr-q 0)))))
+      (is (= "America/New_York"
+             (:converted-timezone (m/find-first #(= (:name %) "Local Created")
+                                                (lib/returned-columns expr-q 1)))))
+      (is (= "America/New_York"
+             (:converted-timezone (m/find-first #(= (:display-name %) "Localized → Local Created")
+                                                (lib/returned-columns join-q))))))))

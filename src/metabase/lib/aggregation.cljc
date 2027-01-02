@@ -107,7 +107,9 @@
          (when agg-name
            {:name agg-name})
          (when display-name
-           {:display-name display-name}))))))
+           {:display-name              display-name
+            :lib/original-display-name display-name
+            :lib/long-display-name     display-name}))))))
 
 ;;; TODO -- merge this stuff into `defop` somehow.
 
@@ -427,11 +429,15 @@
   [query              :- ::lib.schema/query
    stage-number       :- :int
    aggregation-clause :- ::lib.schema.aggregation/aggregation]
-  (let [metadata (lib.metadata.calculation/metadata query stage-number aggregation-clause)]
+  (let [metadata   (lib.metadata.calculation/metadata query stage-number aggregation-clause)
+        short-name (lib.metadata.calculation/display-name query stage-number aggregation-clause :default)
+        long-name  (lib.metadata.calculation/display-name query stage-number aggregation-clause :long)]
     (-> metadata
         (u/assoc-default :effective-type (or (:base-type metadata) :type/*))
-        (assoc :lib/source      :source/aggregations
-               :lib/source-uuid (lib.options/uuid aggregation-clause)))))
+        (assoc :lib/source                :source/aggregations
+               :lib/source-uuid           (lib.options/uuid aggregation-clause)
+               :lib/original-display-name short-name
+               :lib/long-display-name     long-name))))
 
 (mu/defn aggregations-metadata :- [:maybe [:sequential ::lib.metadata.calculation/column-metadata-with-source]]
   "Get metadata about the aggregations in a given stage of a query."

@@ -1504,7 +1504,10 @@
   with-binning]
  [metabase.lib.card
   ->card-metadata-columns
+  apply-stage-metadata
   card->underlying-query
+  columns->stage-metadata
+  match-stage-metadata-column
   model-preserved-keys]
  [lib.column-group
   columns-group-columns

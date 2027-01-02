@@ -535,7 +535,7 @@
                     :display_name "Question 54 → ID"}
                    {:name         "ADDRESS"
                     :field_ref    [:field (meta/id :people :address) {:join-alias "Question 54"}]
-                    :display_name "Question 54 → Address"}]
+                    :display_name "Question 54 → People → Address"}]
                   (qp.preprocess/query->expected-cols query))))))))
 
 (deftest ^:parallel use-source-unique-aliases-test
@@ -984,10 +984,9 @@
                       (-> stages (nth 0) (dissoc :joins)))))
             (testing "second stage"
               ;; we should be using `Reviews__` here for names
-              (is (=? {:source-query/model? true
-                       :breakout            [[:field
-                                              {::add/source-alias "Reviews__CREATED_AT", ::add/desired-alias "Reviews__CREATED_AT"}
-                                              "Reviews__CREATED_AT"]]
+              (is (=? {:breakout    [[:field
+                                      {::add/source-alias "Reviews__CREATED_AT", ::add/desired-alias "Reviews__CREATED_AT"}
+                                      "Reviews__CREATED_AT"]]
                        :aggregation         [[:avg
                                               {::add/desired-alias "avg"}
                                               [:field {::add/source-alias "RATING"} "RATING"]]]

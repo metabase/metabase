@@ -145,7 +145,7 @@
     ;; running these questions before fields get removed from the database
     (testing "Behavior before the deletion (if this changes, the other cases have to change accordingly)"
       (is (= ["ID" "Ean" "Title" "Category" "Vendor" "Price" "Rating" "Created At"
-              "Card → ID" "Card → Total" "Card → Tax" "Card → Vendor"]
+              "Card → Product → ID" "Card → Total" "Card → Tax" "Card → Product → Vendor"]
              (->> (mt/process-query (join-query))
                   mt/cols
                   (map :display_name)))))))
@@ -323,7 +323,7 @@
   (testing "Additional level of nesting is OK"
     (testing "in joins too"
       (is (= ["ID" "Title" "Category" "Price" "Rating" "Created At"
-              "Card → ID" "Card → Total"]
+              "Card → Product → ID" "Card → Total"]
              (->> (qp/process-query (lib/query @deleted-columns-metadata-provider (join-query)))
                   mt/cols
                   (map :display_name)))))))

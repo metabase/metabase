@@ -733,8 +733,8 @@
                 :inherited-temporal-unit :month}
                {:lib/source-column-alias "count"}]
               columns))
-      (is (=? [[:field {:inherited-temporal-unit :year} "CREATED_AT"]
-               [:field {:inherited-temporal-unit :month} "CREATED_AT_2"]
+      (is (=? [[:field {:inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT"]
+               [:field {:inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT_2"]
                [:field {} "count"]]
               column-refs))
       (is (=? [:field {} "CREATED_AT"]
@@ -1203,7 +1203,7 @@
                {:lib/source-column-alias "BODY",       :display-name "Body"}
                {:lib/source-column-alias "CREATED_AT", :display-name "Created At"}
                {:lib/source-column-alias "ID",         :display-name "Card 1 → ID"}
-               {:lib/source-column-alias "o__ID",      :display-name "Card 1 → ID"}
+               {:lib/source-column-alias "o__ID",      :display-name "Card 1 → o → ID"}
                {:lib/source-column-alias "ID",         :display-name "ID"}
                {:lib/source-column-alias "EAN",        :display-name "Ean"}
                {:lib/source-column-alias "TITLE",      :display-name "Title"}
@@ -1221,7 +1221,7 @@
                {:lib/source-column-alias "BODY",       :lib/desired-column-alias "BODY",          :display-name "Body"}
                {:lib/source-column-alias "CREATED_AT", :lib/desired-column-alias "CREATED_AT"     :display-name "Created At"}
                {:lib/source-column-alias "ID",         :lib/desired-column-alias "Card 1__ID",    :display-name "Card 1 → ID"}
-               {:lib/source-column-alias "o__ID",      :lib/desired-column-alias "Card 1__o__ID", :display-name "Card 1 → ID"}]
+               {:lib/source-column-alias "o__ID",      :lib/desired-column-alias "Card 1__o__ID", :display-name "Card 1 → o → ID"}]
               (map #(select-keys % [:lib/source-column-alias :lib/desired-column-alias :display-name])
                    returned)))
       (is (=? [{:lib/source-column-alias "ID",         :display-name "ID",         :selected? true}
@@ -1230,9 +1230,9 @@
                {:lib/source-column-alias "RATING",     :display-name "Rating",     :selected? true}
                {:lib/source-column-alias "BODY",       :display-name "Body",       :selected? true}
                {:lib/source-column-alias "CREATED_AT", :display-name "Created At", :selected? true}
-               ;; the following two Card 1 → ID should have :selected? true
-               {:lib/source-column-alias "ID",    :display-name "Card 1 → ID", :selected? true}
-               {:lib/source-column-alias "o__ID", :display-name "Card 1 → ID", :selected? true}
+               ;; the following two Card 1 columns should have :selected? true
+               {:lib/source-column-alias "ID",    :display-name "Card 1 → ID",     :selected? true}
+               {:lib/source-column-alias "o__ID", :display-name "Card 1 → o → ID", :selected? true}
                ;; these are implicitly joinable fields, :selected? false is right
                {:lib/source-column-alias "ID",         :display-name "ID",         :selected? false}
                {:lib/source-column-alias "EAN",        :display-name "Ean",        :selected? false}

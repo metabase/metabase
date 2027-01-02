@@ -358,7 +358,8 @@
    [:metabase.query-processor.util.add-alias-info/desired-alias {:optional true} [:maybe :string]]
    [:metabase.query-processor.middleware.add-remaps/original-field-dimension-id {:optional true} [:maybe ::lib.schema.id/dimension]]
    [:metabase.query-processor.middleware.add-remaps/new-field-dimension-id      {:optional true} [:maybe ::lib.schema.id/dimension]]
-   [:metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field {:optional true} :boolean]])
+   [:metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field {:optional true} :boolean]
+   [:metabase.query-processor.util.transformations.nest-breakouts/temporal-unit             {:optional true} [:maybe ::lib.schema.temporal-bucketing/unit]]])
 
 (mr/def ::column.lib-options
   "What [[metabase.lib.options/with-options]] puts under `:lib/options` when it is handed a column rather than a
@@ -605,6 +606,9 @@
    [:lib/original-fk-join-alias  {:optional true} [:maybe ::lib.schema.join/alias]]
    [:lib/original-join-name      {:optional true} [:maybe :string]]
    [:lib/source-display-name     {:optional true} [:maybe :string]]
+   [:lib/join-display-name       {:optional true} [:maybe :string]]
+   [:lib/long-display-name       {:optional true} [:maybe :string]]
+   [:lib/display-name-overridden? {:optional true} [:maybe :boolean]]
    [:metabase.lib.join/HACK-from-incomplete-join? {:optional true} [:maybe :boolean]]
    ;; where the Mongo driver keeps the aliases of a `:field` ref while it compiles the ref as a column
    [:metabase.driver.mongo.query-processor/source-alias {:optional true} [:maybe :string]]
@@ -1213,8 +1217,9 @@
   `results_metadata` into `cols` going forward so things don't need to be manually merged in the future."
   [:map
    {:decode/normalize lib.schema.common/normalize-map :closed true}
-   [:lib/type [:= {:default :metadata/results} :metadata/results]]
-   [:columns [:sequential ::column]]])
+   [:lib/type   [:= {:default :metadata/results} :metadata/results]]
+   [:lib/model? {:optional true} :boolean]
+   [:columns    [:sequential ::column]]])
 
 (mr/def ::transform.source-incremental-strategy
   "Incremental strategy of a Transform source, as stored in the app DB."

@@ -90,29 +90,41 @@
   (let [expression (resolve-expression query stage-number expression-name)]
     (lib.metadata.calculation/type-of query stage-number expression)))
 
+(defn- expression-converted-timezone
+  [expr]
+  (match/match-one expr
+    [:convert-timezone _opts _expr target-tz & _]
+    target-tz))
+
 (mu/defmethod lib.metadata.calculation/metadata-method :expression :- ::lib.metadata.calculation/visible-column
   [query stage-number [_expression opts expression-name, :as expression-ref-clause]]
   (lib.computed/with-cache-ephemeral* query [:expression-metadata/by-ref stage-number expression-ref-clause
                                              (lib.metadata.calculation/cacheable-options {})]
     (fn []
-      (let [base-type (lib.metadata.calculation/type-of query stage-number expression-ref-clause)]
+      (let [base-type    (lib.metadata.calculation/type-of query stage-number expression-ref-clause)
+            resolved     (resolve-expression query stage-number expression-name)
+            display-name (lib.metadata.calculation/display-name query stage-number expression-ref-clause)
+            converted-tz (expression-converted-timezone resolved)]
         ;; special case for when the expression is just a plain field -- pull in the Field ID and Table ID so we can
         ;; resolve Field ID refs in later stages (fix for a very specific bug, #70233)
-        (merge (let [resolved (resolve-expression query stage-number expression-name)]
-                 (when (lib.util/clause-of-type? resolved :field)
-                   (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
-                                [:id :table-id])))
-               {:lib/type                :metadata/column
+        (merge (when (lib.util/clause-of-type? resolved :field)
+                 (select-keys (lib.metadata.calculation/metadata query stage-number resolved)
+                              [:id :table-id]))
+               {:lib/type                  :metadata/column
                 ;; TODO (Cam 8/7/25) -- is the source UUID of an expression ref supposed to be the ID of the ref, or
                 ;; the ID of the expression definition??
-                :lib/source-uuid         (:lib/uuid opts)
-                :name                    expression-name
-                :lib/expression-name     expression-name
-                :lib/source-column-alias expression-name
-                :display-name            (lib.metadata.calculation/display-name query stage-number expression-ref-clause)
-                :base-type               base-type
-                :effective-type          (or (:effective-type opts) base-type)
-                :lib/source              :source/expressions}
+                :lib/source-uuid           (:lib/uuid opts)
+                :name                      expression-name
+                :lib/expression-name       expression-name
+                :lib/source-column-alias   expression-name
+                :display-name              display-name
+                :lib/original-display-name expression-name
+                :lib/long-display-name     display-name
+                :base-type                 base-type
+                :effective-type            (or (:effective-type opts) base-type)
+                :lib/source                :source/expressions}
+               (when converted-tz
+                 {:converted-timezone converted-tz})
                (when-let [unit (lib.temporal-bucket/raw-temporal-bucket expression-ref-clause)]
                  {:lib/temporal-unit unit})
                (when lib.metadata.calculation/*propagate-binning-and-bucketing*
@@ -467,7 +479,8 @@
   [query                 :- ::lib.schema/query
    stage-number          :- :int
    expression-definition :- ::lib.schema.expression/expression]
-  (let [expression-name (lib.util/expression-name expression-definition)]
+  (let [expression-name (lib.util/expression-name expression-definition)
+        converted-tz    (expression-converted-timezone expression-definition)]
     (-> (lib.metadata.calculation/metadata query stage-number expression-definition)
         ;; We strip any properties a general expression cannot have, e.g. `:id` and
         ;; `:join-alias`. Keeping all properties a field can have would make it difficult
@@ -476,11 +489,14 @@
         ;; not the properties of the expression.
         (select-keys [:base-type :effective-type :lib/desired-column-alias
                       :lib/source-column-alias :lib/source-uuid :lib/type])
-        (assoc :lib/source          :source/expressions
-               :lib/source-uuid     (lib.options/uuid expression-definition)
-               :lib/expression-name expression-name
-               :name                expression-name
-               :display-name        expression-name))))
+        (m/assoc-some :converted-timezone converted-tz)
+        (assoc :lib/source                :source/expressions
+               :lib/source-uuid           (lib.options/uuid expression-definition)
+               :lib/expression-name       expression-name
+               :name                      expression-name
+               :display-name              expression-name
+               :lib/original-display-name expression-name
+               :lib/long-display-name     expression-name))))
 
 (mu/defn expressions-metadata :- [:maybe [:sequential ::lib.schema.metadata/column]]
   "Get metadata about the expressions in a given stage of a `query`."

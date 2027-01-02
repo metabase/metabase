@@ -149,7 +149,8 @@
 (deftest ^:parallel add-implicit-fields-for-source-queries-test
   (testing "We should add implicit Fields when we have source queries"
     (is (=? {:stages [{}
-                      {:fields [[:field {:inherited-temporal-unit :month} "DATE"]
+                      {:fields [[:field {:base-type               :type/Date
+                                         :inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "DATE"]
                                 [:field {:base-type :type/Integer} "count"]]}]}
             (add-implicit-clauses
              (lib.tu.macros/mbql-query checkins

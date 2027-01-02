@@ -40,5 +40,9 @@
   (-> col
       (update-keys lib-metadata-column-key->legacy-metadata-column-key)
       (m/update-existing :binning_info update-keys lib-metadata-column-key->legacy-metadata-column-key)
-      (dissoc :lib/type)
+      (dissoc :lib/type
+              :lib/source-display-name
+              :lib/long-display-name
+              :lib/join-display-name
+              :lib/display-name-overridden?)
       (->> (lib.normalize/normalize :metabase.legacy-mbql.schema/legacy-column-metadata))))

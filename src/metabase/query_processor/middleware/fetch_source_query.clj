@@ -73,20 +73,21 @@
                                       ;; This is for detecting circular refs below, and is later used as part of
                                       ;; permissions enforcement
                                       (assoc stage :qp/stage-is-from-source-card card-id))
-                      ;; TODO (Cam 2026-02-25) Check if attaching the metadata is even necessary anymore
-                      card-metadata (into []
-                                          (remove :remapped-from)
-                                          (lib.card/card-returned-columns metadata-providerable card))
-                      last-stage    (cond-> (last stages)
-                                      (seq card-metadata) (assoc :lib/stage-metadata {:lib/type :metadata/results, :columns card-metadata})
-                                      ;; This will be applied, if still appropriate, by
-                                      ;; the [[metabase.query-processor.middleware.persistence]] middleware
-                                      ;;
-                                      ;; TODO -- not 100% sure I did this right, there are almost no tests for this
-                                      persisted? (assoc :persisted-info/native
-                                                        (qp.persisted/persisted-info-native-query
-                                                         (:database-id card)
-                                                         persisted-info)))]
+                      card-metadata  (into []
+                                           (remove :remapped-from)
+                                           (lib.card/card-returned-columns metadata-providerable card))
+                      stage-metadata (lib.card/columns->stage-metadata card-metadata
+                                                                       {:model? (= (:type card) :model)})
+                      last-stage     (cond-> (last stages)
+                                       stage-metadata (assoc :lib/stage-metadata stage-metadata)
+                                       ;; This will be applied, if still appropriate, by
+                                       ;; the [[metabase.query-processor.middleware.persistence]] middleware
+                                       ;;
+                                       ;; TODO -- not 100% sure I did this right, there are almost no tests for this
+                                       persisted? (assoc :persisted-info/native
+                                                         (qp.persisted/persisted-info-native-query
+                                                          (:database-id card)
+                                                          persisted-info)))]
                   (conj (vec (butlast stages)) last-stage))))
             (update-query [query]
               (-> (lib/query metadata-providerable query)
@@ -137,23 +138,11 @@
                        (tru "Card {0}" (:source-card stage)))
         ;; This will throw if there's a cycle
         (dep/topo-sort <>)))
-    (let [card          (card query (:source-card stage))
-          card-stages   (get-in card [:dataset-query :stages])
-          model?        (= (:type card) :model)
-          native-model? (when model?
-                          (-> (lib.card/card->underlying-query query card)
-                              (lib/native-stage? -1)))
-          ;; TODO this information WAS used
-          ;; by [[metabase.query-processor.middleware.annotate/col-info-for-field-clause*]] which doesn't exist anymore
-          ;; -- do we still need it? -- Cam
-          stage'        (-> stage
-                            ;; these keys are used by the [[metabase.query-processor.middleware.annotate]] middleware to
-                            ;; decide whether to "flow" the Card's metadata or not (whether to use it preferentially over
-                            ;; the metadata associated with Fields themselves)
-                            (assoc :qp/stage-had-source-card (:id card)
-                                   :source-query/model? model?)
-                            (cond-> model? (assoc :source-query/native-model? native-model?))
-                            (dissoc :source-card))]
+    (let [card        (card query (:source-card stage))
+          card-stages (get-in card [:dataset-query :stages])
+          stage'      (-> stage
+                          (assoc :qp/stage-had-source-card (:id card))
+                          (dissoc :source-card))]
       (into (vec card-stages) [stage']))))
 
 (def ^:private max-recursion-depth 50)

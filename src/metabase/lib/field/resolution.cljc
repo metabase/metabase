@@ -40,24 +40,6 @@
                        %1 %2)
            maps)))
 
-(mu/defn- add-parent-column-metadata
-  "If this is a nested column, add metadata about the parent column."
-  [metadata-providerable             :- ::lib.schema.metadata/metadata-providerable
-   {:keys [parent-id], :as metadata} :- ::lib.schema.metadata/column]
-  (if-some [parent-metadata (when parent-id (lib.metadata/field metadata-providerable parent-id))]
-    (let [{parent-nfc-path     :nfc-path
-           parent-display-name :display-name} (add-parent-column-metadata metadata-providerable parent-metadata)
-          new-display-name (str parent-display-name
-                                ": "
-                                ((some-fn :lib/original-display-name :display-name) metadata))]
-      (-> metadata
-          (assoc :name                    (lib.field.util/parent-qualified-name metadata-providerable metadata)
-                 :nfc-path                (conj (vec parent-nfc-path) (:name parent-metadata))
-                 :display-name            new-display-name
-                 ;; this is used by the `display-name-method` for `:metadata/column` in [[metabase.lib.field]]
-                 :lib/simple-display-name new-display-name)))
-    metadata))
-
 (mu/defn- field-metadata :- [:maybe ::lib.metadata.calculation/visible-column]
   "Metadata about the field from the metadata provider."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
@@ -74,11 +56,10 @@
                             (lib.metadata/->metadata-provider metadata-providerable)
                             {:lib/type :metadata/column, :table-ids #{table-id}, :name #{id-or-name}})))]
     (-> col
-        (assoc :lib/source                :source/table-defaults
-               :lib/source-column-alias   (:name col)
-               :lib/original-name         (:name col)
-               :lib/original-display-name (:display-name col))
-        (->> (add-parent-column-metadata metadata-providerable)))))
+        (assoc :lib/source              :source/table-defaults
+               :lib/source-column-alias (:name col)
+               :lib/original-name       (:name col))
+        (->> (lib.field.util/add-parent-column-metadata metadata-providerable)))))
 
 (mu/defn- column-with-name-in-previous-stage-returned-columns :- [:maybe ::lib.schema.metadata/column]
   [previous-stage-cols :- ::lib.metadata.calculation/returned-columns
@@ -219,74 +200,6 @@
                   [k v])))
         opts-metadata-fns))
 
-(def ^:private regular-card-propagated-keys
-  #{:lib/card-id
-    :lib/from-model?
-    :active
-    :fingerprint
-    :visibility-type})
-
-(def ^:private model-propagated-keys
-  (set/union
-   regular-card-propagated-keys
-   #{:lib/original-display-name
-     :lib/original-expression-name
-     :lib/original-fk-field-id
-     :lib/original-fk-field-name
-     :lib/original-fk-join-alias
-     :lib/original-join-alias
-     :lib/original-name
-     :lib/type
-     :base-type
-     :converted-timezone
-     :description
-     :display-name
-     :id
-     :semantic-type
-     :settings
-     :table-id}))
-
-(declare resolve-in-previous-stage-returned-columns-and-update-keys)
-
-(mu/defn- additional-metadata-from-source-card :- [:maybe :map]
-  "Calculate additional metadata to include from a source model or Card for an already-resolved column."
-  [query        :- ::lib.schema/query
-   stage-number :- :int
-   col          :- ::lib.metadata.calculation/visible-column]
-  (let [stage (lib.util/query-stage query stage-number)]
-    (cond
-      (:qp/stage-had-source-card stage)
-      (let [card-id (:qp/stage-had-source-card stage)]
-        (when-some [card (lib.metadata/card query card-id)]
-          (when-some [potential-card-cols (not-empty (cond->> (lib.metadata.calculation/returned-columns query card)
-                                                       ;; if we have `id` then filter out anything that is definitely
-                                                       ;; not a match
-                                                       (:id col) (filter #(= (:id %) (:id col)))))]
-            ;; prefer resolution with `:lib/source-column-alias` over `:id` if multiple versions of the column (e.g.
-            ;; with different bucketing units) are returned. If there's only one match then use ID for resolution. On
-            ;; very old saved Card source metadata `:lib/source-column-alias` might be set to something like `ID_2`
-            ;; rather than `Products__ID` so, matching on it is not as reliable as `:id`, which has been around since
-            ;; the dawn of human history.
-            (when-some [col (let [resolution-key (if (and (:id col)
-                                                          (= (count potential-card-cols) 1))
-                                                   :id
-                                                   :lib/source-column-alias)]
-                              (resolve-in-previous-stage-returned-columns-and-update-keys query
-                                                                                          potential-card-cols
-                                                                                          (resolution-key col)))]
-              (let [col             (assoc col :lib/source :source/card, :lib/card-id card-id)
-                    model?          (= (:type card) :model)
-                    col             (cond-> col
-                                      model? (assoc :lib/from-model? true))
-                    propagated-keys (if model?
-                                      model-propagated-keys
-                                      regular-card-propagated-keys)]
-                (select-keys col propagated-keys))))))
-
-      (:qp/stage-is-from-source-card stage)
-      (let [card-id (:qp/stage-is-from-source-card stage)]
-        {:lib/card-id card-id}))))
-
 (mu/defn- resolve-in-previous-stage-returned-columns-and-update-keys :- [:maybe ::lib.metadata.calculation/visible-column]
   "Resolves by `:id` = `id-or-name`, or `:lib/desired-column-alias` in the previous stage returned columns (=
   `:lib/source-column-alias` in the current stage) = `id-or-name`."
@@ -320,9 +233,7 @@
                                                    (not= col-source-field source-field)))))]
           (or (when-some [col (resolve-in-previous-stage-returned-columns-and-update-keys query join-cols id-or-name)]
                 (log/debugf "Got: %s" (pr-str col))
-                (-> col
-                    (as-> $col (lib.join/column-from-join query stage-number $col join-alias))
-                    (merge (select-keys join [:fk-field-id]))))
+                (lib.join/column-from-join query stage-number col join-alias (:fk-field-id join)))
               (do
                 (log/debugf "Failed to resolve %s in join" (pr-str id-or-name))
                 nil))))
@@ -432,9 +343,10 @@
   (when-some [col (or (field-metadata query nil id-or-name)
                       (resolve-name-in-implicit-join-this-stage query source-field-id id-or-name))]
     ;; if we managed to resolve it then update metadata appropriately.
-    (assoc col
-           :lib/source :source/implicitly-joinable
-           :fk-field-id source-field-id)))
+    (m/assoc-some col
+                  :lib/source            :source/implicitly-joinable
+                  :fk-field-id           source-field-id
+                  :lib/join-display-name (lib.field.util/fk-join-display-name query source-field-id (:table-id col)))))
 
 ;;; See for
 ;;; example [[metabase.query-processor.field-ref-repro-test/model-with-implicit-join-and-external-remapping-test]],
@@ -663,27 +575,29 @@
    stage-number :- :int
    id-or-name   :- ::id-or-name]
   (log/debugf "Resolving %s from previous stage, source table, or source card" (pr-str id-or-name))
-  (let [col (or ;; Allow nested dedup resolution for other columns encountered through card resolution,
-             ;; join resolution, etc. Only the direct dedup call below should be blocked by the guard.
-             (binding [*in-deduplicated-column-resolution?* false]
-               (or (resolve-from-previous-stage-or-source* query stage-number id-or-name)
-                   (do
-                     (log/debugf "Failed to resolve Field %s in stage %s. Trying other methods..." (pr-str id-or-name) (pr-str stage-number))
-                     (resolve-ref-missing-join-alias query stage-number id-or-name))
-                   ;; if we haven't found a match yet try getting metadata from the metadata provider if this is a
-                   ;; Field ID ref. It's likely a ref that makes little or no sense (e.g. wrong table) but we can
-                   ;; let QP code worry about that.
-                   (fallback-metadata-for-field query stage-number id-or-name)
-                   ;; try looking in the expressions in this stage to see if someone incorrectly used a field ref for an
-                   ;; expression.
-                   (maybe-resolve-expression-in-current-stage query stage-number id-or-name)))
-             ;; if that fails and this is a deduplicated name like `CATEGORY_2` then try looking for `CATEGORY` and
-             ;; so forth. The *in-deduplicated-column-resolution?* guard prevents re-entry here.
-             (resolve-nonexistent-deduplicated-column-name query stage-number id-or-name)
-             ;; if we STILL can't find a match, return made-up fallback metadata.
-             (fallback-metadata id-or-name))]
-    (when col
-      (merge-metadata [col (additional-metadata-from-source-card query stage-number col)]))))
+  (let [stage (lib.util/query-stage query stage-number)
+        col   (or ;; Allow nested dedup resolution for other columns encountered through card resolution,
+               ;; join resolution, etc. Only the direct dedup call below should be blocked by the guard.
+               (binding [*in-deduplicated-column-resolution?* false]
+                 (or (resolve-from-previous-stage-or-source* query stage-number id-or-name)
+                     (do
+                       (log/debugf "Failed to resolve Field %s in stage %s. Trying other methods..." (pr-str id-or-name) (pr-str stage-number))
+                       (resolve-ref-missing-join-alias query stage-number id-or-name))
+                     ;; if we haven't found a match yet try getting metadata from the metadata provider if this is a
+                     ;; Field ID ref. It's likely a ref that makes little or no sense (e.g. wrong table) but we can
+                     ;; let QP code worry about that.
+                     (fallback-metadata-for-field query stage-number id-or-name)
+                     ;; try looking in the expressions in this stage to see if someone incorrectly used a field ref for an
+                     ;; expression.
+                     (maybe-resolve-expression-in-current-stage query stage-number id-or-name)))
+               ;; if that fails and this is a deduplicated name like `CATEGORY_2` then try looking for `CATEGORY` and
+               ;; so forth. The *in-deduplicated-column-resolution?* guard prevents re-entry here.
+               (resolve-nonexistent-deduplicated-column-name query stage-number id-or-name)
+               ;; if we STILL can't find a match, return made-up fallback metadata.
+               (fallback-metadata id-or-name))]
+    (cond-> col
+      (and (:qp/stage-is-from-source-card stage) (nil? (:lib/card-id col)))
+      (assoc :lib/card-id (:qp/stage-is-from-source-card stage)))))
 
 (mu/defn resolve-field-ref :- ::lib.metadata.calculation/visible-column
   "Resolve metadata for a `:field` ref. This is part of the implementation
@@ -693,26 +607,38 @@
    stage-number                                                                                           :- :int
    [_tag {:keys [source-field join-alias], :as opts} id-or-name, :as #?(:clj field-ref :cljs _field-ref)] :- :mbql.clause/field]
   ;; this is just for easier debugging
-  (let [stage-number (lib.util/canonical-stage-index query stage-number)]
+  (let [stage-number (lib.util/canonical-stage-index query stage-number)
+        resolved-col (or (when join-alias
+                           (resolve-in-join query stage-number join-alias source-field id-or-name))
+                         (when source-field
+                           (resolve-in-implicit-join query stage-number opts id-or-name))
+                         (merge
+                          (or (resolve-from-previous-stage-or-source query stage-number id-or-name)
+                              (fallback-metadata-for-field query stage-number id-or-name)
+                              (fallback-metadata id-or-name))
+                          (when (and join-alias
+                                     (contains? (into #{}
+                                                      (map :alias)
+                                                      (:joins (lib.util/query-stage query stage-number)))
+                                                join-alias))
+                            {:lib/source     :source/joins
+                             :lib/join-alias join-alias})))
+        ;; Do not let stale inherited bucketing/binning serialized on ref opts overwrite a live resolved column
+        opts-meta    (cond-> (options-metadata opts)
+                       (and (not (::fallback-metadata? resolved-col))
+                            (nil? (:temporal-unit opts)))
+                       (dissoc :inherited-temporal-unit)
+
+                       (and (not (::fallback-metadata? resolved-col))
+                            (nil? (:binning opts)))
+                       (dissoc :lib/original-binning))
+        ;; Clear prior `:lib/display-name-overridden?` / `:lib/long-display-name` when resolving a ref in this stage
+        resolved-col (dissoc resolved-col :lib/display-name-overridden? :lib/long-display-name)]
     (log/debugf "Resolving %s in stage %s" (pr-str id-or-name) (pr-str stage-number))
     (-> (merge-metadata
          [{:lib/type :metadata/column}
-          (or (when join-alias
-                (resolve-in-join query stage-number join-alias source-field id-or-name))
-              (when source-field
-                (resolve-in-implicit-join query stage-number opts id-or-name))
-              (merge
-               (or (resolve-from-previous-stage-or-source query stage-number id-or-name)
-                   (fallback-metadata-for-field query stage-number id-or-name)
-                   (fallback-metadata id-or-name))
-               (when (and join-alias
-                          (contains? (into #{}
-                                           (map :alias)
-                                           (:joins (lib.util/query-stage query stage-number)))
-                                     join-alias))
-                 {:lib/source                   :source/joins
-                  :lib/join-alias join-alias})))
-          (options-metadata opts)
+          resolved-col
+          opts-meta
           {:lib/original-ref-style-for-result-metadata-purposes (if (pos-int? id-or-name)
                                                                   :original-ref-style/id
                                                                   :original-ref-style/name)}])
@@ -720,7 +646,9 @@
                      (:lib/ref-name $col) (-> (assoc :name              (:lib/ref-name $col)
                                                      :lib/original-name (:lib/ref-name $col))
                                               (dissoc :lib/deduplicated-name))))
-        (as-> $col (assoc $col :display-name (lib.metadata.calculation/display-name query stage-number $col))
+        (as-> $col (assoc $col
+                          :display-name          (lib.metadata.calculation/display-name query stage-number $col)
+                          :lib/long-display-name (lib.metadata.calculation/display-name query stage-number $col :long))
           (cond-> $col
             (and (contains? #{nil :type/*} (:effective-type $col))
                  (not (contains? #{nil :type/*} (:base-type $col))))

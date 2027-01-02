@@ -936,7 +936,7 @@
                          (lib/breakout (lib/with-temporal-bucket inner-day :week)))
           out-cols   (lib/returned-columns query)
           week-col   (lib.tu.notebook/find-col-with-spec
-                      query out-cols {} {:display-name "Created At: Week"})
+                      query out-cols {} {:display-name "Created At: Day: Week"})
           count-col  (lib.tu.notebook/find-col-with-spec
                       query out-cols {} {:display-name "Count"})
           ;; Step 1 – click a chart point on a particular week.

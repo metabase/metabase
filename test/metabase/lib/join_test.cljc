@@ -1815,10 +1815,10 @@
       ;; should contain IDs as well.
       ;;
       ;; we always use LONG display names when the column comes from a previous stage (or Card)
-      (is (= [{:id (meta/id :products :id),    :display-name "Card → ID"}
+      (is (= [{:id (meta/id :products :id),    :display-name "Card → Product → ID"}
               {:id (meta/id :orders :total),   :display-name "Card → Total" #_"Total"}
               {:id (meta/id :orders :tax),     :display-name "Card → Tax" #_"Tax"}
-              {:id (meta/id :products :vendor) :display-name "Card → Vendor"}]
+              {:id (meta/id :products :vendor) :display-name "Card → Product → Vendor"}]
              (map #(select-keys % [:id :display-name])
                   (lib.join/join-fields-to-add-to-parent-stage query -1 join {})))))))
 
@@ -1974,13 +1974,13 @@
       (testing "RHS columns"
         (let [cols (lib.join/join-condition-rhs-columns q2 card-2 (lib/ref lhs) nil)]
           (is (=? [{:name                         "CREATED_AT"
-                    :display-name                 "Created At: Month"
+                    :display-name                 "Products → Created At: Month"
                     :lib/card-id                  2
                     :lib/source                   :source/joins ; not really sure if this makes sense or not
                     :lib/original-join-alias      "Products"
                     :lib/join-alias (symbol "nil #_\"key is not present.\"")}
                    {:name                         "count"
-                    :display-name                 "Distinct values of ID"
+                    :display-name                 "Distinct values of Products → ID"
                     :lib/card-id                  2
                     :lib/source                   :source/joins
                     :lib/original-join-alias      (symbol "nil #_\"key is not present.\"")

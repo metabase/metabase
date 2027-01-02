@@ -793,13 +793,14 @@
           replaced (replace-stage-0-unit query :week)]
       (is (=? [[:field {:temporal-unit :week} (meta/id :orders :created-at)]]
               (lib/breakouts replaced 0)))
-      (is (=? [[:field {:temporal-unit :quarter, :inherited-temporal-unit :week} "CREATED_AT"]]
+      (is (=? [[:field {:temporal-unit           :quarter
+                        :inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT"]]
               (lib/breakouts replaced 1)))
       (is (=? [[:> {} [:field unbucketed? "CREATED_AT"] "2026-01-01"]]
               (lib/filters replaced 1))))))
 
 (deftest ^:parallel replace-breakout-unit-keeps-clauses-three-stages-test
-  (testing "changing Month -> Week keeps the units of each later stage, and each inherits from the stage before it"
+  (testing "changing Month -> Week keeps the units of each later stage"
     (let [query    (as-> (created-at-query :month) $q
                      (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :quarter))
                      (lib/aggregate $q (lib/count))
@@ -807,9 +808,11 @@
                      (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :year))
                      (lib/filter $q (lib/> (last-stage-column $q "CREATED_AT") "2026-01-01")))
           replaced (replace-stage-0-unit query :week)]
-      (is (=? [[:field {:temporal-unit :quarter, :inherited-temporal-unit :week} "CREATED_AT"]]
+      (is (=? [[:field {:temporal-unit           :quarter
+                        :inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT"]]
               (lib/breakouts replaced 1)))
-      (is (=? [[:field {:temporal-unit :year, :inherited-temporal-unit :quarter} "CREATED_AT"]]
+      (is (=? [[:field {:temporal-unit           :year
+                        :inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT"]]
               (lib/breakouts replaced 2)))
       (is (=? [[:> {} [:field unbucketed? "CREATED_AT"] "2026-01-01"]]
               (lib/filters replaced 2))))))
@@ -828,14 +831,15 @@
                        lib/append-stage
                        (as-> $q (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :year))))
           replaced (replace-stage-0-unit query :quarter)]
-      (is (=? [[:field {:temporal-unit :year, :inherited-temporal-unit :quarter} "Products__CREATED_AT"]]
+      (is (=? [[:field {:temporal-unit           :year
+                        :inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "Products__CREATED_AT"]]
               (lib/breakouts replaced 1))))))
 
 (deftest ^:parallel replace-breakout-unit-drops-finer-later-stage-unit-test
   (testing "changing Day -> Quarter drops the later stage's Month unit, which is finer than the stage 0 unit"
     (let [query (as-> (created-at-query :day) $q
                   (lib/breakout $q (lib/with-temporal-bucket (last-stage-column $q "CREATED_AT") :month)))]
-      (is (=? [[:field #(and (unbucketed? %) (= :quarter (:inherited-temporal-unit %))) "CREATED_AT"]]
+      (is (=? [[:field #(and (unbucketed? %) (not (contains? % :inherited-temporal-unit))) "CREATED_AT"]]
               (lib/breakouts (replace-stage-0-unit query :quarter) 1))))))
 
 (deftest ^:parallel replace-breakout-binning-keeps-later-stage-binning-test

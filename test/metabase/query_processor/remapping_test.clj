@@ -344,20 +344,18 @@
                          :fields   [$title $category]
                          :order-by [[:asc $id]]
                          :limit    3})]
-            (is (= ["Title"                     ; products.title
-                    "Category"                  ; products.category
-                    ;; when generating the display name for Product ID -> Orders Title we take the name of the FK
-                    ;; column and strip off ID (`Product`) which results in `Product → Title`.
-                    "Product → Title"           ; product.title, remapped from orders.product_id
-                    "Orders → Sum of Quantity"] ; sum(orders.quantity)
+            (is (= ["Title"                      ; products.title
+                    "Category"                   ; products.category
+                    "Orders → Product → Title"   ; product.title, remapped from orders.product_id in joined Orders
+                    "Orders → Sum of Quantity"]  ; sum(orders.quantity)
                    (map :display_name (qp.preprocess/query->expected-cols query))))
             (mt/with-native-query-testing-context query
               (let [results (qp/process-query query)]
                 (when (= driver/*driver* :h2)
                   (testing "Metadata"
-                    (is (= [["TITLE"    nil      "Title"]                     ; products.title
-                            ["CATEGORY" nil      "Category"]                  ; products.category
-                            ["TITLE_2"  "Orders" "Product → Title"]           ; product.title, remapped from orders.product_id
+                    (is (= [["TITLE"    nil      "Title"]                    ; products.title
+                            ["CATEGORY" nil      "Category"]                 ; products.category
+                            ["TITLE_2"  "Orders" "Orders → Product → Title"] ; product.title, remapped from orders.product_id
                             ["sum"      "Orders" "Orders → Sum of Quantity"]] ; sum(orders.quantity)
                            (map (juxt :name :lib/join-alias :display_name) (mt/cols results))))))
                 (is (= [["Rustic Paper Wallet"       "Gizmo"     "Rustic Paper Wallet"       347]

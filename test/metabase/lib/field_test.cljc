@@ -1860,7 +1860,8 @@
                                (assoc :lib/source :source/card)
                                (dissoc :id :table-id)))
           join-cols      [(-> (meta/field-metadata :products :category)
-                              (assoc :lib/source              :source/card
+                              (assoc :display-name            "Products → Category"
+                                     :lib/source              :source/card
                                      :lib/original-join-alias "Products")
                               (dissoc :id :table-id))]
           implicit-cols  (for [col (meta/fields :people)]
@@ -2227,13 +2228,13 @@
                                [:field %people.address {:join-alias "Question 54"}]]}))]
         (is (= ["Created At"
                 "Question 54 → ID"
-                "Question 54 → Address"]
+                "Question 54 → People → Address"]
                (map :display-name (lib/returned-columns query))))))))
 
 ;;; adapted from parameters/utils/targets > getParameterColumns > unit of time parameter > question > date breakouts
 ;;; in multiple stages - returns date column from the last stage only
 (deftest ^:parallel display-name-for-columns-with-multiple-date-buckets-test
-  (testing "the display name should only append the most recent date bucketing unit"
+  (testing "each stage appends its own date bucketing unit onto the previous stage's final display name"
     (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
                     (lib/aggregate (lib/count))
                     (as-> query (lib/breakout query (-> (m/find-first #(= (:id %) (meta/id :orders :created-at))
@@ -2245,7 +2246,7 @@
                                                                       (lib/breakoutable-columns query))
                                                         (lib/with-temporal-bucket :year)))))]
       (binding [lib.metadata.calculation/*display-name-style* :long]
-        (is (=? ["Created At: Year" "Count"]
+        (is (=? ["Created At: Month: Year" "Count"]
                 (mapv :display-name (lib/returned-columns query))))))))
 
 ;;; adapted from [[metabase.query-processor.model-test/model-self-join-test]]
@@ -2308,7 +2309,7 @@
                                         (lib/with-join-fields :all)))))]
       (is (= ["Reviews → Created At: Month"
               "Average of Rating"
-              "Products+Reviews Summary - Reviews → Created At: Month → Created At: Month"
+              "Products+Reviews Summary - Reviews → Created At: Month → Reviews → Created At: Month"
               "Products+Reviews Summary - Reviews → Created At: Month → Sum of Price"]
              (mapv :display-name (lib/returned-columns question)))))))
 
@@ -2619,31 +2620,6 @@
                                               :when (not= col "TITLE")]
                                           [:field {} col])}]}]}
             (lib.field/remove-field query -1 b-title)))))
-
-(deftest ^:parallel find-stage-index-and-clause-by-uuid-test
-  (let [query {:database 1
-               :lib/type :mbql/query
-               :stages   [{:lib/type     :mbql.stage/mbql
-                           :source-table 2
-                           :aggregation  [[:count {:lib/uuid "00000000-0000-0000-0000-000000000001"}]]}
-                          {:lib/type :mbql.stage/mbql
-                           :filters  [[:=
-                                       {:lib/uuid "a1898aa6-4928-4e97-837d-e440ce21085e"}
-                                       [:field {:lib/uuid "1cb2a996-6ba1-45fb-8101-63dc3105c311"} 3]
-                                       "wow"]]}]}]
-    (is (= [0 [:count {:lib/uuid "00000000-0000-0000-0000-000000000001"}]]
-           (#'lib.field/find-stage-index-and-clause-by-uuid query -1 "00000000-0000-0000-0000-000000000001")))
-    (is (= [0 [:count {:lib/uuid "00000000-0000-0000-0000-000000000001"}]]
-           (#'lib.field/find-stage-index-and-clause-by-uuid query 0 "00000000-0000-0000-0000-000000000001")))
-    (is (= [1 [:field {:lib/uuid "1cb2a996-6ba1-45fb-8101-63dc3105c311"} 3]]
-           (#'lib.field/find-stage-index-and-clause-by-uuid query 1 "1cb2a996-6ba1-45fb-8101-63dc3105c311")))
-    (is (= [1 [:=
-               {:lib/uuid "a1898aa6-4928-4e97-837d-e440ce21085e"}
-               [:field {:lib/uuid "1cb2a996-6ba1-45fb-8101-63dc3105c311"} 3]
-               "wow"]]
-           (#'lib.field/find-stage-index-and-clause-by-uuid query -1 "a1898aa6-4928-4e97-837d-e440ce21085e")))
-    (is (nil? (#'lib.field/find-stage-index-and-clause-by-uuid query -1 "00000000-0000-0000-0000-000000000002")))
-    (is (nil? (#'lib.field/find-stage-index-and-clause-by-uuid query 0  "a1898aa6-4928-4e97-837d-e440ce21085e")))))
 
 (deftest ^:parallel add-field-to-join-disambiguated-by-join-alias-test
   (testing "adding a column back to a join that matches a column from a joined native model works (#64779)"

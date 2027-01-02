@@ -32,7 +32,8 @@
 (mu/defmethod lib.metadata.calculation/returned-columns-method :metadata/table :- ::lib.metadata.calculation/returned-columns
   [query _stage-number table-metadata {:keys [include-sensitive-fields?]}]
   (into []
-        (comp (map #(assoc % :lib/source :source/table-defaults))
+        (comp (map #(-> (lib.field.util/add-nested-display-name query %)
+                        (assoc :lib/source :source/table-defaults)))
               ;; don't truncate column names, if the database says they're ok we should assume they are and we need to
               ;; refer back to them using their original names anyway. Note that returned columns for a table ARE NOT
               ;; equal to returned columns for a stage with this source table and nothing else... those SHOULD get

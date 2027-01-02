@@ -9,6 +9,7 @@
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.metadata.result-metadata :as lib.metadata.result-metadata]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor :as qp]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.test :as mt]))
 
@@ -102,10 +103,7 @@
                                           (lib/with-join-fields :all))))))]
       (is (= ["Reviews → Created At: Month"
               "Average of Rating"
-              ;; the 'correct' display name here seems to change any time we touch anything. Some previous values:
-              #_"Products+Reviews Summary - Reviews → Created At: Month → Reviews → Created At: Month"
-              #_"Products+Reviews Summary - Reviews → Created At: Month → Created At"
-              "Products+Reviews Summary - Reviews → Created At: Month → Created At: Month"
+              "Products+Reviews Summary - Reviews → Created At: Month → Reviews → Created At: Month"
               "Products+Reviews Summary - Reviews → Created At: Month → Sum of Price"]
              (mapv :display_name (qp.preprocess/query->expected-cols question)))))))
 
@@ -182,3 +180,103 @@
               (is (=? {:display-name "[RENAMED]"
                        :id           (mt/id :products :id)}
                       (returned-col (qp.preprocess/preprocess query)))))))))))
+
+(deftest ^:parallel outer-expression-shadowing-model-column-does-not-inherit-model-metadata-test
+  (testing "An outer aggregation or expression with the same name as a Model column does not inherit Model metadata"
+    (let [mp         (mt/metadata-provider)
+          venues     (lib.metadata/table mp (mt/id :venues))
+          model-q    (lib/query mp venues)
+          model-meta (->> (lib.metadata.result-metadata/returned-columns model-q)
+                          (mapv (fn [col]
+                                  (case (:name col)
+                                    "NAME"  (assoc col :display-name "Curated Venue", :semantic-type :type/Title)
+                                    "PRICE" (assoc col :display-name "Curated Tier", :semantic-type :type/Score)
+                                    col))))
+          mp         (lib.tu/mock-metadata-provider
+                      mp
+                      {:cards [{:id              501
+                                :type            :model
+                                :name            "Venues Model"
+                                :database-id     (mt/id)
+                                :dataset-query   model-q
+                                :result-metadata model-meta}]})
+          absent     (symbol "nil #_\"key is not present.\"")
+          query      (as-> (lib/query mp (lib.metadata/card mp 501)) q
+                       (lib/breakout q (m/find-first #(= (:name %) "NAME")
+                                                     (lib/breakoutable-columns q)))
+                       (lib/aggregate q (lib/with-expression-name (lib/count) "PRICE")))]
+      (is (=? [{:name          "NAME"
+                :display_name  "Curated Venue"
+                :semantic_type :type/Title
+                :id            (mt/id :venues :name)}
+               {:name          "PRICE"
+                :display_name  "PRICE"
+                :semantic_type :type/Quantity
+                :id            absent}]
+              (qp.preprocess/query->expected-cols query))))))
+
+(deftest ^:parallel model-with-window-aggregation-preserves-stage-metadata-across-nest-breakouts-test
+  (testing "Preprocessing a Model with a window aggregation split by nest-breakouts keeps curated stage metadata"
+    (let [mp         (mt/metadata-provider)
+          orders     (lib.metadata/table mp (mt/id :orders))
+          model-q    (-> (lib/query mp orders)
+                         (lib/breakout (-> (lib.metadata/field mp (mt/id :orders :created_at))
+                                           (lib/with-temporal-bucket :month)))
+                         (lib/aggregate (lib/cum-sum (lib.metadata/field mp (mt/id :orders :total)))))
+          model-meta (->> (lib.metadata.result-metadata/returned-columns model-q)
+                          (mapv (fn [col]
+                                  (if (= (:name col) "sum")
+                                    (assoc col :display-name "Running Revenue")
+                                    col))))
+          mp         (lib.tu/mock-metadata-provider
+                      mp
+                      {:cards [{:id              502
+                                :type            :model
+                                :name            "Running Revenue Model"
+                                :database-id     (mt/id)
+                                :dataset-query   model-q
+                                :result-metadata model-meta}]})
+          query      (lib/query mp (lib.metadata/card mp 502))]
+      (is (=? [{:name "CREATED_AT", :display_name "Created At: Month"}
+               {:name "sum", :display_name "Running Revenue"}]
+              (qp.preprocess/query->expected-cols query))))))
+
+(deftest ^:parallel native-model-column-drift-overlays-metadata-without-error-test
+  (testing "Running a Native Model whose SQL columns were reordered, added, or removed overlays metadata by column name"
+    (let [mp     (mt/metadata-provider)
+          absent (symbol "nil #_\"key is not present.\"")
+          mp     (lib.tu/mock-metadata-provider
+                  mp
+                  {:cards [{:id              503
+                            :type            :model
+                            :name            "Drifted Venues Native Model"
+                            :database-id     (mt/id)
+                            :dataset-query   (lib/native-query mp "SELECT PRICE, NAME, ID FROM VENUES LIMIT 1")
+                            :result-metadata [{:name         "ID"
+                                               :base_type    :type/BigInteger
+                                               :display_name "Venue ID"}
+                                              {:name          "NAME"
+                                               :base_type     :type/Text
+                                               :display_name  "Curated Venue Name"
+                                               :id            (mt/id :venues :name)
+                                               :semantic_type :type/Name}
+                                              {:name         "REMOVED_COL"
+                                               :base_type    :type/Text
+                                               :display_name "Removed Column"}]}]})
+          query  (lib/card->underlying-query mp (lib.metadata/card mp 503))]
+      (is (=? [{:name          "PRICE"
+                :display_name  "PRICE"
+                :base_type     :type/Integer
+                :semantic_type nil
+                :id            absent}
+               {:name          "NAME"
+                :display_name  "Curated Venue Name"
+                :base_type     :type/Text
+                :semantic_type :type/Name
+                :id            (mt/id :venues :name)}
+               {:name          "ID"
+                :display_name  "Venue ID"
+                :base_type     :type/BigInteger
+                :semantic_type :type/PK
+                :id            absent}]
+              (get-in (qp/process-query query) [:data :results_metadata :columns]))))))

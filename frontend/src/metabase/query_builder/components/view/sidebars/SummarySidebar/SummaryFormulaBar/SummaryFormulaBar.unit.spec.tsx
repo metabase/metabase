@@ -1532,7 +1532,7 @@ describe("editing a formula chip", () => {
               [
                 "<",
                 expect.anything(),
-                ["field", { "inherited-temporal-unit": "year" }, "Order date"],
+                ["field", { "base-type": "type/DateTime" }, "Order date"],
                 "2026-03-15",
               ],
             ],
@@ -1606,7 +1606,7 @@ describe("editing a formula chip", () => {
             [
               "not-null",
               expect.anything(),
-              ["field", { "inherited-temporal-unit": "month" }, "Custom"],
+              ["field", { "base-type": "type/DateTime" }, "Custom"],
             ],
           ],
         },

@@ -12,6 +12,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.walk :as lib.walk]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -137,8 +138,16 @@
            ((some-fn :temporal-unit :binning) opts)))
     :do-not-bucket-reason/field-with-bucketing-or-binning
 
-    (and (vector? x)
-         (get-in x [1 :inherited-temporal-unit]))
+    (and (or (lib/clause-of-type? x :expression)
+             (lib/clause-of-type? x :field))
+         (or (get-in x [1 :inherited-temporal-unit])
+             (let [stage (get-in query stage-path)]
+               (when (or (pos? (second stage-path))
+                         (:source-card stage)
+                         (seq (:joins stage)))
+                 (some? (:inherited-temporal-unit
+                         (u/ignore-exceptions
+                           (lib.walk/apply-f-for-stage-at-path lib/metadata query stage-path x))))))))
     :do-not-bucket-reason/bucketed-in-previous-stages))
 
 (mu/defn- date-or-datetime-clause?

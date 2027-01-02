@@ -178,6 +178,7 @@
                                                                              :name      "ID"
                                                                              :base-type :type/Integer}
    :metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field true
+   :metabase.query-processor.util.transformations.nest-breakouts/temporal-unit             :month
    :metabase.query-processor.middleware.add-remaps/new-field-dimension-id      1
    :metabase.query-processor.middleware.add-remaps/original-field-dimension-id 1
    :metabase.driver.sql.query-processor/forced-alias                        true

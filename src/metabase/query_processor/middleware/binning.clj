@@ -10,7 +10,6 @@
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.lib.walk :as lib.walk]
    [metabase.query-processor.error-type :as qp.error-type]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
@@ -52,10 +51,6 @@
                         resolved-options)]
     (lib/update-options field-ref update :binning merge {:strategy new-strategy} new-options)))
 
-(defn- propagate-original-binning [query path clause]
-  (let [col (lib.walk/apply-f-for-stage-at-path lib/metadata query path (lib/update-options clause dissoc :lib/original-binning))]
-    (lib/update-options clause u/assoc-dissoc :lib/original-binning (:lib/original-binning col))))
-
 (mu/defn update-binning-strategy :- ::lib.schema/query
   "When a binned field is found, it might need to be updated if a relevant query criteria affects the min/max value of
   the binned field. This middleware looks for that criteria, then updates the related min/max values and calculates
@@ -70,12 +65,7 @@
      (fn [query path-type path clause]
        (when (= path-type :lib.walk/stage)
          (match/match-one clause
-           ;; first update all the `:binning` options
            [:field {:binning &truthy} _id-or-name]
            (update-binned-field query path (path->field-id-or-name->filters path) clause)
-
-           ;; then do another pass and update `:lib/original-binning` options
-           [:field {:lib/original-binning &truthy} _id-or-name]
-           (propagate-original-binning query path clause)
 
            _ nil))))))

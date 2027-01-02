@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.breakout :as lib.breakout]
+   [metabase.lib.card :as lib.card]
    [metabase.lib.computed :as lib.computed]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
@@ -57,12 +58,18 @@
     (when-let [metadata (:lib/stage-metadata stage)]
       (when (or (= stage-type :mbql.stage/native)
                 source-card)
-        (let [source-type (case stage-type
-                            :mbql.stage/native :source/native
-                            :mbql.stage/mbql   :source/card)]
+        (let [source-type    (case stage-type
+                               :mbql.stage/native :source/native
+                               :mbql.stage/mbql   :source/card)
+              source-card-id (or source-card (:qp/stage-is-from-source-card stage))]
           (not-empty
            (into []
-                 (comp (map #(assoc % :lib/source source-type))
+                 (comp (map (fn [col]
+                              (-> col
+                                  (u/assoc-default :lib/original-display-name (:display-name col))
+                                  (u/assoc-default :lib/source-display-name (:display-name col))
+                                  (assoc :lib/source source-type)
+                                  (cond-> source-card-id (assoc :lib/card-id source-card-id)))))
                        ;; do not truncate the desired column aliases coming back from a native query, because if a
                        ;; native query returns a 'crazy long' column name then we need to use that in the next stage.
                        ;; See [[metabase.lib.stage-test/propagate-crazy-long-native-identifiers-test]]
@@ -229,9 +236,11 @@
       ;; 1d: `:lib/stage-metadata` for the (presumably native) query
       (mapv (fn [col]
               (let [source-column-alias ((some-fn :lib/source-column-alias :name) col)]
-                (assoc col
-                       :lib/source               :source/native
-                       :lib/source-column-alias  source-column-alias)))
+                (-> col
+                    (u/assoc-default :lib/original-display-name (:display-name col))
+                    (u/assoc-default :lib/source-display-name (:display-name col))
+                    (assoc :lib/source              :source/native
+                           :lib/source-column-alias source-column-alias))))
             (get-in this-stage [:lib/stage-metadata :columns]))))))
 
 (mu/defn- existing-visible-columns :- ::lib.metadata.calculation/visible-columns
@@ -335,19 +344,36 @@
                                (expressions-metadata query stage-number {:include-late-exprs? true})
                                (lib.metadata.calculation/remapped-columns query stage-number source-cols options)
                                (lib.join/all-joins-fields-to-add-to-parent-stage query stage-number options))))
-             cols         (cond-> cols
-                            (:pivot stage) lib.pivot/splice-pivot-grouping)]
-         (into []
-               (comp (lib.field.util/add-source-and-desired-aliases-xform query)
-                     ;; we need to update `:name` to be the deduplicated name here, otherwise viz settings will break
-                     ;; (see longer explanation in [[metabase.lib.stage-test/returned-columns-deduplicate-names-test]]).
-                     ;; Only do this if this is the last stage of the query, just like the QP does! Otherwise we might
-                     ;; accidentally break something else that incorrectly relies on the notoriously unreliable `:name`
-                     ;; key.
-                     (if (lib.util/last-stage? query stage-number)
-                       (map #(assoc % :name (:lib/deduplicated-name %)))
-                       identity))
-               cols))))))
+             cols           (cond-> cols
+                              (:pivot stage) lib.pivot/splice-pivot-grouping)
+             source-card-id (:qp/stage-is-from-source-card stage)
+             cols           (into []
+                                  (comp (lib.field.util/add-source-and-desired-aliases-xform query)
+                                        (if source-card-id
+                                          (map #(assoc % :lib/card-id source-card-id))
+                                          identity))
+                                  cols)
+             next-stage     (when-some [next-idx (lib.util/next-stage-number query stage-number)]
+                              (lib.util/query-stage query next-idx))
+             stage-metadata (or (:lib/stage-metadata stage)
+                                (when (and source-card-id
+                                           (not= source-card-id (:qp/stage-is-from-source-card next-stage)))
+                                  (when-some [card (lib.metadata/card query source-card-id)]
+                                    (when (seq (:result-metadata card))
+                                      (lib.card/columns->stage-metadata
+                                       (lib.card/card-returned-columns query card)
+                                       {:model? (= (:type card) :model)})))))
+             cols           (if stage-metadata
+                              (lib.card/apply-stage-metadata query stage-number cols stage-metadata)
+                              cols)]
+         ;; we need to update `:name` to be the deduplicated name here, otherwise viz settings will break
+         ;; (see longer explanation in [[metabase.lib.stage-test/returned-columns-deduplicate-names-test]]).
+         ;; Only do this if this is the last stage of the query, just like the QP does! Otherwise we might
+         ;; accidentally break something else that incorrectly relies on the notoriously unreliable `:name`
+         ;; key.
+         (if (lib.util/last-stage? query stage-number)
+           (mapv #(assoc % :name (:lib/deduplicated-name %)) cols)
+           cols))))))
 
 (defmethod lib.metadata.calculation/display-name-method :mbql.stage/native
   [_query _stage-number _stage _style]
