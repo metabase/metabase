@@ -15,9 +15,10 @@
 (defn- valid-level-int
   "Returns the integer threshold for `level`, or throws if `level` is not a supported log level keyword."
   [level]
-  (or (get level->int level)
-      (throw (ex-info (str "Invalid log capture level: " (pr-str level))
-                      {::level level, ::valid-levels (keys level->int)}))))
+  (if-some [level-int (get level->int level)]
+    level-int
+    (throw (ex-info (str "Invalid log capture level: " (pr-str level))
+                    {::level level, ::valid-levels (keys level->int)}))))
 
 (defn- namespace-level-pair
   "Returns `[namespace-str level-int]` for `ns-level`, throwing `ExceptionInfo` on invalid shapes or unknown levels."
@@ -43,7 +44,8 @@
 (defmacro with-log-messages-for-level
   "Captures log messages while executing `body`, returning the value of `body`.
 
-  `bindings` is a vector of alternating `[messages-fn-sym spec ...]` pairs, where each `spec` is one of:
+  `bindings` is a non-empty even-length sequential collection of alternating `[messages-fn-sym spec ...]` pairs,
+  where each `spec` is one of:
   - a log level keyword (captures the `\"metabase\"` namespace at that level),
   - a namespace symbol or string (captures that namespace at `:trace`), or
   - a 2-element sequence `[namespace-sym-or-str level-kw]`.
@@ -51,8 +53,8 @@
   Each `messages-fn-sym` is bound to a zero-arity function returning the captured messages vector.
   Throws `ExceptionInfo` at macro-expansion time if `bindings` or any log level is invalid."
   [bindings & body]
-  (when-not (and (vector? bindings) (seq bindings) (even? (count bindings)))
-    (throw (ex-info "with-log-messages-for-level requires a non-empty even-length binding vector"
+  (when-not (and (sequential? bindings) (seq bindings) (even? (count bindings)))
+    (throw (ex-info "with-log-messages-for-level requires a non-empty even-length binding sequence"
                     {::bindings bindings})))
   (when-not (seq body)
     (throw (ex-info "with-log-messages-for-level requires at least one body form"
