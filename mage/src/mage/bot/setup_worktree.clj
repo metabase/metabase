@@ -91,13 +91,13 @@
 (defn- copy-dirs!
   "Copy directory trees (APFS copy-on-write) from main worktree to new worktree."
   [main-path worktree-root]
-  (doseq [path [".cpcache" ".clj-kondo/.cache" ".shadow-cljs" "plugins" "local"]]
+  (doseq [path [".cpcache" ".clj-kondo/.cache" "plugins" "local"]]
     (copy-tree-if-exists! main-path worktree-root path)))
 
 (defn- create-symlinks!
   "Create symlinks from main worktree to new worktree."
   [main-path worktree-root]
-  (doseq [path ["bin/bb" "jars"]]
+  (doseq [path ["bin/bb" "bin/.cljs_ts-cache" "jars"]]
     (create-symlink! main-path worktree-root path)))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

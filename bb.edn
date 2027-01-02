@@ -176,6 +176,20 @@
    :requires [[mage.cljs :as cljs]]
    :task (task! (cljs/run! parsed))}
 
+  -cljs-prepare
+  {:doc "Pre-download and verify the pinned cljs_ts binary into bin/.cljs_ts-cache for CI"
+   :requires [[mage.cljs :as cljs]]
+   :task (cljs/resolve-binary!)}
+
+  -cljs-integration-test
+  {:doc "Run mage.cljs integration tests (requires cljs_ts and node)"
+   :requires [[clojure.test :as t]
+              [mage.cljs-integration-test]
+              [mage.util :as u]]
+   :task (let [{:keys [fail error]} (t/run-tests 'mage.cljs-integration-test)]
+           (when (or (pos? fail) (pos? error))
+             (u/exit 1)))}
+
   docs-preview
   {:group "Local dev"
    :doc "Preview the docs of a Metabase repo in your metabase-dot-com checkout, at http://localhost:4000/docs/latest/"

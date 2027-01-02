@@ -38,9 +38,11 @@
 
 (set! *warn-on-reflection* true)
 
-;; Documented in their own namespaces as manual-only: they create temporary git repositories and branches.
+;; Documented in their own namespaces as manual-only: they create temporary git repositories and branches,
+;; or require network/node (`mage.cljs-integration-test`, run in `.github/workflows/cljs.yml`).
 (def ^:private not-run-by-mage-test
-  '#{mage.merge-yaml-migrations-integration-test
+  '#{mage.cljs-integration-test
+     mage.merge-yaml-migrations-integration-test
      mage.pre-commit-hook-integration-test})
 
 (defn- test-namespaces-on-disk []
@@ -126,3 +128,21 @@
         (str "The Babashka versions in bb.edn and mise.toml should match. Looks like you edited "
              (fs/relativize u/project-root-directory last-touched)
              ". Please update " (fs/relativize u/project-root-directory earlier-touched) " to match it."))))
+
+(deftest bb-digests-pinned-in-bin-mage-test
+  (let [bb-version (:min-bb-version (edn/read-string (slurp (str u/project-root-directory "/bb.edn"))))
+        bin-mage   (slurp (str u/project-root-directory "/bin/mage"))]
+    (doseq [platform ["macos-aarch64"
+                      "macos-amd64"
+                      "linux-amd64"
+                      "linux-amd64-static"
+                      "linux-aarch64-static"]]
+      (let [pat (re-pattern (str "\"" (java.util.regex.Pattern/quote (str bb-version ":" platform))
+                                 "\"\\)\\s+echo\\s+\"([0-9a-f]{64})\""))]
+        (is (re-find pat bin-mage)
+            (str "bin/mage must pin a 64-hex SHA-256 digest for Babashka " bb-version " (" platform ")"))))))
+
+(deftest mise-toml-does-not-auto-install-cljs-ts-test
+  (let [mise-content (slurp (str u/project-root-directory "/mise.toml"))]
+    (is (not (str/includes? mise-content "cljs-ts"))
+        "mise.toml must not auto-install cljs-ts; mage/src/mage/cljs.clj is the single pinned source of truth.")))
