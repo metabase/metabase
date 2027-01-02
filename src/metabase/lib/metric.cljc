@@ -95,12 +95,6 @@
         :long-display-name (fallback-display-name)})
      (select-keys opts [:name :display-name :long-display-name]))))
 
-(defmethod lib.metadata.calculation/column-name-method :metric
-  [query stage-number [_tag _opts metric-id-or-name]]
-  (or (when-let [metric-metadata (resolve-metric query metric-id-or-name)]
-        (lib.metadata.calculation/column-name query stage-number metric-metadata))
-      "metric"))
-
 (mu/defn available-metrics :- [:maybe [:sequential {:min 1} ::lib.schema.metadata/metric]]
   "Get a list of Metrics that you may consider using as aggregations for a query."
   ([query :- ::lib.schema/query]
@@ -160,6 +154,16 @@
                               (str/join " → " (conj *metric-expansion-path* metric-id)))
                     {:metric-id  metric-id
                      :cycle-path (conj *metric-expansion-path* metric-id)}))))
+
+(defmethod lib.metadata.calculation/column-name-method :metric
+  [query _stage-number [_tag _opts metric-id-or-name]]
+  (or (when-not (some #(= % metric-id-or-name) *metric-expansion-path*)
+        (when-let [metric-meta (resolve-metric query metric-id-or-name)]
+          (binding [*metric-expansion-path* (conj *metric-expansion-path* metric-id-or-name)]
+            (let [metric-query (lib.query/query query (normalize-legacy-query (:dataset-query metric-meta)))]
+              (when-let [inner-aggregation (first (lib.aggregation/aggregations metric-query))]
+                (lib.metadata.calculation/column-name metric-query -1 inner-aggregation))))))
+      "metric"))
 
 (defmethod lib.metadata.calculation/metadata-method :metric
   [query _stage-number [_ opts metric-id]]

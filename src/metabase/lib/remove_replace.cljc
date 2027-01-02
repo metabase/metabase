@@ -241,6 +241,17 @@
         (assoc query :stages new-stages))
       query)))
 
+(mu/defn- preserve-aggregation-name :- [:maybe [:or ::lib.schema.mbql-clause/clause ::lib.schema.expression/expression]]
+  "When replacing an aggregation clause at `[:aggregation]` that has `:name` set, carry that `:name` onto `replacement`."
+  [location    :- [:maybe [:sequential [:or :keyword :int]]]
+   target      :- ::lib.schema.mbql-clause/clause
+   replacement :- [:maybe [:or ::lib.schema.mbql-clause/clause ::lib.schema.expression/expression]]]
+  (if-let [target-name (and (= location [:aggregation])
+                            (lib.util/clause? replacement)
+                            (:name (lib.options/options target)))]
+    (lib.options/update-options replacement assoc :name target-name)
+    replacement))
+
 (mu/defn- remove-replace* :- :map
   [query             :- ::lib.schema/query
    stage-number      :- :int
@@ -257,7 +268,7 @@
           location (find-location query stage-number target-clause)
           replace? (= :replace remove-or-replace)
           replacement-clause (when replace?
-                               (lib.common/->op-arg replacement))
+                               (preserve-aggregation-name location target-clause (lib.common/->op-arg replacement)))
           remove-replace-fn (if replace?
                               #(lib.util/replace-clause %1 %2 %3 replacement-clause)
                               #(lib.util/remove-clause %1 %2 %3 stage-number))
@@ -439,16 +450,21 @@
            (not (-> replacement lib.options/options :name)))
       (lib.util/top-level-expression-clause target-name))))
 
-(defn- tweak-expression
+(mu/defn- tweak-expression :- :map
   "Return `query` with `target` replaced by `replacement` at stage `stage-number`.
 
   This function can make changes that produce an invalid query. It is expected that the
   caller checks the result and removes invalid parts or uses an other way to make the
   replacement happen."
-  [query stage-number target replacement]
+  [query        :- ::lib.schema/query
+   stage-number :- :int
+   location     :- [:maybe [:sequential [:or :keyword :int]]]
+   target       :- ::lib.schema.expression/expression
+   replacement  :- ::lib.schema.expression/expression]
   (let [unmodified-query query
         replacement (->> replacement
                          (with-default-name target)
+                         (preserve-aggregation-name location target)
                          (typed-expression query stage-number))
         keep-bucketing? (= (lib.metadata.calculation/type-of query stage-number target)
                            (-> replacement lib.options/options :effective-type))]
@@ -510,7 +526,7 @@
    replacement      :- ::lib.schema.expression/expression]
   (mu/disable-enforcement
     (let [location (find-location unmodified-query stage-number target)
-          query (loop [query (tweak-expression unmodified-query stage-number target replacement)]
+          query (loop [query (tweak-expression unmodified-query stage-number location target replacement)]
                   (let [explanation (mr/explain ::lib.schema/query query)
                         error-paths (->> (:errors explanation)
                                          (keep #(on-stage-path query %))
@@ -563,7 +579,9 @@
   changed to `SUM(total)`.
 
   If you want to drop the old clause and replace it, that's [[remove-clause]] plus adding the new one
-  with [[lib.expression/expression]] and similar."
+  with [[lib.expression/expression]] and similar.
+
+  When replacing an aggregation clause that has `:name` set, its `:name` option is preserved on `new-clause`."
   ([query         :- ::lib.schema/query
     target-clause :- [:or
                       ::lib.schema.mbql-clause/clause

@@ -446,7 +446,7 @@
                  {:settings       {:decimals 2}
                   :lib/type       :metadata/column
                   :effective-type :type/Integer
-                  :name           "sum"
+                  :name           "sum_2"
                   :display-name   "Sum of Price"
                   :lib/source     :source/aggregations}]
                 (lib/aggregations-metadata agg-query)))))))
@@ -1174,7 +1174,7 @@
                                                                {:type :operator :operator :count :name "NAME"}
                                                                {:type :measure :id 1}
                                                                {:name "revenue" :value {:type :measure :id 1}}]}]})]
-      (is (= ["sum" "sum" "count" "count" "NAME" "sum" "revenue"]
+      (is (= ["sum" "sum_2" "count" "count_2" "NAME" "sum_3" "revenue"]
              (map #(:name (lib/aggregation-column query -1 %)) (lib/aggregations query))))
       (is (=? [{:display-name "Sum of Price" :lib/source :source/aggregations}]
               [(lib/aggregation-column query -1 (first (lib/aggregations query)))]))
@@ -1222,3 +1222,76 @@
     (testing "a discrete median selects no operator: picking a column for :median would make it continuous"
       (is (= []
              (selected (lib/update-options (lib/median price) assoc :percentile-type :discrete)))))))
+
+(deftest ^:parallel aggregate-sets-name-option-test
+  (let [price    (meta/field-metadata :venues :price)
+        id       (meta/field-metadata :venues :id)
+        lat      (meta/field-metadata :venues :latitude)
+        lon      (meta/field-metadata :venues :longitude)
+        agg-names (fn [query]
+                    (mapv #(-> % second :name) (lib/aggregations query)))]
+    (testing "sets :name when adding to a stage with no aggregations, deduplicating duplicates as sum, sum_2, sum_3"
+      (let [query (-> (lib.tu/venues-query)
+                      (lib/aggregate (lib/sum price))
+                      (lib/aggregate (lib/sum id))
+                      (lib/aggregate (lib/sum lat))
+                      (lib/aggregate (lib/sum lon))
+                      (lib/aggregate (lib/count))
+                      (lib/aggregate (lib/distinct price)))]
+        (is (= ["sum" "sum_2" "sum_3" "sum_4" "count" "count_2"]
+               (agg-names query)))
+        (testing "does not set :display-name on unnamed aggregations"
+          (is (every? #(nil? (:display-name (second %))) (lib/aggregations query))))))
+    (testing "reuses freed suffixes when an earlier aggregation was removed, without colliding with existing ones"
+      (let [query   (-> (lib.tu/venues-query)
+                        (lib/aggregate (lib/sum price))
+                        (lib/aggregate (lib/sum id))
+                        (lib/aggregate (lib/sum lat)))
+            removed (lib/remove-clause query (second (lib/aggregations query)))
+            readded (-> removed
+                        (lib/aggregate (lib/sum lon))
+                        (lib/aggregate (lib/sum price)))]
+        (is (= ["sum" "sum_3"] (agg-names removed)))
+        (is (= ["sum" "sum_3" "sum_2" "sum_4"] (agg-names readded)))))
+    (testing "deduplicates duplicate custom-named aggregations"
+      (let [query (-> (lib.tu/venues-query)
+                      (lib/aggregate (lib/with-expression-name (lib/sum price) "Total"))
+                      (lib/aggregate (lib/with-expression-name (lib/sum id) "Total"))
+                      (lib/aggregate (lib/with-expression-name (lib/sum lat) "Total")))]
+        (is (= ["Total" "Total_2" "Total_3"] (agg-names query)))
+        (is (= ["Total" "Total" "Total"] (mapv #(-> % second :display-name) (lib/aggregations query))))))
+    (testing "does not set :name when any existing aggregation lacks :name"
+      (let [legacy-query  (lib.tu/venues-query-with-last-stage
+                           {:aggregation [(lib/sum price)]})
+            mixed-query   (lib.tu/venues-query-with-last-stage
+                           {:aggregation [(lib/with-expression-name (lib/sum price) "Total")
+                                          (lib/avg id)]})]
+        (is (= [nil nil]
+               (agg-names (lib/aggregate legacy-query (lib/count)))))
+        (is (= ["Total" nil nil]
+               (agg-names (lib/aggregate mixed-query (lib/count)))))
+        (testing "preserves an explicit :name already on the added clause"
+          (is (= [nil "My Count"]
+                 (agg-names (lib/aggregate legacy-query (lib/with-expression-name (lib/count) "My Count"))))))))))
+
+(deftest ^:parallel aggregation-ref-metric-measure-column-name-test
+  (let [price (meta/field-metadata :venues :price)
+        mp    (lib.tu/mock-metadata-provider
+               meta/metadata-provider
+               {:cards    [{:id            100
+                            :name          "Sum of Cans"
+                            :database-id   (meta/id)
+                            :table-id      (meta/id :venues)
+                            :dataset-query (-> (lib.tu/venues-query)
+                                               (lib/aggregate (lib/sum price)))
+                            :type          :metric}]
+                :measures [{:id         200
+                            :name       "Revenue"
+                            :table-id   (meta/id :venues)
+                            :definition (-> (lib.tu/venues-query)
+                                            (lib/aggregate (lib/sum price)))}]})
+        query (-> (lib/query mp (meta/table-metadata :venues))
+                  (lib/aggregate (lib/sum price)))]
+    (is (= "sum" (lib/column-name query (lib/aggregation-ref query 0))))
+    (is (= "sum" (lib/column-name query [:metric {:lib/uuid (str (random-uuid))} 100])))
+    (is (= "sum" (lib/column-name query [:measure {:lib/uuid (str (random-uuid))} 200])))))
