@@ -126,20 +126,6 @@
                          (assoc-in [:column_settings (lib/field-id->column-settings-key 3) :number_style] "percent"))]
         (is (= expected result))))))
 
-(deftest ^:parallel card-viz-settings-test-4
-  (testing "Field settings in the DB are incorporated into visualization settings with a lower
-               precedence than card settings"
-    (testing "for an unsaved card"
-      (let [viz-settings (into {} (processed-viz-settings 1 2))
-            query        (lib/query
-                          card-viz-settings-test-mock-metadata-provider
-                          (test-query [1 2 3] nil viz-settings))
-            result       (update-viz-settings query)
-            expected     (-> (processed-viz-settings 1 2)
-                             (assoc-in [:column_settings (lib/field-id->column-settings-key 2) :scale] 10)
-                             (assoc-in [:column_settings (lib/field-id->column-settings-key 3) :number_style] "percent"))]
-        (is (= expected result))))))
-
 (def ^:private test-native-query-viz-settings
   {:column_settings
    {(lib/column-name->column-settings-key "ID") {},

@@ -278,14 +278,6 @@
               {1 #{:type/Text}}
               {:base_type :type/Text, :fingerprint_version 1}))))))
 
-(deftest fingerprint-table!-test-13
-  (testing "field is refingerprinted"
-    (testing "not fingerprinted because fingerprint version is up to date"
-      (is (= [default-stat-map false]
-             (field-was-fingerprinted?!
-              {1 #{:type/Text}}
-              {:base_type :type/Text, :fingerprint_version 1}))))))
-
 (deftest fingerprint-fields!-test
   (testing "the `fingerprint!` function is correctly updating the correct columns of Field"
     (mt/with-temp [:model/Field field {:base_type           :type/Integer

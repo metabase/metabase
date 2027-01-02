@@ -127,15 +127,6 @@
                (query-hash-hex {:query {:source-table 1}, :constraints nil})
                (query-hash-hex {:query {:source-table 1}, :constraints {}})))))))
 
-(deftest ^:parallel query-hash-test-7
-  (testing "lib-be.hash/query-hash"
-    (testing "empty `:parameters` lists should not affect the hash"
-      (testing (str "the presence of a `nil` value for `:constraints` should produce the same hash as not including "
-                    "the key at all")
-        (is (= (query-hash-hex {:query {:source-table 1}})
-               (query-hash-hex {:query {:source-table 1}, :constraints nil})
-               (query-hash-hex {:query {:source-table 1}, :constraints {}})))))))
-
 (deftest ^:parallel query-hash-test-8
   (testing "lib-be.hash/query-hash"
     (testing "make sure two different native queries have different hashes!"

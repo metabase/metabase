@@ -340,18 +340,6 @@
           (is (= "dmmmm, yyyy, h:mm am/pm"        (format-string {:date_style "DMMMM, YYYY"} date-col)))
           (is (= "dddd, mmmm d, yyyy, h:mm am/pm" (format-string {:date_style "dddd, MMMM D, YYYY"} date-col))))))))
 
-(deftest format-settings->format-string-test-4b
-  (mt/with-temporary-setting-values [custom-formatting {}]
-    (testing "Datetime formatting"
-      (let [date-col {:semantic_type :type/CreationTimestamp, :effective_type :type/Temporal}]
-        (testing "date-style"
-          (is (= "m/d/yyyy, h:mm am/pm"           (format-string {:date_style "M/D/YYYY"} date-col)))
-          (is (= "d/m/yyyy, h:mm am/pm"           (format-string {:date_style "D/M/YYYY"} date-col)))
-          (is (= "yyyy/m/d, h:mm am/pm"           (format-string {:date_style "YYYY/M/D"} date-col)))
-          (is (= "mmmm d, yyyy, h:mm am/pm"       (format-string {:date_style "MMMM D, YYYY"} date-col)))
-          (is (= "dmmmm, yyyy, h:mm am/pm"        (format-string {:date_style "DMMMM, YYYY"} date-col)))
-          (is (= "dddd, mmmm d, yyyy, h:mm am/pm" (format-string {:date_style "dddd, MMMM D, YYYY"} date-col))))))))
-
 (deftest format-settings->format-string-test-4c
   (mt/with-temporary-setting-values [custom-formatting {}]
     (testing "Datetime formatting"

@@ -175,14 +175,6 @@
              Exception
              (t2/insert! :model/Database {:engine :postgres, k "0 * ABCD"})))))))
 
-(deftest validate-schedules-test-2
-  (testing "Check that you can't INSERT a DB with an invalid schedule"
-    (doseq [k [:metadata_sync_schedule :cache_field_values_schedule]]
-      (testing (format "Insert DB with invalid %s" k)
-        (is (thrown?
-             Exception
-             (t2/insert! :model/Database {:engine :postgres, k "0 * ABCD"})))))))
-
 ;; this is a deftype due to an issue with Clojure. The `org.quartz.JobExecutionContext` interface has a put method and
 ;; defrecord emits a put method and things get
 ;; funky. https://ask.clojure.org/index.php/9943/defrecord-can-emit-invalid-bytecode
