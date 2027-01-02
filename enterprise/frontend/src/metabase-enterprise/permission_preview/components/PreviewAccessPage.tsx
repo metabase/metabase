@@ -274,7 +274,13 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
       return;
     }
     const timeLeftMs = Date.parse(session.expires_at) - Date.now();
-    const timeout = setTimeout(() => setIsEnded(true), Math.max(0, timeLeftMs));
+    const timeout = setTimeout(
+      () => {
+        setIsEnded(true);
+        setIsExplainOpen(false);
+      },
+      Math.max(0, timeLeftMs),
+    );
 
     return () => clearTimeout(timeout);
   }, [session]);
@@ -293,8 +299,19 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
       });
     }
 
+    // The browser's Back button can bring the page back as it was left, after its preview has ended
+    function handlePageShow({ persisted }: PageTransitionEvent) {
+      if (persisted) {
+        setRestartCount((count) => count + 1);
+      }
+    }
+
     window.addEventListener("pagehide", handlePageHide);
-    return () => window.removeEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
   }, [session]);
 
   const handleLocationChange = useCallback(
@@ -347,6 +364,7 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
               )
             }
             isExplainOpen={isExplainOpen}
+            isExplainDisabled={isEnded}
             onToggleExplain={() => setIsExplainOpen((isOpen) => !isOpen)}
           />
         )}
@@ -395,8 +413,9 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
           // Another person or group starts the panel over: no open reason, every fold closed
           key={`${targetKind}:${targetId}`}
           target={target}
-          // A group's stand-in asks again after each start, which may write other attribute values
           userId={target.kind === "user" ? target.user.id : session?.user_id}
+          // A group's attribute values belong to its preview, so each start asks again
+          previewId={target.kind === "group" ? session?.id : undefined}
           item={item}
           isSheet={!isWide}
           onClose={() => setIsExplainOpen(false)}

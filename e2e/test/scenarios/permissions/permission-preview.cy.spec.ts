@@ -264,6 +264,39 @@ describe("scenarios > admin > permissions > preview access", () => {
     leavePreviewAccessTab();
   });
 
+  it("starts a new preview when the browser's Back button returns to the page", () => {
+    openPreviewAccessTab();
+    cy.findByRole("tab", { name: "Groups" }).click();
+    cy.findByRole("button", { name: "collection" }).click();
+    cy.wait("@startPreview");
+    previewFrameBody("collection/all", "collection")
+      .findByText("Our analytics")
+      .should("be.visible");
+
+    cy.log("Leaving for another site ends the preview");
+    // A page of Metabase would ask for the current user again, and hide the bug
+    cy.intercept("GET", "/another-site", {
+      headers: { "content-type": "text/html" },
+      body: "<h1>Another site</h1>",
+    });
+    cy.visit("/another-site");
+    cy.findByRole("heading", { name: "Another site" }).should("be.visible");
+    cy.wait("@endPreview").its("response.statusCode").should("eq", 204);
+
+    cy.log("The admin is still an admin after going back");
+    cy.go("back");
+    cy.wait("@startPreview").its("response.statusCode").should("eq", 200);
+    cy.findByRole("status", { name: "Previewing as" }).should(
+      "contain",
+      "Previewing as a member of collection",
+    );
+    previewFrameBody("collection/all", "collection")
+      .findByText("Our analytics")
+      .should("be.visible");
+
+    leavePreviewAccessTab();
+  });
+
   it("explains a question that row and column security filters for the user", () => {
     H.blockUserGroupPermissions(ALL_USERS_GROUP);
     cy.sandboxTable({

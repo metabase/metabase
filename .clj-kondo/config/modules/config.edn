@@ -2688,7 +2688,7 @@
   request.schema
   {:team "UX West"
    :api  #{metabase.request.schema}
-   :uses #{util}}
+   :uses #{users.schema util}}
 
   revisions
   {:team "UX West"
@@ -2994,6 +2994,7 @@
            events
            funnysql
            lib.schema
+           models
            premium-features
            request
            settings
@@ -3002,6 +3003,7 @@
            system
            task
            tracing
+           users.schema
            util
            util.config}
    :model-exports #{:model/Session}

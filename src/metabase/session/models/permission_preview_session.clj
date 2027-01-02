@@ -10,12 +10,14 @@
    [metabase.app-db.core :as app-db]
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.session.db :as session.db]
    [metabase.session.models.session :as models.session]
    [metabase.session.query :as session.query]
    [metabase.session.schema :as session.schema]
    [metabase.settings.core :as setting]
+   [metabase.users.schema :as users.schema]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -26,6 +28,9 @@
 
 (doto :model/PermissionPreviewSession
   (derive :metabase/model))
+
+(t2/deftransforms :model/PermissionPreviewSession
+  {:attributes mi/transform-json-no-keywordization})
 
 (def ^:private token-prefix
   "What every preview token starts with. A Session key is a UUID, so a preview token is never one."
@@ -91,12 +96,16 @@
                             [:expires_at ms/TemporalInstant]]
   "Start a preview as the User `user-id` for the admin `admin-user-id`, whose live Session has the hashed key
   `admin-session-key-hash`, and publish the audit event. Returns the preview's `:id`, its `:token`, which is shown only
-  here, and its `:expires_at`. With `group-id` the User must be a stand-in user, not checked to be that group's, and
-  the event names the group; without it the User must be a person."
-  [{:keys [user-id group-id admin-user-id admin-session-key-hash]}
+  here, and its `:expires_at`.
+
+  With `group-id`, the User must be a stand-in user (not checked to be that group's), `attributes` are the values
+  picked for this preview, and the event names the group. Without it, the User must be a person, and `attributes` have
+  no effect."
+  [{:keys [user-id group-id attributes admin-user-id admin-session-key-hash]}
    :- [:map {:closed true}
        [:user-id                ::lib.schema.id/user]
        [:group-id               {:optional true} ms/PositiveInt]
+       [:attributes             {:optional true} [:maybe users.schema/UserAttributes]]
        [:admin-user-id          ::lib.schema.id/user]
        [:admin-session-key-hash :string]]]
   (if group-id
@@ -110,7 +119,8 @@
                                                                 :token_hash       (hash-token token)
                                                                 :admin_user_id    admin-user-id
                                                                 :admin_session_id admin-session-id
-                                                                :expires_at       expires-at}])]
+                                                                :expires_at       expires-at
+                                                                :attributes       attributes}])]
     (events/publish-event! :event/permission-preview-start
                            {:user-id  admin-user-id
                             :model    (if group-id :model/PermissionsGroup :model/User)
@@ -125,14 +135,25 @@
     (delete-permission-preview-sessions! ids)
     (count ids)))
 
+(mu/defn preview-attributes :- [:maybe users.schema/UserAttributes]
+  "The attribute values picked for the preview with `id`, nil when the start gave none. Throws a 404 unless the preview
+  runs as the User `user-id` and the admin `admin-user-id` started it. An expired preview still answers."
+  [id            :- ms/PositiveInt
+   user-id       :- ::lib.schema.id/user
+   admin-user-id :- ::lib.schema.id/user]
+  (:attributes (api/check-404 (session.db/admin-permission-preview-session id user-id admin-user-id))))
+
 ;;; -------------------------------------------------- Authenticating ------------------------------------------------
 
 (mu/defn preview-user-info
-  "The user info of a request that carries the preview token `token`, with `:previewing-admin-id` the admin, or nil
-  when there is no such live preview: unknown or expired; its person gone, deactivated (a group's stand-in is inactive
-  and exempt), promoted to admin, or in a tenant that can't sign in; its admin's Session ended; its admin demoted; or
-  the instance without advanced permissions. Metabase's clock decides that a preview has expired, not the database's,
-  which may be in another time zone. A lookup never extends the preview."
+  "The user info of a request that carries the preview token `token`. `:previewing-admin-id` is the admin, and
+  `:preview-attributes` the attribute values picked for a group preview, nil when the start gave none.
+
+  Returns nil when there is no such live preview:
+  unknown or expired; its person gone, deactivated (a group's stand-in is inactive and exempt), promoted to admin, or in
+  a tenant that can't sign in; its admin's Session ended; its admin demoted; or the instance without advanced
+  permissions. Metabase's clock decides that a preview has expired, not the database's, which may be in another time
+  zone. A lookup never extends the preview."
   [token :- :string]
   (when (and (str/starts-with? token token-prefix)
              (premium-features/enable-advanced-permissions?))
@@ -142,6 +163,7 @@
         (-> info
             (dissoc :expires-at)
             (update :is-group-manager? boolean)
+            (update :preview-attributes mi/json-out-without-keywordization)
             (assoc :embedding/auth-method "preview"))))))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------

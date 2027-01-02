@@ -248,12 +248,21 @@
                                           :admin_user_id admin-user-id)
                       ids))
 
+(mu/defn admin-permission-preview-session :- [:maybe ::session.schema/permission-preview-session]
+  "The preview with `id`, with the `:attributes` picked for it, if it runs as the User `user-id` and the admin
+  `admin-user-id` started it, or nil."
+  [id            :- ms/PositiveInt
+   user-id       :- ::lib.schema.id/user
+   admin-user-id :- ::lib.schema.id/user]
+  (t2/select-one :model/PermissionPreviewSession :id id :user_id user-id :admin_user_id admin-user-id))
+
 (mu/defn permission-preview-user-info
   "The person and the admin of the preview with `token-hash`, or nil when there is none. Also nil when the person is an
   admin, is deactivated (a stand-in user is inactive and exempt), or has a tenant that can't sign in; when the admin's
   Session is no longer live; or when the admin is no longer an admin. The person's fields are the ones a Session's
-  lookup returns, `:previewing-admin-id` is the admin, and `:expires-at` is when the preview ends. An expired preview
-  is still returned: the caller must compare `:expires-at` with Metabase's clock, not the database's."
+  lookup returns, `:previewing-admin-id` is the admin, `:preview-attributes` the picked values as JSON, nil when the
+  start gave none, and `:expires-at` is when the preview ends. An expired preview is still returned: the caller must
+  compare `:expires-at` with Metabase's clock, not the database's."
   [token-hash :- :string
    liveness   :- ::session.schema/liveness-params]
   ;; The admin's Session as an ordinary request looks it up, with the preview and the person it runs as joined on: the
@@ -262,7 +271,8 @@
    (session.query/select-group-manager
     {:select    (conj (session.query/user-info-columns :person.id :person)
                       [:preview.admin_user_id :previewing-admin-id]
-                      [:preview.expires_at :expires-at])
+                      [:preview.expires_at :expires-at]
+                      [:preview.attributes :preview-attributes])
      :from      [[(t2/table-name :model/Session) :session]]
      :join      [[(t2/table-name :model/PermissionPreviewSession) :preview] [:= :preview.admin_session_id :session.id]]
      :left-join (into (session.query/session-left-joins)

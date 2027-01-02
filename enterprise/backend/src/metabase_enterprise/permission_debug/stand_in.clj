@@ -50,13 +50,12 @@
               (throw e))))))
 
 (defn- prepare-stand-in!
-  "Make the stand-in user of `group` a member of the group and All Users only, with `attributes` as its login
-  attributes, and return its id. The writes are made with no current user, so that no Activity log row records them."
-  [{group-id :id} attributes]
+  "Make the stand-in user of `group` a member of the group and All Users only, and return its id. The writes are made
+  with no current user, so that no Activity log row records them."
+  [{group-id :id}]
   (binding [api/*current-user-id* nil]
     (let [{stand-in-id :id} (find-or-create-stand-in! group-id)]
       (user/set-permissions-groups! stand-in-id [(perms/all-users-group) group-id])
-      (user/update-users! [{:id stand-in-id :login_attributes (or attributes {})}])
       stand-in-id)))
 
 (mu/defn start-group-preview! :- [:map {:closed true}
@@ -66,9 +65,8 @@
                                   [:user_id    ms/PositiveInt]]
   "Start a preview as the group `group-id` for the admin `admin-user-id`, whose live Session has the hashed key
   `admin-session-key-hash`, through the group's stand-in user, created when the group has none. The picked
-  `attributes` replace the ones the last preview of the group set. Returns the preview as `session/start-preview!`
-  does, with the stand-in's `:user_id`. Throws a 404 for a group that doesn't exist and a 400 for one that can't be
-  previewed."
+  `attributes` apply to this preview only. Returns the preview as [[session/start-preview!]] does, with the stand-in's
+  `:user_id`. Throws a 404 for a group that doesn't exist and a 400 for one that can't be previewed."
   [{:keys [group-id attributes admin-user-id admin-session-key-hash]}
    :- [:map {:closed true}
        [:group-id               ms/PositiveInt]
@@ -76,9 +74,10 @@
        [:admin-user-id          ms/PositiveInt]
        [:admin-session-key-hash :string]]]
   (let [group       (check-previewable-group group-id)
-        stand-in-id (prepare-stand-in! group attributes)]
+        stand-in-id (prepare-stand-in! group)]
     (assoc (session/start-preview! {:user-id                stand-in-id
                                     :admin-user-id          admin-user-id
                                     :admin-session-key-hash admin-session-key-hash
-                                    :group-id               group-id})
+                                    :group-id               group-id
+                                    :attributes             attributes})
            :user_id stand-in-id)))
