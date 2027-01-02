@@ -441,10 +441,13 @@
              #"You do not have permissions to run this query"
              (mt/rows (mt/user-http-request :rasta :post (format "card/%d/query" card-id)))))))))
 
-(deftest native-sandboxes-still-block-other-joined-tables
+(defn- do-with-native-checkins-sandbox-and-blocked-venues!
+  "Sandbox CHECKINS for All Users with a native Card running `sandbox-sql`, block VENUES, and call `(f query-card-id)`
+  with a Card that counts CHECKINS joined to VENUES."
+  [sandbox-sql f]
   (mt/with-premium-features #{:advanced-permissions :sandboxes}
     (mt/with-no-data-perms-for-all-users!
-      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/native-query {:query "SELECT ID FROM CHECKINS"})}
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/native-query {:query sandbox-sql})}
                      :model/Sandbox _ {:group_id             (u/the-id (perms/all-users-group))
                                        :table_id             (mt/id :checkins)
                                        :card_id              card-id
@@ -454,12 +457,29 @@
                                                                         :joins       [{:source-table $$venues
                                                                                        :alias        "v"
                                                                                        :strategy     :left-join
-                                                                                       :condition    [:= $venue_id &v.venues.id]}]})}]
+                                                                                       :condition    [:= $venue_id
+                                                                                                      &v.venues.id]}]})}]
         (data-perms/set-table-permissions! (perms-group/all-users) :perms/view-data {(mt/id 'venues) :blocked})
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"You do not have permissions to run this query"
-             (mt/rows (mt/user-http-request :rasta :post (format "card/%d/query" query-card-id)))))))))
+        (f query-card-id)))))
+
+(deftest native-sandboxes-still-block-other-joined-tables
+  (do-with-native-checkins-sandbox-and-blocked-venues!
+   "SELECT ID, VENUE_ID FROM CHECKINS"
+   (fn [query-card-id]
+     (is (thrown-with-msg?
+          clojure.lang.ExceptionInfo
+          #"You do not have permissions to run this query"
+          (mt/rows (mt/user-http-request :rasta :post (format "card/%d/query" query-card-id))))))))
+
+(deftest join-on-column-the-native-sandbox-leaves-out-test
+  (testing "A join condition on a column the sandbox leaves out is refused, before the blocked joined table is checked"
+    (do-with-native-checkins-sandbox-and-blocked-venues!
+     "SELECT ID FROM CHECKINS"
+     (fn [query-card-id]
+       (is (thrown-with-msg?
+            clojure.lang.ExceptionInfo
+            #"Your query references a column you do not have permission to use"
+            (mt/rows (mt/user-http-request :rasta :post (format "card/%d/query" query-card-id)))))))))
 
 (deftest e2e-card-source-table-join-no-permissions-test
   (testing "User cannot run query with card as source table joined to table when they have no permissions to the table"
