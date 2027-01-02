@@ -2,7 +2,9 @@
   (:require
    [clojure.core.cache :as cache]
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib-be.metadata.jvm :as metadata.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -633,6 +635,24 @@
     (is (= #{[::recording-engine-a "card" #{"1" "2"}]
              [::recording-engine-b "card" #{"1" "2"}]}
            (set @recorded-deletes)))))
+
+(deftest ^:synchronized bulk-ingest!-skips-when-no-index-exists-test
+  (testing "bulk-ingest! skips document queries and updates when no writing engine tracks an index"
+    (let [updates (atom 0)]
+      (mc/with-bindings {(search.index/indexes-handle) {}}
+        (with-bindings {#'search.index/*mocking-tables* true}
+          (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                      search.ingestion/update!     (fn [& _] (swap! updates inc))]
+            (search.ingestion/bulk-ingest! [(search.ingestion/tombstone "card" [1 2])]))))
+      (is (= 0 @updates))))
+  (testing "bulk-ingest! runs when a writing engine tracks an index"
+    (let [updates (atom 0)]
+      (mc/with-bindings {(search.index/indexes-handle) {mdb/default-worktree-id {:active ::mock-index}}}
+        (with-bindings {#'search.index/*mocking-tables* true}
+          (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])
+                                      search.ingestion/update!     (fn [& _] (swap! updates inc))]
+            (search.ingestion/bulk-ingest! [(search.ingestion/tombstone "card" [1 2])]))))
+      (is (= 1 @updates)))))
 
 (deftest ^:parallel message-runs-test
   (testing "re-index messages and tombstones coalesce with their neighbors, while each reconcile runs alone"

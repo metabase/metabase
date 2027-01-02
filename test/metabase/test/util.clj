@@ -32,7 +32,9 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.premium-features.test-util :as premium-features.test-util]
    [metabase.query-processor.util :as qp.util]
+   [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.spec :as search.spec]
    [metabase.settings.core :as setting]
@@ -42,6 +44,7 @@
    [metabase.task.impl :as task.impl]
    [metabase.test-runner.assert-exprs]
    [metabase.test.data :as data]
+   [metabase.test.data.impl :as data.impl]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.initialize :as initialize]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -1090,10 +1093,13 @@
         (let [search-relevant? (search-relevant-models)
               reindex?        (some (comp search-relevant? first) models)]
           (doseq [[model pk] models]
-            (delete-new-rows! model pk (get model->old-max-id model)))
+            (delete-new-rows! model pk (get model->old-max-id model))
+            ;; Raw SQL DELETE bypasses Toucan's `:after` delete method on `:model/Database`.
+            (when (isa? (t2/resolve-model model) :model/Database)
+              (data.impl/reset-memoized-test-data-database-id!)))
           ;; Search has no delete hook, so a row the body deleted may still have its document in the index.
-          ;; Reindex whenever the cleanup scope touches search, even when nothing is left to delete here.
-          (when reindex?
+          ;; Reindex whenever the cleanup scope touches search and an index exists, even when nothing is left to delete here.
+          (when (and reindex? (search.engine/any-indexed?))
             (binding [search.ingestion/*force-sync* true]
               (reindex-search-index!))))))))
 
@@ -1146,12 +1152,51 @@
             (is (pos? (t2/count :model/Card)))))))))
 
 (deftest with-model-cleanup-reindexes-search-models-test
-  (testing "a search-relevant cleanup reindexes even when the body already removed every new row"
+  (testing "a search-relevant cleanup reindexes when an index exists, even if the body removed every new row"
     (let [reindexes (atom 0)]
-      (dynamic-redefs/with-dynamic-fn-redefs
-        [reindex-search-index! #(swap! reindexes inc)]
-        (with-model-cleanup [:model/Card]))
-      (is (= 1 @reindexes)))))
+      (mc/with-bindings {(search.index/indexes-handle) {mdb/default-worktree-id {:active ::mock-index}}}
+        (with-bindings {#'search.index/*mocking-tables* true}
+          (dynamic-redefs/with-dynamic-fn-redefs
+            [search.engine/active-engines (constantly [:search.engine/appdb])
+             reindex-search-index!        #(swap! reindexes inc)]
+            (with-model-cleanup [:model/Card]))))
+      (is (= 1 @reindexes))))
+  (testing "a search-relevant cleanup skips reindexing when no search engine has an index"
+    (let [reindexes (atom 0)]
+      (mc/with-bindings {(search.index/indexes-handle) {}}
+        (with-bindings {#'search.index/*mocking-tables* true}
+          (dynamic-redefs/with-dynamic-fn-redefs
+            [search.engine/active-engines (constantly [:search.engine/appdb])
+             reindex-search-index!        #(swap! reindexes inc)]
+            (with-model-cleanup [:model/Card]))))
+      (is (= 0 @reindexes)))))
+
+(deftest with-model-cleanup-resets-cached-database-id-test
+  (testing "transactional lookups reuse a committed default dataset ID until raw SQL Database cleanup invalidates it"
+    (let [counter    (atom 0)
+          create-db! (fn [_driver]
+                       {:id (t2/insert-returning-pk! :model/Database
+                                                     {:name   (str "cleanup-cache-probe-" (swap! counter inc) "-" (u.random/random-name))
+                                                      :engine :h2})})]
+      (try
+        (data.impl/reset-memoized-test-data-database-id!)
+        (dynamic-redefs/with-dynamic-fn-redefs
+          [data.impl/get-or-create-default-dataset! create-db!]
+          (let [deleted-id (atom nil)]
+            (with-model-cleanup [:model/Database]
+              (reset! deleted-id (data.impl/db-id))
+              (is (t2/exists? :model/Database :id @deleted-id))
+              (t2/with-transaction [_conn nil {:rollback-only true}]
+                (is (= @deleted-id (data.impl/db-id)))
+                (is (= 1 @counter))))
+            (is (not (t2/exists? :model/Database :id @deleted-id)))
+            (t2/with-transaction [_conn nil {:rollback-only true}]
+              (let [tx-id (data.impl/db-id)]
+                (is (not= @deleted-id tx-id))
+                (is (= 2 @counter))
+                (is (t2/exists? :model/Database :id tx-id))))))
+        (finally
+          (data.impl/reset-memoized-test-data-database-id!))))))
 
 (deftest reindex-search-index!-test
   (testing "a transient appdb failure is retried"

@@ -1,6 +1,7 @@
 (ns metabase.test.data.impl
   "Internal implementation of various helper functions in `metabase.test.data`."
   (:require
+   [clojure.core.memoize :as memoize]
    [malli.util :as mut]
    [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
@@ -76,19 +77,12 @@
                 (fn [driver]
                   (u/the-id (get-or-create-default-dataset! driver))))]
     (fn [driver]
-      ;; A cached ID can outlive the transaction that created its Database. Bypass the cache within a transaction so
-      ;; rollback cannot leave a stale ID. Do not create the Database on a dedicated connection: the caller may hold
-      ;; cluster-lock rows that would block that connection until timeout.
-      ;; TODO (Chris 2026-08-18) -- On a cache miss, concurrent transactions cannot see one another's uncommitted
-      ;; Database and may each create and sync a duplicate because `(name, engine)` is not unique. Quartz triggers
-      ;; from the after-insert hook can also outlive a rollback. A dedicated connection can deadlock on cluster
-      ;; locks held by the caller, while coordination that lasts until commit would be complex for a test-only path.
-      ;; Materializing the dataset before opening the transaction avoids both problems.
-      ;;
-      ;; Inside a transaction, `mt/id` therefore costs a query, so a `t2/with-call-count` window expecting zero
-      ;; calls must resolve its ids before opening.
+      ;; Reuse a default dataset ID once it has been committed outside a transaction for this `(app-db, driver)`.
+      ;; Before that, bypass the cache inside a transaction so rollback cannot leave a stale ID.
+      ;; Both Toucan `:model/Database` deletes and `with-model-cleanup [:model/Database]` reset this fn.
       (if (mdb/in-transaction?)
-        (u/the-id (get-or-create-default-dataset! driver))
+        (or (get (memoize/snapshot cached) (list (mdb/unique-identifier) driver))
+            (u/the-id (get-or-create-default-dataset! driver)))
         (cached driver)))))
 
 (def ^:private memoized-test-data-database-id-fn
@@ -97,7 +91,10 @@
     (f driver) => test-database-database-id"
   (atom nil))
 
-(defn- reset-memoized-test-data-database-id! []
+(defn reset-memoized-test-data-database-id!
+  "Reset the cached default dataset Database ID function. Called after `:model/Database` deletes, including raw SQL
+  cleanup in [[metabase.test.util/do-with-model-cleanup]]."
+  []
   (reset! memoized-test-data-database-id-fn (make-memoized-test-database-id-fn)))
 
 (reset-memoized-test-data-database-id!)

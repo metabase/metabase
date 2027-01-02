@@ -30,6 +30,16 @@
   (throw (ex-info (format "Unknown search engine: %s" engine)
                   {:engine engine})))
 
+(defmulti has-index?
+  "Whether `engine` may currently have an initialized index that needs updates or cleanup.
+  Defaults conservatively to true (including for engines such as `:search.engine/semantic` where checking would add an
+  extra probe). `:search.engine/appdb` overrides this via [[metabase.search.appdb.index/tracks-a-table?]]."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod has-index? :default [_] true)
+
 (defmulti dependencies
   "Engines whose indexes this engine needs in order to serve queries.
   Semantic, for example, mixes appdb results into its own and falls back to appdb when its index is unavailable."
@@ -344,6 +354,12 @@
   []
   (cond->> (active-engines)
     (mdb/non-default-worktree?) (filter indexes-worktree?)))
+
+(defn any-indexed?
+  "Whether any writing search engine for this thread's worktree may currently have an initialized index.
+  See [[has-index?]] for the conservative default."
+  []
+  (boolean (some has-index? (writing-engines))))
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.
