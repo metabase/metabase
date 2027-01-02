@@ -231,6 +231,9 @@
        - :jwt/require-exp-and-iat? - Optional; when true, a JWT login refuses a JWT that lacks an `exp` or `iat`
          claim, or whose `iat` is in the future
 
+     A successful [[authenticate]] can return a :session/worktree-id, the remote sync worktree that every request of the
+     new session works in.
+
    Returns:
      Map with one of three result types:
 
@@ -317,6 +320,7 @@
    [:server-port {:optional true} [:maybe :int]]
    [:session/provider {:optional true} [:maybe :keyword]]
    [:session/skip? {:optional true} [:maybe :boolean]]
+   [:session/worktree-id {:optional true} [:maybe ms/PositiveInt]]
    [:slack-data {:optional true} [:maybe [:map-of :string :string]]]
    [:state {:optional true} [:maybe :string]]
    [:success? {:optional true} [:maybe [:or :boolean [:enum :redirect]]]]
@@ -400,7 +404,8 @@
                    ;; name the session and subject to end. Other providers have none and store NULL.
                    {:saml-session-index  (:session-index saml-data)
                     :saml-name-id        (:name-id saml-data)
-                    :saml-name-id-format (:name-id-format saml-data)})]
+                    :saml-name-id-format (:name-id-format saml-data)
+                    :worktree-id         (:session/worktree-id request)})]
       (assoc request :session session))))
 
 (methodical/defmethod login! ::provider
@@ -438,7 +443,7 @@
 (def ^:private authenticate-owned-keys
   [:user-id :user_id :user :user-data :auth-identity :provider-id :success? :session
    :error :message :mfa/enroll? :mfa/pending? :mfa/methods :mfa/first-factor :session/provider
-   :jwt-data :claims
+   :session/worktree-id :jwt-data :claims
    :tenant-slug :tenant-attributes :user-provisioning-enabled? :created-new-user?])
 
 (defn- notify-admins-of-new-sso-user!

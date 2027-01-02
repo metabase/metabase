@@ -7,6 +7,7 @@
    [metabase-enterprise.sso.integrations.sso-utils :as sso-utils]
    [metabase-enterprise.sso.settings :as sso-settings]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.settings.core :as setting]
    [metabase.sso.core :as sso]
    [metabase.util :as u]
@@ -45,6 +46,10 @@
 (def ^:private ^{:arglists '([])} jwt-attribute-tenant-attributes
   (comp keyword sso-settings/jwt-attribute-tenant-attributes))
 
+(def ^:private worktree-claim
+  "The claim with the id of the remote sync worktree that the session works in."
+  (keyword "@worktree"))
+
 (def ^:private registered-claims
   "Registered claims in the JWT standard which we should not interpret as login attributes."
   [:iss :iat :sub :aud :exp :nbf :jti])
@@ -53,7 +58,8 @@
   "Extract user attributes from JWT data, excluding standard claims and user identity fields."
   [jwt-data]
   (let [excluded-keys (concat registered-claims
-                              [(jwt-attribute-email)
+                              [worktree-claim
+                               (jwt-attribute-email)
                                (jwt-attribute-firstname)
                                (jwt-attribute-lastname)
                                (jwt-attribute-groups)]
@@ -100,8 +106,25 @@
     :else
     jwt-data))
 
+(defn- session-worktree-id
+  "The id of the worktree that `jwt-data` names, or nil when it names none.
+
+  Throw when no request can work in the worktree, or when the login makes no session to keep it on, so that a sign-in
+  for a worktree never works in the main app."
+  [jwt-data skip-session?]
+  (when-let [[_ worktree-id] (find jwt-data worktree-claim)]
+    (when-not (and (pos-int? worktree-id) (remote-sync/enabled-worktree worktree-id))
+      (throw (ex-info (tru "The JWT names no worktree of this Metabase.")
+                      {:status-code 400
+                       :error       :invalid-worktree})))
+    (when skip-session?
+      (throw (ex-info (tru "A JWT that names a worktree can only start a session.")
+                      {:status-code 400
+                       :error       :worktree-without-session})))
+    worktree-id))
+
 (methodical/defmethod auth-identity/authenticate :provider/jwt
-  [_provider {:keys [token jwt/require-exp-and-iat?] :as _request}]
+  [_provider {:keys [token jwt/require-exp-and-iat?], skip-session? :session/skip?, :as _request}]
   (cond
     (not (sso-settings/jwt-enabled-and-configured))
     {:success? false
@@ -127,7 +150,8 @@
                             (throw (ex-info "Value of `@tenant` must be a string" {:status-code 400
                                                                                    :error :invalid-tenant}))))
             tenant-attributes (extract-tenant-attributes jwt-data)
-            user-attributes (jwt-data->user-attributes jwt-data)]
+            user-attributes (jwt-data->user-attributes jwt-data)
+            worktree-id (session-worktree-id jwt-data skip-session?)]
         (when-not email
           (throw (ex-info (tru "JWT token missing email claim")
                           {:status-code 400
@@ -144,6 +168,7 @@
                          (remove #(nil? (val %)))
                          (into {}))
          :jwt-data jwt-data
+         :session/worktree-id worktree-id
          :provider-id email})
       (catch clojure.lang.ExceptionInfo e
         (log/errorf "JWT authentication failed: %s" (.getMessage e))

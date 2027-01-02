@@ -1,7 +1,9 @@
 (ns metabase.permissions.collection-permissions-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
+   [metabase.config.core :as config]
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.test :as mt]
@@ -116,3 +118,33 @@
       (is (= :read-and-write (perms/some-collection-permission-for-user (user-info :rasta)))))
     (testing "a superuser writes"
       (is (= :read-and-write (perms/some-collection-permission-for-user (user-info :crowberto)))))))
+
+(deftest collection-permissions-in-a-worktree-test
+  (when config/ee-available?
+    (testing "in a worktree other than the default one, a user reads every Collection and writes none"
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch (mt/random-name)}]
+        (mdb/with-worktree-scope worktree-id
+          (mt/with-temp [:model/Collection {collection-id :id} {}
+                         :model/Collection {child-id :id}      {:location (str "/" collection-id "/")}
+                         :model/Collection {transforms-id :id} {:namespace "transforms"}]
+            (let [ids       [collection-id child-id transforms-id]
+                  all       #(zipmap ids (repeat %))
+                  all-roots #(zipmap root-namespaces (repeat %))
+                  listed    (fn [user permission-level]
+                              (t2/select-pks-set :model/Collection
+                                                 {:where [:and
+                                                          [:in :id ids]
+                                                          (perms/visible-collections-filter-clause
+                                                           :collection.id (user-info user)
+                                                           {:root-namespace nil, :permission-level permission-level})]}))]
+              (perms.tu/with-data-analyst-role! (mt/user->id :rasta)
+                (check-permissions :rasta (all :read) (all-roots :read)))
+              (check-permissions :rasta (all :read) (all-roots :read))
+              (check-permissions :crowberto (all :read-and-write) (all-roots :read-and-write))
+              (is (= (set ids) (listed :rasta :read)))
+              (is (empty? (listed :rasta :write)))
+              (is (= (set ids) (listed :crowberto :write)))
+              (is (= :read (perms/some-collection-permission-for-user (user-info :rasta))))
+              (testing "but the answer for several users is what their groups hold, as they don't work there"
+                (is (= {(mt/user->id :rasta) (all :none)}
+                       (perms/collection-permissions-for-users [(user-info :rasta)] ids {:root-namespace nil})))))))))))

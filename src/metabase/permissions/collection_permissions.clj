@@ -5,12 +5,15 @@
   - a user has what their groups' Collection permission rows grant;
   - they write their personal Collection and its descendants, their tenant Collections, and, as a data analyst, the
     transforms namespace and its root;
+  - in a remote sync worktree other than the default one, whose Collections have no permission rows, they read every
+    Collection and write none: only a session that was signed in for the worktree brings them there;
   - a superuser has everything.
 
   [[collection-permissions-for-user]] is the only way to ask about Collections: it takes many ids and answers them
   together, so a caller checking many rows, such as a batched hydration, gathers their ids and asks once.
   [[some-collection-permission-for-user]] answers for the user as a whole."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.permissions.db :as permissions.db]
    [metabase.permissions.path :as permissions.path]
    [metabase.permissions.schema :as permissions.schema]
@@ -30,8 +33,14 @@
   [permission]
   (.indexOf ^java.util.List rank->permission permission))
 
+(defn- worktree-reader?
+  "Whether the user of `user-info` reads every Collection and writes none, as one who is no superuser does in a remote
+  sync worktree other than the default one."
+  [{:keys [user-id is-superuser?]}]
+  (boolean (and user-id (not is-superuser?) (mdb/non-default-worktree?))))
+
 (defn- collection-user
-  "The `metabase.permissions.db/collection-user` of the user of `user-info`."
+  "The `metabase.permissions.db/collection-user` of the user of `user-info`, by what their groups hold."
   [{:keys [user-id is-superuser? is-data-analyst?]}]
   (let [user-id? (and user-id (not is-superuser?))]
     {:user-id               user-id
@@ -40,7 +49,13 @@
      :tenant-collection-ids (if user-id?
                               (vec (permissions.user/user->tenant-collection-and-descendant-ids user-id))
                               [])
+     :worktree-reader?      false
      :use-tenants?          (boolean (permissions.settings/use-tenants))}))
+
+(defn- working-collection-user
+  "The [[collection-user]] of the user of `user-info`, as one who works in the remote sync worktree of this thread."
+  [user-info]
+  (assoc (collection-user user-info) :worktree-reader? (worktree-reader? user-info)))
 
 (defn- no-user?
   "Whether `user-info` names no user and no superuser context, which has no permissions."
@@ -63,6 +78,7 @@
     (cond
       is-superuser?                                         :read-and-write
       (no-user? user-info)                                  :none
+      (worktree-reader? user-info)                          :read
       (and (= root-namespace "transforms") is-data-analyst?) :read-and-write
       :else
       (rank->permission (permissions.db/root-collection-rank user-id
@@ -85,7 +101,7 @@
     (zipmap collection-ids (repeat :none))
 
     :else
-    (let [user (collection-user user-info)]
+    (let [user (working-collection-user user-info)]
       (into (zipmap collection-ids (repeat :none))
             (comp (mapcat #(permissions.db/collection-ranks user (vec %)))
                   (map (fn [{:keys [id rank]}] [id (rank->permission rank)])))
@@ -176,7 +192,7 @@
   "The best permission the user of `user-info` has on a Collection listed to them: not archived, not the trash and not
   a shared tenant Collection on an instance without tenants."
   [user-info :- ::permissions.schema/collection-user-info]
-  (rank->permission (permissions.db/some-collection-rank (collection-user user-info))))
+  (rank->permission (permissions.db/some-collection-rank (working-collection-user user-info))))
 
 (mu/defn visible-collections-filter-clause :- [:fn vector?]
   "A HoneySQL where-clause holding when `collection-id-field`, qualified with its table, is a Collection listed to the
@@ -187,6 +203,6 @@
    user-info           :- ::permissions.schema/collection-user-info
    options             :- ::permissions.schema/collection-filter-options]
   (permissions.db/visible-collections-filter-clause collection-id-field
-                                                    (collection-user user-info)
+                                                    (working-collection-user user-info)
                                                     (root-objects (:root-namespace options))
                                                     options))

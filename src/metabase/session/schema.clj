@@ -50,6 +50,7 @@
    :auth_identity_id     ms/PositiveInt
    :expires_at           ms/TemporalInstant
    :last_active_at       ms/TemporalInstant
+   :worktree_id          ms/PositiveInt
    :saml_session_index   :string
    :saml_name_id         :string
    :saml_name_id_format  :string
@@ -64,8 +65,8 @@
    session-properties
    {:required         [:id]
     :optional         [:mfa_auth_identity_id :user_id :created_at :anti_csrf_token :key_hashed :auth_identity_id
-                       :expires_at :last_active_at :saml_session_index :saml_name_id :saml_name_id_format :ended_at
-                       :end_reason :ended_by_user_id]
+                       :worktree_id :expires_at :last_active_at :saml_session_index :saml_name_id
+                       :saml_name_id_format :ended_at :end_reason :ended_by_user_id]
     :optional-not-nil [:key :type]}))
 
 (mr/def ::session.create
@@ -74,7 +75,7 @@
   (mu/map-of
    session-properties
    {:required [:id :user_id :session_key]
-    :optional [:mfa_auth_identity_id :auth_identity_id :expires_at :saml_session_index :saml_name_id
+    :optional [:mfa_auth_identity_id :auth_identity_id :worktree_id :expires_at :saml_session_index :saml_name_id
                :saml_name_id_format]}))
 
 (mr/def ::liveness-params

@@ -430,6 +430,10 @@
   "The filter for a user who sees every row."
   [:= [:inline 1] [:inline 1]])
 
+(def ^:private no-row-clause
+  "The filter for a user who sees no row."
+  [:= [:inline 1] [:inline 0]])
+
 (mu/defn- value-rank
   "The index of `value` among the values of `perm-type`, 0 being the most permissive."
   [perm-type :- ::permissions.schema/data-permission-type
@@ -1017,12 +1021,14 @@
 
 (mr/def ::collection-user
   "What the Collection clauses read about the user they answer for: a nil `:user-id` in a superuser context without a
-  user, such as `request/as-admin`, the Collections of their tenant, and whether the instance uses tenants."
+  user, such as `request/as-admin`, the Collections of their tenant, whether they read every Collection and write none,
+  as in a remote sync worktree other than the default one, and whether the instance uses tenants."
   [:map {:closed true}
    [:user-id               [:maybe ::lib.schema.id/user]]
    [:is-superuser?         :boolean]
    [:is-data-analyst?      :boolean]
    [:tenant-collection-ids [:sequential ms/PositiveInt]]
+   [:worktree-reader?      :boolean]
    [:use-tenants?          :boolean]])
 
 (mr/def ::root-objects
@@ -1072,12 +1078,13 @@
 
 (defn- collection-level-clause
   "A HoneySQL clause holding when `user` has `permission-level` on the Collection aliased `perms_collection`."
-  [{:keys [user-id is-superuser?] :as user} permission-level]
-  (if is-superuser?
-    every-row-clause
-    [:or
-     (own-collection-clause user)
-     (collection-rows-clause user-id permission-level)]))
+  [{:keys [user-id is-superuser? worktree-reader?] :as user} permission-level]
+  (cond
+    is-superuser?    every-row-clause
+    worktree-reader? (if (= permission-level :read) every-row-clause no-row-clause)
+    :else            [:or
+                      (own-collection-clause user)
+                      (collection-rows-clause user-id permission-level)]))
 
 (defn- collection-rank-case
   "A HoneySQL CASE giving, for the Collection aliased `perms_collection`, 2 when the user of `user` writes it, 1 when they only
@@ -1123,13 +1130,16 @@
 (defn- root-collection-clause
   "A clause holding when `user` has `permission-level` on the root Collection of `root-namespace`, whose permission
   objects are `root-objects`, and which nothing archived or archived together lists."
-  [{:keys [user-id is-superuser?] :as user}
+  [{:keys [user-id is-superuser? worktree-reader?] :as user}
    {:keys [write-object read-object]}
    {:keys [permission-level include-archived-items archive-operation-id root-namespace]}]
   (when-not (or (= include-archived-items :only) archive-operation-id)
     (cond
       is-superuser?
       every-row-clause
+
+      worktree-reader?
+      (when (= permission-level :read) every-row-clause)
 
       (and (= (some-> root-namespace name) "transforms") (:is-data-analyst? user))
       every-row-clause

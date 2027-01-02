@@ -25,7 +25,8 @@
   must not be able to remove the freshly-created session between the two inserts and break that reference.
 
   `opts` carries provider-specific extras for the session row: the `:saml-*` keys come from a SAML login assertion and
-  are stored so single logout can name the session and subject the IdP knows."
+  are stored so single logout can name the session and subject the IdP knows, and `:worktree-id` is the remote sync
+  worktree that every request of the session works in."
   ([user :- ::users.schema/user
     device-info :- [:maybe request/DeviceInfo]
     provider :- :keyword
@@ -33,7 +34,8 @@
     opts :- [:map {:closed true}
              [:saml-session-index  {:optional true} [:maybe :string]]
              [:saml-name-id        {:optional true} [:maybe :string]]
-             [:saml-name-id-format {:optional true} [:maybe :string]]]]
+             [:saml-name-id-format {:optional true} [:maybe :string]]
+             [:worktree-id         {:optional true} [:maybe ms/PositiveInt]]]]
    (let [user-id (u/the-id user)
          provider-str (name provider)
          auth-identity (auth-identity.db/auth-identity-expiry user-id provider-str)
@@ -50,7 +52,8 @@
                               :mfa_auth_identity_id mfa-auth-identity-id
                               :saml_session_index   (:saml-session-index opts)
                               :saml_name_id         (:saml-name-id opts)
-                              :saml_name_id_format  (:saml-name-id-format opts)})
+                              :saml_name_id_format  (:saml-name-id-format opts)
+                              :worktree_id          (:worktree-id opts)})
                      (when provider-str
                        (log/debugf "Updating last_used_at for user %s with provider %s" user-id provider-str)
                        (auth-identity/touch-auth-identity! auth-identity-id))
