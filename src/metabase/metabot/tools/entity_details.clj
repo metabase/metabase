@@ -22,7 +22,6 @@
    [metabase.revisions.core :as revisions]
    [metabase.util :as u]
    [metabase.util.humanization :as u.humanization]
-   [metabase.util.i18n :as i18n]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
@@ -898,28 +897,6 @@
       (mapv #(-> (detail-fn % mp (u/assoc-default options :field-values-fn identity))
                  (assoc :type card-type))
             cards))))
-
-(defn answer-sources
-  "Get the details of metrics and models in the scope of a Metabot row.
-  Accepts a map with `:metabot` and optional options for field values."
-  [{:keys [metabot] :as options}]
-  (if-let [metabot-id (:id metabot)]
-    (lib-be/with-metadata-provider-cache
-      (let [metrics-and-models (metabot.tools.u/get-metrics-and-models metabot-id)
-            {metrics :metric, models :model}
-            (->> (for [[[card-type database-id] cards] (group-by (juxt :type :database_id) metrics-and-models)
-                       detail (cards-details card-type database-id cards options)]
-                   detail)
-                 (group-by :type))
-            ;; A model whose table the user has no view-data permission on has already had its
-            ;; :fields permission-filtered down to nothing -- list it as unavailable rather than
-            ;; as a data source with no columns to query.
-            models (remove (comp empty? :fields) models)]
-        {:structured-output {:result-type :answer-sources
-                             :metrics (vec metrics)
-                             :models  (vec models)}}))
-    (throw (ex-info (i18n/tru "Unknown Metabot.")
-                    {:status-code 400}))))
 
 (defn- arguments->options
   "The detail-fn options for a tool call's `arguments` map."

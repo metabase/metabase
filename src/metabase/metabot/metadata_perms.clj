@@ -74,6 +74,27 @@
                  false)
        (into #{} (keep (fn [[id permitted?]] (when permitted? id))))))
 
+(defn data-accessible-card-ids
+  "Returns the subset of the ids of `cards`, maps with `:id`, `:database_id` and `:table_id`, whose data the current user
+  may view when the card is the source of a query: unrestricted view-data on its table, or, for a card with no table,
+  such as a native one, a database where no table is blocked. It asks for no permission to create queries, because a
+  query on a card needs none. It does not check the tables that a card joins, or read access to the card.
+  The number of statements does not grow with the number of cards."
+  [cards]
+  (let [user-info    (perms/user-info api/*current-user-id*)
+        table->db    (into {} (comp (filter :table_id) (map (juxt :table_id :database_id))) cards)
+        db-ids       (into [] (comp (remove :table_id) (keep :database_id) (distinct)) cards)
+        table-values (perms/table-permissions-for-user user-info :perms/view-data table->db)
+        db-values    (perms/every-table-in-database-permissions-for-user user-info :perms/view-data db-ids)]
+    (into #{}
+          (comp (filter (fn [{:keys [database_id table_id]}]
+                          (if table_id
+                            (= :unrestricted (get table-values table_id))
+                            ;; The query processor refuses a native source only for blocked data.
+                            (not= :blocked (get db-values database_id :blocked)))))
+                (map :id))
+          cards)))
+
 (defn- row-restricted-by-db
   "`{table-id restricted?}` for one database's `tables`, computed from a single
   [[perms/data-access-token]] call. Impersonation and routing are per-database, not per-table, so

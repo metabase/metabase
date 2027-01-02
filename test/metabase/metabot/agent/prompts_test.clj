@@ -256,6 +256,43 @@
                     content (prompts/build-system-message-content profile {} tools capabilities)]
                 (is (not (str/includes? content (:description (skills/get-skill :read-resource)))))))))))))
 
+(deftest ^:parallel document-generate-content-prompt-sql-sections-test
+  (testing "the document prompt shows its SQL sections only when the turn has `document_schema_collect`"
+    (binding [scope/*current-user-scope* api-scope/unrestricted]
+      (let [profile (profiles/get-profile :document-generate-content)
+            render  #(prompts/build-system-message-content profile {} (profiles/profile->tools profile %) [])]
+        (testing "in both cases, the model chooses a hit itself and fixes a failed model chart in place"
+          (doseq [capabilities [#{} #{:permission-write-sql-queries}]]
+            (let [content (render capabilities)]
+              (is (str/includes? content "No user can answer a question in this flow."))
+              (is (str/includes? content "When a `search` result says to tell the user, do not"))
+              (is (str/includes? content "When `document_construct_model_chart` returns an error, fix the `query`"))
+              (is (not (str/includes? content "Follow the steps above instead"))))))
+        (testing "with the SQL capability"
+          (is (str/includes? (render #{:permission-write-sql-queries}) "document_schema_collect")))
+        (testing "without it"
+          (let [content (render #{})]
+            (is (not (str/includes? content "document_schema_collect")))
+            (is (str/includes? content "search once more with shorter `keyword_queries`")
+                "an empty search result asks for one retry too")
+            (is (str/includes? content "you cannot build this chart. Do not search again, and do not repeat a call"))
+            (is (not (str/includes? content "reply in one sentence"))
+                "the profile requires a tool call in each step, so the model cannot reply in text")))
+        (testing "the chart rules are there with and without the SQL capability"
+          (doseq [capabilities [#{} #{:permission-write-sql-queries}]]
+            (let [content (render capabilities)]
+              (is (str/includes? content "Never guess an id"))
+              (is (str/includes? content "`get_field_values`"))
+              (is (str/includes? content "If the user names a saved question"))
+              (is (str/includes? content "add the column to the `breakout`"))
+              (is (str/includes? content "Never group or filter by another"))
+              (is (str/includes? content "keep your source and join"))
+              (testing "a value of the request that the sample does not list stays the user's value"
+                (is (str/includes? content "The list is a sample"))
+                (is (str/includes? content "use the value in the same format, never another listed value"))
+                (is (not (str/includes? content "closest value"))))
+              (is (str/includes? content "Remove the name of the metric from the request")))))))))
+
 ;;; Embedded profile (BOT-1891)
 ;;;
 ;;; The embedded profile has no SQL tools, so everything it says about SQL is prose in the prompt.

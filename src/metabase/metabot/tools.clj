@@ -45,7 +45,8 @@
   analyze-chart-sql-tool]
  [tools.search search-tool
   sql-search-tool
-  nlq-search-tool]
+  nlq-search-tool
+  document-search-tool]
  [tools.entity-retrieval
   retrieve-library-entities-tool]
  [tools.construct
@@ -70,7 +71,6 @@
   set-exploration-name-tool
   select-exploration-timelines-tool]
  [tools.metadata
-  list-available-data-sources-tool
   list-available-fields-tool
   get-field-values-tool]
  [tools.sql

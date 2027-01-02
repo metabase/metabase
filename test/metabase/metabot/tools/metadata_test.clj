@@ -29,12 +29,6 @@
      (let [entries (metabot.tools/->entries (:tools (profiles/get-profile profile)) nil metabot profile)]
        ((get-in entries [tool-name :fn]) args)))))
 
-(deftest missing-metabot-is-recoverable-test
-  (is (= {:error {:class :recoverable :code ::metadata-tools/unknown-metabot}
-          :output (str "No Metabot was provided for this call."
-                       "\nAsk the user to reopen the document and try again.")}
-         (invoke-metadata :document-generate-content "list_available_data_sources" {}))))
-
 (deftest metadata-id-limit-is-recoverable-test
   (doseq [profile [:document-generate-content :slackbot]
           kind [:table_ids :model_ids :metric_ids]]
@@ -83,11 +77,57 @@
       (doseq [profile [:document-generate-content :slackbot]
               table-id [(mt/id :products) Integer/MAX_VALUE]]
         (is (= {:error {:class :recoverable :code :metabase.metabot.tools.recoverable.common/not-found}
+                ;; both profiles offer `search`, so the step that names it stays
                 :output (str "Table " table-id " was not found. It may not exist, or you may not have access to it."
-                             (when (= profile :slackbot)
-                               "\nCall `search` to find the entity you want and use an id from the results."))}
+                             "\nCall `search` to find the entity you want and use an id from the results.")}
                (invoke-metadata profile "get_field_values"
                                 {:data_source "table" :source_id table-id :field_id 1})))))))
+
+(deftest field-values-id-below-one-is-not-found-test
+  (testing "a guessed source id below 1 is the recoverable not-found error, so the turn goes on"
+    (mt/as-admin
+      (doseq [profile [:document-generate-content :slackbot]
+              [data-source kind] [["table" "Table"] ["model" "Model"] ["metric" "Metric"] ["question" "Question"]]
+              source-id [0 -1]]
+        (testing (str profile " " data-source " " source-id)
+          (is (= {:error  {:class :recoverable :code :metabase.metabot.tools.recoverable.common/not-found}
+                  :output (str kind " " source-id " was not found. It may not exist, or you may not have access to"
+                               " it.\nCall `search` to find the entity you want and use an id from the results.")}
+                 (invoke-metadata profile "get_field_values"
+                                  {:data_source data-source :source_id source-id :field_id "status"}))))))))
+
+(defn- turn-field-values-fn
+  "The `get_field_values` function of one turn of `profile`: every call shares one memory atom."
+  [profile]
+  (binding [scope/*current-user-scope* #{"*"}]
+    (get-in (metabot.tools/->entries (:tools (profiles/get-profile profile)) (atom {}) nil profile)
+            ["get_field_values" :fn])))
+
+(deftest repeated-identical-field-values-are-refused-test
+  (mt/as-admin
+    (doseq [profile [:document-generate-content :slackbot]]
+      (testing profile
+        (let [values-in-turn (turn-field-values-fn profile)
+              table-id       (mt/id :products)
+              category-id    (mt/id :products :category)
+              args           {:data_source "table" :source_id table-id :field_id category-id}]
+          (testing "the first and second identical calls return the values, with the field id as a number or a string"
+            (doseq [field-id [category-id (str category-id)]]
+              (let [{:keys [error output]} (values-in-turn (assoc args :field_id field-id))]
+                (is (nil? error))
+                (is (str/includes? output "Gizmo")))))
+          (testing "a call for another field between them is not refused, and does not start the count again"
+            (is (nil? (:error (values-in-turn (assoc args :field_id (mt/id :products :vendor)))))))
+          (testing "the third identical call is a recoverable error that names the way out"
+            (is (= {:error  {:class :recoverable :code ::metadata-tools/already-read-values}
+                    :output (str "You already read the values of field " category-id " of table " table-id
+                                 " in this turn, and they have not changed.\nUse the user's value in the spelling of"
+                                 " the list that the call returned. The list is a sample: if it does not have the value,"
+                                 " use the value in the same format, never another listed value. Then build the query"
+                                 " or the answer now.")}
+                   (values-in-turn args))))
+          (testing "a new turn reads the values again"
+            (is (nil? (:error ((turn-field-values-fn profile) args))))))))))
 
 (deftest inaccessible-field-ids-use-accessible-suggestions-test
   (mt/as-admin
@@ -164,15 +204,6 @@
                                          :model_ids (repeat 5 model-id) :metric_ids (repeat 5 metric-id)})]
             (is (nil? (:error result)))
             (is (= [5 5 5] (mapv #(count (get-in result [:structured-output %])) [:tables :models :metrics])))))))))
-
-(deftest available-data-sources-use-the-turns-metabot-test
-  (let [metabot {:id 42}]
-    (mt/with-dynamic-fn-redefs [entity-details/answer-sources
-                                (fn [options]
-                                  (is (= metabot (:metabot options)))
-                                  {:structured-output {:result-type :answer-sources :models [] :metrics []}})]
-      (is (=? {:output #(str/includes? % "<result>") :structured-output {:models [] :metrics []}}
-              (invoke-metadata :document-generate-content "list_available_data_sources" {} metabot))))))
 
 (deftest unknown-field-suggestions-respect-column-permissions-test
   (mt/as-admin
