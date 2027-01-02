@@ -57,7 +57,7 @@ export const CollectionInfoSidebar = ({
       }
     >
       <Stack gap="xxl">
-        <SidebarSection title={t`Description`} gap={0}>
+        <SidebarSection title={t`Description`}>
           <Stack gap="sm">
             <SidesheetEditableDescription
               description={description}
