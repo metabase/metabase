@@ -382,7 +382,7 @@ describe("scenarios > visualizations > column header combination", () => {
     combineColumns({
       columns: ["Product → Category", "Created At: Hour of day"],
       newColumn: "Combined Product → Category, Created At: Hour of day",
-      example: "text 2042-01-01 12:34:56.789",
+      example: "text 123",
       newValue: "Doohickey 0",
     });
   });

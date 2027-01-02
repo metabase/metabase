@@ -624,9 +624,14 @@
                (long-display-names stage-2)))))
     (testing "converted legacy MBQL integer extraction resolves to :type/Integer and offers no buckets in stage 1"
       (is (= :type/Integer (:effective-type legacy-s0)))
+      (is (= :type/DateTimeWithLocalTZ (:lib/original-effective-type legacy-s0)))
+      (is (= "Created At: Day of week is Friday"
+             (lib/display-name legacy-q 0 (lib/= legacy-s0 6))))
       (is (seq (lib/available-temporal-buckets legacy-q 0 legacy-s0)))
       (is (= :type/Integer (:effective-type legacy-s1)))
       (is (nil? (:lib/original-effective-type legacy-s1)))
+      (is (= "Created At: Day of week is equal to 6"
+             (lib/display-name legacy-q 1 (lib/= legacy-s1 6))))
       (is (empty? (lib/available-temporal-buckets legacy-q 1 legacy-s1))))))
 
 (deftest ^:parallel coordinate-binning-and-nested-parent-fields-across-stages-and-models-test
