@@ -10,3 +10,14 @@
   "The Database with `database-id`, or nil."
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id))
+
+(mu/defn do-with-database-locked
+  "Call `(f stub?)` in a transaction that holds the lock on the Database row with `database-id`, where `stub?` is the
+  row's `is_stub`, and return what it returns."
+  [database-id :- ::lib.schema.id/database
+   f           :- fn?]
+  (t2/with-transaction [_conn]
+    (f (boolean (:is_stub (t2/query-one {:select [:is_stub]
+                                         :from   [(t2/table-name :model/Database)]
+                                         :where  [:= :id database-id]
+                                         :for    [:update]}))))))
