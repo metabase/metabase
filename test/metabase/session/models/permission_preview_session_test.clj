@@ -74,6 +74,18 @@
           (set-expiry-in-minutes! id -1)
           (is (nil? (session/preview-user-info token))))))))
 
+(deftest preview-expiry-is-checked-by-metabases-clock-test
+  (mt/with-model-cleanup [:model/Session :model/PermissionPreviewSession]
+    (when config/ee-available?
+      (let [{:keys [token]} (start-as-crowberto! (mt/user->id :rasta))
+            in-minutes      #(t/zoned-date-time (t/plus (t/instant) (t/minutes %)) "UTC")]
+        (testing "a preview is live just before its 10 minutes end"
+          (mt/with-clock (in-minutes 9)
+            (is (= (mt/user->id :rasta) (:metabase-user-id (session/preview-user-info token))))))
+        (testing "only Metabase's clock moves past them, and the database's doesn't: the preview has ended"
+          (mt/with-clock (in-minutes 11)
+            (is (nil? (session/preview-user-info token)))))))))
+
 (deftest ended-admin-session-voids-the-preview-test
   (mt/with-model-cleanup [:model/Session :model/PermissionPreviewSession]
     (when config/ee-available?
