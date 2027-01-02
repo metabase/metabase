@@ -1,11 +1,10 @@
 (ns metabase.lib.aggregation
-  (:refer-clojure :exclude [count distinct max min select-keys mapv empty? not-empty #?(:clj doseq) #?(:clj for)])
+  (:refer-clojure :exclude [count distinct max min select-keys mapv empty? not-empty every? #?(:clj doseq) #?(:clj for)])
   (:require
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.lib.common :as lib.common]
    [metabase.lib.computed :as lib.computed]
-   [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.metadata :as lib.metadata]
@@ -21,11 +20,12 @@
    [metabase.lib.temporal-bucket :as lib.temporal-bucket]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
+   [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.performance :refer [select-keys mapv empty? not-empty #?(:clj doseq) #?(:clj for)]]))
+   [metabase.util.performance :refer [select-keys mapv empty? not-empty every? #?(:clj doseq) #?(:clj for)]]))
 
 (mu/defn column-metadata->aggregation-ref :- :mbql.clause/aggregation
   "Given `:metadata/column` column metadata for an aggregation, construct an `:aggregation` reference."
@@ -114,6 +114,10 @@
 (defmethod lib.metadata.calculation/display-name-method :aggregation
   [query stage-number ag-ref style]
   (lib.metadata.calculation/display-name query stage-number (resolve-aggregation query stage-number ag-ref) style))
+
+(defmethod lib.metadata.calculation/column-name-method :aggregation
+  [query stage-number ag-ref]
+  (lib.metadata.calculation/column-name query stage-number (resolve-aggregation query stage-number ag-ref)))
 
 (def ^:private count-aggregation-display-name-fns
   "Map of count aggregation tag to a function that takes the column display name and returns the full aggregation display name."
@@ -398,8 +402,22 @@
    [:ref ::lib.schema.metadata/metric]
    [:ref ::lib.schema.metadata/measure]])
 
+(mu/defn- maybe-add-aggregation-name :- ::lib.schema.aggregation/aggregation
+  "Set a unique `:name` option on `clause` iff the stage has no aggregations or all existing aggregations have `:name`
+  set."
+  [query        :- ::lib.schema/query
+   stage-number :- :int
+   clause       :- ::lib.schema.aggregation/aggregation]
+  (let [existing-names (mapv (comp :name lib.options/options) (aggregations query stage-number))]
+    (cond-> clause
+      (every? some? existing-names)
+      (lib.options/update-options assoc :name (lib.util.unique-name-generator/unique-name
+                                               existing-names
+                                               (lib.metadata.calculation/column-name query stage-number clause))))))
+
 (mu/defn aggregate :- ::lib.schema/query
-  "Adds an aggregation to query."
+  "Adds an aggregation to `query`. Sets a unique `:name` option on the added clause when the stage has no aggregations
+  or all existing aggregations have `:name` set."
   ([query      :- ::lib.schema/query
     aggregable :- ::aggregable]
    (aggregate query -1 aggregable))
@@ -407,10 +425,9 @@
   ([query        :- ::lib.schema/query
     stage-number :- :int
     aggregable :- ::aggregable]
-   ;; if this is a Metric or Measure metadata, convert it to `:metric` or `:measure` MBQL clause before adding.
-   (if (#{:metadata/metric :metadata/measure} (lib.dispatch/dispatch-value aggregable))
-     (recur query stage-number (lib.ref/ref aggregable))
-     (lib.util/add-summary-clause query stage-number :aggregation aggregable))))
+   (let [clause (->> (lib.common/->op-arg aggregable)
+                     (maybe-add-aggregation-name query stage-number))]
+     (lib.util/add-summary-clause query stage-number :aggregation clause))))
 
 (mu/defn aggregations :- [:maybe [:sequential ::lib.schema.aggregation/aggregation]]
   "Get the aggregations in a given stage of a query."

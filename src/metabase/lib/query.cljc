@@ -253,21 +253,26 @@
 
 (declare query)
 
-(defn- metric-query
-  [metadata-providerable card-metadata]
+(mu/defn- metric-query :- ::lib.schema/query
+  "Build a single-stage query from `card-metadata` (a metric card), copying its breakouts and adding a `:metric`
+  aggregation with `:name` set from its inner aggregation."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   card-metadata         :- [:or ::lib.schema.metadata/card ::lib.schema.metadata/metric]]
   (let [card-id (u/the-id card-metadata)
-        metric-first-stage (-> (query metadata-providerable (:dataset-query card-metadata))
-                               (lib.util/query-stage 0))
+        metric-q (query metadata-providerable (:dataset-query card-metadata))
+        metric-first-stage (lib.util/query-stage metric-q 0)
         base-query (query-with-stages metadata-providerable
                                       [(select-keys metric-first-stage [:lib/type :source-card :source-table])])
         base-query (reduce
                     #(lib.util/add-summary-clause %1 0 :breakout %2)
                     base-query
-                    (:breakout metric-first-stage))]
+                    (:breakout metric-first-stage))
+        metric-name (when-let [inner-agg (first (:aggregation metric-first-stage))]
+                      (lib.metadata.calculation/column-name metric-q 0 inner-agg))]
     (-> base-query
         (lib.util/add-summary-clause
          0 :aggregation
-         (lib.options/ensure-uuid [:metric {} card-id])))))
+         (lib.options/ensure-uuid [:metric (cond-> {} metric-name (assoc :name metric-name)) card-id])))))
 
 (defmethod query-method :metadata/card
   [metadata-providerable card-metadata]

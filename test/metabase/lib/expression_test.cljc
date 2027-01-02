@@ -454,6 +454,8 @@
     (testing "aggregation expressions can be renamed"
       (is (= "my count"
              (lib/display-name query agg)))
+      (is (= "count"
+             (:name (lib.options/options agg))))
       (is (nil? (:lib/expression-name (lib.options/options agg))))
       (is (=? {:display-name "Count"
                :named? (symbol "nil #_\"key is not present.\"")}

@@ -581,7 +581,8 @@
 (mu/defn with-expression-name :- ::lib.schema.expression/expression
   "Return a new expression clause like `an-expression-clause` but with name `new-name`.
   For expressions from the :expressions clause of a MBQL 5 query this sets the :lib/expression-name option,
-  for other expressions (for example named aggregation expressions) the :display-name option is set.
+  for other expressions (for example named aggregation expressions) the :display-name option is set
+  (setting `:name` only if absent, so an existing `:name` is preserved).
 
   Note that always setting :lib/expression-name would lead to confusion, because that option is used
   to decide what kind of reference is to be created. For example, expression are referenced by name,
@@ -599,7 +600,9 @@
          (-> opts
              (dissoc :display-name :name)
              (assoc :lib/expression-name new-name))
-         (assoc opts :name new-name :display-name new-name))))))
+         (-> opts
+             (u/assoc-default :name new-name)
+             (assoc :display-name new-name)))))))
 
 (def ^:private aggregation-explainer
   (mr/explainer ::lib.schema.aggregation/aggregation-with-no-unaggregated-refs))

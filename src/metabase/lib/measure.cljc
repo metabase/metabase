@@ -88,9 +88,11 @@
      opts-to-merge)))
 
 (defmethod lib.metadata.calculation/column-name-method :measure
-  [query stage-number [_tag _opts measure-id-or-name]]
-  (or (when-let [measure-metadata (resolve-measure query measure-id-or-name)]
-        (lib.metadata.calculation/column-name query stage-number measure-metadata))
+  [query _stage-number [_tag _opts measure-id]]
+  (or (when-let [measure-meta (resolve-measure query measure-id)]
+        (let [measure-query (lib.query/query query (lib.normalize/normalize ::lib.schema/query (:definition measure-meta)))]
+          (when-let [inner-aggregation (first (lib.aggregation/aggregations measure-query))]
+            (lib.metadata.calculation/column-name measure-query -1 inner-aggregation))))
       "measure"))
 
 (defmethod lib.metadata.calculation/metadata-method :measure

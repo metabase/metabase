@@ -47,6 +47,25 @@
                   :lib/source-column-alias  "expression"
                   :lib/desired-column-alias "expression"}
                  {:base-type                :type/Float
+                  :lib/original-name        "expression_2"
+                  :lib/deduplicated-name    "expression_2"
+                  :name                     "expression_2"
+                  :display-name             "0.8 × Average of Price"
+                  :lib/source-column-alias  "expression_2"
+                  :lib/desired-column-alias "expression_2"}]
+                (lib/returned-columns query)))))
+    (testing "legacy unnamed expressions in aggregations"
+      (let [query (lib.tu/venues-query-with-last-stage
+                   {:aggregation [(lib/* 0.8 (lib/avg (meta/field-metadata :venues :price)))
+                                  (lib/* 0.8 (lib/avg (meta/field-metadata :venues :price)))]})]
+        (is (=? [{:base-type                :type/Float
+                  :lib/original-name        "expression"
+                  :lib/deduplicated-name    "expression"
+                  :name                     "expression"
+                  :display-name             "0.8 × Average of Price"
+                  :lib/source-column-alias  "expression"
+                  :lib/desired-column-alias "expression"}
+                 {:base-type                :type/Float
                   :lib/original-name        "expression"
                   :lib/deduplicated-name    "expression_2"
                   :name                     "expression_2"

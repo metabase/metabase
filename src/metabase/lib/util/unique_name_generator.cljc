@@ -260,3 +260,11 @@
   "This is the same as [[unique-name-generator]] but doesn't truncate names, matching the 'classic' behavior in QP
   results metadata."
   (unique-name-generator-factory {}))
+
+(mu/defn unique-name :- :string
+  "First name in `base-name`, `base-name_2`, `base-name_3`, ... not in `existing-names`."
+  [existing-names :- [:maybe [:seqable :string]]
+   base-name      :- :string]
+  (let [taken?         (set existing-names)
+        unique-name-fn (non-truncating-unique-name-generator)]
+    (first (remove taken? (repeatedly #(unique-name-fn base-name))))))

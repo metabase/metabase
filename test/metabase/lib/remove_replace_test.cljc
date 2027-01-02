@@ -281,11 +281,15 @@
                 (lib/remove-clause query 0 (last aggregations))))))))
 
 (deftest ^:parallel remove-clause-adjust-ref-names-test
-  (testing "Field identifiers of same name field refs are adjusted on field removal"
-    (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
-                    (lib/aggregate (lib/sum (meta/field-metadata :orders :total)))
-                    (lib/aggregate (lib/sum (meta/field-metadata :orders :subtotal)))
-                    (lib/breakout (meta/field-metadata :orders :user-id))
+  (testing "Field identifiers of legacy unnamed same-name aggregations are adjusted on removal"
+    (let [query (-> (lib/query meta/metadata-provider
+                               {:lib/type :mbql/query
+                                :database (meta/id)
+                                :stages   [{:lib/type     :mbql.stage/mbql
+                                            :source-table (meta/id :orders)
+                                            :aggregation  [(lib/sum (meta/field-metadata :orders :total))
+                                                           (lib/sum (meta/field-metadata :orders :subtotal))]
+                                            :breakout     [(lib/ref (meta/field-metadata :orders :user-id))]}]})
                     lib/append-stage)
           [a0-column a1-column] (-> query
                                     lib/visible-columns
@@ -316,7 +320,7 @@
                               :lib/expression-name "yiy"}
                              "sum_2"]]}]}
                 query)))
-      (testing "Second stage field ref indetifier is adjusted from sum_2 to sum."
+      (testing "Second stage field ref identifier is adjusted from sum_2 to sum."
         (is (=? {:stages [{:lib/type :mbql.stage/mbql,
                            :aggregation [[:sum {} [:field {} (meta/id :orders :subtotal)]]]
                            :breakout [[:field {} (meta/id :orders :user-id)]]}
@@ -328,6 +332,30 @@
                               :lib/expression-name "yiy"}
                              "sum"]]}]}
                 (lib/remove-clause query 0 a0-ref)))))))
+
+(deftest ^:parallel remove-clause-named-aggregation-keeps-ref-names-test
+  (testing "Field identifiers of named aggregations stay stable when an earlier aggregation is removed"
+    (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                    (lib/aggregate (lib/sum (meta/field-metadata :orders :total)))
+                    (lib/aggregate (lib/sum (meta/field-metadata :orders :subtotal)))
+                    (lib/breakout (meta/field-metadata :orders :user-id))
+                    lib/append-stage)
+          [a0-column a1-column] (filter #(#{"sum" "sum_2"} (:name %)) (lib/visible-columns query))
+          query (-> query
+                    (lib/expression "xix" (lib/ref a0-column))
+                    (lib/expression "yiy" (lib/ref a1-column)))
+          a0-ref (first (lib/aggregations query 0))]
+      (is (=? {:stages [{:lib/type :mbql.stage/mbql,
+                         :aggregation [[:sum {:name "sum_2"} [:field {} (meta/id :orders :subtotal)]]]
+                         :breakout [[:field {} (meta/id :orders :user-id)]]}
+                        {:lib/type :mbql.stage/mbql,
+                         :expressions
+                         [[:field
+                           {:base-type :type/Float
+                            :effective-type :type/Float
+                            :lib/expression-name "yiy"}
+                           "sum_2"]]}]}
+              (lib/remove-clause query 0 a0-ref))))))
 
 (deftest ^:parallel remove-clause-expression-test
   (let [query (-> (lib.tu/venues-query)
@@ -567,10 +595,10 @@
                        (lib/filter (lib/= [:field {:lib/uuid (str (random-uuid)) :base-type :type/Integer} "sum"] 1))
                        (lib/replace-clause 0 (first aggregations) (lib/max (meta/field-metadata :venues :price))))
             agg0-id (get-in query' [:stages 0 :aggregation 0 1 :lib/uuid])]
-        (is (=? {:stages [{:aggregation [[:max {:lib/uuid string?} [:field {} (meta/id :venues :price)]]
+        (is (=? {:stages [{:aggregation [[:max {:lib/uuid string?, :name "sum"} [:field {} (meta/id :venues :price)]]
                                          (second aggregations)
                                          [:aggregation {:name "expr", :display-name "expr"} string?]]}
-                          {:filters [[:= {} [:field {} "max"] 1]]}]}
+                          {:filters [[:= {} [:field {} "sum"] 1]]}]}
                 query'))
         (is (string? agg0-id))
         (is (= agg0-id (get-in query' [:stages 0 :aggregation 2 2])))))
@@ -866,7 +894,7 @@
                                                                    {:strategy :num-bins, :num-bins 4}))))
           replaced (lib/replace-clause query 0 (first (lib/aggregations query 0))
                                        (lib/max (meta/field-metadata :orders :total)))]
-      (is (=? [[:field {:binning {:strategy :num-bins, :num-bins 4}} "max"]]
+      (is (=? [[:field {:binning {:strategy :num-bins, :num-bins 4}} "sum"]]
               (lib/breakouts replaced 1))))))
 
 (deftest ^:parallel replace-order-by-breakout-col-test
@@ -1748,13 +1776,13 @@
                        :filters [[:< {} [:expression {:effective-type :type/Integer} "double price"] 5]
                                  [:> {} [:expression {:effective-type :type/Integer} "name length"] 9]]
                        :breakout [[:expression {:effective-type :type/Integer} "name length"]]
-                       :aggregation [[:min {:name           "min name len"
+                       :aggregation [[:min {:name           "sum"
                                             :display-name   "min name len",
                                             :effective-type :type/Integer}
                                       [:length {} [:field {:effective-type :type/Text} (meta/id :venues :name)]]]]}
                       {:lib/type :mbql.stage/mbql,
-                       :filters [[:> {} [:field {:effective-type :type/Integer} "min name len"] 20]]
-                       :order-by [[:desc {} [:field {:effective-type :type/Integer} "min name len"]]
+                       :filters [[:> {} [:field {:effective-type :type/Integer} "sum"] 20]]
+                       :order-by [[:desc {} [:field {:effective-type :type/Integer} "sum"]]
                                   [:asc {} [:field {:base-type :type/Integer} "name length"]]]}
                       {:lib/type :mbql.stage/mbql
                        :breakout [[:field {:base-type :type/Integer} "name length"]]}
@@ -1826,8 +1854,8 @@
              [{:breakout [[:field {:effective-type :type/Text} (meta/id :products :category)]
                           [:field {:effective-type :type/DateTimeWithLocalTZ, :temporal-unit :month}
                            (meta/id :products :created-at)]]
-               :aggregation [[:max {} [:field {:effective-type :type/DateTimeWithLocalTZ}
-                                       (meta/id :products :created-at)]]
+               :aggregation [[:max {:name "min"} [:field {:effective-type :type/DateTimeWithLocalTZ}
+                                                  (meta/id :products :created-at)]]
                              [:avg {} [:field {:effective-type :type/Float}
                                        (meta/id :products :price)]]
                              [:distinct {:name "product count"} [:field {:effective-type :type/BigInteger}
@@ -1841,7 +1869,7 @@
                                           :join-alias "Orders - Min of Created At"}
                                   (meta/id :orders :quantity)]],
                         :conditions [[:< {}
-                                      [:field {:effective-type :type/DateTimeWithLocalTZ} "max"]
+                                      [:field {:effective-type :type/DateTimeWithLocalTZ} "min"]
                                       [:field {:effective-type :type/DateTimeWithLocalTZ
                                                :join-alias "Orders - Min of Created At"}
                                        (meta/id :orders :created-at)]]]
@@ -1851,7 +1879,7 @@
                                    :join-alias "Orders - Min of Created At"}
                            (meta/id :orders :total)]
                           100]
-                         [:> {} [:get-month {} [:field {:effective-type :type/DateTimeWithLocalTZ} "max"]] 6]
+                         [:> {} [:get-month {} [:field {:effective-type :type/DateTimeWithLocalTZ} "min"]] 6]
                          [:= {} [:field {:effective-type :type/Integer} "product count"] 3]]}]}
             (lib/replace-clause join-query 0
                                 (first (lib/aggregations join-query 0))
@@ -2120,3 +2148,78 @@
                             (lib.fe-util/number-filter-parts q' 1)
                             :column)]
       (is (= "Sum of Subtotal" (:display-name (lib/display-info q' 1 filter-col)))))))
+
+(deftest ^:parallel replace-aggregation-sticky-name-test
+  (let [price (meta/field-metadata :venues :price)
+        id    (meta/field-metadata :venues :id)
+        mp    (lib.tu/mock-metadata-provider
+               meta/metadata-provider
+               {:cards    [{:id            100
+                            :name          "Sum of Cans"
+                            :database-id   (meta/id)
+                            :table-id      (meta/id :venues)
+                            :dataset-query (-> (lib.tu/venues-query)
+                                               (lib/aggregate (lib/sum price)))
+                            :type          :metric}]
+                :measures [{:id         200
+                            :name       "Revenue"
+                            :table-id   (meta/id :venues)
+                            :definition (-> (lib.tu/venues-query)
+                                            (lib/aggregate (lib/sum price)))}]})
+        base  (-> (lib/query mp (meta/table-metadata :venues))
+                  (lib/aggregate (lib/sum price))
+                  (lib/aggregate (lib/sum id)))
+        [agg0 agg1] (lib/aggregations base)]
+    (is (= ["sum" "sum_2"] (mapv #(:name (lib.options/options %)) [agg0 agg1])))
+    (testing "changing top-level operator keeps sticky :name"
+      (let [q1 (lib/replace-clause base agg0 (lib/avg price))
+            q2 (lib/replace-clause q1 agg1 (lib/count))
+            q3 (lib/replace-clause q2 (first (lib/aggregations q2)) (lib/+ (lib/count) 1))]
+        (is (=? [[:avg {:name "sum"} [:field {} (meta/id :venues :price)]]
+                 [:sum {:name "sum_2"} [:field {} (meta/id :venues :id)]]]
+                (lib/aggregations q1)))
+        (is (=? [[:avg {:name "sum"} [:field {} (meta/id :venues :price)]]
+                 [:count {:name "sum_2"}]]
+                (lib/aggregations q2)))
+        (is (=? [[:+ {:name "sum"} [:count {}] 1]
+                 [:count {:name "sum_2"}]]
+                (lib/aggregations q3)))
+        (testing "adding a new :sum avoids the sticky :name even after operator changed"
+          (let [q4 (lib/aggregate q1 (lib/sum price))]
+            (is (= ["sum" "sum_2" "sum_3"]
+                   (mapv #(:name (lib.options/options %)) (lib/aggregations q4))))))))
+    (testing "replacing with a metric or measure metadata keeps sticky :name"
+      (let [q-metric  (lib/replace-clause base agg0 (first (lib/available-metrics base)))
+            q-measure (lib/replace-clause base agg1 (first (lib/available-measures base)))]
+        (is (=? [[:metric {:name "sum"} 100]
+                 [:sum {:name "sum_2"} [:field {} (meta/id :venues :id)]]]
+                (lib/aggregations q-metric)))
+        (is (=? [[:sum {:name "sum"} [:field {} (meta/id :venues :price)]]
+                 [:measure {:name "sum_2"} 200]]
+                (lib/aggregations q-measure)))))
+    (testing "renaming keeps sticky :name while updating :display-name"
+      (let [renamed-same  (lib/replace-clause base agg0 (lib/with-expression-name agg0 "Total Price"))
+            renamed-fresh (lib/replace-clause base agg1 (lib/with-expression-name (lib/max id) "Max ID"))
+            renamed-again (let [agg0' (first (lib/aggregations renamed-same))]
+                            (lib/replace-clause renamed-same agg0' (lib/with-expression-name agg0' "Gross Price")))]
+        (is (=? [[:sum {:name "sum", :display-name "Total Price"} [:field {} (meta/id :venues :price)]]
+                 [:sum {:name "sum_2"} [:field {} (meta/id :venues :id)]]]
+                (lib/aggregations renamed-same)))
+        (is (=? [[:sum {:name "sum"} [:field {} (meta/id :venues :price)]]
+                 [:max {:name "sum_2", :display-name "Max ID"} [:field {} (meta/id :venues :id)]]]
+                (lib/aggregations renamed-fresh)))
+        (is (=? [[:sum {:name "sum", :display-name "Gross Price"} [:field {} (meta/id :venues :price)]]
+                 [:sum {:name "sum_2"} [:field {} (meta/id :venues :id)]]]
+                (lib/aggregations renamed-again)))))
+    (testing "renaming a custom-named aggregation keeps its original sticky :name"
+      (let [q      (-> (lib.tu/venues-query)
+                       (lib/aggregate (lib/with-expression-name (lib/sum price) "Revenue")))
+            [agg]  (lib/aggregations q)
+            q'     (lib/replace-clause q agg (lib/with-expression-name (lib/avg price) "Avg Revenue"))]
+        (is (=? [[:avg {:name "Revenue", :display-name "Avg Revenue"} [:field {} (meta/id :venues :price)]]]
+                (lib/aggregations q')))))
+    (testing "legacy unnamed aggregations do not get :name invented on operator change"
+      (let [legacy (lib.tu/venues-query-with-last-stage {:aggregation [(lib/sum price)]})
+            [agg]  (lib/aggregations legacy)
+            q'     (lib/replace-clause legacy agg (lib/avg price))]
+        (is (nil? (:name (lib.options/options (first (lib/aggregations q'))))))))))

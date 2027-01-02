@@ -150,3 +150,13 @@
       (let [f (lib.util.unique-name-generator/unique-name-generator-with-options :unique-alias-fn (fn [x y] (str y "~~" x)))]
         (is (= ["x" "2~~x"]
                (map f ["x" "x"])))))))
+
+(deftest ^:parallel unique-name-test
+  (are [existing base expected] (= expected (lib.util.unique-name-generator/unique-name existing base))
+    nil                   "sum" "sum"
+    []                    "sum" "sum"
+    ["sum"]               "sum" "sum_2"
+    ["sum" "sum_2"]       "sum" "sum_3"
+    #{"sum" "sum_3"}      "sum" "sum_2"
+    ["sum_2"]             "sum" "sum"
+    ["sum" "sum_2"]       "avg" "avg"))
