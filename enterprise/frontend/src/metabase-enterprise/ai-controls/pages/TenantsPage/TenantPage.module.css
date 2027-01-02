@@ -1,0 +1,8 @@
+.backLink {
+  align-self: flex-start;
+  text-decoration: none;
+}
+
+.backLink:hover {
+  text-decoration: underline;
+}

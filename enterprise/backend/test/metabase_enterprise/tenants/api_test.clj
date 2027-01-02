@@ -120,6 +120,34 @@
       (is (=? {:data [{:id id2 :member_count 1 :attributes {:status "inactive"}}]}
               (mt/user-http-request :crowberto :get 200 "ee/tenant/?status=deactivated"))))))
 
+(deftest can-search-tenants-test
+  (mt/with-temp [:model/Tenant _ {:name "Blue Heron" :slug "blue-heron"}
+                 :model/Tenant _ {:name "Night Heron" :slug "night-heron" :is_active false}
+                 :model/Tenant _ {:name "100% Puffin" :slug "puffin"}
+                 :model/Tenant _ {:name "Green HERON" :slug "green-heron"}]
+    (letfn [(search [& params]
+              (-> (apply mt/user-http-request :crowberto :get 200 "ee/tenant/" params)
+                  (update :data #(map :name %))))]
+      (testing "in any case"
+        (is (= {:data ["Blue Heron" "Night Heron" "Green HERON"], :total 3, :limit nil, :offset nil}
+               (search :query "hErOn"))))
+      (testing "a wildcard is plain text"
+        (is (= {:data ["100% Puffin"], :total 1, :limit nil, :offset nil}
+               (search :query "%")))
+        (is (= {:data [], :total 0, :limit nil, :offset nil}
+               (search :query "_"))))
+      (testing "the total counts the tenants on all pages"
+        (is (= {:data ["Night Heron"], :total 3, :limit 1, :offset 1}
+               (search :query "heron" :limit 1 :offset 1))))
+      (testing "with a status"
+        (is (= {:data ["Blue Heron" "Green HERON"], :total 2, :limit nil, :offset nil}
+               (search :query "heron" :status "active")))
+        (is (= {:data ["Night Heron"], :total 1, :limit nil, :offset nil}
+               (search :query "heron" :status "deactivated"))))
+      (testing "without a search"
+        (is (= {:data ["Blue Heron" "Night Heron" "100% Puffin" "Green HERON"], :total 4, :limit nil, :offset nil}
+               (search)))))))
+
 (deftest non-superusers-dont-see-tenant-attributes-test
   (mt/with-temporary-setting-values [use-tenants true]
     (mt/with-temp [:model/Tenant {id :id} {:name "Attr Tenant" :slug "attr-tenant" :attributes {"env" "prod"}}

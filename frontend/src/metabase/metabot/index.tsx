@@ -12,6 +12,7 @@ export {
   AIProviderList,
   AIProviderSetup,
   LlmModelPicker,
+  LlmModelSelect,
 } from "./components/AIProviderConfigurationForm";
 export {
   PLUGIN_METABOT_SLASH_COMMANDS,

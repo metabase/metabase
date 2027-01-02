@@ -8,6 +8,7 @@
   when the feature is not available."
   (:require
    [malli.error :as me]
+   [medley.core :as m]
    [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
    [metabase.metabot.agent.prompts :as prompts]
@@ -16,6 +17,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
+   [metabase.metabot.tenant-settings :as tenant-settings]
    [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.explorations :as tools.explorations]
@@ -379,6 +381,13 @@
                   (api-scope/scope-matches? scope/*current-user-scope* required-scope))))
           tools))
 
+(defn- filter-by-tenant
+  "Filter tools by the AI settings of the current user's tenant.
+  Removes tools whose model-facing name is in the tenant's `:disabled_tools`."
+  [tools]
+  (let [disabled (set (:disabled_tools (tenant-settings/current-tenant-settings)))]
+    (remove #(disabled (:name (tools.legacy/declaration-of %))) tools)))
+
 (defn- tool-map
   "Create a map of model-facing tool name -> tool from a sequence of tools.
 
@@ -425,6 +434,25 @@
              (metabot.settings/metabot-eval-profiles-enabled?))
          (or (nil? required-feature)
              (premium-features/has-feature? required-feature)))))
+
+;; It only asks the user a question, and the `:sql` profile needs it to end a turn when it has no SQL tool.
+(def ^:private always-available-tool-names
+  "The tools of profiles that [[tool-catalog]] leaves out."
+  #{"ask_for_sql_clarification"})
+
+(mu/defn tool-catalog :- [:sequential [:map {:closed true} [:name :string] [:description :string]]]
+  "The tools that an admin can disable for a tenant, sorted by name. Each name is there once, also when several
+  profiles have their own variant of the tool; the description is that of the variant in the first profile by name.
+  The tools of profiles with `:superusers-only?` or `:eval-only?` are left out unless another profile has them."
+  []
+  (->> (vals @*profiles)
+       (remove (some-fn :superusers-only? :eval-only?))
+       (sort-by :name)
+       (mapcat :tools)
+       (map #(select-keys (tools.legacy/declaration-of %) [:name :description]))
+       (m/distinct-by :name)
+       (remove (comp always-available-tool-names :name))
+       (sort-by :name)))
 
 (defn- permission-denied
   "The 403 of [[check-profile-access!]], with `message`. Its error code makes the API send it as JSON, so the chat
@@ -489,7 +517,8 @@
     (log/warnf "No metabot profile registered for %s" profile-id)))
 
 (defn profile->tools
-  "Tool registry for an ALREADY-RESOLVED profile, filtered by capabilities and `*current-user-scope*`.
+  "Tool registry for an ALREADY-RESOLVED profile, filtered by capabilities, `*current-user-scope*` and the tools that
+  the current user's tenant disables.
   Returns a map of tool-name -> tool-var.
   Takes the resolved profile (not an id) so callers that also need the profile's prompt resolve it once via
   [[get-profile]] — its nlq availability redirect must be probed a single time, or the prompt and tools
@@ -501,6 +530,7 @@
                        :tools
                        (filter-by-capabilities capabilities)
                        filter-by-scope
+                       filter-by-tenant
                        tool-map)
           manifest (skills/build-skill-manifest profile (keys base) capabilities)]
       (cond-> base

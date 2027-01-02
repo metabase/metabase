@@ -620,6 +620,13 @@
 
 ;;; Main loop
 
+(defn- check-can-end-turn
+  "Throw when `profile` requires a tool call in every step and `base-tools` has none of its `:terminal-tools`."
+  [{:keys [required-tool-call? terminal-tools]} base-tools]
+  (when (and required-tool-call? (not-any? #(contains? base-tools %) terminal-tools))
+    (throw (ex-info (tru "The tools that this request needs are not available.")
+                    {:terminal-tools terminal-tools}))))
+
 (defn- init-agent
   "Initialize agent state.
 
@@ -646,6 +653,8 @@
                                 (= (:entity_id metabot) metabot.config/embedded-metabot-id)
                                 (metabot.db/conversation-open-to-others? conversation-id api/*current-user-id*)))
                        (dissoc "run_query" "run_dashboard_card"))
+        ;; Before the first LLM call: such a turn would call tools up to its step limit and give no answer.
+        _            (check-can-end-turn profile base-tools)
         seeded       (-> (or state {})
                          (seed-state context)
                          (seed-chart-configs context)

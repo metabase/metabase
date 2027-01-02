@@ -4,6 +4,7 @@
   (:require
    [metabase-enterprise.tenants.schema :as tenants.schema]
    [metabase.app-db.core :as mdb]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -31,18 +32,35 @@
   [tenant-id :- ms/PositiveInt]
   (t2/select-one-fn :tenant_collection_id :model/Tenant :id tenant-id))
 
+(def ^:private Status
+  [:enum "all" "active" "deactivated"])
+
+(defn- tenants-where
+  "The `:where` clause for the Tenants with `status` whose name contains `search`, in any case. A nil `search` matches
+  every name."
+  [status search]
+  (cond-> [:and (case status
+                  "all"         [:= [:inline 1] [:inline 1]]
+                  "active"      [:= :is_active true]
+                  "deactivated" [:= :is_active false])]
+    search (conj [:like [:lower :name] (funnysql.util/like-substring search)])))
+
 (mu/defn tenants-page
-  "The Tenants in ID order, restricted by `status` (`\"all\"`, `\"active\"`, or `\"deactivated\"`) and paged by the
-  optional `limit` and `offset`."
-  [status :- [:enum "all" "active" "deactivated"]
+  "The Tenants in ID order, restricted by `status` (`\"all\"`, `\"active\"`, or `\"deactivated\"`) and by the optional
+  name `search`, and paged by the optional `limit` and `offset`."
+  [status :- Status
+   search :- [:maybe :string]
    limit  :- [:maybe ms/PositiveInt]
    offset :- [:maybe ms/IntGreaterThanOrEqualToZero]]
   (t2/select :model/Tenant (cond-> {:order-by [[:id :asc]]
-                                    :where    (case status
-                                                "all"         [:= [:inline 1] [:inline 1]]
-                                                "active"      [:= :is_active true]
-                                                "deactivated" [:= :is_active false])}
+                                    :where    (tenants-where status search)}
                              limit (assoc :limit limit :offset offset))))
+
+(mu/defn tenants-count :- ms/IntGreaterThanOrEqualToZero
+  "How many Tenants there are with `status` and the optional name `search`, as in [[tenants-page]]."
+  [status :- Status
+   search :- [:maybe :string]]
+  (t2/count :model/Tenant {:where (tenants-where status search)}))
 
 (mu/defn tenant-attributes-reducible
   "Reducible attribute maps of the Tenants that have attributes."

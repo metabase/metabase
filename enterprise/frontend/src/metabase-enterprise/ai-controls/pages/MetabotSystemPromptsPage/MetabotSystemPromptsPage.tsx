@@ -1,14 +1,12 @@
-import { EditorView } from "@codemirror/view";
-import { useMemo } from "react";
 import { t } from "ttag";
 
-import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { SettingsPageWrapper } from "metabase/settings-components";
 import { useAdminSettingWithBlurInput } from "metabase-enterprise/ai-controls/hooks";
 
 import S from "./MetabotSystemPromptsPage.module.css";
+import { PromptEditor } from "./PromptEditor";
 
 type SystemPromptSettingKey =
   | "metabot-chat-system-prompt"
@@ -26,46 +24,21 @@ function SystemPromptPage(props: SystemPromptPageProps) {
   const { handleInputChange, handleBlur, inputValue } =
     useAdminSettingWithBlurInput(settingKey);
 
-  const extensions = useMemo(
-    () => [
-      EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ "aria-label": title }),
-    ],
-    [title],
-  );
-
   return (
     <SettingsPageWrapper
       title={title}
       description={description}
       className={S.wrapper}
     >
-      <CodeEditor
-        aria-label={title}
-        className={S.editor}
-        extensions={extensions}
-        language="markdown"
-        lineNumbers={false}
-        onBlur={handleBlur}
-        onChange={handleInputChange}
-        placeholder={getPlaceholder()}
+      <PromptEditor
+        label={title}
         value={inputValue || ""}
+        onChange={handleInputChange}
+        onBlur={handleBlur}
       />
     </SettingsPageWrapper>
   );
 }
-
-const getPlaceholder = () => {
-  return (
-    t`# Here's a section` +
-    "\n" +
-    t`1. Do this` +
-    "\n" +
-    t`2. And this` +
-    "\n" +
-    t`3. And lastly, this`
-  );
-};
 
 export function MetabotChatPromptPage() {
   const applicationName = useSelector(getApplicationName);
