@@ -6,10 +6,26 @@ on:
       - "master"
       - "release-**"
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  # Keep no-op ready_for_review and edited events in their own group so they cannot cancel
+  # an in-progress run started by opened/synchronize/reopened for the same PR.
+  group: >-
+    ${{ github.workflow }}-${{ (github.event_name == 'pull_request'
+    && ((github.event.action == 'ready_for_review'
+    && !(github.event.pull_request.stack == null
+    && github.base_ref != 'master'
+    && !startsWith(github.base_ref, 'release-x.')))
+    || (github.event.action == 'edited'
+    && !(github.event.pull_request.draft == true
+    && github.event.pull_request.stack == null
+    && (github.base_ref == 'master' || startsWith(github.base_ref, 'release-x.'))
+    && github.event.changes.base.ref.from != null
+    && github.event.changes.base.ref.from != 'master'
+    && !startsWith(github.event.changes.base.ref.from, 'release-x.')))))
+    && github.run_id
+    || (github.head_ref && github.ref || github.run_id) }}
   cancel-in-progress: true
 
 permissions:
@@ -22,6 +38,30 @@ permissions:
 
 jobs:
   runners:
+    # Skip Run tests on Draft non-native non-main PRs (unless ci:run-all) so restacking a
+    # manual or Graphite stack does not fan out full CI runs. Skipping here keeps deferred
+    # required checks pending until ready_for_review (for non-native non-main PRs) or an
+    # edited base change that promotes a deferred Draft onto master/release-x.*. Normal
+    # main/native Drafts skip ready_for_review and unrelated edited events so they never
+    # double-run.
+    if: &should-run >-
+      ${{ github.event_name != 'pull_request'
+      || (!(github.event.pull_request.draft == true
+      && github.event.pull_request.stack == null
+      && github.base_ref != 'master'
+      && !startsWith(github.base_ref, 'release-x.')
+      && !contains(github.event.pull_request.labels.*.name, 'ci:run-all'))
+      && !(github.event.action == 'ready_for_review'
+      && !(github.event.pull_request.stack == null
+      && github.base_ref != 'master'
+      && !startsWith(github.base_ref, 'release-x.')))
+      && !(github.event.action == 'edited'
+      && !(github.event.pull_request.draft == true
+      && github.event.pull_request.stack == null
+      && (github.base_ref == 'master' || startsWith(github.base_ref, 'release-x.'))
+      && github.event.changes.base.ref.from != null
+      && github.event.changes.base.ref.from != 'master'
+      && !startsWith(github.event.changes.base.ref.from, 'release-x.')))) }}
     uses: ./.github/workflows/select-runners.yml
     permissions:
       contents: read
@@ -31,6 +71,7 @@ jobs:
   # Force-cancel is the only decision left here. The jobs below read `matched`;
   # each suite that owns its gating calls the gate itself with the filters it cares about.
   gate:
+    if: *should-run
     # `actions: write` lets master slow mode cancel a skipped run.
     permissions:
       contents: read
