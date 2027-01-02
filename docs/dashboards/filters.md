@@ -34,7 +34,7 @@ There are two basic types of widgets you can add: filters or parameters. The typ
 
 ## Add widgets to the whole dashboard, a heading, or a single card
 
-You can add widgets to the whole dashboard, to [heading cards](./introduction.md#adding-headings-or-descriptions-with-text-cards), or to individual question cards.
+You can add widgets to the whole dashboard, to [heading cards](./dashboard-cards.md#adding-headings-or-descriptions-with-text-cards), or to individual question cards.
 
 ![Filter location](https://cdn.metabase.com/docs/ea16650a2587daa6e220b18cbe895da1b80edc49cb4f2a87268b6b31764a2a5e/filter-location.png)
 
@@ -61,7 +61,7 @@ These are just rules of thumb to keep the user experience predictable. Do whatev
 2. You can add a filter or parameter widget to:
 
    - **The whole dashboard** (dashboard-level widgets). Click the **filter icon** in the dashboard header. You'll need to connect these dashboard-level filters to individual cards. Metabase will only display dashboard-level widgets if they're connected to a card on the current tab.
-   - **A heading card** (header-level widgets). Not text cards, only [heading cards](./introduction.md#adding-headings-or-descriptions-with-text-cards). Hover over the heading card and click the **filter icon**. Header-level widgets can only be connected to cards on the same tab as the heading.
+   - **A heading card** (header-level widgets). Not text cards, only [heading cards](./dashboard-cards.md#adding-headings-or-descriptions-with-text-cards). Hover over the heading card and click the **filter icon**. Header-level widgets can only be connected to cards on the same tab as the heading.
    - **A question card** (card-level widgets). Hover over the card and click the **filter icon**. Card-level widgets can only be connected to the card they're on.
 
 3. Select a [filter type](#filter-and-parameter-widgets).
@@ -189,7 +189,7 @@ Here we've wired up a text filter to the "Event types" card, telling Metabase th
 Which cards you can connect a filter or parameter widget to depends on:
 
 - Whether the card has a relevant field (i.e., the field the widget is filtering).
-- Where the widget is located: on the dashboard, heading card, or question card. Only dashboard widgets can be connected to cards across all [dashboard tabs](./introduction.md#dashboard-tabs). Widgets on heading and question cards are restricted to the cards on their respective tabs.
+- Where the widget is located: on the dashboard, heading card, or question card. Only dashboard widgets can be connected to cards across all [dashboard tabs](./dashboard-layout.md#dashboard-tabs). Widgets on heading and question cards are restricted to the cards on their respective tabs.
 
 For cards built in the query builder, _filters_ can be connected to fields at any stage of the query. _Time grouping parameters_ can only be connected to fields in the last stage of the query, and so to make use of time grouping parameters, your query should have a summary by a datetime field as the last stage. For example, if you have a query that's just computing `Count` of products by `Category` and `Created At`, you'll be able to connect the time grouping parameter to the `Created At` grouping, but if you modify the query to filter for results with `Count > 100`, you won't be able to connect time grouping parameter on a dashboard to that query because the last stage is now a filter.
 
@@ -201,7 +201,7 @@ To undo this auto-connecting of cards, click the notification that pops up when 
 
 ## Wiring up dashboard filters to text cards
 
-You can even wire up filters to text cards, but only if [the text card includes a variable](./introduction.md#including-variables-in-text-cards).
+You can even wire up filters to text cards, but only if [the text card includes a variable](./dashboard-cards.md#including-variables-in-text-cards).
 
 ## Filtering dashboards with native/SQL questions
 

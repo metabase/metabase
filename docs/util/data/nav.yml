@@ -136,6 +136,12 @@ categories:
         pages:
           - name: "Overview"
             url: "dashboards/introduction"
+          - name: "Dashboard cards"
+            url: "dashboards/dashboard-cards"
+          - name: "Dashboard layout"
+            url: "dashboards/dashboard-layout"
+          - name: "Using dashboards"
+            url: "dashboards/using-dashboards"
           - name: "Dashboard heading and text cards"
             url: "dashboards/dashboard-markdown"
           - name: "Format text with Markdown"

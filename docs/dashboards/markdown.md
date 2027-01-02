@@ -84,7 +84,7 @@ To add a link, put the link text in square brackets, followed by the URL in pare
 
 This renders as a clickable link: [the internet's finest webpage](https://www.metabase.com).
 
-Markdown links aren't the same as [dashboard link cards](../dashboards/introduction.md#link-cards), which are a separate dashboard feature for linking to other items in your Metabase.
+Markdown links aren't the same as [dashboard link cards](../dashboards/dashboard-cards.md#link-cards), which are a separate dashboard feature for linking to other items in your Metabase.
 
 ## Images and GIFs
 

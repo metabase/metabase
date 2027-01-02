@@ -98,10 +98,10 @@ Dashboards are a way to group and present related questions.
 
 With dashboards, you can:
 
-- [Arrange multiple questions](../dashboards/introduction.md) in a layout that makes sense.
+- [Arrange multiple questions](../dashboards/dashboard-layout.md) in a layout that makes sense.
 - [Add filters](../dashboards/filters.md) that affect multiple questions at once.
-- [Add text cards](../dashboards/introduction.md#adding-headings-or-descriptions-with-text-cards) to provide context and explanations.
-- [Set up automatic refresh intervals](../dashboards/introduction.md#auto-refresh).
+- [Add text cards](../dashboards/dashboard-cards.md#adding-headings-or-descriptions-with-text-cards) to provide context and explanations.
+- [Set up automatic refresh intervals](../dashboards/using-dashboards.md#auto-refresh).
 - [Make cards interactive](../dashboards/interactive.md).
 - [Set up subscriptions](../dashboards/subscriptions.md) to automatically send dashboards via email, Slack, or a webhook.
 
