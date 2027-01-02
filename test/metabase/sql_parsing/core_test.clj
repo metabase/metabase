@@ -84,6 +84,53 @@
         (is (= expected (sql-parsing/replace-names dialect sql replacements))
             (pr-str sql))))))
 
+;;; ------------------------------------------------- swap-tables --------------------------------------------------
+
+(defn- swap-tables-cases
+  "The cases in `test_cases/swap_tables.edn`, with a case that lists `:dialects` or `:sqls` made into one case for each
+  dialect and SQL."
+  []
+  (for [{:keys [dialects sqls] :as case} (cases "swap_tables")
+        dialect (if (contains? case :dialects) dialects [(:dialect case)])
+        sql     (or sqls [(:sql case)])]
+    (-> case
+        (dissoc :dialects :sqls)
+        (assoc :dialect dialect :sql sql))))
+
+(defn- swap-expectation
+  "What [[sql-parsing/swap-tables]] returns for a `swap_tables` case."
+  [{:keys [expected refused]}]
+  (or refused {:sql expected}))
+
+(deftest ^:parallel swap-tables-test
+  (testing "the query with only its table references rewritten, or the reason one could not be"
+    (doseq [{:keys [name sql dialect replacements] :as case} (swap-tables-cases)]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= (swap-expectation case)
+               (sql-parsing/swap-tables dialect sql replacements))
+            (pr-str sql))))))
+
+(deftest ^:parallel swap-tables-replaces-what-replace-names-replaces-test
+  (testing "after the swap a query reads the tables it reads after replace-names"
+    (doseq [{:keys [name sql dialect replacements expected]} (swap-tables-cases)
+            ;; `referenced-tables` counts the name after a lock's `OF` as a table, and the swap leaves it as written.
+            :when (and expected (not (re-find #"FOR [A-Z ]+ OF " sql)))
+            :let  [;; sqlglot parses neither `?::` nor `ONLY (name)`. The swap rewrites both before parsing;
+                   ;; `referenced-tables` and `replace-names` do not.
+                   parsed #(-> % (str/replace "?::" "? ::") (str/replace #"ONLY \(([^()]*)\)" "ONLY $1"))
+                   tables #(set (sql-parsing/referenced-tables dialect (parsed %)))]]
+      (testing (str name ", dialect " (pr-str dialect))
+        (is (= (tables (sql-parsing/replace-names dialect (parsed sql) replacements))
+               (tables (:sql (sql-parsing/swap-tables dialect sql replacements))))
+            (pr-str sql))))))
+
+(deftest ^:parallel swap-tables-takes-tables-only-test
+  (testing "schema and column replacements are refused, not dropped"
+    (doseq [replacements [{:schemas {"public" "other"}}
+                          {:columns [[{:table "orders" :column "id"} "key"]]}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"ValueError: swap_tables replaces tables only"
+                            (sql-parsing/swap-tables "postgres" "SELECT id FROM orders" replacements))))))
+
 ;;; ------------------------------------------------ field-references ----------------------------------------------
 
 (deftest ^:parallel field-references-test
