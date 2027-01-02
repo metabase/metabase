@@ -1315,7 +1315,10 @@
 (deftest ^:parallel test-query-later-stage-column-with-table-id-test
   (testing "USER_ID in the result makes PEOPLE.CREATED_AT joinable next to the CREATED_AT result column; the table
             tells them apart"
-    (is (=? [[:> {} [:field {:inherited-temporal-unit :month} "CREATED_AT"] "2024-01-01"]]
+    (is (=? [[:> {} [:field {:source-field            (symbol "nil #_\"key is not present.\"")
+                             :inherited-temporal-unit (symbol "nil #_\"key is not present.\"")}
+                     "CREATED_AT"]
+              "2024-01-01"]]
             (lib/filters
              (orders-then {:aggregations [{:type :operator :operator :count :args []}]
                            :breakouts    [(assoc (orders-column "CREATED_AT") :unit :month)

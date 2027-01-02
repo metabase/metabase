@@ -13,7 +13,6 @@
    [metabase.query-processor.metadata :as qp.metadata]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
-   [metabase.query-processor.util :as qp.util]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -62,20 +61,49 @@ saved later when it is ready."
    [:entity-id         {:optional true} [:maybe ms/NanoIdString]]
    [:valid-metadata?   {:optional true} [:maybe :boolean]]])
 
+(def ^:private model-overridable-legacy-keys
+  [:id :description :display_name :semantic_type
+   :fk_target_field_id :settings :visibility_type
+   :lib/original-display-name :lib/original-join-display-name])
+
+(mu/defn- blend-model-result-metadata :- [:maybe [:sequential :map]]
+  [query          :- [:maybe ::lib-be.schema/maybe-legacy-or-empty-query]
+   fresh-metadata :- [:maybe [:sequential :map]]
+   saved-metadata :- [:maybe analyze/ResultsMetadata]]
+  (if-not (and (seq fresh-metadata) (seq saved-metadata))
+    fresh-metadata
+    (let [mbql5-query (some-> query not-empty lib-be/normalize-query)
+          mp          (or (:lib/metadata mbql5-query)
+                          (when-let [db-id (or (:database mbql5-query) (:database query))]
+                            (when (pos-int? db-id)
+                              (lib-be/application-database-metadata-provider db-id))))]
+      (if-not mp
+        fresh-metadata
+        (let [native?      (boolean (or (= (:type query) :native)
+                                        (and (map? mbql5-query)
+                                             (= (:lib/type mbql5-query) :mbql/query)
+                                             (lib/native-stage? mbql5-query -1))))
+              fresh-cols   (:columns (lib/normalize-stage-metadata-for-card fresh-metadata false native?))
+              stage-meta   (lib/normalize-stage-metadata-for-card saved-metadata true native?)
+              blended-cols (lib/apply-stage-metadata mp stage-meta fresh-cols
+                                                     {:native-stage?    native?
+                                                      :own-model-stage? true})]
+          (mapv (fn [raw-col blended-col]
+                  (merge (apply dissoc raw-col model-overridable-legacy-keys)
+                         (lib/lib-metadata-column->legacy-metadata-column blended-col)))
+                fresh-metadata
+                blended-cols))))))
+
 (mu/defn- maybe-async-model-result-metadata :- ::maybe-async-result-metadata
   [{:keys [query metadata original-metadata valid-metadata?]} :- ModelResultMetadataOptions]
   (log/debug "Querying for metadata and blending model metadata")
-  (let [futur     (-> query
-                      legacy-result-metadata-future)
+  (let [futur     (legacy-result-metadata-future query)
         metadata' (if valid-metadata?
                     (lib/normalize ::qp.schema/result-metadata.columns metadata)
                     original-metadata)
         result    (deref futur metadata-sync-wait-ms ::timed-out)
         combiner  (fn [result]
-                    (-> result
-                        ;; existing usage, don't use this going forward
-                        #_{:clj-kondo/ignore [:deprecated-var]}
-                        (qp.util/combine-metadata metadata')))]
+                    (blend-model-result-metadata query result metadata'))]
     (cond
       (= result ::timed-out)
       {:metadata-future (future

@@ -95,19 +95,26 @@
   ;; Note that there's cache eviction issues with indexing just by the UUID here - it needs to be the whole ref.
   (lib.computed/with-cache-ephemeral* query [:aggregation-metadata/by-ref stage-number ag-ref]
     (fn []
-      (let [aggregation (resolve-aggregation query stage-number ag-ref)]
-        (merge
-         (lib.metadata.calculation/metadata query stage-number aggregation)
-         {:lib/source :source/aggregations
-          :lib/source-uuid (:lib/uuid (second aggregation))}
-         (when base-type
-           {:base-type base-type})
-         (when effective-type
-           {:effective-type effective-type})
-         (when agg-name
-           {:name agg-name})
-         (when display-name
-           {:display-name display-name}))))))
+      (let [aggregation (resolve-aggregation query stage-number ag-ref)
+            short-name  (lib.metadata.calculation/display-name query stage-number aggregation :default)
+            long-name   (lib.metadata.calculation/display-name query stage-number aggregation :long)]
+        (-> (merge
+             (lib.metadata.calculation/metadata query stage-number aggregation)
+             {:lib/source                :source/aggregations
+              :lib/source-uuid           (:lib/uuid (second aggregation))
+              :lib/original-display-name short-name}
+             (when (not= long-name short-name)
+               {:lib/long-display-name long-name})
+             (when base-type
+               {:base-type base-type})
+             (when effective-type
+               {:effective-type effective-type})
+             (when agg-name
+               {:name agg-name}))
+            (cond-> display-name
+              (-> (assoc :display-name              display-name
+                         :lib/original-display-name display-name)
+                  (dissoc :lib/long-display-name))))))))
 
 ;;; TODO -- merge this stuff into `defop` somehow.
 
@@ -427,11 +434,19 @@
   [query              :- ::lib.schema/query
    stage-number       :- :int
    aggregation-clause :- ::lib.schema.aggregation/aggregation]
-  (let [metadata (lib.metadata.calculation/metadata query stage-number aggregation-clause)]
+  (let [metadata        (lib.metadata.calculation/metadata query stage-number aggregation-clause)
+        custom-display  (:display-name (lib.options/options aggregation-clause))
+        short-name      (or custom-display
+                            (lib.metadata.calculation/display-name query stage-number aggregation-clause :default))
+        long-name       (when-not custom-display
+                          (lib.metadata.calculation/display-name query stage-number aggregation-clause :long))]
     (-> metadata
         (u/assoc-default :effective-type (or (:base-type metadata) :type/*))
-        (assoc :lib/source      :source/aggregations
-               :lib/source-uuid (lib.options/uuid aggregation-clause)))))
+        (u/assoc-dissoc :lib/long-display-name (when (and long-name (not= long-name short-name))
+                                                 long-name))
+        (assoc :lib/source                :source/aggregations
+               :lib/source-uuid           (lib.options/uuid aggregation-clause)
+               :lib/original-display-name short-name))))
 
 (mu/defn aggregations-metadata :- [:maybe [:sequential ::lib.metadata.calculation/column-metadata-with-source]]
   "Get metadata about the aggregations in a given stage of a query."

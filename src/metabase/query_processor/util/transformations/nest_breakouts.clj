@@ -14,6 +14,7 @@
    [metabase.lib.schema.util :as lib.schema.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.query-processor.middleware.add-remaps :as-alias add-remaps]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.performance :refer [get-in mapv select-keys some not-empty]]))
@@ -65,11 +66,17 @@
     [#{:field :expression} & _]
     (if-let [col (when-not (some #{:expressions} &parents)
                    (lib.equality/find-matching-column &match first-stage-cols))]
-      (-> col
-          lib/update-keys-for-col-from-previous-stage
-          update-temporal-bucket
-          lib/ref
-          (cond-> (:lib/external-remap col) (lib/update-options assoc ::externally-remapped-field true)))
+      (let [eff-unit (let [u (:lib/temporal-unit col)]
+                       (if (and u (not= u :default))
+                         u
+                         (:inherited-temporal-unit col)))]
+        (-> col
+            lib/update-keys-for-col-from-previous-stage
+            update-temporal-bucket
+            lib/ref
+            (cond->
+             eff-unit                    (lib/update-options assoc ::temporal-unit eff-unit)
+             (:lib/external-remap col)   (lib/update-options assoc ::externally-remapped-field true))))
       (lib/fresh-uuids &match))))
 
 (def ^:private granularity
@@ -97,7 +104,8 @@
   (let [temporal-unit (:temporal-unit temporal-attributes)]
     (if (and (some? temporal-unit) (not= temporal-unit :default))
       temporal-unit
-      (or (:original-temporal-unit temporal-attributes)
+      (or (::temporal-unit temporal-attributes)
+          (:original-temporal-unit temporal-attributes)
           (:inherited-temporal-unit temporal-attributes)
           temporal-unit))))
 
@@ -170,7 +178,8 @@
         (dissoc :joins :source-table :source-card :lib/stage-metadata :filters :table-sample)
         (update-second-stage-refs first-stage-cols)
         (dissoc :expressions)
-        add-implicit-breakout-order-bys)))
+        add-implicit-breakout-order-bys
+        (u/assoc-dissoc :lib/stage-metadata (:lib/stage-metadata stage)))))
 
 (mu/defn- nest-breakouts-in-stage :- [:maybe [:sequential {:min 2, :max 2} ::lib.schema/stage]]
   [query :- ::lib.schema/query

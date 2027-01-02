@@ -825,14 +825,16 @@
                                     query :metadata/table (into #{} (map :table-id) target-fields)))]
      (into []
            (mapcat (fn [{:keys [table-id], ::keys [fk-field-id fk-field-name fk-join-alias]}]
-                     (let [table (id->table table-id)]
+                     (let [table           (id->table table-id)
+                           fk-join-display (lib.field.util/fk-join-display-name query fk-field-id table-id)]
                        (for [field (returned-columns query stage-number table)]
                          (m/assoc-some field
-                                       :fk-field-id              fk-field-id
-                                       :fk-field-name            fk-field-name
-                                       :fk-join-alias            fk-join-alias
-                                       :lib/source               :source/implicitly-joinable
-                                       :lib/source-column-alias  (:name field))))))
+                                       :fk-field-id             fk-field-id
+                                       :fk-field-name           fk-field-name
+                                       :fk-join-alias           fk-join-alias
+                                       :lib/join-display-name   fk-join-display
+                                       :lib/source              :source/implicitly-joinable
+                                       :lib/source-column-alias (:name field))))))
            target-fields))))
 
 (mu/defn default-columns-for-stage :- ::returned-columns

@@ -92,13 +92,16 @@
             ;; Strip the inner stage's `:breakout`, `:aggregation`, `:pivot`, and `:order-by`. What's left
             ;; (`:source-*`, `:joins`, `:filter`, plus the new `:expressions`) is the data-shaping prefix
             ;; the inner subquery needs.
+            stage-meta   (:lib/stage-metadata (lib.util/query-stage query -1))
             inner-only   (-> with-exprs
                              lib/remove-all-breakouts
                              lib/remove-all-aggregations
                              lib.order-by/remove-all-order-bys
                              (lib.pivot/with-pivot nil)
+                             (lib.util/update-query-stage -1 dissoc :lib/stage-metadata)
                              (cond-> zero-limit? (lib.util/update-query-stage -1 dissoc :limit)))
-            outer-base   (lib/append-stage inner-only)
+            outer-base   (cond-> (lib/append-stage inner-only)
+                           stage-meta (lib.util/update-query-stage -1 assoc :lib/stage-metadata stage-meta))
             outer-cols   (lib/visible-columns outer-base)
             id->col      (m/index-by :id (filter :id outer-cols))
             alias->col   (m/index-by :lib/source-column-alias outer-cols)

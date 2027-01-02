@@ -22,6 +22,7 @@
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
@@ -175,9 +176,13 @@
 
     :metadata/column
     (if join-alias
-      (assoc field-or-join :lib/join-alias join-alias, :lib/source :source/joins)
       (-> field-or-join
-          (dissoc :lib/join-alias)
+          (assoc :lib/join-alias        join-alias
+                 :lib/join-display-name join-alias
+                 :lib/source            :source/joins)
+          (dissoc :lib/original-join-display-name :lib/long-display-name))
+      (-> field-or-join
+          (dissoc :lib/join-alias :lib/join-display-name)
           (cond-> (= (:lib/source field-or-join) :source/joins) (dissoc :lib/source))))
 
     :mbql/join
@@ -240,24 +245,44 @@
                   {})))
 
 (mu/defn column-from-join :- ::lib.schema.metadata/column
-  "For a column that comes from a join, add or update metadata as needed, e.g. include join name in the display name."
-  [query        :- ::lib.schema/query
-   stage-number :- :int
-   col          :- ::lib.schema.metadata/column
-   join-alias   :- ::lib.schema.join/alias]
-  (-> col
-      (assoc
-       :lib/original-join-alias   join-alias
-       :lib/source                :source/joins
-       :lib/join-alias               join-alias
-       :lib/original-name         ((some-fn :lib/original-name :name) col)
-       :lib/original-display-name (or (:lib/original-display-name col)
-                                      (lib.metadata.calculation/display-name
-                                       query stage-number
-                                       (cond-> (dissoc col :lib/join-alias :lib/original-join-alias)
-                                         (= (:lib/source col) :source/joins) (dissoc :lib/source)))))
-      (set/rename-keys {:lib/expression-name :lib/original-expression-name})
-      (as-> $col (assoc $col :display-name (lib.metadata.calculation/display-name query stage-number $col)))))
+  "Update `col`'s metadata as exposed by an explicit join with `join-alias` (and optional reified `fk-field-id`) in
+  `stage-number`, replacing any inner join display prefix with this join's prefix."
+  ([query        :- ::lib.schema/query
+    stage-number :- :int
+    col          :- ::lib.schema.metadata/column
+    join-alias   :- ::lib.schema.join/alias]
+   (column-from-join query stage-number col join-alias (:fk-field-id col)))
+  ([query        :- ::lib.schema/query
+    stage-number :- :int
+    col          :- ::lib.schema.metadata/column
+    join-alias   :- ::lib.schema.join/alias
+    fk-field-id  :- [:maybe ::lib.schema.id/field]]
+   (let [base-display-name (or (:lib/original-display-name col)
+                               (lib.metadata.calculation/display-name
+                                query stage-number
+                                (cond-> (dissoc col
+                                                :lib/join-alias
+                                                :lib/join-display-name
+                                                :lib/original-join-alias
+                                                :lib/original-join-display-name
+                                                :lib/binning
+                                                :lib/original-binning
+                                                :lib/temporal-unit
+                                                :inherited-temporal-unit)
+                                  (= (:lib/source col) :source/joins) (dissoc :lib/source))))
+         join-display-name (or (lib.field.util/fk-join-display-name query fk-field-id (:table-id col))
+                               join-alias)]
+     (-> col
+         (dissoc :lib/original-join-display-name :lib/long-display-name)
+         (assoc :lib/original-join-alias   join-alias
+                :lib/source                :source/joins
+                :lib/join-alias            join-alias
+                :lib/join-display-name     join-display-name
+                :lib/original-name         ((some-fn :lib/original-name :name) col)
+                :lib/original-display-name base-display-name)
+         (u/assoc-dissoc :fk-field-id fk-field-id)
+         (set/rename-keys {:lib/expression-name :lib/original-expression-name})
+         (as-> $col (assoc $col :display-name (lib.metadata.calculation/display-name query stage-number $col)))))))
 
 (defn- HACK-column-from-incomplete-join
   "Hack until I can figure out a better way to fix this. Once I made `:lib/join-alias` required for columns with
@@ -327,15 +352,12 @@
     stage-number                  :- :int
     {join-alias :alias, :as join} :- ::lib.schema.join/join
     options                       :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
-   (into []
-         (comp
-          (map lib.field.util/update-keys-for-col-from-previous-stage)
-          (map #(column-from-join query stage-number % join-alias))
-          (if-let [fk-field-id (:fk-field-id join)]
-            (map (fn [col]
-                   (assoc col :fk-field-id fk-field-id)))
-            identity))
-         (lib.metadata.calculation/returned-columns query stage-number join options))))
+   (let [fk-field-id (:fk-field-id join)]
+     (into []
+           (comp
+            (map lib.field.util/update-keys-for-col-from-previous-stage)
+            (map #(column-from-join query stage-number % join-alias fk-field-id)))
+           (lib.metadata.calculation/returned-columns query stage-number join options)))))
 
 (mu/defn join-fields-to-add-to-parent-stage :- [:maybe [:sequential ::lib.metadata.calculation/column-metadata-with-source]]
   "The resolved `:fields` from a join, which we automatically append to the parent stage's `:fields`."
@@ -392,27 +414,16 @@
             cols'))))
 
 ;;; VISIBLE COLUMNS FOR A JOIN ARE RELATIVE TO THE LAST STAGE OF A JOIN!!!! IF YOU WANT THEM WITH APPROPRIATE METADATA
-;;; RELATIVE TO THE PARENT STAGE OF A QUERY, USE [[join-visible-columns-relative-to-parent-stage]] INSTEAD!!!
-
-(mu/defn- join-visible-columns-relative-to-parent-stage :- ::lib.metadata.calculation/visible-columns
-  "Convenience for calling [[lib.metadata.calculation/visible-columns]] on all of the joins in a query stage."
-  [query                         :- ::lib.schema/query
-   stage-number                  :- :int
-   {join-alias :alias, :as join} :- ::lib.schema.join/join
-   options                       :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
-  (into []
-        (comp (map lib.field.util/update-keys-for-col-from-previous-stage)
-              (map #(column-from-join query stage-number % join-alias)))
-        (lib.metadata.calculation/returned-columns query stage-number join options)))
+;;; RELATIVE TO THE PARENT STAGE OF A QUERY, USE [[join-returned-columns-relative-to-parent-stage]] INSTEAD!!!
 
 (mu/defn all-joins-visible-columns-relative-to-parent-stage :- ::lib.metadata.calculation/visible-columns
-  "Convenience for calling [[join-visible-columns-relative-to-parent-stage]] on all of the joins in a query stage."
-  [query          :- ::lib.schema/query
-   stage-number   :- :int
-   options        :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
+  "Convenience for calling [[join-returned-columns-relative-to-parent-stage]] on all of the joins in a query stage."
+  [query        :- ::lib.schema/query
+   stage-number :- :int
+   options      :- [:maybe ::lib.metadata.calculation/visible-columns.options]]
   (into []
         (mapcat (fn [join]
-                  (join-visible-columns-relative-to-parent-stage query stage-number join options)))
+                  (join-returned-columns-relative-to-parent-stage query stage-number join options)))
         (:joins (lib.util/query-stage query stage-number))))
 
 (mu/defn all-joins-fields-to-add-to-parent-stage :- ::lib.metadata.calculation/visible-columns

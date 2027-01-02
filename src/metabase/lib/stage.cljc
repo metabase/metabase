@@ -1,10 +1,11 @@
 (ns metabase.lib.stage
   "Method implementations for a stage of a query."
-  (:refer-clojure :exclude [mapv some not-empty get-in #?(:clj for)])
+  (:refer-clojure :exclude [mapv some not-empty get-in #?(:clj empty?) #?(:clj for)])
   (:require
    [clojure.string :as str]
    [metabase.lib.aggregation :as lib.aggregation]
    [metabase.lib.breakout :as lib.breakout]
+   [metabase.lib.card :as lib.card]
    [metabase.lib.computed :as lib.computed]
    [metabase.lib.equality :as lib.equality]
    [metabase.lib.expression :as lib.expression]
@@ -27,7 +28,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
    [metabase.util.namespaces :as shared.ns]
-   [metabase.util.performance :refer [mapv some not-empty get-in #?(:clj for)]]))
+   [metabase.util.performance :refer [mapv some not-empty get-in #?(:clj empty?) #?(:clj for)]]))
 
 (comment metabase.lib.stage.util/keep-me)
 
@@ -47,27 +48,66 @@
   (throw (ex-info "You can't calculate a metadata map for a stage! Use lib.metadata.calculation/returned-columns-method instead."
                   {})))
 
+(defn- effective-stage-metadata
+  "Resolve `:lib/stage-metadata` for `stage`, inferring `:qp/model?` or saved Card `:result-metadata` when a stage
+  carries `:qp/stage-is-from-source-card` without having passed through `fetch-source-query/normalize-card-query`."
+  [query stage-number stage]
+  (let [stage-idx          (lib.util/canonical-stage-index query stage-number)
+        next-stage         (when (< stage-idx (dec (count (:stages query))))
+                             (lib.util/query-stage query (inc stage-idx)))
+        card-id            (:qp/stage-is-from-source-card stage)
+        card-output-stage? (boolean (and card-id (not= (:qp/stage-is-from-source-card next-stage) card-id)))
+        stage-meta         (:lib/stage-metadata stage)]
+    (cond
+      stage-meta
+      (if (or (:qp/model? stage-meta)
+              (not card-output-stage?))
+        stage-meta
+        (let [card (lib.metadata/card query card-id)]
+          (cond-> stage-meta
+            (= (:type card) :model) (assoc :qp/model? true))))
+
+      card-output-stage?
+      (when-let [card (lib.metadata/card query card-id)]
+        (when-let [raw-cols (not-empty (into []
+                                             (remove (some-fn :remapped-from :remapped_from))
+                                             (or (not-empty (:fields card))
+                                                 (not-empty (:result-metadata card)))))]
+          (lib.card/normalize-stage-metadata-for-card raw-cols (= (:type card) :model)))))))
+
 (mu/defn- existing-stage-metadata :- [:maybe ::lib.metadata.calculation/returned-columns]
-  "Return existing stage metadata attached to a stage if is already present: return it as-is, but only if this is a
-  native stage or a source-Card or a metric stage. If it's any other sort of stage then ignore the metadata, it's
-  probably wrong; we can recalculate the correct metadata anyway."
+  "Return existing stage metadata attached to a native or `:source-card` stage when present, skipping direct native
+  Model runs (`:qp/direct-native-model?`) so live driver columns remain authoritative."
   [query        :- ::lib.schema/query
    stage-number :- :int]
   (let [{stage-type :lib/type, :keys [source-card] :as stage} (lib.util/query-stage query stage-number)]
-    (when-let [metadata (:lib/stage-metadata stage)]
-      (when (or (= stage-type :mbql.stage/native)
-                source-card)
-        (let [source-type (case stage-type
-                            :mbql.stage/native :source/native
-                            :mbql.stage/mbql   :source/card)]
+    (when-let [metadata (effective-stage-metadata query stage-number stage)]
+      (when (and (not-empty (:columns metadata))
+                 (not (:qp/direct-native-model? metadata))
+                 (or (= stage-type :mbql.stage/native)
+                     (and (empty? (dissoc stage :lib/type :lib/stage-metadata :source-card))
+                          source-card)))
+        (let [source-type  (case stage-type
+                             :mbql.stage/native :source/native
+                             :mbql.stage/mbql   :source/card)
+              card-id      (or source-card (:qp/stage-is-from-source-card stage))
+              initial-cols (into []
+                                 (comp (map #(cond-> (assoc % :lib/source source-type)
+                                               (and (= source-type :source/card) card-id (nil? (:lib/card-id %)))
+                                               (assoc :lib/card-id card-id)))
+                                       ;; Do not truncate long column aliases coming back from a native query or Card;
+                                       ;; downstream stages must refer to the exact exported identifier.
+                                       (lib.field.util/add-source-and-desired-aliases-xform
+                                        query
+                                        (lib.util.unique-name-generator/non-truncating-unique-name-generator)))
+                                 (:columns metadata))]
           (not-empty
-           (into []
-                 (comp (map #(assoc % :lib/source source-type))
-                       ;; do not truncate the desired column aliases coming back from a native query, because if a
-                       ;; native query returns a 'crazy long' column name then we need to use that in the next stage.
-                       ;; See [[metabase.lib.stage-test/propagate-crazy-long-native-identifiers-test]]
-                       (lib.field.util/add-source-and-desired-aliases-xform query (lib.util.unique-name-generator/non-truncating-unique-name-generator)))
-                 (:columns metadata))))))))
+           (if (:qp/model? metadata)
+             (lib.card/apply-stage-metadata query metadata initial-cols
+                                            {:native-stage?    (= stage-type :mbql.stage/native)
+                                             :own-model-stage? (lib.util/last-stage? query stage-number)
+                                             :card-id          card-id})
+             initial-cols)))))))
 
 (mu/defn- breakouts-columns :- [:maybe ::lib.metadata.calculation/visible-columns]
   [query        :- ::lib.schema/query
@@ -336,18 +376,20 @@
                                (lib.metadata.calculation/remapped-columns query stage-number source-cols options)
                                (lib.join/all-joins-fields-to-add-to-parent-stage query stage-number options))))
              cols         (cond-> cols
-                            (:pivot stage) lib.pivot/splice-pivot-grouping)]
-         (into []
-               (comp (lib.field.util/add-source-and-desired-aliases-xform query)
-                     ;; we need to update `:name` to be the deduplicated name here, otherwise viz settings will break
-                     ;; (see longer explanation in [[metabase.lib.stage-test/returned-columns-deduplicate-names-test]]).
-                     ;; Only do this if this is the last stage of the query, just like the QP does! Otherwise we might
-                     ;; accidentally break something else that incorrectly relies on the notoriously unreliable `:name`
-                     ;; key.
-                     (if (lib.util/last-stage? query stage-number)
-                       (map #(assoc % :name (:lib/deduplicated-name %)))
-                       identity))
-               cols))))))
+                            (:pivot stage) lib.pivot/splice-pivot-grouping)
+             last-stage?  (lib.util/last-stage? query stage-number)
+             cols         (into []
+                                (comp (lib.field.util/add-source-and-desired-aliases-xform query)
+                                      (if last-stage?
+                                        (map #(assoc % :name (:lib/deduplicated-name %)))
+                                        identity))
+                                cols)]
+         (if-let [stage-metadata (effective-stage-metadata query stage-number stage)]
+           (vec (lib.card/apply-stage-metadata query stage-metadata cols
+                                               {:native-stage?    false
+                                                :own-model-stage? last-stage?
+                                                :card-id          (:qp/stage-is-from-source-card stage)}))
+           cols))))))
 
 (defmethod lib.metadata.calculation/display-name-method :mbql.stage/native
   [_query _stage-number _stage _style]

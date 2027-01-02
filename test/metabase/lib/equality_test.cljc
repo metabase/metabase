@@ -733,8 +733,8 @@
                 :inherited-temporal-unit :month}
                {:lib/source-column-alias "count"}]
               columns))
-      (is (=? [[:field {:inherited-temporal-unit :year} "CREATED_AT"]
-               [:field {:inherited-temporal-unit :month} "CREATED_AT_2"]
+      (is (=? [[:field {:inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT"]
+               [:field {:inherited-temporal-unit (symbol "nil #_\"key is not present.\"")} "CREATED_AT_2"]
                [:field {} "count"]]
               column-refs))
       (is (=? [:field {} "CREATED_AT"]

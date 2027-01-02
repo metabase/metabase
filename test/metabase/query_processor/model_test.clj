@@ -8,6 +8,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
    [metabase.lib.metadata.result-metadata :as lib.metadata.result-metadata]
+   [metabase.lib.serialize :as lib.serialize]
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.test :as mt]))
@@ -182,3 +183,172 @@
               (is (=? {:display-name "[RENAMED]"
                        :id           (mt/id :products :id)}
                       (returned-col (qp.preprocess/preprocess query)))))))))))
+
+(deftest ^:parallel qp-nested-join-and-rebucket-model-vs-question-parity-test
+  (let [base-mp     (mt/metadata-provider)
+        orders      (lib.metadata/table base-mp (mt/id :orders))
+        products    (lib.metadata/table base-mp (mt/id :products))
+        inner-query (-> (lib/query base-mp orders)
+                        (lib/join (-> (lib/join-clause
+                                       products
+                                       [(lib/= (lib.metadata/field base-mp (mt/id :orders :product_id))
+                                               (lib.metadata/field base-mp (mt/id :products :id)))])
+                                      (lib/with-join-alias "Sparrow")
+                                      (lib/with-join-fields :all)))
+                        (as-> $q
+                              (let [vis         (lib/visible-columns $q)
+                                    created     (-> (m/find-first #(= (:id %) (mt/id :orders :created_at)) vis)
+                                                    (lib/with-temporal-bucket :month))
+                                    total       (-> (m/find-first #(= (:id %) (mt/id :orders :total)) vis)
+                                                    (lib/with-binning {:strategy :num-bins, :num-bins 10}))
+                                    prod-cat    (m/find-first #(and (= (:lib/join-alias %) "Sparrow")
+                                                                    (= (:name %) "CATEGORY"))
+                                                              vis)
+                                    people-name (m/find-first #(and (= (:fk-field-id %) (mt/id :orders :user_id))
+                                                                    (= (:name %) "NAME"))
+                                                              vis)]
+                                (-> $q
+                                    (lib/breakout created)
+                                    (lib/breakout total)
+                                    (lib/breakout prod-cat)
+                                    (lib/breakout people-name)
+                                    (lib/aggregate (lib/count))))))
+        saved-rm    (qp.preprocess/query->expected-cols inner-query)
+        mp          (lib.tu/mock-metadata-provider
+                     base-mp
+                     {:cards [{:id              51
+                               :name            "Flock Question"
+                               :database-id     (mt/id)
+                               :type            :question
+                               :dataset-query   inner-query
+                               :result-metadata saved-rm}
+                              {:id              52
+                               :name            "Flock Model"
+                               :database-id     (mt/id)
+                               :type            :model
+                               :dataset-query   inner-query
+                               :result-metadata saved-rm}]})
+        expected-names (fn [q]
+                         (mapv :display_name (qp.preprocess/query->expected-cols q)))]
+    (testing "pass-through preprocessing gives identical display names for Question and Model"
+      (is (= ["Created At: Month"
+              "Total: 10 bins"
+              "Sparrow → Category"
+              "User → Name"
+              "Count"]
+             (expected-names (lib/query mp (lib.metadata/card mp 51)))
+             (expected-names (lib/query mp (lib.metadata/card mp 52))))))
+    (testing "re-bucketing and re-binning on top of Question or Model replace suffixes cleanly"
+      (let [rebucket-query (fn [card-id]
+                             (as-> (lib/query mp (lib.metadata/card mp card-id)) $q
+                               (let [cols    (lib/breakoutable-columns $q)
+                                     created (m/find-first #(= (:lib/source-column-alias %) "CREATED_AT") cols)
+                                     total   (m/find-first #(= (:lib/source-column-alias %) "TOTAL") cols)]
+                                 (-> $q
+                                     (lib/breakout (lib/with-temporal-bucket created :year))
+                                     (lib/breakout (lib/with-binning total {:strategy :num-bins, :num-bins 50}))
+                                     (lib/aggregate (lib/count))))))]
+        (is (= ["Created At: Year"
+                "Total: 50 bins"
+                "Count"]
+               (expected-names (rebucket-query 51))
+               (expected-names (rebucket-query 52))))))
+    (testing "joining Question or Model replaces inner explicit and implicit join prefixes with single outer prefix"
+      (let [prod-cat   (lib.metadata/field mp (mt/id :products :category))
+            join-query (fn [card-id]
+                         (let [card (lib.metadata/card mp card-id)]
+                           (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                               (lib/with-fields [prod-cat])
+                               (as-> $q
+                                     (let [rhs (m/find-first #(= (:lib/source-column-alias %) "Sparrow__CATEGORY")
+                                                             (lib/join-condition-rhs-columns $q card nil nil))]
+                                       (lib/join $q (-> (lib/join-clause
+                                                         card
+                                                         [(lib/= prod-cat rhs)])
+                                                        (lib/with-join-alias "Rookery")
+                                                        (lib/with-join-fields :all))))))))]
+        (is (= ["Category"
+                "Rookery → Created At: Month"
+                "Rookery → Total: 10 bins"
+                "Rookery → Category"
+                "Rookery → Name"
+                "Rookery → Count"]
+               (expected-names (join-query 51))
+               (expected-names (join-query 52))))))))
+
+(deftest ^:parallel qp-model-overrides-survive-nest-breakouts-and-deserialization-strips-model-flag-test
+  (let [mp          (mt/metadata-provider)
+        model-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                        (lib/breakout (-> (lib.metadata/field mp (mt/id :orders :created_at))
+                                          (lib/with-temporal-bucket :month)))
+                        (lib/breakout (lib.metadata/field mp (mt/id :orders :product_id)))
+                        (lib/aggregate (lib/cum-count)))
+        base-rm     (qp.preprocess/query->expected-cols model-query)
+        edited-rm   (mapv (fn [col]
+                            (case (:name col)
+                              "CREATED_AT" (assoc col :display_name "Keszites eve")
+                              "PRODUCT_ID" (assoc col
+                                                  :display_name  "Sparrow Ref"
+                                                  :semantic_type nil
+                                                  :description   nil)
+                              "count"      (assoc col :display_name "Cumulative Sightings")
+                              col))
+                          base-rm)
+        own-query   (assoc model-query
+                           :info {:metadata/own-model-query? true
+                                  :metadata/model-metadata   edited-rm})
+        cols        (qp.preprocess/query->expected-cols own-query)]
+    (testing "Model overrides survive nest-breakouts window-aggregation stage splitting"
+      (is (= ["Keszites eve" "Sparrow Ref" "Cumulative Sightings"]
+             (mapv :display_name cols)))
+      (let [prod-col (m/find-first #(= (:name %) "PRODUCT_ID") cols)]
+        (is (nil? (:semantic_type prod-col)))
+        (is (nil? (:fk_target_field_id prod-col)))
+        (is (nil? (:description prod-col)))))
+    (testing "API deserialization strips internal :qp/model? and :qp/direct-native-model? flags from stage-metadata"
+      (let [forged (lib/update-query-stage
+                    model-query 0 assoc :lib/stage-metadata
+                    {:lib/type                :metadata/results
+                     :qp/model?               true
+                     :qp/direct-native-model? true
+                     :columns                 [{:lib/type  :metadata/column
+                                                :name      "CREATED_AT"
+                                                :base-type :type/DateTime}]})
+            cleaned (lib.serialize/prepare-after-deserialization forged)]
+        (is (not (contains? (get-in cleaned [:stages 0 :lib/stage-metadata]) :qp/model?)))
+        (is (not (contains? (get-in cleaned [:stages 0 :lib/stage-metadata]) :qp/direct-native-model?)))))))
+
+(deftest ^:parallel qp-model-on-model-own-overrides-test
+  (let [base-mp      (mt/metadata-provider)
+        inner-q      (-> (lib/query base-mp (lib.metadata/table base-mp (mt/id :orders)))
+                         (lib/with-fields [(lib.metadata/field base-mp (mt/id :orders :id))
+                                           (lib.metadata/field base-mp (mt/id :orders :total))
+                                           (lib.metadata/field base-mp (mt/id :orders :created_at))]))
+        inner-rm     (mapv (fn [col]
+                             (if (= (:name col) "TOTAL")
+                               (assoc col :display_name "Inner Total")
+                               col))
+                           (qp.preprocess/query->expected-cols inner-q))
+        mp           (lib.tu/mock-metadata-provider
+                      base-mp
+                      {:cards [{:id              61
+                                :name            "Inner Model"
+                                :database-id     (mt/id)
+                                :type            :model
+                                :dataset-query   inner-q
+                                :result-metadata inner-rm}]})
+        outer-q      (lib/query mp (lib.metadata/card mp 61))
+        outer-rm     (mapv (fn [col]
+                             (case (:name col)
+                               "TOTAL"      (assoc col :display_name "Outer Grand Total")
+                               "CREATED_AT" (assoc col :settings {:date_style "YYYY-MM-DD"})
+                               col))
+                           (qp.preprocess/query->expected-cols outer-q))
+        own-outer-q  (assoc outer-q
+                            :info {:metadata/own-model-query? true
+                                   :metadata/model-metadata   outer-rm})
+        cols         (qp.preprocess/query->expected-cols own-outer-q)]
+    (is (= ["ID" "Outer Grand Total" "Created At"]
+           (mapv :display_name cols)))
+    (is (= {:date_style "YYYY-MM-DD"}
+           (:settings (m/find-first #(= (:name %) "CREATED_AT") cols))))))

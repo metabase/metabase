@@ -309,13 +309,7 @@ describe("new column shortcuts in the data view", () => {
             [
               "get-year",
               { "lib/expression-name": "Year" },
-              [
-                "field",
-                expect.objectContaining({
-                  "inherited-temporal-unit": "month",
-                }),
-                "CREATED_AT",
-              ],
+              ["field", {}, "CREATED_AT"],
             ],
           ],
         },

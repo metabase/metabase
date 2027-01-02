@@ -984,18 +984,20 @@
                       (-> stages (nth 0) (dissoc :joins)))))
             (testing "second stage"
               ;; we should be using `Reviews__` here for names
-              (is (=? {:source-query/model? true
-                       :breakout            [[:field
-                                              {::add/source-alias "Reviews__CREATED_AT", ::add/desired-alias "Reviews__CREATED_AT"}
-                                              "Reviews__CREATED_AT"]]
-                       :aggregation         [[:avg
-                                              {::add/desired-alias "avg"}
-                                              [:field {::add/source-alias "RATING"} "RATING"]]]
-                       :order-by            [[:asc
-                                              {}
-                                              [:field
-                                               {::add/source-alias "Reviews__CREATED_AT", ::add/desired-alias "Reviews__CREATED_AT"}
-                                               "Reviews__CREATED_AT"]]]}
+              (is (=? {:qp/stage-had-source-card pos-int?
+                       :breakout                 [[:field
+                                                   {::add/source-alias  "Reviews__CREATED_AT"
+                                                    ::add/desired-alias "Reviews__CREATED_AT"}
+                                                   "Reviews__CREATED_AT"]]
+                       :aggregation              [[:avg
+                                                   {::add/desired-alias "avg"}
+                                                   [:field {::add/source-alias "RATING"} "RATING"]]]
+                       :order-by                 [[:asc
+                                                   {}
+                                                   [:field
+                                                    {::add/source-alias  "Reviews__CREATED_AT"
+                                                     ::add/desired-alias "Reviews__CREATED_AT"}
+                                                    "Reviews__CREATED_AT"]]]}
                       (nth stages 1))))))))))
 
 ;;; adapted from [[metabase.query-processor.uuid-test/joined-uuid-query-test]]

@@ -160,10 +160,14 @@
   (testing "day is finer than day-of-year (GROUP BY should preserve breakout order; add ORDER BY day-of-year, day)"
     (let [mp         meta/metadata-provider
           created-at (meta/field-metadata :orders :created-at)]
-      (is (=? {:breakout [[:field {:inherited-temporal-unit :day}         "CREATED_AT"]
-                          [:field {:inherited-temporal-unit :day-of-year} "CREATED_AT_2"]]
-               :order-by [[:asc {} [:field {:inherited-temporal-unit :day-of-year} "CREATED_AT_2"]]
-                          [:asc {} [:field {:inherited-temporal-unit :day}         "CREATED_AT"]]]}
+      (is (=? {:breakout [[:field {::nest-breakouts/temporal-unit :day
+                                   :inherited-temporal-unit       (symbol "nil #_\"key is not present.\"")}
+                           "CREATED_AT"]
+                          [:field {::nest-breakouts/temporal-unit :day-of-year
+                                   :inherited-temporal-unit       (symbol "nil #_\"key is not present.\"")}
+                           "CREATED_AT_2"]]
+               :order-by [[:asc {} [:field {::nest-breakouts/temporal-unit :day-of-year} "CREATED_AT_2"]]
+                          [:asc {} [:field {::nest-breakouts/temporal-unit :day}         "CREATED_AT"]]]}
               (-> (lib/query mp (meta/table-metadata :orders))
                   (lib/breakout (lib/with-temporal-bucket created-at :day))
                   (lib/breakout (lib/with-temporal-bucket created-at :day-of-year))

@@ -1,5 +1,5 @@
 (ns metabase.query-processor.middleware.fetch-source-query
-  (:refer-clojure :exclude [some get-in empty?])
+  (:refer-clojure :exclude [some get-in empty? not-empty])
   (:require
    [metabase.driver :as driver]
    [metabase.driver.ddl.interface :as ddl.i]
@@ -20,7 +20,7 @@
    [metabase.util.i18n :refer [trs tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [some get-in empty?]]
+   [metabase.util.performance :refer [some get-in empty? not-empty]]
    [weavejester.dependency :as dep]))
 
 ;;; TODO -- consider whether [[normalize-card-query]] should be moved into [[metabase.lib.card]], seems like it would
@@ -46,9 +46,20 @@
 (def ^:private qp-owned-stage-keys
   [:persisted-info/native
    :qp/stage-is-from-source-card
-   :qp/stage-had-source-card
-   :source-query/model?
-   :source-query/native-model?])
+   :qp/stage-had-source-card])
+
+(defn- card-stage-metadata
+  [metadata-providerable card native?]
+  (if (= (:type card) :model)
+    (when-let [raw-cols (not-empty (into []
+                                         (remove (some-fn :remapped-from :remapped_from))
+                                         (or (not-empty (:fields card))
+                                             (not-empty (:result-metadata card)))))]
+      (lib/normalize-stage-metadata-for-card raw-cols true native?))
+    (when-let [card-metadata (not-empty (into []
+                                              (remove :remapped-from)
+                                              (lib.card/card-returned-columns metadata-providerable card)))]
+      {:lib/type :metadata/results, :columns card-metadata})))
 
 (mu/defn normalize-card-query :- ::lib.schema.metadata/card
   "Convert Card's query (`:dataset-query`) to MBQL 5 as needed; splice in stage metadata and some extra keys."
@@ -73,12 +84,11 @@
                                       ;; This is for detecting circular refs below, and is later used as part of
                                       ;; permissions enforcement
                                       (assoc stage :qp/stage-is-from-source-card card-id))
-                      ;; TODO (Cam 2026-02-25) Check if attaching the metadata is even necessary anymore
-                      card-metadata (into []
-                                          (remove :remapped-from)
-                                          (lib.card/card-returned-columns metadata-providerable card))
-                      last-stage    (cond-> (last stages)
-                                      (seq card-metadata) (assoc :lib/stage-metadata {:lib/type :metadata/results, :columns card-metadata})
+                      last-stage    (last stages)
+                      native?       (lib.util/native-stage? last-stage)
+                      stage-meta    (card-stage-metadata metadata-providerable card native?)
+                      last-stage    (cond-> last-stage
+                                      stage-meta (assoc :lib/stage-metadata stage-meta)
                                       ;; This will be applied, if still appropriate, by
                                       ;; the [[metabase.query-processor.middleware.persistence]] middleware
                                       ;;
@@ -137,23 +147,11 @@
                        (tru "Card {0}" (:source-card stage)))
         ;; This will throw if there's a cycle
         (dep/topo-sort <>)))
-    (let [card          (card query (:source-card stage))
-          card-stages   (get-in card [:dataset-query :stages])
-          model?        (= (:type card) :model)
-          native-model? (when model?
-                          (-> (lib.card/card->underlying-query query card)
-                              (lib/native-stage? -1)))
-          ;; TODO this information WAS used
-          ;; by [[metabase.query-processor.middleware.annotate/col-info-for-field-clause*]] which doesn't exist anymore
-          ;; -- do we still need it? -- Cam
-          stage'        (-> stage
-                            ;; these keys are used by the [[metabase.query-processor.middleware.annotate]] middleware to
-                            ;; decide whether to "flow" the Card's metadata or not (whether to use it preferentially over
-                            ;; the metadata associated with Fields themselves)
-                            (assoc :qp/stage-had-source-card (:id card)
-                                   :source-query/model? model?)
-                            (cond-> model? (assoc :source-query/native-model? native-model?))
-                            (dissoc :source-card))]
+    (let [card        (card query (:source-card stage))
+          card-stages (get-in card [:dataset-query :stages])
+          stage'      (-> stage
+                          (assoc :qp/stage-had-source-card (:id card))
+                          (dissoc :source-card))]
       (into (vec card-stages) [stage']))))
 
 (def ^:private max-recursion-depth 50)
@@ -180,11 +178,39 @@
       ;; if any resolution happened, recursively resolve things in the updated query in case we need to do MORE.
       (recur updated-query (inc recursion-depth) dep-graph))))
 
+(mu/defn- attach-own-model-stage-metadata :- ::lib.schema/query
+  [query :- ::lib.schema/query]
+  (let [model-metadata (when (get-in query [:info :metadata/own-model-query?])
+                         (not-empty (into []
+                                          (remove (some-fn :remapped-from :remapped_from))
+                                          (get-in query [:info :metadata/model-metadata]))))]
+    (cond
+      (or (empty? model-metadata)
+          (empty? (:stages query))
+          (get-in (lib.util/query-stage query -1) [:lib/stage-metadata :qp/model?]))
+      query
+
+      (and (= (count (:stages query)) 2)
+           (lib/native-stage? query 0)
+           (nil? (:lib/stage-metadata (lib.util/query-stage query 0))))
+      (-> query
+          (lib.util/update-query-stage 0 assoc :lib/stage-metadata
+                                       (lib/normalize-stage-metadata-for-card model-metadata true true))
+          (lib.util/update-query-stage -1 assoc :lib/stage-metadata
+                                       (lib/normalize-stage-metadata-for-card model-metadata true false)))
+
+      :else
+      (let [native?    (lib/native-stage? query -1)
+            stage-meta (cond-> (lib/normalize-stage-metadata-for-card model-metadata true native?)
+                         native? (assoc :qp/direct-native-model? true))]
+        (lib.util/update-query-stage query -1 assoc :lib/stage-metadata stage-meta)))))
+
 (mu/defn resolve-source-cards :- ::lib.schema/query
   "If a stage has a `:source-card`, fetch the Card and prepend its underlying stages to the pipeline."
   [query :- ::lib.schema/query]
   (let [query (dissoc query :source-card-id :qp/source-card-id)] ; `:source-card-id` was the old key
-    (resolve-source-cards* query 0 (volatile! (dep/graph)))))
+    (-> (resolve-source-cards* query 0 (volatile! (dep/graph)))
+        attach-own-model-stage-metadata)))
 
 (defn add-dataset-info
   "Post-processing middleware that adds `:model` and `:dataset` (for historic reasons) `true` or `false` to queries with
