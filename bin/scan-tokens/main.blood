@@ -1,0 +1,108 @@
+namespace scan_tokens
+
+const USAGE: str = "Usage: scan_tokens [--root DIR] [-v] (-a | FILE...)\n\nLooks for leaked API keys and secrets. Same rules as `./bin/mage -token-scan`.\n\n  --root DIR       Repository root (default: .)\n  -a, --all-files  Scan all files in the project\n  -v, --verbose    Print counts\n\nExits 0 when clean, 1 when it finds a token, 2 when it can't finish the scan.\n"
+
+const WHITELIST: str = "mage/resources/token_scanner/token_whitelist.txt"
+
+priv fn run_cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, regex.Refused, GitFailed } {
+    let args = std.os.args()
+    let root = "."
+    let all = false
+    let verbose = false
+    let paths: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        match a {
+            "-h" | "--help" => {
+                std.sys.Stdio.write_out(USAGE)?
+                return 0
+            },
+            "-a" | "--all-files" => { all = true },
+            "-v" | "--verbose" => { verbose = true },
+            "--root" => {
+                if i >= args.len() {
+                    std.sys.Stdio.eprintln("error: --root requires a path")
+                    return 2
+                }
+                root = args[i].clone()
+                i += 1
+            },
+            _ => {
+                if a.starts_with("-") {
+                    std.sys.Stdio.eprintln("error: unknown option: $a")
+                    return 2
+                }
+                paths.push(move a)
+            },
+        }
+    }
+    if !all && paths.is_empty() {
+        std.sys.Stdio.eprintln("error: no files given; use -a to scan all files")
+        return 2
+    }
+
+    let patterns = token_patterns()?
+    let whitelist = parse_whitelist(std.sys.Fs.read_text(std.path.join(root, WHITELIST))?)
+    let files = if all { all_files(root)? } else { requested_files(root, paths)? }
+    if all && files.is_empty() {
+        std.sys.Stdio.eprintln("error: found no files to scan under $root")
+        return 2
+    }
+    let scanned: Vec<ScannedFile> = std.tasks.par_map_dynamic(files.view_of(), 32) { path =>
+        scan_file(root, path, patterns, whitelist)
+    }
+
+    let errors: u64 = 0
+    let with_hits: u64 = 0
+    let total: u64 = 0
+    for f in scanned {
+        if f.error is .Some(why) {
+            errors += 1
+            std.sys.Stdio.eprintln("error: ${f.path}: $why")
+        }
+        if !f.hits.is_empty() {
+            with_hits += 1
+        }
+        for h in f.hits {
+            total += 1
+            std.sys.Stdio.write_out("${f.path}:${h.line}[${h.name}]${h.text.trim()}\n")?
+        }
+    }
+    if verbose {
+        std.sys.Stdio.write_out("Files scanned: ${scanned.len()}\nFiles with matches: $with_hits\nTotal matches: $total\n")?
+    }
+    if errors > 0 {
+        return 2
+    }
+    if total > 0 {
+        std.sys.Stdio.eprintln("Found a potential secret. If it is safe, add it to $WHITELIST")
+        return 1
+    }
+    std.sys.Stdio.write_out("OK: No potential secrets found in ${scanned.len()} file(s).\n")?
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        run_cli() catch {
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("error: I/O failed: $path")
+                2
+            },
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("error: $WHITELIST is not valid UTF-8")
+                2
+            },
+            regex.Refused { why, .. } => {
+                std.sys.Stdio.eprintln("error: bad token pattern: $why")
+                2
+            },
+            GitFailed { why } => {
+                std.sys.Stdio.eprintln("error: git failed: $why")
+                2
+            },
+        }
+    }
+}

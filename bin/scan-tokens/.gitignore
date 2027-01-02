@@ -1,0 +1,3 @@
+.blood/
+*.o
+/scan_tokens

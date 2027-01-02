@@ -1,0 +1,141 @@
+namespace scan_tokens
+
+pub struct TokenPattern {
+    pub name: str,
+    pub matcher: regex.Matcher,
+}
+
+pub struct Hit {
+    pub line: u64,
+    pub name: str,
+    pub text: str,
+}
+
+pub struct ScannedFile {
+    pub path: str,
+    pub hits: Vec<Hit>,
+    pub error: Option<str>,
+}
+
+priv fn compile(name: str, pattern: str) -> TokenPattern fails { regex.Refused } {
+    TokenPattern {
+        name: name.clone(),
+        matcher: regex.Matcher.compile(pattern, regex.CompileOptions {})?,
+    }
+}
+
+/// The patterns in `mage/src/mage/token_scan.clj`, in the same order. Two are not what they look
+/// like, and match that file on purpose:
+/// - "Hash/Dev Token" looks for a literal backslash and `b` around 64 hex digits. The Clojure
+///   regex literal says `\\b`, which is not a word boundary.
+/// - "Airgap Token" spells out the line ends that `.` excludes in a Java regex.
+pub fn token_patterns() -> Vec<TokenPattern> fails { regex.Refused } {
+    [
+        compile("Airgap Token", r"airgap_[^\n\r\x{85}\x{2028}\x{2029}]{400,}")?,
+        compile("Hash/Dev Token", r"(mb_dev_[0-9A-Fa-f]{57}|\\b[0-9A-Fa-f]{64}\\b)")?,
+        compile("OpenAI API Key", r"sk-[A-Za-z0-9]{43,51}")?,
+        compile("JWT Token", r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")?,
+        compile("JWE Token", r"eyJ[A-Za-z0-9_-]{400,}")?,
+        compile("GitHub Token", r"gh[pousr]_[A-Za-z0-9]{36}")?,
+        compile("Slack Bot Token", r"xoxb-[0-9]+-[0-9]+-[A-Za-z0-9]+")?,
+        compile("AWS Access Key", r"AKIA[0-9A-Z]{16}")?,
+    ]
+}
+
+/// One token-like string per line; blank lines and `#` comments don't count.
+pub fn parse_whitelist(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if !line.trim().is_empty() && !line.starts_with("#") {
+            out.push(line.clone())
+        }
+    }
+    out
+}
+
+/// Binary formats, which can't hold a readable token. SVG is text, so it isn't here.
+pub fn is_binary_name(path: str) -> bool {
+    let ext = std.path.extension_in(.Posix, path) catch {
+        std.NotFound { .. } => return false,
+    }
+    match std.text.ascii_lower_str(ext) {
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" => true,
+        "zip" | "tar" | "gz" | "7z" | "rar" => true,
+        "exe" | "dll" | "so" | "bin" => true,
+        _ => false,
+    }
+}
+
+priv fn is_whitelisted(line: str, whitelist: [str]) -> bool {
+    for w in whitelist {
+        if line.contains(w) {
+            return true
+        }
+    }
+    false
+}
+
+/// A match with up to 50 bytes of the line on each side.
+priv fn excerpt(line: str, lo: u64, hi: u64) -> str {
+    let from = line.floor_char_boundary(if lo > 50 { lo - 50 } else { 0 })
+    let to = line.floor_char_boundary(std.num.min(line.len(), hi + 50))
+    let before = if from > 0 { "..." } else { "" }
+    let after = if to < line.len() { "..." } else { "" }
+    let body = line[from..to]
+    "$before$body$after"
+}
+
+priv fn line_start(d: [u8], at: u64) -> u64 {
+    let i = at
+    while i > 0 && d[i - 1] != '\n' && d[i - 1] != '\r' {
+        i -= 1
+    }
+    i
+}
+
+/// Counts `\n`, `\r` and `\r\n` as one line end each, as Java's `readLine` does.
+priv fn line_number(d: [u8], at: u64) -> u64 {
+    let n: u64 = 1
+    for i in 0..at {
+        if d[i] == '\n' || (d[i] == '\r' && (i + 1 >= d.len() || d[i + 1] != '\n')) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// At most one hit per pattern per line, ordered by line and then by pattern.
+pub fn scan_text(text: str, patterns: [TokenPattern], whitelist: [str]) -> Vec<Hit> {
+    let d: [u8] = text
+    let hits: Vec<Hit> = []
+    for p in patterns {
+        let at: u64 = 0
+        while at < d.len() {
+            let .Some(span) = p.matcher.find_bytes_at(d, at) else { break }
+            let from = line_start(d, span.lo)
+            let to = std.bytes.find_byte2(d, span.hi, d.len(), '\n', '\r')
+            let line = text[from..to]
+            if !is_whitelisted(line, whitelist) {
+                hits.push(Hit {
+                    line: line_number(d, span.lo),
+                    name: p.name.clone(),
+                    text: excerpt(line, span.lo - from, span.hi - from),
+                })
+            }
+            at = to
+        }
+    }
+    hits.sort_by { a, b => a.line.cmp(b.line) }
+    hits
+}
+
+pub fn scan_file(root: str, path: str, patterns: [TokenPattern], whitelist: [str]) -> ScannedFile needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(std.path.join(root, path)) catch {
+        std.sys.IoError { .. } => {
+            return ScannedFile { path: path.clone(), hits: [], error: .Some("could not read the file") }
+        },
+    }
+    // Invalid UTF-8 becomes U+FFFD, as in the JVM's reader, so a stray byte can't hide a token.
+    let text = std.text.from_utf8_lossy(bytes)
+    ScannedFile { path: path.clone(), hits: scan_text(text, patterns, whitelist), error: .None }
+}

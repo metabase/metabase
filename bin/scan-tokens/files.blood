@@ -1,0 +1,80 @@
+namespace scan_tokens
+
+/// `git` couldn't list files; `why` is what it printed.
+pub struct GitFailed {
+    pub why: str,
+}
+
+/// Follows symlinks. A path that doesn't exist is not a file. Any other failure is the caller's to
+/// report, because a file that silently drops out of the scan looks clean.
+priv fn is_regular_file(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { kind, path: failed } => {
+            if kind == .NotFound || kind == .NotDir {
+                return false
+            }
+            fail std.sys.IoError { kind: kind, path: failed }
+        },
+    }
+    st.kind == .File
+}
+
+/// `mage -token-scan -a` finds files with the glob `**/*`, which skips top-level files and
+/// anything under a dot-name.
+pub fn in_all_files_glob(path: str) -> bool {
+    path.contains("/") && !path.starts_with(".") && !path.contains("/.")
+}
+
+/// Tracked files, plus untracked files that git doesn't ignore. An empty `only` means every file.
+priv fn git_files(root: str, only: [str]) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError, GitFailed } {
+    // `std.sys.command` captures stdout. `std.sys.argv_command` throws it away.
+    let cmd = std.sys.command("git")
+    cmd.args = ["--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"]
+    for p in only {
+        cmd.args.push(p.clone())
+    }
+    cmd.cwd = root.clone()
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.Nonzero { output } => fail GitFailed { why: output.stderr.trim() },
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind: kind, path: path },
+    }
+    let paths: Vec<str> = []
+    for p in out.stdout.split("\0") {
+        if !p.is_empty() {
+            paths.push(p.clone())
+        }
+    }
+    paths
+}
+
+pub fn all_files(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitFailed } {
+    let out: Vec<str> = []
+    for p in git_files(root, [])? {
+        if in_all_files_glob(p) && !is_binary_name(p) && is_regular_file(std.path.join(root, p))? {
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+/// Of the paths given, the files git doesn't ignore. Missing paths and directories drop out, as in
+/// `mage -token-scan`.
+pub fn requested_files(root: str, args: [str]) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitFailed } {
+    let wanted: Vec<str> = []
+    for a in args {
+        if !is_binary_name(a) && is_regular_file(std.path.join(root, a))? {
+            wanted.push(a.clone())
+        }
+    }
+    // Batches keep a huge commit under the OS limit on argument length.
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < wanted.len() {
+        let to = std.num.min(at + 500, wanted.len())
+        for p in git_files(root, wanted.view_of()[at..to])? {
+            out.push(p.clone())
+        }
+        at = to
+    }
+    out
+}
