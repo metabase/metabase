@@ -11,9 +11,11 @@
    [metabase.batch-processing.core :as grouper]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.events.test-util :as events.tu]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
    [metabase.native-query-snippets.models.native-query-snippet :as snippet]
    [metabase.queries.models.card :as card]
+   [metabase.search.appdb.index :as search.index]
    [metabase.test :as mt]
    [metabase.warehouse-schema.models.dimension :as dimension]
    [metabase.warehouse-schema.models.field :as field]
@@ -486,28 +488,58 @@
                                        #(mt/with-premium-features #{:dependencies} (%))
                                        #(mt/with-premium-features #{} (%))))
 
+(defn- card-update-statement-count! [n]
+  (let [query         (table-query :venues)
+        limited-query (lib/limit query 1)]
+    (events.tu/consumer-statement-count!
+     :model/Card
+     (repeatedly n #(assoc (mt/with-temp-defaults :model/Card) :dataset_query query))
+     (fn [ids]
+       (card/update-cards! (mapv (fn [id] {:id id :dataset_query limited-query}) ids)))
+     #(mt/with-premium-features #{:dependencies} (%))
+     (fn [measure]
+       (mt/with-premium-features #{}
+         ;; A search tracking refresh in just this arm must not skew the difference.
+         (if (= n 2)
+           (let [now (mt/original-fn #'search.index/now)]
+             (mt/with-dynamic-fn-redefs [search.index/now #(+ (now) (inc @#'search.index/sync-tracking-period))]
+               (measure)))
+           (measure)))))))
+
 (deftest batch-of-writes-marks-with-fixed-statements-test
   (testing "writes of 2 or 6 rows in one batch mark what they make stale with the same number of statements"
-    (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (table-query :venues)}
-                   :model/Dashboard {dashboard-id :id} {}]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :venues)}]
       (testing "an update of the queries of Cards"
-        (let [count! #(dependency-statement-count! :model/Card
-                                                   (constantly {:dataset_query (table-query :venues)})
-                                                   %
-                                                   (fn [ids]
-                                                     (card/update-cards! (mapv (fn [id] {:id id :dataset_query (lib/limit (table-query :venues) 1)}) ids))))]
-          (count! 1)
-          (is (= (count! 2) (count! 6)))))
-      (testing "an insert of series of dashcards, which reads the Dashboard of each dashcard"
-        (let [count! #(dependency-statement-count! :model/DashboardCard
-                                                   (constantly {:dashboard_id dashboard-id :card_id card-id})
-                                                   %
-                                                   (fn [ids]
-                                                     (t2/insert! :model/DashboardCardSeries
-                                                                 (for [id ids]
-                                                                   {:dashboardcard_id id :card_id card-id :position 0}))))]
-          (count! 1)
-          (is (= (count! 2) (count! 6))))))))
+        (let [indexes (search.index/indexes-handle)]
+          (mc/with-bindings {indexes @indexes}
+            (card-update-statement-count! 1)
+            ;; Keep the warmed index tables, but don't refresh their metadata on a timer during the count.
+            (mc/swap! indexes update-vals #(assoc % :next-sync-at Long/MAX_VALUE))
+            (let [two (card-update-statement-count! 2)
+                  six (card-update-statement-count! 6)]
+              (is (every? pos? [two six]) "The dependency consumer marks Cards at both batch sizes")
+              (is (= two six))))))
+      (testing "an update of the series of the dashcards of 2 or 6 Dashboards"
+        (let [indexes (search.index/indexes-handle)]
+          (mc/with-bindings {indexes @indexes}
+            (let [count! #(dependency-statement-count!
+                           :model/Dashboard
+                           (constantly {})
+                           %
+                           (fn [ids]
+                             (let [dashcard-ids (t2/insert-returning-pks!
+                                                 :model/DashboardCard
+                                                 (for [id ids]
+                                                   (merge (mt/with-temp-defaults :model/DashboardCard)
+                                                          {:dashboard_id id :card_id card-id})))]
+                               (dashboard/update-dashcards! (mapv (fn [id] {:id id :series [card-id]}) dashcard-ids)))))]
+              (count! 1)
+              ;; Keep the warmed index tables, but don't refresh their metadata on a timer during the count.
+              (mc/swap! indexes update-vals #(assoc % :next-sync-at Long/MAX_VALUE))
+              (let [two (count! 2)
+                    six (count! 6)]
+                (is (every? pos? [two six]) "The dependency consumer marks Dashboards at both batch sizes")
+                (is (= two six))))))))))
 
 (deftest mark-rows-across-partitions-test
   (testing "an event with more rows than one batch has every batch marked, and the jobs triggered once"
