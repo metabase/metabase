@@ -58,6 +58,7 @@
  [mdb.connection-pool-setup
   application-db-max-pool-size
   c3p0-pool-monitor
+  destroy-pools!
   recent-activity?
   single-connection-pool-data-source]
  [mdb.data-source

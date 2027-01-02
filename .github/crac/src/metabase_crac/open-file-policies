@@ -1,0 +1,12 @@
+# What the JVM does with open files at a checkpoint. A file that no rule matches fails the checkpoint.
+# The format is at https://docs.azul.com/crac/usage/fd-policies
+#
+# Java2D holds the font files that it read last open. It opens one again when it finds it closed.
+type: file
+path: **/*.{ttf,TTF,otf,OTF,ttc,TTC,pfb,PFB}
+action: close
+---
+# a font that did not come from a file, such as one in the uberjar
+type: file
+path: **/+~JF*.tmp
+action: close

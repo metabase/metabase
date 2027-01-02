@@ -84,3 +84,17 @@
     (.shutdownNow ^ExecutorService executor)
     (is (true? (deref interrupted 5000 :not-interrupted))
         "the task's own thread is interrupted with the executor's")))
+
+(deftest await-idle-test
+  (let [release (promise)
+        ran     (atom [])]
+    (quick-task/submit-task! (fn []
+                               (deref release 60000 nil)
+                               (quick-task/submit-task! #(swap! ran conj :submitted-by-a-task))
+                               (swap! ran conj :first)))
+    (quick-task/submit-task! #(swap! ran conj :second))
+    (is (false? (quick-task/await-idle 20))
+        "a task is still running")
+    (deliver release true)
+    (is (true? (quick-task/await-idle 60000)))
+    (is (= [:first :second :submitted-by-a-task] @ran))))

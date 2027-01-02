@@ -1014,6 +1014,36 @@
                      (dispatch-fn {:id 5 :payload_type :notification/testing :test-value "E"})))
               (is (= 0 (notification.send/queue-size queue))))))))))
 
+(deftest dispatcher-is-idle-once-everything-is-sent-test
+  (testing "a dispatcher is idle when it has sent everything, counting replaced and failed notifications as finished"
+    (let [release    (java.util.concurrent.CountDownLatch. 1)
+          sent       (atom [])
+          queue      (#'notification.send/create-dedup-priority-queue)
+          dispatcher (#'notification.send/create-notification-dispatcher 1 queue)
+          dispatch!  #((:dispatch-fn dispatcher) {:id %1 :payload_type :notification/testing :test-value %2})
+          idle?      (:idle?-fn dispatcher)]
+      ;; the worker threads do not have this thread's bindings
+      #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+      (with-redefs [notification.send/send-notification-sync! (fn [{:keys [test-value]}]
+                                                                (.await release)
+                                                                (swap! sent conj test-value)
+                                                                (when (= "fails" test-value)
+                                                                  (throw (ex-info "Cannot send" {}))))]
+        (try
+          (is (true? (idle?)))
+          (dispatch! 1 "first")
+          (is (= 0 (u/poll {:thunk #(notification.send/queue-size queue), :done? zero?, :timeout-ms 5000, :interval-ms 5})))
+          (testing "the queue is empty, but one is still being sent"
+            (is (false? (idle?))))
+          (dispatch! 2 "replaced")
+          (dispatch! 2 "fails")
+          (.countDown release)
+          (is (true? (u/poll {:thunk idle?, :done? true?, :timeout-ms 5000, :interval-ms 5})))
+          (is (= ["first" "fails"] @sent))
+          (finally
+            (.countDown release)
+            (shutdown-dispatcher! dispatcher 1000)))))))
+
 (defn- products-by-category-query
   "The number of products per category, which renders as a bar chart."
   []

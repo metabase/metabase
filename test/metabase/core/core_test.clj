@@ -5,9 +5,14 @@
    [metabase.config.core :as config]
    [metabase.core.core :as core]
    [metabase.global-system.system :as global-system]
+   [metabase.mq.core :as mq]
+   [metabase.notification.core :as notification]
    [metabase.sample-data.impl :as sample-data.impl]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.sync.core :as sync]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2]))
 
 (deftest reconcile-sample-database-migrates-stale-engine-test
@@ -80,6 +85,71 @@
 (deftest system-dependencies-have-no-cycle-test
   (testing "the halt's dependencies form a graph a halt accepts"
     (is (some? (#'global-system/dependency-graph @#'core/system-dependencies)))))
+
+(deftest suspend-order-test
+  (testing "a suspend stops the web server before all it uses, and the app DB after everything"
+    (let [boot-order [:metabase.server.instance/server
+                      :metabase.analytics.prometheus/system
+                      :metabase.task.impl/scheduler
+                      :metabase.driver.sql-jdbc.connection/pools
+                      :metabase.queue-listener.core/listeners
+                      ;; it starts first, but the order must not depend on that
+                      :metabase.app-db.connection/application-db]]
+      ;; private registry of the shared JVM's components
+      #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
+      (with-redefs [global-system/start-order (atom boot-order)]
+        (is (= [:metabase.server.instance/server
+                :metabase.task.impl/scheduler
+                :metabase.queue-listener.core/listeners
+                :metabase.driver.sql-jdbc.connection/pools
+                :metabase.analytics.prometheus/system
+                :metabase.app-db.connection/application-db]
+               (#'global-system/stop-order (#'global-system/dependency-graph @#'core/system-dependencies)
+                                           (into {} (map (juxt identity #(hash-map :handle %))) boot-order))))))))
+
+(deftest refused-suspend-leaves-the-scheduler-running-test
+  (testing "a suspend that the global system refuses does not put the scheduler in standby"
+    (let [standby? (atom false)]
+      (mt/with-dynamic-fn-redefs [global-system/check-can-suspend! #(throw (ex-info "refused" {}))
+                                  task/standby-scheduler!          #(reset! standby? true)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"refused" (core/suspend!)))
+        (is (false? @standby?))))))
+
+(deftest suspend-refused-while-work-is-unfinished-test
+  (testing "a suspend throws, and leaves everything running, when work is not finished in time"
+    (doseq [[what unfinished] {"running scheduled jobs"    #'task/await-running-jobs
+                               "syncing databases"         #'quick-task/await-idle
+                               "sending notifications"     #'notification/await-idle
+                               "handling queued messages"  #'mq/await-idle!
+                               "updating the search index" #'search.ingestion/await-pending-updates!}]
+      (testing what
+        (let [calls     (atom [])
+              finished? (fn [await-var] (constantly (not= unfinished await-var)))]
+          (mt/with-dynamic-fn-redefs [global-system/check-can-suspend! (constantly nil)
+                                      global-system/suspend!           (fn [_] (swap! calls conj :suspend))
+                                      task/standby-scheduler!          #(swap! calls conj :standby)
+                                      task/start-scheduler!            #(swap! calls conj :start)
+                                      task/await-running-jobs          (finished? #'task/await-running-jobs)
+                                      quick-task/await-idle            (finished? #'quick-task/await-idle)
+                                      notification/await-idle          (finished? #'notification/await-idle)
+                                      mq/await-idle!                   (finished? #'mq/await-idle!)
+                                      search.ingestion/await-pending-updates!
+                                      (finished? #'search.ingestion/await-pending-updates!)]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern (str what " did not finish"))
+                                  (core/suspend!)))
+            (is (= [:standby :start] @calls))))))))
+
+(deftest work-that-hangs-is-given-up-test
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"writing batches did not finish within 10 ms"
+                        (#'core/finish-in-time! "writing batches" 10 #(deref (promise))))))
+
+(deftest shutdown-while-suspended-test
+  (testing "a shutdown of a suspended Metabase runs no steps, since they need what the suspend stopped"
+    (let [ran (atom [])]
+      (mt/with-dynamic-fn-redefs [global-system/suspended? (constantly true)
+                                  core/shutdown-steps      (constantly [["step" #(swap! ran conj :step)]])]
+        (#'core/destroy!)
+        (is (= [] @ran))))))
 
 (deftest reconcile-sample-database-keeps-deleted-database-deleted-test
   (testing "On an existing install with no sample database the bundled one is not added back"
