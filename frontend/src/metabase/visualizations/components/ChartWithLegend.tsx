@@ -80,6 +80,8 @@ const ChartWithLegendInner = ({
     }
   }, [height, width]);
 
+  const isChartCentered = !isDashboard && !isDocument && !isMetricsViewer;
+
   const layout = useMemo(
     () =>
       getChartLayout({
@@ -89,6 +91,7 @@ const ChartWithLegendInner = ({
         gridSize,
         aspectRatio,
         legendTitles,
+        isChartCentered,
       }),
     [
       legendPosition,
@@ -97,6 +100,7 @@ const ChartWithLegendInner = ({
       gridSize,
       aspectRatio,
       legendTitles,
+      isChartCentered,
     ],
   );
 
@@ -153,10 +157,7 @@ const ChartWithLegendInner = ({
       {legend && (
         <div
           className={cx(styles.LegendSpacer)}
-          // don't center the chart on dashboards
-          style={
-            isDashboard || isDocument || isMetricsViewer ? { flexBasis: 0 } : {}
-          }
+          style={isChartCentered ? {} : { flexBasis: 0 }}
           data-testid="chart-legend-spacer"
         >
           {legend}
