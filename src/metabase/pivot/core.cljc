@@ -21,9 +21,17 @@
   Does nothing in CLJS."
   [x]
   #?(:cljs x
-     :clj (cond (integer? x) (int x) ;; Handles BigInteger
-                (decimal? x) (double x) ;; Handles BigDecimal
-                :else x)))
+     :clj (cond
+            (integer? x) (int x) ;; Handles BigInteger
+
+            (decimal? x)
+            (let [d (double x)]
+              (if (and (Double/isFinite d) (= x (bigdec d)))
+                d
+                ;; Keep distinct exact decimal keys distinct, while canonicalizing equivalent scales.
+                (.stripTrailingZeros ^BigDecimal x)))
+
+            :else x)))
 
 (defn- ensure-is-int
   "Convert a clojure value that may not be a type bitwise operations can use into one it can. Or throw an
@@ -208,6 +216,15 @@
 
 #?(:clj (def ^:private collator (Collator/getInstance)))
 
+(defn- compare-pivot-values
+  [a b]
+  ;; Comparing a BigDecimal with a double directly can round away the difference between two distinct groups.
+  #?(:clj (cond
+            (and (decimal? a) (float? b) (Double/isFinite (double b))) (compare a (bigdec b))
+            (and (float? a) (decimal? b) (Double/isFinite (double a))) (compare (bigdec a) b)
+            :else (compare a b))
+     :cljs (compare a b)))
+
 (defn- compare-fn
   [sort-order]
   (let [locale-compare
@@ -220,7 +237,7 @@
             #?(:clj (.compare ^Collator collator (str a) (str b))
                :cljs (.localeCompare (str a) (str b)))
             :else
-            (compare a b)))]
+            (compare-pivot-values a b)))]
     (case (keyword sort-order)
       :ascending  locale-compare
       :descending #(locale-compare %2 %1)

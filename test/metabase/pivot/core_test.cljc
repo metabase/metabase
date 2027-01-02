@@ -119,7 +119,11 @@
        (is (= java.lang.Integer (type (@#'pivot/ensure-consistent-type 3N))))
        (is (= java.lang.Integer (type (@#'pivot/ensure-consistent-type (BigInteger. "3")))))
        (is (= java.lang.Double (type (@#'pivot/ensure-consistent-type 3.0))))
-       (is (= java.lang.Double (type (@#'pivot/ensure-consistent-type 3.0M)))))
+       (is (= java.lang.Double (type (@#'pivot/ensure-consistent-type 3.0M))))
+       (is (= 0.1 (@#'pivot/ensure-consistent-type 0.100M)))
+       (is (= 0.10000000000000001M (@#'pivot/ensure-consistent-type 0.10000000000000001M)))
+       (is (= (@#'pivot/ensure-consistent-type 0.100000000000000010M)
+              (@#'pivot/ensure-consistent-type 0.10000000000000001M))))
      :cljs
      (testing "Does nothing on CLJS (intentional! values are already normalized)"
        (is (= js/Number (type (@#'pivot/ensure-consistent-type 3))))
