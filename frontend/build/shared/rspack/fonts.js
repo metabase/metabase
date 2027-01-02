@@ -1,6 +1,8 @@
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
+/** @type {{ convert: (font: Buffer, format: string) => Promise<Buffer> }} */
 const fontverter = require("fontverter");
 
 // --- How each face is split -------------------------------------------------
@@ -21,6 +23,7 @@ const fontverter = require("fontverter");
 // Two chunks rather than Google's seven. Measured across Noto Sans, Inter,
 // Roboto and PT Sans, a third cost 19-52 kB more for a latin page 28 bytes
 // smaller, and folding latin-ext into the first more than doubled it.
+/** @type {[number, number][]} */
 const LATIN_RANGES = [
   [0x20, 0xff],
   [0x131, 0x131],
@@ -80,16 +83,28 @@ const SUBSET_OPTIONS = {
   notdefOutline: true,
 };
 
-/** Cuts a face down to `characters`, the way the build does. */
-const subsetFace = async (buf, characters, options = SUBSET_OPTIONS) =>
-  (await import("subset-font")).default(buf, characters, options);
+/**
+ * Cuts a face down to `characters`, the way the build does.
+ * @param {Buffer} buf
+ * @param {string} characters
+ * @param {typeof SUBSET_OPTIONS} options
+ * @returns {Promise<Buffer>}
+ */
+const subsetFace = async (buf, characters, options = SUBSET_OPTIONS) => {
+  /** @type {(font: Buffer, text: string, options: typeof SUBSET_OPTIONS) => Promise<Buffer>} */
+  const subsetFont = (await import("subset-font")).default;
+  return subsetFont(buf, characters, options);
+};
 
 const LAST_CODEPOINT = 0x10ffff;
 
 /** Everything the latin set leaves out, so the two together cover the plane. */
 const REST_RANGES = (() => {
+  /** @type {[number, number][]} */
   const ranges = [];
+  /** @type {number | null} */
   let from = null;
+  /** @type {Set<number>} */
   const claimed = new Set();
   for (const [low, high] of LATIN_RANGES) {
     for (let codePoint = low; codePoint <= high; codePoint++) {
@@ -111,12 +126,14 @@ const REST_RANGES = (() => {
   return ranges;
 })();
 
+/** @param {number} codePoint */
 const hex = (codePoint) => codePoint.toString(16).toUpperCase();
 
 // CSS writes `U+` once at the start of a range and never on its end, so a range
 // reads `U+20-FF`. A browser drops a `unicode-range` it cannot parse, and the
 // face then matches every codepoint, which makes every page fetch every chunk
 // of the family it uses.
+/** @param {[number, number][]} ranges */
 const unicodeRange = (ranges) =>
   ranges
     .map(([from, to]) =>
@@ -124,7 +141,10 @@ const unicodeRange = (ranges) =>
     )
     .join(", ");
 
-/** Every codepoint in the ranges, as a string for the subsetter. */
+/**
+ * Every codepoint in the ranges, as a string for the subsetter.
+ * @param {[number, number][]} ranges
+ */
 const characters = (ranges) => {
   let out = "";
   for (const [from, to] of ranges) {
@@ -140,8 +160,12 @@ const characters = (ranges) => {
 };
 
 // The rest set spans a million codepoints and every face asks for it.
+/** @type {string | undefined} */
 let latin;
+/** @type {string | undefined} */
 let rest;
+const latinCharacters = () => (latin ??= characters(LATIN_RANGES));
+const restCharacters = () => (rest ??= characters(REST_RANGES));
 
 // --- What a font says about itself ------------------------------------------
 
@@ -151,6 +175,10 @@ const POSTSCRIPT_NAME = 6;
 
 const WINDOWS_PLATFORM = 3;
 
+/**
+ * @param {Buffer} sfnt
+ * @param {string} tag
+ */
 const tableOffset = (sfnt, tag) => {
   const count = sfnt.readUInt16BE(4);
   for (let i = 0; i < count; i++) {
@@ -162,15 +190,17 @@ const tableOffset = (sfnt, tag) => {
   return null;
 };
 
+/** @param {Buffer} sfnt */
 const readNames = (sfnt) => {
+  /** @type {Partial<Record<number, string>>} */
+  const names = {};
   const offset = tableOffset(sfnt, "name");
   if (offset === null) {
-    return {};
+    return names;
   }
   const table = sfnt.subarray(offset);
   const count = table.readUInt16BE(2);
   const storage = table.readUInt16BE(4);
-  const names = {};
   for (let i = 0; i < count; i++) {
     const record = 6 + i * 12;
     // A Macintosh record may hold UTF-16 while declaring a single-byte
@@ -198,8 +228,10 @@ const readFontMetadata = async (font) => {
   const sfnt = await fontverter.convert(font, "truetype");
   const names = readNames(sfnt);
   return {
-    weight: sfnt.readUInt16BE(tableOffset(sfnt, "OS/2") + 4),
-    localNames: [names[FULL_NAME], names[POSTSCRIPT_NAME]].filter(Boolean),
+    weight: sfnt.readUInt16BE((tableOffset(sfnt, "OS/2") ?? 0) + 4),
+    localNames: [names[FULL_NAME] ?? "", names[POSTSCRIPT_NAME] ?? ""].filter(
+      Boolean,
+    ),
   };
 };
 
@@ -212,22 +244,33 @@ const FORMATS = { woff2: "woff2", woff: "woff", ttf: "truetype" };
 // and a `ttf` beside its `woff2`. Both are cut from the same chunk, so they
 // cover exactly what the `woff2` covers. Every other family declares only the
 // format its source is in.
+/** @type {(keyof typeof FORMATS)[]} */
 const FALLBACK_FORMATS = ["woff", "ttf"];
 
 // The default font is on the critical path of every page, so `swap` there
 // would flash a fallback on each load.
 const DEFAULT_FAMILY = "Lato";
 
-/** The extra container formats a family's chunks are also written in. */
+/**
+ * The extra container formats a family's chunks are also written in.
+ * @param {string} directory
+ */
 const fallbackFormatsFor = (directory) =>
   directory.replace(/_/g, " ") === DEFAULT_FAMILY ? FALLBACK_FORMATS : [];
 
-/** Re-wraps a chunk in another container format, leaving the glyphs alone. */
+/**
+ * Re-wraps a chunk in another container format, leaving the glyphs alone.
+ * @param {Buffer} chunk
+ * @param {string} extension
+ * @returns {Promise<Buffer>}
+ */
 const convertFace = (chunk, extension) =>
   fontverter.convert(chunk, extension === "ttf" ? "truetype" : extension);
 
+/** @param {string} family */
 const quoted = (family) => (family.includes(" ") ? `"${family}"` : family);
 
+/** @param {{ directory: string, family: string, stem: string, weight: number, localNames: string[] }} metadata */
 const face = ({ directory, family, stem, weight, localNames }) =>
   [
     "@font-face {",
@@ -245,6 +288,7 @@ const face = ({ directory, family, stem, weight, localNames }) =>
     .filter((line) => line !== null)
     .join("\n");
 
+/** @param {string} fontsDir */
 const familiesIn = (fontsDir) =>
   fs
     .readdirSync(fontsDir, { withFileTypes: true })
@@ -266,25 +310,99 @@ const familiesIn = (fontsDir) =>
  * @param {(file: string) => void} onRead called with every file consulted
  */
 const buildFontFaces = async (fontsDir, onRead) => {
+  /** @type {string[]} */
   const blocks = [];
-  for (const directory of familiesIn(fontsDir)) {
+  for (const file of bundledFontFiles(fontsDir)) {
+    const directory = path.dirname(file);
     const family = directory.replace(/_/g, " ");
-    const woff2s = fs
-      .readdirSync(path.join(fontsDir, directory))
-      .filter((f) => f.endsWith(".woff2"))
-      .sort();
-    for (const file of woff2s) {
-      const stem = path.basename(file, ".woff2");
-      const source = path.join(fontsDir, directory, file);
-      onRead(source);
-      const { weight, localNames } = await readFontMetadata(
-        fs.readFileSync(source),
-      );
-      blocks.push(face({ directory, family, stem, weight, localNames }));
-    }
+    const stem = path.basename(file, ".woff2");
+    const source = path.join(fontsDir, file);
+    onRead(source);
+    const { weight, localNames } = await readFontMetadata(
+      fs.readFileSync(source),
+    );
+    blocks.push(face({ directory, family, stem, weight, localNames }));
   }
   return blocks.join("\n\n") + "\n";
 };
+
+/** @param {string} fontsDir */
+const bundledFontFiles = (fontsDir) =>
+  familiesIn(fontsDir).flatMap((directory) =>
+    fs
+      .readdirSync(path.join(fontsDir, directory))
+      .filter((file) => file.endsWith(".woff2"))
+      .sort()
+      .map((file) => path.join(directory, file)),
+  );
+
+const LATIN_UNICODE_RANGE = unicodeRange(LATIN_RANGES);
+const REST_UNICODE_RANGE = unicodeRange(REST_RANGES);
+/** @type {readonly ["latin", "rest"]} */
+const CHUNK_NAMES = ["latin", "rest"];
+
+// Hash the subsetter itself so patched and unpatched copies use different keys.
+const RECIPE = crypto
+  .createHash("sha1")
+  .update(
+    JSON.stringify([
+      FORMATS,
+      LATIN_UNICODE_RANGE,
+      REST_UNICODE_RANGE,
+      SUBSET_OPTIONS,
+    ]),
+  )
+  .update(fs.readFileSync(require.resolve("subset-font")))
+  .digest("hex");
+
+/**
+ * @param {string} file
+ * @param {Buffer} font
+ */
+function fontChunkPaths(file, font) {
+  const key = crypto
+    .createHash("sha1")
+    .update(font)
+    .update(RECIPE)
+    .digest("hex")
+    .slice(0, 12);
+  const stem = file.slice(0, -".woff2".length);
+  return CHUNK_NAMES.map((name) => ({
+    name,
+    relativePath: `${stem}.${key}.${name}.woff2`,
+  }));
+}
+
+/**
+ * @param {Buffer} font
+ * @param {(typeof CHUNK_NAMES)[number]} name
+ * @param {string} directory
+ */
+async function generateFontChunk(font, name, directory) {
+  const text = name === "latin" ? latinCharacters() : restCharacters();
+  const subset = await subsetFace(font, text);
+  /** @type {{extension: string, contents: Buffer}[]} */
+  const files = [];
+  for (const extension of fallbackFormatsFor(directory)) {
+    files.push({ extension, contents: await convertFace(subset, extension) });
+  }
+  return [...files, { extension: "woff2", contents: subset }];
+}
+
+/**
+ * @param {string} chunkPath
+ * @param {{extension: string, contents: Uint8Array}[]} files
+ */
+function writeFontChunk(chunkPath, files) {
+  fs.mkdirSync(path.dirname(chunkPath), { recursive: true });
+  // The woff2 is the cache marker, so publish it after the fallback formats.
+  for (const { extension, contents } of files) {
+    const target = chunkPath.replace(/woff2$/, extension);
+    const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    fs.writeFileSync(tmp, contents);
+    fs.renameSync(tmp, target);
+  }
+}
 
 // --- Where the emitted files land -------------------------------------------
 
@@ -316,6 +434,10 @@ const fontAssetName = (pathData, prefix) => {
 // --- Wiring every bundler needs ---------------------------------------------
 
 const ROOT = path.resolve(__dirname, "../../../..");
+const FONT_SUBSET_OPTIONS = {
+  fontsDir: path.join(ROOT, "frontend/fonts"),
+  outputDir: path.join(ROOT, "node_modules/.cache/font-subsets"),
+};
 
 /**
  * Where `import "fonts.css"` lands. No such file exists: the loader below supplies every rule, so
@@ -345,8 +467,7 @@ const fontFacesRule = (loaderOptions = {}) => ({
     {
       loader: require.resolve("./loaders/font-subset-loader"),
       options: {
-        fontsDir: path.join(ROOT, "frontend/fonts"),
-        outputDir: path.join(ROOT, "node_modules/.cache/font-subsets"),
+        ...FONT_SUBSET_OPTIONS,
         ...loaderOptions,
       },
     },
@@ -359,15 +480,19 @@ module.exports = {
   FONT_FACES_RULE,
   FORMATS,
   FONT_FACES_VIRTUAL_MODULE,
-  LATIN_UNICODE_RANGE: unicodeRange(LATIN_RANGES),
+  FONT_SUBSET_OPTIONS,
+  LATIN_UNICODE_RANGE,
+  REST_UNICODE_RANGE,
   SUBSET_OPTIONS,
-  REST_UNICODE_RANGE: unicodeRange(REST_RANGES),
   fontFacesRule,
-  latinCharacters: () => (latin ??= characters(LATIN_RANGES)),
-  restCharacters: () => (rest ??= characters(REST_RANGES)),
-  buildFontFaces,
+  latinCharacters,
+  restCharacters,
   subsetFace,
-  convertFace,
+  buildFontFaces,
+  bundledFontFiles,
+  fontChunkPaths,
+  generateFontChunk,
+  writeFontChunk,
   fallbackFormatsFor,
   fontAssetName,
 };
