@@ -30,7 +30,10 @@ function isGlobalEventTarget(target: unknown): boolean {
   return target instanceof Document || target instanceof Window;
 }
 
-export function addEventListenerDistortion(errorPrefix: string) {
+export function addEventListenerDistortion(
+  errorPrefix: string,
+  blockedEventTypes: ReadonlySet<string> = GLOBAL_BLOCKED_EVENT_TYPES,
+) {
   return function addEventListener(
     this: EventTarget,
     type: string,
@@ -40,7 +43,7 @@ export function addEventListenerDistortion(errorPrefix: string) {
     const eventType = coerceToString(type);
     if (
       isGlobalEventTarget(this) &&
-      GLOBAL_BLOCKED_EVENT_TYPES.has(eventType.toLowerCase())
+      blockedEventTypes.has(eventType.toLowerCase())
     ) {
       throw new Error(
         `[${errorPrefix}] blocked addEventListener for global event type: ${eventType}`,

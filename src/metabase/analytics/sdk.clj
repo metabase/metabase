@@ -234,12 +234,13 @@
   (contains? embedding-clients client))
 
 (def ^:private embedding-route-mapping
-  [["/api/public/"        "public"]
-   ["/api/embed/"         "guest-embed"]
+  [["/api/public/"                     "public"]
+   ["/api/embed/"                      "guest-embed"]
+   ["/api/ee/custom-viz-plugin/guest/" "guest-embed"]
    ;; preview_embed is guest-embed; the "-preview" suffix is appended separately
    ;; when X-Metabase-Embedded-Preview: true (see embedding-mw below).
-   ["/api/preview_embed/" "guest-embed"]
-   ["/api/metabot/"       "metabot"]])
+   ["/api/preview_embed/"              "guest-embed"]
+   ["/api/metabot/"                    "metabot"]])
 
 (defn embedding-route
   "Returns the route surface string for a URI, or nil if no route matches."

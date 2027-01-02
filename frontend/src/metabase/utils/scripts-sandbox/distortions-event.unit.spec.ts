@@ -130,6 +130,23 @@ describe("scripts-sandbox global event-handler setter distortions", () => {
 describe("addEventListenerDistortion", () => {
   const addEventListener = addEventListenerDistortion("plugin 1");
 
+  it("blocks the extra event types a caller passes, and still allows others", () => {
+    const addEventListenerWithExtra = addEventListenerDistortion(
+      "plugin 1",
+      new Set([...GLOBAL_BLOCKED_EVENT_TYPES, "message"]),
+    );
+
+    expect(() =>
+      addEventListenerWithExtra.call(document, "message", () => {}),
+    ).toThrow(/blocked addEventListener for global event type: message/);
+
+    const listener = jest.fn();
+    addEventListenerWithExtra.call(document, "click", listener);
+    document.dispatchEvent(new Event("click"));
+    expect(listener).toHaveBeenCalledTimes(1);
+    document.removeEventListener("click", listener);
+  });
+
   it("blocks a global blocked event type supplied as a non-string", () => {
     const type = { toString: () => "keydown" };
 

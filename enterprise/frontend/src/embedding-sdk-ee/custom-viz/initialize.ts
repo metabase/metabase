@@ -8,6 +8,7 @@ import {
 import { api } from "metabase/api/client";
 import type { IconData } from "metabase/common/utils/icon";
 import { isEmbeddingEajs } from "metabase/embedding-sdk/config";
+import { useEmbeddingEntityContext } from "metabase/embedding/context";
 import {
   type LoadCustomVizPluginForDisplayResult,
   PLUGIN_CUSTOM_VIZ,
@@ -25,6 +26,7 @@ import type {
   CustomVizPluginRuntime,
   VisualizationDisplay,
 } from "metabase-types/api";
+import type { EntityToken } from "metabase-types/api/entity";
 import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
 import { CustomVizSettingWidget } from "../../metabase-enterprise/custom_viz/components/CustomVizSettingWidget";
@@ -180,6 +182,7 @@ export function initializeSdkCustomVizPlugin() {
     loadCustomVizPluginForDisplay: async (
       dispatch: DispatchFn,
       display: string,
+      guestToken?: EntityToken | null,
     ): Promise<LoadCustomVizPluginForDisplayResult> => {
       if (!isCustomVizAllowed(display, getAllowlist())) {
         return { status: "unavailable" };
@@ -187,6 +190,7 @@ export function initializeSdkCustomVizPlugin() {
       return eeLoadCustomVizPluginForDisplay(dispatch, display, {
         sandboxMode: getSdkSandboxMode(getSandboxUrl()),
         onMessage: logUnavailableCustomVizMessage,
+        guestToken,
       });
     },
 
@@ -224,7 +228,11 @@ export function initializeSdkCustomVizPlugin() {
 
     useCustomVizPlugins: (opts?: { enabled?: boolean }) => {
       const allowlist = useAllowlist();
-      const result = eeUseCustomVizPlugins(opts);
+      const { token } = useEmbeddingEntityContext();
+      const result = eeUseCustomVizPlugins({
+        ...opts,
+        enabled: opts?.enabled !== false && (!token || allowlist.length > 0),
+      });
       // Key on the allowlist contents, not the array identity: the host may
       // pass a new (inline) array on every render.
       const allowlistKey = JSON.stringify(allowlist);
@@ -242,7 +250,9 @@ export function initializeSdkCustomVizPlugin() {
 
       // Warn the developers of the host app if they're passing a custom viz that we haven't found in the instance
       useEffect(() => {
-        if (result.isLoading || !result.plugins) {
+        // A guest only gets the plugins of its own question or dashboard, so a
+        // missing one says nothing about what is installed.
+        if (result.isLoading || !result.plugins || token) {
           return;
         }
         const installed: string[] = result.plugins.map((p) =>
@@ -252,7 +262,7 @@ export function initializeSdkCustomVizPlugin() {
           .filter((name) => !installed.includes(name))
           .forEach(warnUnknownCustomViz);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- allowlistKey stands in for `allowlist`
-      }, [result.plugins, result.isLoading, allowlistKey]);
+      }, [result.plugins, result.isLoading, allowlistKey, token]);
 
       return { ...result, plugins };
     },
@@ -261,7 +271,9 @@ export function initializeSdkCustomVizPlugin() {
       const [blobs, setBlobs] = useState(new Map<CustomVizPluginId, string>());
       const allowlist = useAllowlist();
 
-      const { plugins, isLoading } = useCustomVizPlugins();
+      const { token } = useEmbeddingEntityContext();
+      // guests don't get plugin icons
+      const { plugins, isLoading } = useCustomVizPlugins({ enabled: !token });
 
       const allowlistKey = JSON.stringify(allowlist); // stable reference as the array can be a new one on every render
 
