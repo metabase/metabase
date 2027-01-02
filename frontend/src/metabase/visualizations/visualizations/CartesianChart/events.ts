@@ -822,9 +822,17 @@ export const getStackedTooltipModel = (
     stackSeriesRowsBySign["+"].total > 0 &&
     stackSeriesRowsBySign["-"].total < 0;
 
+  // A normalized stack divides each value by the sum of the absolute values,
+  // so the percentages match the bars. Other stacks show each value's share of
+  // the total for its sign.
+  const isNormalized = settings["stackable.stack_type"] === "normalized";
+  const absoluteTotal =
+    stackSeriesRowsBySign["+"].total - stackSeriesRowsBySign["-"].total;
+
   const formattedSeriesRows: EChartsTooltipRow[] = signs
     .map((sign) => {
       const slice = stackSeriesRowsBySign[sign];
+      const percentTotal = isNormalized ? absoluteTotal : slice.total;
       return [
         ...slice.series
           .filter((row) => row.value != null)
@@ -838,8 +846,8 @@ export const getStackedTooltipModel = (
               values: [
                 formatter(tooltipRow.value),
                 formatPercent(
-                  slice.total
-                    ? (getPercent(slice.total, tooltipRow.value) ?? 0)
+                  percentTotal
+                    ? (getPercent(percentTotal, tooltipRow.value) ?? 0)
                     : 0,
                 ),
               ],

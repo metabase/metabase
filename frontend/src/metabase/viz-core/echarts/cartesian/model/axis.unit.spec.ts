@@ -21,6 +21,7 @@ import {
   getXAxisDateRangeFromSortedXAxisValues,
   getXAxisModel,
   getYAxesModels,
+  getYAxisExtent,
 } from "./axis";
 import { isTimeSeriesAxis } from "./guards";
 import type {
@@ -336,5 +337,35 @@ describe("getYAxesModels", () => {
 
     expect(checkNotNull(leftAxisModel).label).toBeUndefined();
     expect(checkNotNull(rightAxisModel).label).toBeUndefined();
+  });
+});
+
+// https://github.com/metabase/metabase/issues/90891
+describe("getYAxisExtent for normalized stacks", () => {
+  const stackModels = [
+    {
+      seriesKeys: ["a", "b", "c"],
+      display: "bar" as const,
+      axis: "left" as const,
+    },
+  ];
+
+  it("spans 0 to 100% when every value is positive", () => {
+    const dataset: ChartDataset = [
+      { [X_AXIS_DATA_KEY]: "x", a: 0.5, b: 0.3, c: 0.2 },
+    ];
+    expect(
+      getYAxisExtent(["a", "b", "c"], stackModels, dataset, "normalized"),
+    ).toEqual([0, 1]);
+  });
+
+  it("goes below zero when a stack has negative values", () => {
+    const dataset: ChartDataset = [
+      { [X_AXIS_DATA_KEY]: "x", a: 0.25, b: 0.25, c: -0.5 },
+      { [X_AXIS_DATA_KEY]: "y", a: 0.5, b: 0.3, c: 0.2 },
+    ];
+    expect(
+      getYAxisExtent(["a", "b", "c"], stackModels, dataset, "normalized"),
+    ).toEqual([-0.5, 1]);
   });
 });

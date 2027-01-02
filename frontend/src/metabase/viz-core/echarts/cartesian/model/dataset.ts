@@ -250,6 +250,9 @@ const getNumberOrZero = (value: RowValue): number =>
 export const computeTotal = (datum: Datum, keys: DataKey[]): number =>
   keys.reduce((total, key) => total + getNumberOrZero(datum[key]), 0);
 
+const computeAbsoluteTotal = (datum: Datum, keys: DataKey[]): number =>
+  keys.reduce((total, key) => total + Math.abs(getNumberOrZero(datum[key])), 0);
+
 export const getNormalizedDatasetTransform = (
   stackModels: StackModel[],
 ): TransformFn => {
@@ -259,7 +262,11 @@ export const getNormalizedDatasetTransform = (
     };
 
     stackModels.forEach((stackModel) => {
-      const total = computeTotal(datum, stackModel.seriesKeys);
+      // Divide by the sum of the absolute values, so a stack with negative
+      // values is still 100% long in total, split above and below zero.
+      // Dividing by the plain sum flips every sign when the sum is negative
+      // and divides by zero when it is zero.
+      const total = computeAbsoluteTotal(datum, stackModel.seriesKeys);
 
       // Compute normalized values for metrics
       return stackModel.seriesKeys.reduce((acc, key) => {

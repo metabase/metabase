@@ -496,7 +496,18 @@ export function getYAxisExtent(
   }
 
   if (stackType === "normalized") {
-    return NORMALIZED_RANGE;
+    // Normalized stacks fill 0 to 100%, unless they have negative values,
+    // which go below zero.
+    const normalizedMin = Math.min(
+      0,
+      ...stackModels.map(
+        (stackModel) =>
+          calculateStackedExtent(stackModel.seriesKeys, dataset)?.[0] ?? 0,
+      ),
+    );
+    return normalizedMin < 0
+      ? [normalizedMin, NORMALIZED_RANGE[1]]
+      : NORMALIZED_RANGE;
   }
 
   const stacksExtents = stackModels.map((stackModel) =>
