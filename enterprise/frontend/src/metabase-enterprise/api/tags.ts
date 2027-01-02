@@ -65,6 +65,7 @@ export const ENTERPRISE_TAG_TYPES = [
   "ai-controls-usage-instance-limit",
   "ai-controls-usage-group-limits",
   "ai-controls-usage-tenant-limits",
+  "ai-controls-tenant-settings",
   "data-complexity-scores",
   "security-advisory",
   "security-health-check",

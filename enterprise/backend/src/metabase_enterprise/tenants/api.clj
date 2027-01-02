@@ -63,18 +63,25 @@
   (api/create-check :model/Tenant tenant)
   (create-tenant! tenant))
 
-(api.macros/defendpoint :get "/" :- [:map {:closed true} [:data [:sequential Tenant]]]
-  "Get all tenants"
+(api.macros/defendpoint :get "/" :- [:map {:closed true}
+                                     [:data   [:sequential Tenant]]
+                                     [:total  ms/IntGreaterThanOrEqualToZero]
+                                     [:limit  [:maybe ms/PositiveInt]]
+                                     [:offset [:maybe ms/IntGreaterThanOrEqualToZero]]]
+  "Get all tenants, or those whose name contains `query`, in any case. `total` counts the tenants on all pages."
   {:paging [:limit :offset]}
   [_
-   {:keys [status]} :- [:map {:closed true}
-                        [:status {:default "all"} [:enum "all" "deactivated" "active"]]]
+   {:keys [status query]} :- [:map {:closed true}
+                              [:status {:default "all"} [:enum "all" "deactivated" "active"]]
+                              [:query {:optional true} [:maybe ms/NonBlankString]]]
    _]
   (api/check-403 (tenant/current-user-reads-tenants?))
-  {:data (present-tenants
-          (tenants.db/tenants-page status
-                                   (when (request/paged?) (request/limit))
-                                   (when (request/paged?) (request/offset))))})
+  (let [limit  (when (request/paged?) (request/limit))
+        offset (when (request/paged?) (request/offset))]
+    {:data   (present-tenants (tenants.db/tenants-page status query limit offset))
+     :total  (tenants.db/tenants-count status query)
+     :limit  limit
+     :offset offset}))
 
 (def ^:private UpdateTenantArguments
   [:map {:closed true}

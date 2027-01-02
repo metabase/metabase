@@ -8,5 +8,9 @@ export const setupTenantEntpoints = (tenants: Tenant[]) => {
   tenants.forEach((tenant) =>
     fetchMock.get(`path:/api/ee/tenant/${tenant.id}`, tenant),
   );
-  fetchMock.get(/\/api\/ee\/tenant/, { data: tenants }, { name: "tenants" });
+  fetchMock.get(
+    /\/api\/ee\/tenant/,
+    { data: tenants, total: tenants.length, limit: null, offset: null },
+    { name: "tenants" },
+  );
 };

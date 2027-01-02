@@ -501,3 +501,18 @@ export type MetabotTenantLimit = {
   tenant_id: number;
   max_usage: number | null;
 };
+
+/* Metabot v3 - Tenant Settings */
+
+/** The models of a tenant, each a `connection-key/model` reference, or null when the tenant has not set it. */
+export type MetabotTenantSettings = {
+  tenant_id: number;
+  default_model: string | null;
+  mini_model: string | null;
+};
+
+export type UpdateMetabotTenantSettingsRequest = Pick<
+  MetabotTenantSettings,
+  "tenant_id"
+> &
+  Partial<Pick<MetabotTenantSettings, "default_model" | "mini_model">>;

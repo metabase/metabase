@@ -104,6 +104,7 @@
     :model/MetabotGroupLimit                 metabase-enterprise.metabot.models.metabot-group-limit
     :model/MetabotInstanceLimit              metabase-enterprise.metabot.models.metabot-instance-limit
     :model/MetabotPermissions                metabase-enterprise.metabot.models.metabot-permissions
+    :model/MetabotTenantSettings             metabase-enterprise.metabot.models.metabot-tenant-settings
     :model/MetabotPrompt                     metabase.metabot.models.metabot-prompt
     :model/MetabotPromptSnapshot             metabase.metabot.models.metabot-prompt-snapshot
     :model/ModelIndex                        metabase.indexed-entities.models.model-index

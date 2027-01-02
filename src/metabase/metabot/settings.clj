@@ -5,6 +5,7 @@
    [metabase.llm.settings :as llm.settings]
    [metabase.metabot.self.google :as google]
    [metabase.metabot.self.registry :as registry]
+   [metabase.metabot.tenant-settings :as tenant-settings]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]))
@@ -225,7 +226,7 @@
                            (pr-str model) (str/join ", " (sort allowed)))
                       {:status-code 400 :model model})))))
 
-(defn- validate-model-ref!
+(defn validate-model-ref!
   "Validate that `value` is a `connection-key/model` string with a non-blank model, plus whatever extra rules the
   named connection's provider type imposes on its models.
 
@@ -257,7 +258,9 @@
   :visibility       :settings-manager
   :export?          false
   :deprecated-name  :ee-ai-metabot-provider
-  :getter           #(llm.provider/canonical-model-ref (setting/get-value-of-type :string :llm-metabot-provider))
+  :getter           #(llm.provider/canonical-model-ref
+                      (or (:default_model (tenant-settings/current-tenant-settings))
+                          (setting/get-value-of-type :string :llm-metabot-provider)))
   :setter           (fn [new-value]
                       (when new-value
                         (validate-model-ref! new-value))
@@ -287,11 +290,18 @@
   "Quick background tasks — naming a conversation, and whatever short, high-volume calls come next — do not need the
   model Metabot chats on, so with nothing stored this resolves to the fastest model the
   connection [[llm-metabot-provider]] names was listed as serving. Connections with no such model fall through to
-  the Metabot model itself, so this always names a model as long as Metabot does."
+  the Metabot model itself, so this always names a model as long as Metabot does.
+
+  The mini model of the current user's tenant comes first. A tenant with only a Metabot model of its own gets the
+  mini model of that model's connection, never the explicit one of the instance."
   []
-  (or (explicit-mini-model)
-      (let [metabot-ref (llm-metabot-provider)]
-        (or (mini-model-ref metabot-ref) metabot-ref))))
+  (let [{default-model :default_model, mini-model :mini_model} (tenant-settings/current-tenant-settings)]
+    (or (llm.provider/canonical-model-ref mini-model)
+        ;; the tenant's model may have been chosen to keep its data away from the provider of the instance
+        (when-not default-model
+          (explicit-mini-model))
+        (let [metabot-ref (llm-metabot-provider)]
+          (or (mini-model-ref metabot-ref) metabot-ref)))))
 
 (defsetting llm-mini-model
   (deferred-tru "The AI provider connection and model used for quick background tasks, such as naming Metabot conversations, in the same connection-key/model-name format as `llm-metabot-provider`. Defaults to the fastest model offered by the connection Metabot runs on.")

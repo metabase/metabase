@@ -4623,6 +4623,7 @@
                      settings
                      task
                      tracing
+                     users.tenants
                      util
                      enterprise/cloud.add-ons}
    :model-imports #{:model/AiUsageLog :model/PermissionsGroup :model/PermissionsGroupMembership}}
@@ -5182,6 +5183,7 @@
            change-log
            collections
            events
+           funnysql
            lib.schema
            models
            permissions

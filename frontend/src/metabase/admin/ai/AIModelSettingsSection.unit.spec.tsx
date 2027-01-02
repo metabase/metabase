@@ -10,6 +10,11 @@ import { setupLlmModelsEndpoint } from "__support__/server-mocks/metabot";
 import { mockSettings } from "__support__/settings";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
+import {
+  PLUGIN_AI_CONTROLS,
+  PLUGIN_TENANTS,
+  reinitialize,
+} from "metabase/plugins";
 import type { LlmConnectionModels } from "metabase-types/api";
 import {
   createMockLlmConnectionModels,
@@ -55,6 +60,9 @@ type SetupOpts = {
   metabotModelEnvVar?: string;
   miniModel?: string | null;
   supportsFastMode?: boolean;
+  hasTenantModelsTab?: boolean;
+  hasTenantsFeature?: boolean;
+  isUsingTenants?: boolean;
 };
 
 function renderSection({
@@ -63,7 +71,15 @@ function renderSection({
   metabotModelEnvVar,
   miniModel = "anthropic/claude-haiku-4-5",
   supportsFastMode = false,
+  hasTenantModelsTab = false,
+  hasTenantsFeature = false,
+  isUsingTenants = false,
 }: SetupOpts = {}) {
+  PLUGIN_AI_CONTROLS.TenantModelsTab = hasTenantModelsTab
+    ? () => <div>Models of the tenants</div>
+    : null;
+  PLUGIN_TENANTS.isEnabled = hasTenantsFeature;
+
   fetchMock.removeRoutes();
   fetchMock.clearHistory();
 
@@ -71,6 +87,7 @@ function renderSection({
     "llm-metabot-provider": metabotModel,
     "llm-mini-model": miniModel,
     "llm-metabot-supports-fast-mode?": supportsFastMode,
+    "use-tenants": isUsingTenants,
   });
 
   setupPropertiesEndpoints(sessionProperties);
@@ -116,6 +133,10 @@ async function openPicker(label: string) {
 }
 
 describe("AIModelSettingsSection", () => {
+  afterEach(() => {
+    reinitialize();
+  });
+
   it("stays on screen while the models are still loading", () => {
     renderSection();
 
@@ -257,5 +278,49 @@ describe("AIModelSettingsSection", () => {
     await waitFor(() => {
       expect(screen.queryByText("Fast mode")).not.toBeInTheDocument();
     });
+  });
+
+  it("shows the models of the instance and of the tenants in tabs", async () => {
+    await setup({
+      hasTenantModelsTab: true,
+      hasTenantsFeature: true,
+      isUsingTenants: true,
+    });
+
+    expect(screen.getByRole("tab", { name: "Internal" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByLabelText("Mini model")).toBeInTheDocument();
+    expect(screen.queryByText("Models of the tenants")).not.toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("tab", { name: "Specific tenants" }),
+    );
+
+    expect(
+      await screen.findByText("Models of the tenants"),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Mini model")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      condition: "the plugin gives no tab",
+      opts: { hasTenantsFeature: true, isUsingTenants: true },
+    },
+    {
+      condition: "the tenants feature is missing",
+      opts: { hasTenantModelsTab: true, isUsingTenants: true },
+    },
+    {
+      condition: "tenants are off",
+      opts: { hasTenantModelsTab: true, hasTenantsFeature: true },
+    },
+  ])("shows no tabs when $condition", async ({ opts }) => {
+    await setup(opts);
+
+    expect(screen.getByLabelText("Mini model")).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 });

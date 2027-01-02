@@ -171,6 +171,7 @@
    (when config/ee-available?
      [:model/MetabotGroupLimit
       :model/MetabotInstanceLimit
+      :model/MetabotTenantSettings
       :model/Sandbox
       :model/Tenant
       :model/ConnectionImpersonation
