@@ -20,7 +20,8 @@ const ALIAS = {
 };
 
 function files() {
-  return glob.sync(PATTERN);
+  // Sort for a stable output order.
+  return glob.sync(PATTERN).sort((a, b) => a.localeCompare(b, "en"));
 }
 
 function dependencies() {

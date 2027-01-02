@@ -36,7 +36,11 @@ function validateAllFiles() {
 }
 
 function getAllE2EFiles() {
-  return glob.sync(`${E2E_HOME}**/*.{js,ts}`).filter(isE2ETestFile);
+  // Sort for a stable output order.
+  return glob
+    .sync(`${E2E_HOME}**/*.{js,ts}`)
+    .sort((a, b) => a.localeCompare(b, "en"))
+    .filter(isE2ETestFile);
 }
 
 function getStagedFiles() {
