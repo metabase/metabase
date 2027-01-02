@@ -8,7 +8,14 @@ import {
 } from "__support__/server-mocks";
 import { screen, within } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import { createMockCollection } from "metabase-types/api/mocks";
+import {
+  DataPermissionValue,
+  type DownloadPermission,
+} from "metabase-types/api";
+import {
+  createMockCollection,
+  createMockDataset,
+} from "metabase-types/api/mocks";
 
 import { addPremiumAutoRefreshTests } from "../shared-tests/auto-refresh.spec";
 import { addPremiumSubscriptionsTests } from "../shared-tests/subscriptions.spec";
@@ -26,8 +33,13 @@ const setupPremium = async (
     ...options,
     tokenFeatures: {
       embedding_sdk: true,
+      ...options.tokenFeatures,
     },
-    enterprisePlugins: ["sdk_notifications", "embedding"],
+    enterprisePlugins: [
+      "sdk_notifications",
+      "embedding",
+      ...(options.enterprisePlugins ?? []),
+    ],
     component: EditableDashboard,
   });
 };
@@ -35,6 +47,44 @@ const setupPremium = async (
 describe("EditableDashboard", () => {
   addPremiumSubscriptionsTests(setupPremium);
   addPremiumAutoRefreshTests(setupPremium);
+
+  describe("download permissions", () => {
+    const setupDownloadPermissions = (download_perms?: DownloadPermission) =>
+      setupPremium({
+        props: { withDownloads: true },
+        tokenFeatures: { advanced_permissions: true },
+        enterprisePlugins: ["embedding-sdk"],
+        tableCardQueryResponse: createMockDataset({ data: { download_perms } }),
+      });
+
+    it("should not show the download option in the dashcard when the user cannot download results", async () => {
+      await setupDownloadPermissions(DataPermissionValue.NONE);
+
+      await userEvent.click(await screen.findByLabelText("ellipsis icon"));
+
+      expect(await screen.findByLabelText("Edit question")).toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Download results"),
+      ).not.toBeInTheDocument();
+    });
+
+    it.each<{ downloadPerms?: DownloadPermission }>([
+      { downloadPerms: DataPermissionValue.FULL },
+      { downloadPerms: DataPermissionValue.LIMITED },
+      { downloadPerms: undefined },
+    ])(
+      "should show the download option in the dashcard when the download permission is $downloadPerms",
+      async ({ downloadPerms }) => {
+        await setupDownloadPermissions(downloadPerms);
+
+        await userEvent.click(await screen.findByLabelText("ellipsis icon"));
+
+        expect(
+          await screen.findByLabelText("Download results"),
+        ).toBeInTheDocument();
+      },
+    );
+  });
 
   it("should allow to create a new question in addition to adding existing questions", async () => {
     await setupPremium();

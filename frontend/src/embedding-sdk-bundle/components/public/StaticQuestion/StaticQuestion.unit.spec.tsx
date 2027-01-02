@@ -38,6 +38,10 @@ import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import {
+  DataPermissionValue,
+  type DownloadPermission,
+} from "metabase-types/api";
+import {
   createMockCard,
   createMockCardQueryMetadata,
   createMockCollection,
@@ -54,6 +58,7 @@ const setup = async ({
   title,
   withChartTypeSelector,
   withDownloads,
+  downloadPerms,
   withAlerts,
   isEmailSetup = true,
   canManageSubscriptions = true,
@@ -121,7 +126,10 @@ const setup = async ({
   setupAlertsEndpoints(card, []);
   setupDatabaseEndpoints(TEST_DB);
   setupTableEndpoints(TEST_TABLE);
-  setupCardQueryEndpoints(card, TEST_DATASET);
+  setupCardQueryEndpoints(card, {
+    ...TEST_DATASET,
+    data: { ...TEST_DATASET.data, download_perms: downloadPerms },
+  });
 
   setupCollectionByIdEndpoint({
     collections: [TEST_COLLECTION],
@@ -258,5 +266,38 @@ describe("StaticQuestion", () => {
       expect(screen.getByText("My Title")).toBeVisible();
       expect(screen.getByTestId("chart-type-selector-button")).toBeVisible();
     });
+
+    it("should not show the download widget when the user cannot download results", async () => {
+      await setup({
+        withDownloads: true,
+        downloadPerms: DataPermissionValue.NONE,
+        tokenFeatures: { embedding_sdk: true, advanced_permissions: true },
+        enterprisePlugins: ["embedding-sdk"],
+      });
+
+      expect(
+        screen.queryByRole("button", { name: "Download results" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it.each<{ downloadPerms?: DownloadPermission }>([
+      { downloadPerms: DataPermissionValue.FULL },
+      { downloadPerms: DataPermissionValue.LIMITED },
+      { downloadPerms: undefined },
+    ])(
+      "should show the download widget when the download permission is $downloadPerms",
+      async ({ downloadPerms }) => {
+        await setup({
+          withDownloads: true,
+          downloadPerms,
+          tokenFeatures: { embedding_sdk: true, advanced_permissions: true },
+          enterprisePlugins: ["embedding-sdk"],
+        });
+
+        expect(
+          screen.getByRole("button", { name: "Download results" }),
+        ).toBeVisible();
+      },
+    );
   });
 });

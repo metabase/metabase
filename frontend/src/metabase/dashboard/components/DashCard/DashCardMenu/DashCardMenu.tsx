@@ -185,10 +185,17 @@ DashCardMenu.shouldRender = ({
     question.datasetQuery(),
   );
 
+  const menuItems = typeof dashcardMenu === "object" ? dashcardMenu : undefined;
+  const hasCustomContent =
+    typeof dashcardMenu === "function" || !!menuItems?.customItems?.length;
+  const canEditCard = canEdit && canEditQuestion(question);
+  const hasResults = !!result?.data && !result.error;
+
   return (
     !isInternalQuery &&
-    ((canEdit && canEditQuestion(question)) ||
-      canDownloadResults(result) ||
+    ((menuItems?.withEditLink !== false && canEditCard) ||
+      (menuItems?.withDownloads !== false && canDownloadResults(result)) ||
+      (hasCustomContent && (canEditCard || hasResults)) ||
       !!openUnderlyingQuestionItems?.length ||
       withTimelineEvents)
   );

@@ -1,4 +1,8 @@
-import { PLUGIN_EMBEDDING_SDK } from "metabase/plugins";
+import {
+  PLUGIN_EMBEDDING_SDK,
+  PLUGIN_FEATURE_LEVEL_PERMISSIONS,
+} from "metabase/plugins";
+import { canDownloadResults } from "metabase-enterprise/feature_level_permissions/query-downloads";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 /**
@@ -7,5 +11,9 @@ import { hasPremiumFeature } from "metabase-enterprise/settings";
 export function initializePlugin() {
   if (hasPremiumFeature("embedding_sdk")) {
     PLUGIN_EMBEDDING_SDK.isEnabled = () => true;
+  }
+
+  if (hasPremiumFeature("advanced_permissions")) {
+    PLUGIN_FEATURE_LEVEL_PERMISSIONS.canDownloadResults = canDownloadResults;
   }
 }

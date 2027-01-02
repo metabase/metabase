@@ -1,5 +1,9 @@
 import type { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import type { CollectionType, TokenFeatures } from "metabase-types/api";
+import type {
+  CollectionType,
+  DownloadPermission,
+  TokenFeatures,
+} from "metabase-types/api";
 import {
   createMockColumn,
   createMockDatabase,
@@ -33,6 +37,7 @@ export interface SetupOpts {
   title?: string | boolean;
   withChartTypeSelector?: boolean;
   withDownloads?: boolean;
+  downloadPerms?: DownloadPermission;
   withAlerts?: boolean;
   isEmailSetup?: boolean;
   canManageSubscriptions?: boolean;

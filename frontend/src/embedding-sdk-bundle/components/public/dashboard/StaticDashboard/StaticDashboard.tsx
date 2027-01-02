@@ -4,6 +4,7 @@ import { useNormalizeGuestEmbedQuestionOrDashboardComponentProps } from "embeddi
 import { EmbeddingSdkStaticMode } from "embedding-sdk-bundle/lib/modes/EmbeddingSdkStaticMode";
 import { getEmbeddingMode } from "embedding-sdk-bundle/lib/modes/getEmbeddingMode";
 import type { SdkDashboardEntityPublicProps } from "embedding-sdk-bundle/types/dashboard";
+import { canDownloadResults } from "metabase/common/utils/dataset";
 import { PublicOrEmbeddedDashCardMenu } from "metabase/dashboard/components/DashCard/PublicOrEmbeddedDashCardMenu";
 import { DASHBOARD_ACTION } from "metabase/dashboard/components/DashboardHeader/DashboardHeaderButtonRow/dashboard-action-keys";
 import { isQuestionDashCard } from "metabase/utils/dashboard";
@@ -69,8 +70,7 @@ const StaticDashboardInner = (props: StaticDashboardProps) => {
       dashcardMenu={({ dashcard, result }) =>
         withDownloads &&
         isQuestionDashCard(dashcard) &&
-        !!result?.data &&
-        !result?.error && (
+        canDownloadResults(result) && (
           <PublicOrEmbeddedDashCardMenu result={result} dashcard={dashcard} />
         )
       }
