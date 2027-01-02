@@ -3,7 +3,7 @@ import { join } from "path";
 
 const SCRIPT = join(__dirname, "cache-keys.sh");
 
-const CACHES = ["m2", "bun-store", "cypress"];
+const CACHES = ["m2", "cljs-ts", "bun-store", "cypress"];
 
 // stderr is inherited by default, so the deliberate-failure case below would print a literal
 // `::error::` line - which GitHub Actions reads as an annotation directive, making a passing run
@@ -70,5 +70,10 @@ describe("cache-keys.sh", () => {
   // invalidate a 200MB download.
   it("keys the Cypress binary on the resolved version, not the lockfile", () => {
     expect(get("cypress-key")).toMatch(/^cypress-Linux-\d+\.\d+\.\d+/);
+  });
+
+  it("caches bin/.cljs_ts-cache keyed on the pinned cljs_ts version and digests", () => {
+    expect(get("cljs-ts-path")).toEqual("bin/.cljs_ts-cache");
+    expect(get("cljs-ts-key")).toMatch(/^cljs-ts-Linux-[0-9a-f]{64}$/);
   });
 });

@@ -7,8 +7,21 @@ BINDIR=$(cd -- "${_REL_BINDIR}" > /dev/null 2>&1 && pwd)
 # echo "BINDIR" "${BINDIR}"
 MB="$BINDIR/.."
 
-BB_BIN_DIR="${BINDIR}"
+BB_BIN_DIR="${BB_BIN_DIR:-${BINDIR}}"
 BB_EXEC="${BB_BIN_DIR}/bb"
+_MAGE_TMP_DIR=""
+_MAGE_STAGED_BB=""
+
+cleanup_tmp() {
+  if [ -n "${_MAGE_STAGED_BB}" ]; then
+    rm -f "${_MAGE_STAGED_BB}"
+  fi
+  if [ -n "${_MAGE_TMP_DIR}" ]; then
+    rm -rf "${_MAGE_TMP_DIR}"
+  fi
+}
+
+trap cleanup_tmp EXIT
 
 # Colors for output
 RED='\033[0;31m'
@@ -97,7 +110,7 @@ get_min_bb_version() {
 
 # Detect OS and architecture
 detect_platform() {
-  local os arch
+  local os arch suffix=""
 
   case "$(uname -s)" in
     Linux*)  os="linux" ;;
@@ -111,12 +124,51 @@ detect_platform() {
     *) log_error "Unsupported architecture: $(uname -m)"; exit 1 ;;
   esac
 
-  echo "${os}-${arch}"
+  if [ "${os}" = "linux" ]; then
+    if [ "${arch}" = "aarch64" ]; then
+      # Babashka publishes only static tarballs for linux-aarch64.
+      suffix="-static"
+    elif [ -e /etc/alpine-release ] || (command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl); then
+      suffix="-static"
+    fi
+  fi
+
+  echo "${os}-${arch}${suffix}"
+}
+
+# Compute lowercase SHA-256 hex digest portably across Linux and macOS.
+sha256_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print tolower($1)}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$file" | awk '{print tolower($NF)}'
+  else
+    log_error "No SHA-256 tool found (need sha256sum, shasum, or openssl) to verify Babashka download"
+    return 1
+  fi
+}
+
+# Committed SHA-256 digests for official babashka/babashka release tarballs.
+# Update these whenever `:min-bb-version` in `bb.edn` changes.
+expected_bb_sha256() {
+  local version="$1"
+  local platform="$2"
+  case "${version}:${platform}" in
+    "1.12.212:macos-aarch64")        echo "28791c66ae1fa52cf3d6eee235027c2bfc93686b3c97725434913e4ba64bd3a8" ;;
+    "1.12.212:macos-amd64")          echo "9eabd566afb0c0cdb225a7cee9b886605b5ce18f612d297ccf898457ec9e573f" ;;
+    "1.12.212:linux-amd64")          echo "a2d4e1d61919316da9e20a57c058bcc872840582e5d5e32554bab63429e0fbc3" ;;
+    "1.12.212:linux-amd64-static")   echo "1478fccffc08b1d9b8a70eedee61ec9593d8878d5e7b27a61d48f19fc5574e19" ;;
+    "1.12.212:linux-aarch64-static") echo "c34d0496e4f466c1b7b94890ba453f3f87248def1033dd590e2853c535a759bf" ;;
+    *) return 1 ;;
+  esac
 }
 
 # Download babashka if not found
 install_babashka() {
-  local platform tmp_dir download_url min_bb_version
+  local platform tmp_dir download_url min_bb_version expected_sha actual_sha staged_bb
 
   # Get required Babashka version
   min_bb_version=$(get_min_bb_version)
@@ -126,31 +178,48 @@ install_babashka() {
   platform=$(detect_platform)
   log_info "Detected platform: ${platform}"
 
+  if ! expected_sha=$(expected_bb_sha256 "${min_bb_version}" "${platform}"); then
+    log_error "No pinned SHA-256 digest for Babashka ${min_bb_version} (${platform}) in bin/mage. Update expected_bb_sha256 in bin/mage or set BB_BIN=/path/to/bb."
+    exit 1
+  fi
+
   tmp_dir=$(mktemp -d)
+  _MAGE_TMP_DIR="${tmp_dir}"
   dbg_info "Created temporary directory: ${tmp_dir}"
 
   download_url="https://github.com/babashka/babashka/releases/download/v${min_bb_version}/babashka-${min_bb_version}-${platform}.tar.gz"
   log_info "Download URL: ${download_url}"
 
   # Download the file first
-  curl -#L "${download_url}" -o "${tmp_dir}/babashka.tar.gz"
+  curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 -o "${tmp_dir}/babashka.tar.gz" -- "${download_url}"
 
   if [ ! -f "${tmp_dir}/babashka.tar.gz" ]; then
     log_error "Download failed! Could not find downloaded file"
     exit 1
   fi
 
-  log_info "Download complete. Extracting archive..."
-  tar xf "${tmp_dir}/babashka.tar.gz" -C "${tmp_dir}" "bb"
-
-  if [ ! -f "${tmp_dir}/bb" ]; then
-    log_error "Extraction failed! Could not find bb executable!"
+  actual_sha=$(sha256_file "${tmp_dir}/babashka.tar.gz")
+  if [ "${actual_sha}" != "${expected_sha}" ]; then
+    log_error "SHA-256 verification failed for babashka-${min_bb_version}-${platform}.tar.gz (expected ${expected_sha}, got ${actual_sha})"
     exit 1
   fi
 
-  dbg_info "Moving bb to ${BB_EXEC}"
-  mv -f "${tmp_dir}/bb" "${BB_EXEC}"
-  chmod +x "${BB_EXEC}"
+  log_info "Download verified. Extracting archive..."
+  tar -xzf "${tmp_dir}/babashka.tar.gz" --no-same-owner --no-same-permissions -C "${tmp_dir}" "bb"
+
+  if [ ! -f "${tmp_dir}/bb" ] || [ -L "${tmp_dir}/bb" ]; then
+    log_error "Extraction failed! Could not find regular bb executable!"
+    exit 1
+  fi
+
+  mkdir -p "${BB_BIN_DIR}"
+  staged_bb="${BB_BIN_DIR}/.bb.tmp.$$"
+  _MAGE_STAGED_BB="${staged_bb}"
+  dbg_info "Installing bb to ${BB_EXEC}"
+  cp "${tmp_dir}/bb" "${staged_bb}"
+  chmod +x "${staged_bb}"
+  mv -f "${staged_bb}" "${BB_EXEC}"
+  _MAGE_STAGED_BB=""
 
   # Verify installation
   if [ ! -x "${BB_EXEC}" ]; then
@@ -164,39 +233,56 @@ install_babashka() {
 
   dbg_info "Cleanup"
   rm -rf "${tmp_dir}"
+  _MAGE_TMP_DIR=""
 }
 
-# Check if babashka is available at ./bin/bb
-check_babashka() {
-  dbg_info "Checking for Babashka at ${BB_EXEC}"
+# Check if a babashka executable matches the required version
+babashka_matches_version() {
+  local candidate="$1"
+  local min_bb_version installed_version
 
-  if [ -x "${BB_EXEC}" ]; then
-    dbg_info "Found executable at ${BB_EXEC}"
-    # Check if installed version meets minimum requirements
-    local installed_version min_bb_version
-    min_bb_version=$(get_min_bb_version)
-
-    installed_version=$("${BB_EXEC}" --version 2>/dev/null | head -n 1 | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+')
-
-    if [ -z "${installed_version}" ]; then
-      log_warning "Could not determine installed Babashka version"
-      return 1
-    fi
-
-    dbg_info "Installed version: ${installed_version}, Required: ${min_bb_version}"
-
-    if [ "$installed_version" != "$min_bb_version" ]; then
-      log_warning "Installed Babashka version ${installed_version} is not the same as required ${min_bb_version}"
-      log_info "Installing Babashka version ${min_bb_version} ..."
-      return 1
-    fi
-
-    dbg_success "Using Babashka ${installed_version} at ${BB_EXEC}"
-    return 0
-  else
-    dbg_error "Babashka not found at ${BB_EXEC}"
+  if [ ! -f "${candidate}" ] || [ ! -x "${candidate}" ]; then
     return 1
   fi
+
+  min_bb_version=$(get_min_bb_version)
+  installed_version=$("${candidate}" --version 2>/dev/null | head -n 1 | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' || true)
+
+  if [ -z "${installed_version}" ]; then
+    log_warning "Could not determine installed Babashka version for ${candidate}"
+    return 1
+  fi
+
+  dbg_info "Installed version: ${installed_version}, Required: ${min_bb_version}"
+
+  if [ "$installed_version" != "$min_bb_version" ]; then
+    log_warning "Installed Babashka version ${installed_version} at ${candidate} is not the same as required ${min_bb_version}"
+    return 1
+  fi
+
+  dbg_success "Using Babashka ${installed_version} at ${candidate}"
+  return 0
+}
+
+# Check if babashka is available at BB_BIN or BB_EXEC
+check_babashka() {
+  if [ -n "${BB_BIN:-}" ]; then
+    dbg_info "Checking explicit BB_BIN at ${BB_BIN}"
+    if ! babashka_matches_version "${BB_BIN}"; then
+      log_error "BB_BIN (${BB_BIN}) does not exist, is not executable, or does not match required Babashka version $(get_min_bb_version)"
+      exit 1
+    fi
+    BB_EXEC="${BB_BIN}"
+    return 0
+  fi
+
+  dbg_info "Checking for Babashka at ${BB_EXEC}"
+  if babashka_matches_version "${BB_EXEC}"; then
+    return 0
+  fi
+
+  dbg_error "Babashka not found or mismatched at ${BB_EXEC}"
+  return 1
 }
 
 # Main execution

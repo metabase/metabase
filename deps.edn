@@ -522,14 +522,10 @@
    :jvm-opts    ["-Dmb.run.mode=dev"
                  "-Dmb.warehouse.allowed.networks=allow-all"]
    :extra-deps
-   {binaryage/devtools                 {:mvn/version "1.0.7"}
-    cider/cider-nrepl                  {:mvn/version "0.58.0"}
-    cider/piggieback                   {:mvn/version "0.6.1"}
-    cljs-bean/cljs-bean                {:mvn/version "1.9.0"}
-    com.lambdaisland/glogi             {:mvn/version "1.3.169"}
-    io.github.metabase/hawk            {:mvn/version "1.0.20"}
-    org.clojure/clojurescript          {:mvn/version "1.12.134"}
-    refactor-nrepl/refactor-nrepl      {:mvn/version "3.11.0"}}}
+   {binaryage/devtools        {:mvn/version "1.0.7"}
+    cljs-bean/cljs-bean       {:mvn/version "1.9.0"}
+    com.lambdaisland/glogi    {:mvn/version "1.3.169"}
+    org.clojure/clojurescript {:mvn/version "1.12.134"}}}
 
   ;; for local dev -- include the drivers locally with :dev:drivers
   :drivers
@@ -713,12 +709,14 @@
    :ns-default whitespace-linter
    :exec-fn    whitespace-linter/lint
    :exec-args  {:paths            ["./.dir-locals.el"
+                                   "./cljs-ts.edn"
                                    "./deps.edn"
                                    "./package.json"
                                    "./shadow-cljs.edn"
                                    ".clj-kondo"
                                    ".github"
                                    "bin"
+                                   "cljs"
                                    "enterprise"
                                    "frontend"
                                    "resources"

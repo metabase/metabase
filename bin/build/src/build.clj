@@ -21,7 +21,7 @@
     nil   :oss))
 
 (def ^:private forwarded-frontend-env-vars
-  ["CLJS_TS_BIN" "CLJS_TS_VERSION"
+  ["M2_REPO"
    "HTTPS_PROXY" "HTTP_PROXY" "NO_PROXY" "ALL_PROXY"
    "https_proxy" "http_proxy" "no_proxy" "all_proxy"
    "SSL_CERT_FILE" "CURL_CA_BUNDLE" "TMPDIR"])
@@ -46,6 +46,12 @@
       (when-not (env/env :ci)
         (u/step "Run 'bun install' to download JavaScript dependencies"
           (u/sh {:dir u/project-root-directory} "bun" "install")))
+      (u/step "Prepare :cljs Maven dependencies"
+        (let [m2-repo (System/getenv "M2_REPO")]
+          (apply u/sh {:dir u/project-root-directory}
+                 (cond-> ["clojure" "-P"]
+                   (seq m2-repo) (conj "-Sdeps" (pr-str {:mvn/local-repo m2-repo}))
+                   true          (conj "-A:cljs")))))
       (u/step "Build frontend"
         (u/sh {:dir u/project-root-directory
                :env (frontend-build-env mb-edition)}

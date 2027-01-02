@@ -29,7 +29,7 @@ First, discover what nREPL servers are running in the current directory:
 clj-nrepl-eval --discover-ports
 ```
 
-This will show all nREPL servers (Clojure, Babashka, shadow-cljs, etc.) running in the current project directory.
+This will show all nREPL servers (Clojure, Babashka, etc.) running in the current project directory.
 
 **Then use the AskUserQuestion tool:**
 

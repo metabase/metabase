@@ -8,6 +8,9 @@ target
 .husky
 .lsp
 .shadow-cljs
+bin/bb
+bin/cljs_ts
+bin/.cljs_ts-cache
 .github
 .vscode
 hooks/*

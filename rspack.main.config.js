@@ -442,6 +442,7 @@ const config = {
       WEBPACK_BUNDLE: "development",
       MB_LOG_ANALYTICS: "false",
       ENABLE_CLJS_HOT_RELOAD: process.env.ENABLE_CLJS_HOT_RELOAD ?? "false",
+      ENABLE_CLJS_DEV_TOOLS: process.env.ENABLE_CLJS_DEV_TOOLS ?? "false",
     }),
     ...COMPRESSION_CONFIG,
   ],
@@ -491,9 +492,7 @@ if (shouldEnableHotRefresh) {
   };
 
   config.watchOptions = {
-    // Shadow's live reload does not work. I assume it could be related to rspack migration.  Namely, the compiled cljs
-    // is loaded on save. On page reload however, the compiled cljs that was used on rspack initialization is used
-    // again. The following exception fixes that, for the cost of always reloading the page when compiled cljs changes.
+    // Keep target/cljs_dev watched so Rspack reloads the page whenever `cljs_ts watch` writes updated JS.
     ignored: ["**/node_modules" /*, CLJS_SRC_PATH_DEV + "/**" */],
   };
 

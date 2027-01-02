@@ -461,4 +461,23 @@ describe("file-paths.yaml", () => {
     expect(matches("build_embedding_sdk_package", file)).toBe(true);
     expect(matches("ci_scripts", file)).toBe(true);
   });
+
+  it.each([
+    "cljs/macro-shims/metabase/util/performance.cljc",
+    "cljs/macro-shims/metabase/util/log/capture.cljc",
+    "cljs-ts.edn",
+    "mage/src/mage/cljs.clj",
+  ])("runs api_contracts and mage_tests when %s changes", (file) => {
+    expect(matches("api_contracts", file)).toBe(true);
+    expect(matches("mage_tests", file)).toBe(true);
+  });
+
+  it("runs project_backend_checks when cljs macro shims change", () => {
+    expect(
+      matches(
+        "project_backend_checks",
+        "cljs/macro-shims/metabase/util/performance.cljc",
+      ),
+    ).toBe(true);
+  });
 });

@@ -120,11 +120,21 @@ jobs:
           path: ${{ steps.cache-spec.outputs.cypress-path }}
           key: ${{ steps.cache-spec.outputs.cypress-key }}
           lookup-only: true
+      - name: Look up cljs_ts binary
+        id: cljs-ts-lookup
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.cljs-ts-path }}
+          key: ${{ steps.cache-spec.outputs.cljs-ts-key }}
+          lookup-only: true
 
-      # Also runs when only the Clojure CLI entry is missing: installing it is what there is to save,
+      # Also runs when only the Clojure CLI or cljs_ts entry is missing: installing it is what there is to save,
       # and the pre-resolve below needs it either way.
       - name: Prepare backend
-        if: steps.m2-lookup.outputs.cache-hit != 'true' || steps.clojure-lookup.outputs.cache-hit != 'true'
+        if: >-
+          steps.m2-lookup.outputs.cache-hit != 'true'
+          || steps.clojure-lookup.outputs.cache-hit != 'true'
+          || steps.cljs-ts-lookup.outputs.cache-hit != 'true'
         uses: ./.github/actions/prepare-backend
 
       - name: Save Clojure CLI
@@ -154,7 +164,7 @@ jobs:
           set -euo pipefail
           combos=(
             ":build:dev:ee:ee-dev:drivers:drivers-dev:cljs"     # build + uberjar (combined classpath)
-            ":cljs"                                             # shadow-cljs (build:cljs); resolves :cljs alone -> covers asm:9.2
+            ":cljs"                                             # cljs_ts (build:cljs); resolves :cljs alone -> covers asm:9.2
             ":dev:ee:ee-dev:drivers:drivers-dev:test:eastwood"  # backend.yml and eastwood.yml (source)
             ":dev:dev/test:ee:ee-dev:drivers:drivers-dev:test:eastwood/test" # eastwood.yml (tests)
             ":dev:dev/test:ee:ee-dev:drivers:drivers-dev:test:ci" # run-tests.yml (project tests)
@@ -204,6 +214,18 @@ jobs:
           path: ${{ steps.cache-spec.outputs.m2-path }}
           key: ${{ steps.cache-spec.outputs.m2-key }}
 
+      - name: Prepare cljs_ts binary
+        if: steps.cljs-ts-lookup.outputs.cache-hit != 'true'
+        shell: bash
+        run: ./bin/mage -cljs-prepare
+
+      - name: Save cljs_ts binary
+        if: steps.cljs-ts-lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.cljs-ts-path }}
+          key: ${{ steps.cache-spec.outputs.cljs-ts-key }}
+
       # `prepare-frontend` installs bun, points it at the store path, and runs a frozen-lockfile install,
       # which is what fills the store. Patches are deliberately not applied: a store cached with patches
       # already in place breaks any pull request that changes or upgrades a patched dependency.
@@ -236,6 +258,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFIXES: |
             ${{ steps.cache-spec.outputs.m2-restore-key }}
+            ${{ steps.cache-spec.outputs.cljs-ts-restore-key }}
             ${{ steps.cache-spec.outputs.bun-store-restore-key }}
         run: |
           set -euo pipefail

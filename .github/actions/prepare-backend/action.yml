@@ -81,6 +81,13 @@ runs:
         key: ${{ steps.cache-spec.outputs.m2-key }}
         restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
 
+    - name: Restore cljs_ts cache
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ steps.cache-spec.outputs.cljs-ts-path }}
+        key: ${{ steps.cache-spec.outputs.cljs-ts-key }}
+        restore-keys: ${{ steps.cache-spec.outputs.cljs-ts-restore-key }}
+
     # The M2 cache contains bin/bb. On a cache miss, or if the version is wrong, bin/mage downloads it.
     - name: Make sure that Babashka is installed
       shell: bash

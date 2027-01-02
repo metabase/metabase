@@ -157,6 +157,7 @@ ci_scripts:
   - "jest.config.js"
   - "jest.base.conf.js"
   - "jest.esm-packages.js"
+  - "mage/src/mage/cljs.clj"
   - "package.json"
   - "bun.lock"
 
@@ -242,7 +243,7 @@ project_tests_infra: &project_tests_infra
 
 project_backend_checks: &project_backend_checks
   - *project_tests_infra
-  - "{src,test,enterprise,dev,bin,mage}/**/*.{clj,cljc,cljs}"
+  - "{src,test,enterprise,dev,bin,mage,cljs}/**/*.{clj,cljc,cljs}"
   - "modules/**/*.clj"
   - "modules/**/*.cljc"
   - "modules/**/*.cljs"
@@ -283,6 +284,8 @@ mage_tests:
   - *project_codeowners_checks
   - *project_ratchet_checks
   - *project_migration_checks
+  - "cljs/macro-shims/**"
+  - "cljs-ts.edn"
   - "mage/**"
   - "mise.toml"
   - "bin/merge-kondo-ratchets"
@@ -513,6 +516,9 @@ api_contracts:
   - ".nvmrc"
   - ".github/scripts/cache-keys.sh"
   - "shadow-cljs.edn"
+  - "cljs-ts.edn"
+  - "cljs/macro-shims/**"
+  - "mage/src/mage/cljs.clj"
   - ".github/actions/prepare-*/**"
   - "patches/**"
   - ".github/file-paths.yaml"
