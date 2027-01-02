@@ -23,6 +23,7 @@ import type {
   GoalSourceResult,
   GoalSourceResults,
   Measure,
+  VisualizationDisplay,
 } from "metabase-types/api";
 import {
   createMockCard,
@@ -62,6 +63,7 @@ type SetupOpts = {
   canRemoveAll?: boolean;
   card?: Card;
   data?: DatasetData;
+  display?: VisualizationDisplay;
   formatOptions?: ColumnSettings;
   goalSourceResults?: GoalSourceResults | number;
   measure?: Measure;
@@ -72,6 +74,7 @@ function setup({
   canRemoveAll,
   card = createMockCard({ id: CARD_ID, name: "Orders" }),
   data,
+  display = "gauge",
   formatOptions,
   goalSourceResults,
   measure = createMockMeasure({ id: MEASURE_ID, name: "Revenue" }),
@@ -89,7 +92,7 @@ function setup({
     <ChartSettingSegmentsEditor
       canRemoveAll={canRemoveAll}
       data={data}
-      display="gauge"
+      display={display}
       formatOptions={formatOptions}
       value={value}
       onChange={onChange}
@@ -174,6 +177,39 @@ describe("ChartSettingSegmentsEditor", () => {
       expect(
         screen.getByText("This column no longer exists"),
       ).toBeInTheDocument();
+    });
+
+    describe("required gauge bounds", () => {
+      it("requires both min and max for gauge charts", () => {
+        setup({ value: [createMockSegment({ min: null, max: null })] });
+
+        expect(
+          screen.getByText("Min and max values are required"),
+        ).toBeInTheDocument();
+      });
+
+      it("requires min when only min is missing for gauge charts", () => {
+        setup({ value: [createMockSegment({ min: null, max: 100 })] });
+
+        expect(screen.getByText("Min value is required")).toBeInTheDocument();
+      });
+
+      it("requires max when only max is missing for gauge charts", () => {
+        setup({ value: [createMockSegment({ min: 0, max: null })] });
+
+        expect(screen.getByText("Max value is required")).toBeInTheDocument();
+      });
+
+      it("does not show required bound errors for non-gauge displays", () => {
+        setup({
+          display: "scalar",
+          value: [createMockSegment({ min: null, max: null })],
+        });
+
+        expect(
+          screen.queryByText(/values are required|value is required/),
+        ).not.toBeInTheDocument();
+      });
     });
 
     const references = [

@@ -1,7 +1,15 @@
 import { t } from "ttag";
 
 import { ColorSelector } from "metabase/common/components/ColorSelector";
-import { ActionIcon, Flex, Group, Icon, Stack, Tooltip } from "metabase/ui";
+import {
+  ActionIcon,
+  Flex,
+  Group,
+  Icon,
+  Stack,
+  Text,
+  Tooltip,
+} from "metabase/ui";
 import { trackDynamicGoalUnset } from "metabase/visualizations/analytics";
 import { getSegmentColor } from "metabase/viz-core";
 import type {
@@ -57,6 +65,10 @@ export function SegmentEditor({
 
     onRemove();
   };
+
+  const isGauge = display === "gauge";
+  const isMinEmpty = isGauge && segment.min == null;
+  const isMaxEmpty = isGauge && segment.max == null;
 
   return (
     <Stack gap="sm">
@@ -120,6 +132,16 @@ export function SegmentEditor({
           onChange={(max) => onChange({ max })}
         />
       </Group>
+
+      {(isMinEmpty || isMaxEmpty) && (
+        <Text c="feedback-negative" fz="sm" mt="xs">
+          {isMinEmpty && isMaxEmpty
+            ? t`Min and max values are required`
+            : isMinEmpty
+              ? t`Min value is required`
+              : t`Max value is required`}
+        </Text>
+      )}
     </Stack>
   );
 }
