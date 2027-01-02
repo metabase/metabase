@@ -1,6 +1,6 @@
 (ns metabase.driver.starburst
   "starburst driver."
-  (:refer-clojure :exclude [select-keys])
+  (:refer-clojure :exclude [mapv select-keys])
   (:require
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
@@ -12,6 +12,7 @@
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql :as driver.sql]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -25,9 +26,9 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
-   [metabase.util.i18n :refer [trs]]
+   [metabase.util.i18n :refer [trs tru]]
    [metabase.util.log :as log]
-   [metabase.util.performance :refer [select-keys]])
+   [metabase.util.performance :refer [mapv select-keys]])
   (:import
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
    (io.trino.jdbc TrinoConnection)
@@ -82,7 +83,8 @@
                               :connection-impersonation        true
                               :jdbc/set-query-timeout          false
                               :regex/lookaheads-and-lookbehinds false
-                              :stage-ctes                       true}]
+                              :stage-ctes                       true
+                              :transforms/table                 true}]
   (defmethod driver/database-supports? [:starburst feature] [_ _ _] supported?))
 
 (defn- handle-execution-error-details
@@ -598,15 +600,75 @@
            ;; set session time zone if defined
            (.setTimeZoneId underlying-conn (get options :session-timezone))))
        (try
-         (.setReadOnly conn true)
+         (.setReadOnly conn (not (:write? options)))
          (catch Throwable e
-           (log/warnf "Error setting starburst connection to read-only: %s" (ex-message e))))
+           (log/warnf "Error setting starburst connection read-only to %s: %s" (not (:write? options)) (ex-message e))))
+       ;; Trino only accepts writes in autocommit mode, see [[driver/execute-raw-queries!]] below
+       (when (:write? options)
+         (.setAutoCommit conn true))
        ;; as with statement and prepared-statement, cannot set holdability on the connection level
        conn
        (catch Throwable e
          (.close conn)
          (throw e)))
      (f conn))))
+
+;;; +----------------------------------------------------------------------------------------------------------------+
+;;; |                                                  Transforms                                                    |
+;;; +----------------------------------------------------------------------------------------------------------------+
+
+(defmethod driver/execute-raw-queries! :starburst
+  [driver conn-spec queries]
+  ;; The `:sql-jdbc` implementation runs the queries in one transaction. Trino rejects writes inside a transaction
+  ;; for catalogs that only support single-statement writes, which includes the memory connector and every
+  ;; JDBC-based connector, so run each statement on its own in autocommit mode.
+  (try
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver
+     conn-spec
+     {:write? true}
+     (fn [^Connection conn]
+       (mapv #(driver/execute-on-connection! driver conn %) queries)))
+    (catch Throwable e
+      (throw (ex-info (tru "Error executing raw queries: {0}" (ex-message e))
+                      {:queries queries, :type driver-api/qp.error-type.invalid-query}
+                      e)))))
+
+(defmethod driver/drop-table! :starburst
+  [driver db-id table-name]
+  ;; The `:sql-jdbc` implementation drops the table inside a transaction, which Trino rejects
+  (driver/execute-raw-queries! driver db-id [(driver/compile-drop-table driver table-name)]))
+
+(defmethod driver/create-schema-if-needed! :starburst
+  [driver conn-spec schema]
+  (when-not (str/blank? schema)
+    (driver/execute-raw-queries!
+     driver
+     conn-spec
+     [[(str "CREATE SCHEMA IF NOT EXISTS " (sql.u/quote-name driver :schema schema))]])))
+
+(defmethod driver/schema-exists? :starburst
+  [driver db-id schema]
+  ;; `DatabaseMetaData.getSchemas()` without a catalog lists the schemas of every catalog, so limit it to the catalog
+  ;; of the connection, which is where an unqualified schema is created
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver
+   db-id
+   nil
+   (fn [^Connection conn]
+     (with-open [rs (.getSchemas (.getMetaData conn) (.getCatalog conn) schema)]
+       (.next rs)))))
+
+(defmethod driver/table-name-length-limit :starburst
+  [_driver]
+  ;; Trino has no limit of its own; the connector behind the catalog does, for example 128 characters for SQL Server
+  ;; and 63 bytes for PostgreSQL
+  128)
+
+(defmethod sql-jdbc/impl-table-known-to-not-exist? :starburst
+  [_driver ^SQLException e]
+  ;; Trino error codes SCHEMA_NOT_FOUND and TABLE_NOT_FOUND
+  (contains? #{45 46} (.getErrorCode e)))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          Reading Columns from Result Set                                       |
@@ -723,6 +785,10 @@
                (try
                  (.execute stmt)
                  (catch Throwable e (handle-execution-error e))))
+             (executeUpdate []
+               (try
+                 (.executeUpdate stmt)
+                 (catch Throwable e (handle-execution-error e))))
              (setMaxRows [nb] (.setMaxRows stmt nb))
              (setObject
                ([index obj] (.setObject stmt index obj))
@@ -767,6 +833,10 @@
       (try
         (.execute stmt)
         (catch Throwable e (handle-execution-error e))))
+    (executeUpdate []
+      (try
+        (.executeUpdate stmt)
+        (catch Throwable e (handle-execution-error e))))
     (setMaxRows [nb] (.setMaxRows stmt nb))
     (cancel [] (.cancel stmt))
     (close [] (.close stmt))
@@ -807,6 +877,10 @@
         (try
           (let [rs (.execute stmt sql)]
             rs)
+          (catch Throwable e (handle-execution-error e))))
+      (executeUpdate [sql]
+        (try
+          (.executeUpdate stmt sql)
           (catch Throwable e (handle-execution-error e))))
       (getResultSet [] (.getResultSet stmt))
       (setMaxRows [nb] (.setMaxRows stmt nb))
