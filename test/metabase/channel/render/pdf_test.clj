@@ -355,6 +355,17 @@
     (testing "empty units -> zero width"
       (is (= 0.0 (#'typeset/min-column-width [] 100.0 identity))))))
 
+;; not ^:parallel: measures text with the real PDFBox font registry
+(deftest ^:synchronized words->lines-breaks-word-wider-than-line-test
+  (testing "a single word wider than the line is broken across lines instead of throwing (#91283)"
+    (with-open [doc (PDDocument.)]
+      (binding [font/*fonts* (#'font/load-fonts! doc)]
+        (let [word  "Donaudampfschifffahrtsgesellschaft"
+              lines (typeset/words->lines (typeset/runs->words [{:text word}]) 12.0 false 30.0)]
+          (is (< 1 (count lines)))
+          (is (every? #(<= (transduce (map :ww) + 0.0 %) 30.0) lines))
+          (is (= word (str/join (mapcat #(map typeset/item-text %) lines)))))))))
+
 (deftest ^:parallel resolve-inline-params-test
   (let [params [{:id "a" :name "Max Discount" :value [100]}
                 {:id "b" :name "Category"     :value "Gadget"}
