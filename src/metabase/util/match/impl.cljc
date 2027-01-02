@@ -1,8 +1,9 @@
 (ns metabase.util.match.impl
   "Internal implementation of the MBQL `match` and `replace` macros. Don't use these directly."
-  (:refer-clojure :exclude [get-in empty?])
+  (:refer-clojure :exclude [get-in empty? sequential?])
   (:require
-   [metabase.util.performance :as perf :refer [get-in empty?]]))
+   [metabase.util.performance :as perf :refer [get-in empty?]]
+   [net.cgrand.macrovich :as macros]))
 
 (defn update-in-unless-empty
   "Like `update-in`, but only updates if the existing value is non-empty."
@@ -11,19 +12,29 @@
     m
     (update-in m ks f)))
 
-(defn sequential!
-  "Return nil if `obj` is not a sequential collection (vector, list, seq), otherwise return `obj` unchanged.
-  A sequential value that isn't a collection, such as an eduction, gives nil."
+(defmacro collection?
+  "Return true if `obj` is a persistent collection. A macro for performance reasons."
   [obj]
-  (when (and (coll? obj) (sequential? obj)) obj))
+  (macros/case
+    :clj `(instance? clojure.lang.IPersistentCollection ~obj)
+    :cljs `(clojure.core/coll? ~obj)))
 
-(defn walkable?
-  "Return true if a match walk looks inside `x`: a collection or an eduction."
-  ;; Inlined in Clojure, since it runs on every value a walk visits. An eduction is the one sequential value in core
-  ;; that isn't a collection, and a check for its class is cheaper on a keyword or a string than `sequential?`.
-  #?(:clj {:inline (fn [x] `(let [x# ~x] (or (coll? x#) (instance? clojure.core.Eduction x#))))})
-  [x]
-  (or (coll? x) (instance? #?(:clj clojure.core.Eduction :cljs Eduction) x)))
+(defn sequential?
+  "Return true if `obj` is a sequential collection. Has inline arity for performance reasons."
+  #?(:clj {:inline (fn [obj] `(instance? clojure.lang.Sequential ~obj))} :cljs {})
+  [obj]
+  (clojure.core/sequential? obj))
+
+(defmacro sequential!
+  "Return nil if `obj` is not a sequential collection (vector, list, seq), otherwise return `obj` unchanged. A macro for
+  performance reasons."
+  [obj]
+  (macros/case
+    :clj (if (symbol? obj)
+           `(when (sequential? ~obj) ~obj)
+           `(let [obj# ~obj] (sequential! obj#)))
+    :cljs `(let [obj# ~obj]
+             (when (sequential? obj#) obj#))))
 
 (defn drop-rest
   "Return the elements of a sequential `coll` after the first `n`, for the `& rest` part of a vector pattern. Vectors
@@ -38,15 +49,19 @@
   [obj]
   (when (map? obj) obj))
 
-(defn count=
-  "Return true if collection `coll` has precisely `cnt` elements in it."
+(defmacro count=
+  "Return true if collection `coll` has precisely `cnt` elements in it. A macro for performance reasons."
   [coll cnt]
-  (= (count coll) cnt))
+  `(= (~(macros/case
+          :clj `clojure.lang.RT/count
+          :cljs `count) ~coll) ~cnt))
 
-(defn count>=
-  "Return true if collection `coll` has `cnt` elements or more."
+(defmacro count>=
+  "Return true if collection `coll` has `cnt` elements or more.  A macro for performance reasons."
   [coll cnt]
-  (>= (count coll) cnt))
+  `(>= (~(macros/case
+           :clj `clojure.lang.RT/count
+           :cljs `count) ~coll) ~cnt))
 
 (defn wrap-nil
   "If `value` is nil, return `::wrapped-nil`, otherwise return `value`."
@@ -55,8 +70,9 @@
 
 (defn unwrap-nil
   "If `value` is `::wrapped-nil`, return nil, otherwise return `value`."
+  {:inline (fn [value] `(let [v# ~value] (when-not (identical? v# ::wrapped-nil) v#)))}
   [value]
-  (when-not (= value ::wrapped-nil) value))
+  (when-not (#?(:clj identical? :cljs keyword-identical?) value ::wrapped-nil) value))
 
 (defn- maybe-add-to-parents [clause-parents k]
   (if (and clause-parents k)
@@ -73,18 +89,26 @@
       (when-some [match (match-fn v (maybe-add-to-parents clause-parents k))]
         (reduced match)))))
 
-(defn match-one-in-collection
+(defmacro match-one-in-collection
   "Internal impl for `match-one`. If `form` is a collection or an eduction, call `match-fn` to recursively look for
   matches in it.
   `clause-parents` is a sequence of keywords naming the parent top-level keys and clauses of the match."
   [match-fn form clause-parents]
-  {:pre [(fn? match-fn)]}
-  (cond
-    ;; This check comes first because most values in a query are keywords, strings and numbers.
-    (not (walkable? form))
-    nil
+  (if (symbol? form)
+    ;; This check comes first and inlined outside because most values in a query are scalars. Not invoking the
+    ;; function on them saves quite a bit of time on dispach.
+    `(when ~(macros/case
+              :clj `(instance? clojure.lang.IPersistentCollection ~form)
+              :cljs `(coll? ~form))
+       (match-one-in-collection* ~match-fn ~form ~clause-parents))
+    `(let [form# ~form] (match-one-in-collection ~match-fn form# ~clause-parents))))
 
-    (map? form)
+(defn match-one-in-collection*
+  "See [[match-one-in-collection]]."
+  [match-fn form clause-parents]
+  (cond
+    #?(:clj (instance? clojure.lang.IPersistentMap form)
+       :cljs (map? form))
     (perf/kv-reduce (match-kv-fn match-fn clause-parents) nil form)
 
     (sequential? form)
