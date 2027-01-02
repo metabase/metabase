@@ -4,7 +4,12 @@ import Suggestion, { type SuggestionOptions } from "@tiptap/suggestion";
 
 import type { Document } from "metabase-types/api";
 
-import { wrapCardEmbed } from "../shared/layout";
+import {
+  EMBED_CHART_COMMAND,
+  applyBlockCommand,
+  getCardEmbedContent,
+  isBlockCommand,
+} from "./blockCommands";
 
 export interface CommandOptions {
   suggestion: Partial<SuggestionOptions>;
@@ -62,14 +67,7 @@ export const CommandExtension = Extension.create<CommandOptions>({
               .chain()
               .focus()
               .deleteRange(range)
-              .insertContent(
-                wrapCardEmbed({
-                  type: "cardEmbed",
-                  attrs: {
-                    id: props.entityId,
-                  },
-                }),
-              )
+              .insertContent(getCardEmbedContent(props.entityId))
               .setTextSelection(range.from + 1)
               .run();
 
@@ -91,7 +89,10 @@ export const CommandExtension = Extension.create<CommandOptions>({
             return;
           }
 
-          if (props.command === "linkTo" || props.command === "embedQuestion") {
+          if (
+            props.command === "linkTo" ||
+            props.command === EMBED_CHART_COMMAND
+          ) {
             return;
           }
 
@@ -108,58 +109,11 @@ export const CommandExtension = Extension.create<CommandOptions>({
             return;
           }
 
-          switch (props.command) {
-            case "heading1":
-              editor
-                .chain()
-                .focus()
-                .deleteRange(range)
-                .toggleHeading({ level: 1 })
-                .run();
-              break;
-            case "heading2":
-              editor
-                .chain()
-                .focus()
-                .deleteRange(range)
-                .toggleHeading({ level: 2 })
-                .run();
-              break;
-            case "heading3":
-              editor
-                .chain()
-                .focus()
-                .deleteRange(range)
-                .toggleHeading({ level: 3 })
-                .run();
-              break;
-            case "bulletList":
-              editor
-                .chain()
-                .focus()
-                .deleteRange(range)
-                .toggleBulletList()
-                .run();
-              break;
-            case "orderedList":
-              editor
-                .chain()
-                .focus()
-                .deleteRange(range)
-                .toggleOrderedList()
-                .run();
-              break;
-            case "blockquote":
-              editor
-                .chain()
-                .focus()
-                .deleteRange(range)
-                .toggleBlockquote()
-                .run();
-              break;
-            case "codeBlock":
-              editor.chain().focus().deleteRange(range).toggleCodeBlock().run();
-              break;
+          if (isBlockCommand(props.command)) {
+            applyBlockCommand(
+              editor.chain().focus().deleteRange(range),
+              props.command,
+            ).run();
           }
         },
         selectItem: ({

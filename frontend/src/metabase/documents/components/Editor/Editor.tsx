@@ -42,6 +42,7 @@ import { Box, Center, Loader } from "metabase/ui";
 
 import { CardEmbed } from "../editor-extensions/CardEmbed/CardEmbedNode";
 
+import { DocumentBlockPresets } from "./DocumentBlockPresets";
 import { DocumentBlockShell } from "./DocumentBlockShell";
 import { DocumentCommandSuggestion } from "./DocumentCommandSuggestion";
 import {
@@ -297,13 +298,16 @@ export const Editor: React.FC<EditorProps> = React.memo(
             <EditorContent data-testid="document-content" editor={editor} />
 
             {editable && (
-              <EditorBubbleMenu
-                editor={editor}
-                disallowedNodes={BUBBLE_MENU_DISALLOWED_NODES}
-                disallowedFullySelectedNodes={
-                  BUBBLE_MENU_DISALLOWED_FULLY_SELECTED_NODES
-                }
-              />
+              <>
+                <DocumentBlockPresets editor={editor} />
+                <EditorBubbleMenu
+                  editor={editor}
+                  disallowedNodes={BUBBLE_MENU_DISALLOWED_NODES}
+                  disallowedFullySelectedNodes={
+                    BUBBLE_MENU_DISALLOWED_FULLY_SELECTED_NODES
+                  }
+                />
+              </>
             )}
             <Box pos="absolute" top={0} left={0} w="100%">
               <Box className={S.editorContentInner} pos="relative">

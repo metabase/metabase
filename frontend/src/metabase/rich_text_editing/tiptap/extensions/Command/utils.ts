@@ -2,6 +2,7 @@ import { t } from "ttag";
 
 import type { EditorCapabilities } from "metabase/rich_text_editing/tiptap/EditorHost";
 
+import { EMBED_CHART_COMMAND } from "./blockCommands";
 import type { CommandSection } from "./types";
 
 export type MetabotCommandConfig = {
@@ -31,7 +32,7 @@ export const getAllCommandSections = (
               {
                 icon: "lineandbar",
                 label: t`Chart`,
-                command: "embedQuestion",
+                command: EMBED_CHART_COMMAND,
                 isAllowedAtPosition: (editor) =>
                   !editor.isActive("supportingText"),
               },
