@@ -2382,6 +2382,38 @@ describe("SmartScalar > compute", () => {
       });
     });
 
+    it("should show the latest period when the rows are sorted newest first (issue #91555)", () => {
+      const settings = createMockVisualizationSettings({
+        "scalar.field": "Count",
+        "scalar.comparisons": [
+          { id: "1", type: COMPARISON_TYPES.PREVIOUS_PERIOD },
+        ],
+      });
+      const cols = [
+        createMockDateTimeColumn({ name: "Month" }),
+        createMockNumberColumn({ name: "Count" }),
+      ];
+      const oldestFirst = [
+        ["2029-02-01", 100],
+        ["2029-03-01", 527],
+        ["2029-04-01", 344],
+      ];
+      const insights = createMockInsights({ unit: "month", col: "Count" });
+      const trendOf = (rows: RowValue[][]) =>
+        getTrend(
+          computeTrend(series({ rows, cols }), insights, settings).trend,
+        );
+
+      const expected = trendOf(oldestFirst);
+      expect(expected).toMatchObject(
+        getMetricProperties({ dateStr: "Apr 2029", metricValue: 344 }),
+      );
+      expect(trendOf([...oldestFirst].reverse())).toEqual(expected);
+      expect(trendOf([oldestFirst[1], oldestFirst[2], oldestFirst[0]])).toEqual(
+        expected,
+      );
+    });
+
     it("should display full dates for native queries (issue #38122)", () => {
       const QUERY_TYPE = "native";
       const COMPARISON_TYPE = COMPARISON_TYPES.PERIODS_AGO;
