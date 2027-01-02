@@ -1,3 +1,10 @@
+.root {
+  /* printed, the navbar pushes the page content past the right edge of the paper */
+  @media print {
+    display: none;
+  }
+}
+
 .nav {
   width: 100%;
   overflow-x: hidden;

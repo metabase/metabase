@@ -33,6 +33,7 @@ export function MainNavbar() {
 
   return (
     <Sidebar
+      className={S.root}
       isOpen={isOpen}
       side="left"
       aria-hidden={!isOpen}
