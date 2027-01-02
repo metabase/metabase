@@ -212,6 +212,20 @@
                        (fingerprinters/fingerprinter (mi/instance :model/Field {:base_type :type/Number}))
                        [1.0 2.0 3.0 Double/NaN Double/POSITIVE_INFINITY Double/NEGATIVE_INFINITY nil nil])))))
 
+(deftest ^:parallel distinct-count-counts-nil-apart-from-zero-test
+  (testing "NULL counts as one more distinct value, also next to a zero"
+    (doseq [[label values] {"long"       [0 1 2 nil nil]
+                            "double"     [0.0 1.0 2.0 nil nil]
+                            "BigDecimal" [0M 1M 2M nil nil]
+                            "no zero"    [1 2 3 nil nil]}]
+      (testing label
+        (is (= 4
+               (-> (transduce identity
+                              (fingerprinters/fingerprinter (mi/instance :model/Field {:base_type :type/Number}))
+                              values)
+                   :global
+                   :distinct-count)))))))
+
 (deftest ^:parallel fingerprint-string-values-test
   (is (= {:global {:distinct-count 5
                    :nil%           0.0}
