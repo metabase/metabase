@@ -547,18 +547,13 @@
 
   Concrete mapping:
   - 1-level (`SELECT * FROM t`):           `[]`            — Mongo
-  - 1-level over a catalog (`SELECT * FROM t`, but workspace remap and other
-    consumers need a catalog name to route across DBs): `[:db]` — MySQL.
-    The compiled SQL is still bare; this slot tells consumers MySQL has a
-    meaningful database identifier (= JDBC `TABLE_CAT`) above the table.
+  - 1-level over a catalog (`SELECT * FROM t`): `[:db]` — MySQL.
+    The compiled SQL is bare; this slot says that MySQL has a meaningful
+    database identifier (= JDBC `TABLE_CAT`) above the table.
   - 2-level (`SELECT * FROM s.t`):         `[:schema]`     — Postgres, Redshift, ClickHouse, H2, Oracle
   - 3-level (`SELECT * FROM c.s.t`):       `[:db :schema]` — Snowflake, SQL Server, BigQuery
     (Snowflake `db.schema.table`; SQL Server `db.schema.table`; BigQuery
     `project.dataset.table`).
-
-  Used by workspace table remapping to decide:
-  - which columns to populate when storing a `:model/TableRemapping` row
-  - which AST positions to match against during query rewriting
 
   Defaults to `[:schema]` (Postgres-style)."
   {:added "0.62.0" :arglists '([driver])}
@@ -2588,19 +2583,9 @@
   :hierarchy #'hierarchy)
 
 (defmulti grant-workspace-read-access!
-  "Grant read access on the workspace's input namespaces to the workspace's isolated
-   user/role. `input` is a sequence of `{:db ?, :schema ?}` maps
-   identifying the namespaces to grant access to. Granularity is per-namespace
-   (schema-wide / database-wide); per-table grants are not supported.
-
-   Slot semantics by driver:
-
-   - 2-slot schema-having (Postgres, Redshift, ClickHouse): read `:schema`,
-     ignore `:db` (connection-bound).
-   - 3-slot (Snowflake, SQL Server, BigQuery): read `:db` + `:schema`. `:db`
-     falls back to the connection's bound db when absent.
-   - schema-less (MySQL): read `:db`; the `qualified-name-components` is `[]`
-     and the database name lives in the `:db` slot.
+  "Grant the workspace's isolated user/role read access on each schema in `input`, a sequence of schema-name strings
+   (database names on ClickHouse). Access is granted for the whole schema; per-table grants are not supported. A driver
+   whose SQL names a catalog in front of the schema, such as SQL Server, grants in the catalog of `database`.
 
    Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
    bind [[metabase.driver.connection/with-admin-connection]] before invoking."

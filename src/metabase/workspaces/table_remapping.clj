@@ -6,22 +6,19 @@
 (defenterprise workspace-remap-schema+name
   "In workspace mode, a Table at the canonical identity `from-spec` may be backed
   by a physically-different warehouse table recorded in `table_remapping`. Returns
-  a `{:db :schema :name}` map for the workspace destination when a remapping
+  a `{:schema :name}` map for the workspace destination when a remapping
   exists so sync asks the driver about the isolated warehouse location; returns
   nil otherwise (OSS fallback) so the driver is queried at the logical identity.
 
-  Both input and output are the same `{:db :schema :name}` shape — symmetric so
-  call sites don't have to translate between vector tuples and maps. Slot values
-  are normalized to the form `:model/Table` rows actually carry: a string for
-  engines that emit that AST position; `nil` for engines that don't. For MySQL,
-  both `:db` and `:schema` are `nil` on a Table row (the connection's bound DB
-  serves as the implicit catalog; MySQL has no schemas)."
+  Both input and output are the same `{:schema :name}` shape — symmetric so
+  call sites don't have to translate between vector tuples and maps. The schema is
+  `nil` for a table without one, as on its `:model/Table` row."
   metabase-enterprise.workspaces.table-remapping
   [_db-id _from-spec]
   nil)
 
 (defenterprise workspace-table-remapper
-  "A function of a canonical `{:db :schema :name}` to what [[workspace-remap-schema+name]] returns for it on the
+  "A function of a canonical `{:schema :name}` to what [[workspace-remap-schema+name]] returns for it on the
   Database with `db-id`, with the remappings read once for every Table of the Database; the OSS fallback maps every
   Table to nil."
   metabase-enterprise.workspaces.table-remapping
@@ -96,26 +93,10 @@
   [& body]
   `(call-with-display-context (fn [] ~@body)))
 
-(defenterprise call-with-fk-probe-iso-dbs
-  "Invoke `f` once per iso-`:db` slot the FK probe needs to visit on a workspaced
-  database. `f` is called with no arguments inside a `with-swapped-connection-details`
-  scope (or no swap if iso-`:db` equals the canonical bound `:db`). Callers collect
-  results across invocations and merge.
-
-  On MySQL workspaces with a cross-DB swap, the iso table lives in a different
-  bound database than the canonical one; describe-fks must run with the JDBC
-  connection pointed at the iso DB to discover its FKs.
-
-  OSS fallback: just calls `f` once with no swap -- the warehouse FK probe runs
-  against the canonical connection only."
-  metabase-enterprise.workspaces.table-remapping
-  [_db-id f]
-  [(f)])
-
 (defenterprise canonical-schema+name
   "Inverse of `workspace-remap-schema+name`. Given an isolation-side
-  `to-spec` (`{:db :schema :name}` for the workspace destination), return a
-  `{:db :schema :name}` map for the canonical table if a `TableRemapping` row
+  `to-spec` (`{:schema :name}` for the workspace destination), return a
+  `{:schema :name}` map for the canonical table if a `TableRemapping` row
   records that pair as the workspace destination of a canonical table; return
   nil otherwise.
 
@@ -124,22 +105,10 @@
   app-db Table row lives at the canonical schema. OSS fallback is nil so
   callers fall through to the unchanged identity.
 
-  Both input and output are the same `{:db :schema :name}` shape — symmetric
+  Both input and output are the same `{:schema :name}` shape — symmetric
   with `workspace-remap-schema+name` and matches `:model/Table` row vocabulary.
-  Slot values are driver-normalized: a string for engines that emit that AST
-  position; `nil` for engines that don't. For MySQL, both `:db` and `:schema`
-  are `nil` because that's what `:model/Table` rows on MySQL store, and a
-  Table-row predicate on `:schema \"\"` will not match a row stored as
-  `:schema nil`.
-
-  Caveats (tracked separately):
-  - Trusts the active `TableRemapping` row set. If a `WorkspaceDatabase`
-    deprovision leaves stale rows behind, this hook will still translate
-    against them. See the deprovision-clears-remappings cleanup in
-    `workspaces-v2.md` worklog.
-  - The H7 second half (cross-DB workspaces on BigQuery) needs
-    callers to thread `:db` through the spec end-to-end. Both this hook and
-    `add-transform-target-mapping!` now carry the slot."
+  The schema is `nil` for a table without one, since a Table-row predicate on
+  `:schema \"\"` will not match a row stored as `:schema nil`."
   metabase-enterprise.workspaces.table-remapping
   [_db-id _to-spec]
   nil)

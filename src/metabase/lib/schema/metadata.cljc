@@ -1087,10 +1087,6 @@
    [:name     ::lib.schema.common/non-blank-string]
    [:display-name {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:schema       {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
-   ;; Optional `:db` AST slot for cross-DB references (BigQuery `project.dataset.table`,
-   ;; SQL Server / Snowflake `db.schema.table`). Sync doesn't populate it on standard
-   ;; reads — only cross-DB rewriters fill it.
-   [:db           {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:db-id                   {:optional true} ::lib.schema.id/database]
    [:active                  {:optional true} [:maybe :boolean]]
    [:database-require-filter {:optional true} [:maybe :boolean]]

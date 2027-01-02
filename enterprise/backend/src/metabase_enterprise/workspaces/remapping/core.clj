@@ -17,25 +17,25 @@
   "Protocol for accessing workspace table remappings.
 
    Reads are pure functions of `db-id`. Writes take pre-normalized `::table-spec` maps
-   (`{:db, :schema, :table}`) — callers should normalize `nil`/missing slots to the
+   (`{:schema, :table}`) — callers should normalize a `nil`/missing schema to the
    empty-string sentinel before invoking the store. The convenience writers in
    [[metabase-enterprise.workspaces.table-remapping]] do this normalization.
 
-   Writes are idempotent on the `(database_id, from_db, from_schema, from_table_name)`
+   Writes are idempotent on the `(database_id, from_schema, from_table_name)`
    unique key: duplicate inserts no-op, missing removes return 0."
   ;; reads
   (enabled-for-db?* [store db-id]
     "Returns true if `db-id` has any active workspace remappings.")
   (remappings-for-db* [store db-id]
     "Returns remappings for `db-id` as `{from-spec to-spec, ...}` where each value is a
-     `::table-spec` map (`{:db, :schema, :table}`).
+     `::table-spec` map (`{:schema, :table}`).
 
-     Empty-string `\"\"` in `:db` / `:schema` is the sentinel for \"this driver doesn't
-     emit this level\" — pruned before being handed to SQLGlot.")
+     Empty-string `\"\"` in `:schema` is the sentinel for a table without a schema — pruned
+     before being handed to SQLGlot.")
   (get-mapping* [store db-id from-spec]
     "Targeted lookup: return the to-side `::table-spec` for `from-spec`, or nil if no
      matching remap exists. AppDB impl uses an indexed select-one (matches the unique
-     constraint on `(database_id, from_db, from_schema, from_table_name)`); MapStore
+     constraint on `(database_id, from_schema, from_table_name)`); MapStore
      does a hash-map get. Hot path -- called per-table during sync, so stays O(1) per call.")
   ;; writes
   (insert-mapping!* [store db-id from-spec to-spec]
@@ -44,7 +44,7 @@
      truthy when the remapping is in place after the call (whether this call wrote it or it
      already existed). Handles the concurrent-insert race portably -- callers don't see SQL
      state codes. Spec slots must be all-string;
-     use `\"\"` as the sentinel for slots a driver doesn't emit (nil slots are a contract
+     use `\"\"` as the sentinel for a table without a schema (nil slots are a contract
      violation).")
   (remove-mapping!* [store db-id from-spec]
     "Remove a single remapping by source `from-spec`. Returns the number of rows removed
@@ -57,8 +57,8 @@
 (defn- row->spec-pair
   "Project a `:model/TableRemapping` row into a `[from-spec to-spec]` pair."
   [row]
-  [{:db (:from_db row) :schema (:from_schema row) :table (:from_table_name row)}
-   {:db (:to_db row)   :schema (:to_schema row)   :table (:to_table_name row)}])
+  [{:schema (:from_schema row) :table (:from_table_name row)}
+   {:schema (:to_schema row)   :table (:to_table_name row)}])
 
 (defn- may-have-remappings?
   "False when `db-id` has no TableRemapping as far as this process's cache of the Database ids with remappings
@@ -88,14 +88,14 @@
     (if (may-have-remappings? db-id)
       (into {} (map row->spec-pair) (ws.db/table-remappings-of-database db-id))
       {}))
-  (get-mapping* [_ db-id {:keys [db schema table]}]
+  (get-mapping* [_ db-id from-spec]
     (when (may-have-remappings? db-id)
-      (when-let [row (ws.db/table-remapping db-id {:db db :schema schema :table table})]
-        {:db (:to_db row) :schema (:to_schema row) :table (:to_table_name row)})))
+      (when-let [row (ws.db/table-remapping db-id from-spec)]
+        (second (row->spec-pair row)))))
   (insert-mapping!* [_ db-id from-spec to-spec]
     (table-remapping/upsert-table-remapping! db-id from-spec to-spec))
-  (remove-mapping!* [_ db-id {:keys [db schema table]}]
-    (long (table-remapping/delete-table-remapping! db-id {:db db :schema schema :table table})))
+  (remove-mapping!* [_ db-id from-spec]
+    (long (table-remapping/delete-table-remapping! db-id from-spec)))
   (clear-for-db!* [_ db-id]
     (long (table-remapping/delete-table-remappings-of-database! db-id))))
 
@@ -110,10 +110,9 @@
   ;; Atom-backed so test code can write through `insert-mapping!*` / `remove-mapping!*`
   ;; without going through the app DB.
   ;;
-  ;; Specs MUST be `{:db, :schema, :table}` maps. The empty-string sentinel `""` is the
-  ;; only allowed value for slots a driver doesn't emit -- the canonical shape across the
-  ;; whole codebase. This impl does no normalization; tests get the same shape contract
-  ;; as production.
+  ;; Specs MUST be `{:schema, :table}` maps. The empty-string sentinel `""` is the only
+  ;; allowed value for an absent schema -- the canonical shape across the whole codebase. This impl does no
+  ;; normalization; tests get the same shape contract as production.
   RemappingStore
   (enabled-for-db?* [_ db-id]
     (boolean (seq (get @!mappings db-id))))
@@ -143,15 +142,13 @@
    single-threaded so this is fine; do not reach for this in production.
 
    `initial-mappings` is the seed value, consumed-into-an-atom (not held by reference).
-   Specs MUST be `::table-spec` maps `{:db :schema :table}` with `\"\"` as the sentinel
-   for slots a driver doesn't emit. This is the canonical shape used everywhere.
+   Specs MUST be `::table-spec` maps `{:schema :table}` with `\"\"` as the sentinel
+   for a table without a schema. This is the canonical shape used everywhere.
 
    Examples:
      (map-store {})
-     (map-store {1 {{:db \"\" :schema \"public\" :table \"orders\"}
-                    {:db \"\" :schema \"mb_iso\" :table \"orders\"}}})
-     (map-store {1 {{:db \"proj\" :schema \"ds\" :table \"orders\"}
-                    {:db \"proj\" :schema \"ws_ds\" :table \"orders\"}}})  ;; BigQuery"
+     (map-store {1 {{:schema \"public\" :table \"orders\"}
+                    {:schema \"mb_iso\" :table \"orders\"}}})"
   [initial-mappings]
   (->MapRemappingStore (atom initial-mappings)))
 
@@ -182,8 +179,8 @@
 
      {from-spec to-spec, ...}
 
-   where each spec is a `::table-spec` map `{:db :schema :table}`. Empty-string `\"\"`
-   in `:db`/`:schema` is the sentinel for \"this driver doesn't emit this level.\"
+   where each spec is a `::table-spec` map `{:schema :table}`. Empty-string `\"\"`
+   in `:schema` is the sentinel for a table without a schema.
 
    Returns empty map if no remappings exist."
   [db-id]
@@ -197,8 +194,8 @@
 
 (defn insert-mapping!
   "Idempotently ensure the remapping from `from-spec` points at `to-spec` in the active store. Specs MUST be
-   pre-normalized `::table-spec` maps — `\"\"` (not nil) for slots a driver doesn't
-   emit. The user-facing wrappers in `table-remapping` handle that normalization.
+   pre-normalized `::table-spec` maps — `\"\"` (not nil) for an absent
+   schema. The user-facing wrappers in `table-remapping` handle that normalization.
 
    Returns truthy when the remapping is in place after the call (written or already-existed)."
   [db-id from-spec to-spec]

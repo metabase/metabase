@@ -54,26 +54,6 @@
                       (re-find #"(?i)CREATE\s+TABLE.*AS" sql)
                       (re-find #"(?i)CREATE\s+.*TABLE" sql))))))))))
 
-(deftest ^:parallel compile-transform-output-db-preserves-dashes-test
-  (testing "a dashed catalog in :output-db compiles verbatim -- where schema == database the CI
-            catalog is named test-data; munged to test_data, the CTAS targets a nonexistent database
-            (MySQL error 1049)."
-    ;; Only the shared `:sql` implementation reads :output-db. Drivers that override
-    ;; compile-transform qualify their target differently and drop it, so they exclude themselves.
-    ;; `the-initialized-driver`, not `the-driver`: a driver registers from its plugin manifest with
-    ;; its namespace unloaded, and only initialization runs the manifest's `load-namespace` step. Ask
-    ;; `get-method` before that and every override still reads as the `:sql` default.
-    (doseq [driver (map driver/the-initialized-driver (descendants driver/hierarchy :sql-jdbc))
-            :when  (identical? (get-method driver/compile-transform driver)
-                               (get-method driver/compile-transform :sql))]
-      (testing driver
-        (let [[sql] (driver/compile-transform driver {:query        {:query "SELECT 1"}
-                                                      :output-db    "test-data"
-                                                      :output-table :some_out_tbl})]
-          (is (re-find #"test-data" sql) "dashed catalog must be quoted verbatim")
-          (is (not (re-find #"test_data" sql)) "the dash must not be munged to an underscore")
-          (is (re-find #"some_out_tbl" sql) "the bare output-table segment is still present"))))))
-
 (deftest ^:parallel compile-drop-table-contract-test
   (testing "compile-drop-table should return [sql params] format"
     (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)

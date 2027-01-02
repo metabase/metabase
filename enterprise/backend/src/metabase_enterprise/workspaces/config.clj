@@ -1,7 +1,6 @@
 (ns metabase-enterprise.workspaces.config
   (:require
    [clojure.string :as str]
-   [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase-enterprise.workspaces.models.workspace-database]
@@ -44,29 +43,21 @@
      unescaped. A name holding `,`, `-` or edge whitespace therefore does not
      select exactly itself.
    - BigQuery emits `:dataset-filters-*` — its `list-datasets` reads these
-     instead, through the same pattern syntax, so names are escaped the same way.
-   - No-schema engines (MySQL) emit `{}` — JDBC reports `TABLE_SCHEM` as null
-     and `schema-patterns->filter-fn*` documents inclusion patterns NEVER
-     match a `nil` schema. Scoping on those is enforced by the connection's
-     bound database (`:details.db`)."
-  [{:keys [engine] :as db} wsd]
+     instead, through the same pattern syntax, so names are escaped the same way."
+  [{:keys [engine]} wsd]
   (let [input-schemas (:input_schemas wsd)
         patterns      (str/join "," (map literal-schema-pattern input-schemas))]
-    (cond
-      (= engine :bigquery-cloud-sdk)
+    (case engine
+      :bigquery-cloud-sdk
       {:dataset-filters-type     "inclusion"
        :dataset-filters-patterns patterns}
 
-      (= engine :clickhouse)
+      :clickhouse
       {:db-filters-type     "inclusion"
        :db-filters-patterns (str/join "," input-schemas)}
 
-      (driver.u/supports? engine :schemas db)
       {:schema-filters-type     "inclusion"
-       :schema-filters-patterns patterns}
-
-      :else
-      {})))
+       :schema-filters-patterns patterns})))
 
 (def ^:private parent-login-keys
   "Connection properties of the eligible engines that pick or carry the parent's own warehouse login. The workspace
@@ -237,9 +228,9 @@
 (def ^:private login-option-name
   "Names of JDBC options that set a login or carry a credential, matched against option names normalized by
    [[driver.u/normalize-connection-parameter]] (case-folded, `_ . - +` and whitespace removed): the exact login names,
-   or any name containing a credential word (`SecretAccessKey`, `SessionToken`, `sslpassword`). MySQL's
-   `passwordCharacterEncoding` and Redshift's `TokenType` name no credential and are let through."
-  #"(?x) (?!passwordcharacterencoding$|tokentype$)
+   or any name containing a credential word (`SecretAccessKey`, `SessionToken`, `sslpassword`). Redshift's
+   `TokenType` names no credential and is let through."
+  #"(?x) (?!tokentype$)
          (?:user|username|uid|sslkey|accesskeyid|aadsecureprincipalid|.*(?:password|pwd|secret|token).*)")
 
 (def ^:private login-option-assignment
@@ -263,8 +254,8 @@
         :else                               nil))))
 
 (defn- additional-option-names
-  "The option names in an `:additional-options` string: `name=value` pairs separated by `&` (Postgres, MySQL,
-   Redshift, ClickHouse) or `;` (SQL Server), with an optional leading `?`."
+  "The option names in an `:additional-options` string: `name=value` pairs separated by `&` (Postgres, Redshift,
+   ClickHouse) or `;` (SQL Server), with an optional leading `?`."
   [additional-options]
   (for [part  (str/split (str additional-options) #"[&;]")
         :let  [option-name (-> part (str/split #"=" 2) first str/trim (str/replace #"^\?" ""))]
@@ -310,7 +301,7 @@
 
 (defn- workspace-database-entry [wsd db]
   [(:name db) {:input_schemas (vec (:input_schemas wsd))
-               :output        (ws/expand-output-namespace db (:output_namespace wsd))}])
+               :output        {:schema (not-empty (:output_namespace wsd))}}])
 
 (defn- stub-database-entry [db]
   {:name    (:name db)
@@ -391,14 +382,14 @@
      :config  {:databases [...]
                :workspace {:name      <ws-name>
                            :databases {<db-name> {:input_schemas [<schema-name> ...]
-                                                  :output        {:db ? :schema ?}}}}}
+                                                  :output        {:schema <schema-name>}}}}}
 
   Each database entry merges the underlying `metabase_database.details`, minus the parent's login properties
   (`parent-login-keys`), with the WorkspaceDatabase's override credentials, drops SSH-tunnel secrets the tunnel does
   not use (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of the inlined secrets in use
-  (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`. Per-database workspace entries
-  carry the expanded `{:db ?, :schema ?}` namespace map directly — the shape the sidecar's `workspace:` section loader
-  translates into settings. Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
+  (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`. Each workspace entry
+  gives the output schema as `{:schema ...}`, the shape the sidecar's `workspace:` section loader turns into settings.
+  Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
   database is not `:provisioned`. Retry while a database is `:provisioning` or `:deprovisioning`. In any other status,
   waiting does not clear the 409; remove that database or delete the workspace. Throws a 422 when only an admin can
   clear the cause: its `:additional-options` set a login (`check-additional-options!`), it uses SSL client-certificate

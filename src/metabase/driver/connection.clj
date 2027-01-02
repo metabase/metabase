@@ -12,7 +12,6 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.database-routing.core :as database-routing]
-   [metabase.driver.connection.workspaces :as driver.w]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -160,14 +159,6 @@
   `(binding [*suppress-resolution-telemetry* true]
      ~@body))
 
-(defmacro with-swapped-connection-details
-  "Re-export of [[metabase.driver.connection.workspaces/with-swapped-connection-details]]
-   on the driver module's public API surface, so consumers outside the module can apply
-   per-database connection-detail overrides through `metabase.driver.connection`."
-  {:style/indent 2}
-  [database-id swap-map & body]
-  `(driver.w/do-with-swapped-connection-details ~database-id ~swap-map (fn [] ~@body)))
-
 (defenterprise database-write-data-details
   "Returns the `:write-data-details` for a database, or `nil` if the writable-connection feature is not available.
    OSS implementation always returns `nil`."
@@ -228,24 +219,20 @@
    scope, takes `:write-data-details` into account (if configured) — transforms write, so
    they get write-data credentials when set — but resolves to a *different* pool key
    (`:transform` vs `:write-data`) so the pool properties (e.g. `unreturnedConnectionTimeout`)
-   can differ. Within a
-   [[driver.w/with-swapped-connection-details]] scope, applies workspace isolation
-   overrides on top."
+   can differ."
   [database :- ::lib.schema.metadata/database]
   (let [database (connection-database database)
         overlay  (perf/not-empty (overlay-details-for-type database *connection-type*))
-        base     (merge (:details database) overlay)
         eff-type (resolve-effective-type *connection-type* overlay)]
-    ;; Track when an overlay is genuinely used (not fallback, not workspace-swapped).
+    ;; Track when an overlay is genuinely used (not fallback).
     ;; Default resolutions are not tracked here — see :metabase-db-connection/write-op for
     ;; pool-level connection acquisition metrics.
     (when (and overlay
-               (not *suppress-resolution-telemetry*)
-               (not (driver.w/has-connection-swap? (:id database))))
+               (not *suppress-resolution-telemetry*))
       (try (analytics/inc! :metabase-db-connection/type-resolved
                            {:connection-type (name *connection-type*)})
            (catch Exception _ nil)))
-    (-> (driver.w/maybe-swap-details (:id database) base)
+    (-> (merge (:details database) overlay)
         (assoc ::connection-pool-type eff-type)
         (assoc ::database-id (u/id database)))))
 

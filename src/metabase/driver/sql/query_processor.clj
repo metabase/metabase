@@ -2076,13 +2076,8 @@
 
 (defmethod ->honeysql [:sql :metadata/table]
   [driver table]
-  ;; `:db` is normally absent on `:metadata/table` — sync doesn't populate it.
-  ;; Workspace remap (and any future cross-DB rewriter) can fill it to route the
-  ;; query at a database different from the connection's bound one. The
-  ;; identifier helper drops nil components, so absent `:db` produces the same
-  ;; `schema.table` shape as before.
-  (let [{table-name :name, schema :schema, db :db} table]
-    (->honeysql driver (h2x/identifier :table db schema table-name))))
+  (let [{table-name :name, schema :schema} table]
+    (->honeysql driver (h2x/identifier :table schema table-name))))
 
 (defmulti table-sample->honeysql
   "The `FROM` item that reads the table `table-expr`, a compiled table identifier, with the driver's built-in block
@@ -2473,27 +2468,10 @@
 ;;;; Transforms
 
 (defmethod driver/compile-transform :sql
-  [driver {:keys [query output-db output-table]}]
-  (let [{sql-query :query sql-params :params} query
-        ;; If the workspace remap populated `:output-db`, qualify the output
-        ;; table with that DB so the CTAS lands in the iso database. Used by
-        ;; MySQL workspace transforms today — the iso namespace lives at the
-        ;; AST `:db` position and the canonical `output-table` is bare.
-        ;;
-        ;; 3-part `db.schema.name` writes (Snowflake / SQL Server / BigQuery
-        ;; cross-DB) aren't expressible here; supporting those would need
-        ;; `output-table` to carry both qualifiers.
-        target-id (cond
-                    (and (not (str/blank? output-db))
-                         (str/blank? (namespace (keyword output-table))))
-                    ;; a dot-joined string, not (keyword output-db name): HoneySQL munges dashes to
-                    ;; underscores in a keyword's namespace, so a catalog named test-data would
-                    ;; target the nonexistent test_data. A string splits on `.`, quoted verbatim.
-                    (str output-db "." (clojure.core/name (keyword output-table)))
-                    :else
-                    (keyword output-table))]
+  [driver {:keys [query output-table]}]
+  (let [{sql-query :query sql-params :params} query]
     [(first (format-honeysql driver
-                             {:create-table-as [target-id]
+                             {:create-table-as [(keyword output-table)]
                               :raw sql-query}))
      sql-params]))
 

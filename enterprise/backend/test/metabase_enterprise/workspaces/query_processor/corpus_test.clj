@@ -18,7 +18,6 @@
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
-   [metabase.driver :as driver]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.test :as mt]
    [metabase.util.yaml :as yaml]))
@@ -142,7 +141,6 @@
 ;;; ----------------------------- Per-driver SQL emission snapshots ------------------------------
 ;;;
 ;;; Ground truth: real Metabase-emitted SQL captured from production-ish instances. Sources:
-;;;   - MySQL:      Magento (test) / Admin Assert        (screenshot 2026-04-28 #proj-table-remappings)
 ;;;   - ClickHouse: Metabase Cloud Storage / Pa Events   (screenshot 2026-04-28 #proj-table-remappings)
 ;;;   - BigQuery:   BigQuery Census (test) / Population By Zip 2010
 ;;;
@@ -158,25 +156,11 @@
 
 (defn- rewrite-and-parse
   "Run a remapping through the rewriter, then parse the result. Returns the set of
-   `{:db?, :schema?, :table}` references in the rewritten SQL."
+   `{:schema?, :table}` references in the rewritten SQL."
   [driver canonical-sql remappings]
   (let [rewritten (sql-tools/replace-names driver canonical-sql {:tables remappings} {:allow-unused? true})]
     {:rewritten rewritten
      :tables    (set (sql-tools/referenced-tables-raw driver rewritten))}))
-
-(deftest mysql-rewriter-emission-snapshot-test
-  (testing "MySQL: bare-table input gets the workspace schema added at AST :schema"
-    (let [{:keys [tables rewritten]}
-          (rewrite-and-parse
-           :mysql
-           "SELECT `admin_assert`.`assert_id` FROM `admin_assert`"
-           {(ws.table-remapping/prune-no-level {:db "" :schema "" :table "admin_assert"})
-            (ws.table-remapping/prune-no-level {:db "" :schema "ws_alice" :table "admin_assert"})})]
-      (is (contains? tables {:schema "ws_alice" :table "admin_assert"})
-          (str "expected workspace-qualified ref in parsed tables; got: " tables
-               "\n  rewritten SQL: " rewritten))
-      (is (not-any? #(= % {:table "admin_assert"}) tables)
-          (str "expected bare `admin_assert` to be gone from parsed tables; got: " tables)))))
 
 (deftest clickhouse-rewriter-emission-snapshot-test
   (testing "ClickHouse: db-name lives at AST :schema; rewrite swaps it"
@@ -184,56 +168,47 @@
           (rewrite-and-parse
            :clickhouse
            "SELECT `db_c6633c128ed24e74`.`pa_events`.`tag` FROM `db_c6633c128ed24e74`.`pa_events`"
-           {(ws.table-remapping/prune-no-level {:db "" :schema "db_c6633c128ed24e74" :table "pa_events"})
-            (ws.table-remapping/prune-no-level {:db "" :schema "ws_alice" :table "pa_events"})})]
+           {(ws.table-remapping/prune-no-level {:schema "db_c6633c128ed24e74" :table "pa_events"})
+            (ws.table-remapping/prune-no-level {:schema "ws_alice" :table "pa_events"})})]
       (is (contains? tables {:schema "ws_alice" :table "pa_events"})
           (str "expected workspace db-as-schema ref in parsed tables; got: " tables
                "\n  rewritten SQL: " rewritten))
       (is (not-any? #(= (:schema %) "db_c6633c128ed24e74") tables)
           (str "expected canonical db-name gone from parsed tables; got: " tables)))))
 
-;;; For 3-slot drivers (SQL Server, BigQuery), `referenced-tables-raw` returns 2-slot
-;;; specs (`{:schema, :table}`) -- it doesn't populate the `:db` slot even when the
-;;; SQL has 3 levels. The `:db` rewrite still happens inside `replace-names` (the
-;;; rewritten SQL string contains the right catalog name), the parser is just lossy.
-;;; For these drivers we assert on parsed `:schema`/`:table` AND verify the `:db`
-;;; substitution by string presence/absence in the rewritten SQL.
+;;; `referenced-tables-raw` returns `{:schema, :table}` even when the SQL names a catalog
+;;; (SQL Server, BigQuery), so for these drivers we check the catalog in the rewritten SQL.
 
 (deftest bigquery-rewriter-emission-snapshot-test
-  (testing "BigQuery: project.dataset.table input gets all three slots rewritten"
+  (testing "BigQuery: project.dataset.table input gets its dataset and table rewritten, and keeps its project"
     (let [{:keys [tables rewritten]}
           (rewrite-and-parse
            :bigquery-cloud-sdk
            "SELECT `bigquery-public-data.census_bureau_usa.population_by_zip_2010`.`geo_id` FROM `bigquery-public-data.census_bureau_usa.population_by_zip_2010`"
-           {(ws.table-remapping/prune-no-level {:db "bigquery-public-data" :schema "census_bureau_usa" :table "population_by_zip_2010"})
-            (ws.table-remapping/prune-no-level {:db "ws-project" :schema "ws_alice" :table "population_by_zip_2010"})})]
-      ;; parsed table refs (no :db slot from the parser) -- confirms dataset+table swapped:
+           {(ws.table-remapping/prune-no-level {:schema "census_bureau_usa" :table "population_by_zip_2010"})
+            (ws.table-remapping/prune-no-level {:schema "ws_alice" :table "population_by_zip_2010"})})]
       (is (contains? tables {:schema "ws_alice" :table "population_by_zip_2010"})
           (str "expected workspace dataset+table in parsed refs; got: " tables
                "\n  rewritten SQL: " rewritten))
       (is (not-any? #(= (:schema %) "census_bureau_usa") tables)
           (str "expected canonical dataset gone from parsed refs; got: " tables))
-      ;; :db slot lives in the rewritten string only (parser doesn't return it).
       ;; Asserting on FROM clause specifically -- SELECT-clause column refs intentionally
       ;; keep canonical names because we only declared :tables replacements, not :columns.
       (let [from-text (re-find #"(?i)\bFROM\b.*$" rewritten)]
-        (is (re-find #"ws-project" from-text)
-            (str "expected workspace project in FROM; got: " from-text))
-        (is (not (re-find #"bigquery-public-data" from-text))
-            (str "expected canonical project gone from FROM; got: " from-text))))))
+        (is (re-find #"bigquery-public-data" from-text)
+            (str "expected the project as written in FROM; got: " from-text))))))
 
 ;;; ----------------- Wire-format -> rewriter end-to-end -----------------
 ;;;
 ;;; This block closes the loop: it loads each per-driver fixture YAML through the real
-;;; loader (`apply-workspace-section!`), reads the workspace namespace via the production
+;;; loader (`apply-workspace-section!`), reads the workspace schema via the production
 ;;; reader (`db-workspace-namespace`), assembles a remapping the way `add-transform-target-mapping!` would, and runs
 ;;; the rewriter against canonical SQL. If any link in the chain breaks
 ;;; (loader/atom/reader/spec drift), this test catches it.
 ;;;
 ;;; Each fixture-row pairs the per-driver YAML with: a representative
 ;;; canonical SQL (Metabase-shaped emission for the input table), the
-;;; from-side `::table-spec` matching what `spec-for-table` would produce
-;;; for the source, and per-driver assertions on the rewritten SQL.
+;;; from-side `::table-spec` of the source, and per-driver assertions on the rewritten SQL.
 
 (defn- load-fixture-section [driver-kw]
   (-> (str "metabase_enterprise/workspaces/resources/workspace_config_" (name driver-kw) ".yml")
@@ -242,29 +217,22 @@
 (defn- fixture-wsd
   "Pull the single workspace-database entry from a fixture: returns
    `[<db-name-string>, <wsd-config-map>]` where wsd-config has `:input_schemas`
-   and `:output` (the already-expanded `{:db ?, :schema ?}` map)."
+   and `:output`."
   [section]
   (let [[db-name-kw wsd] (-> section :databases first)]
     [(name db-name-kw) wsd]))
 
 (def ^:private fixture-rewriter-test-cases
-  "Per-driver chain test cases. The fixture YAML carries `:input_schemas` and the
-   already-expanded `:output` map; the catalog (SQL Server/BigQuery) lives
-   inside that map. Each test case adds the engine + details needed to drive
-   the loader's expansion path, plus the SQL the QP would emit for a
-   representative source table."
+  "Per-driver chain test cases. The fixture YAML carries `:input_schemas` and
+   `:output`. Each test case adds the engine + details of the Database, whose
+   catalog `:catalog` is, plus the SQL the QP would emit for a representative
+   source table."
   [{:fixture-driver :postgres
     :driver         :postgres
     :engine         :postgres
     :details        {}
     :source-table   "orders"
     :canonical-sql  "SELECT \"public\".\"orders\".\"id\" FROM \"public\".\"orders\""}
-   {:fixture-driver :mysql
-    :driver         :mysql
-    :engine         :mysql
-    :details        {:db "prod_db"}
-    :source-table   "orders"
-    :canonical-sql  "SELECT `orders`.`id` FROM `orders`"}
    {:fixture-driver :clickhouse
     :driver         :clickhouse
     :engine         :clickhouse
@@ -275,74 +243,56 @@
     :driver         :sqlserver
     :engine         :sqlserver
     :details        {:db "AnalyticsDB"}
+    :catalog        "AnalyticsDB"
     :source-table   "orders"
     :canonical-sql  "SELECT [AnalyticsDB].[dbo].[orders].[id] FROM [AnalyticsDB].[dbo].[orders]"}
    {:fixture-driver :bigquery
     :driver         :bigquery-cloud-sdk
     :engine         :bigquery-cloud-sdk
     :details        {:project-id "metabase-prod"}
+    :catalog        "metabase-prod"
     :source-table   "orders"
     :canonical-sql  "SELECT `metabase-prod.core.orders`.`id` FROM `metabase-prod.core.orders`"}])
 
 (deftest per-driver-fixture-rewriter-chain-test
   (testing "Each per-driver fixture YAML loads, sets up a TableRemapping, and the rewriter swaps slots correctly"
-    (doseq [{:keys [fixture-driver driver engine details source-table canonical-sql]} fixture-rewriter-test-cases
+    (doseq [{:keys [fixture-driver driver engine details catalog source-table canonical-sql]}
+            fixture-rewriter-test-cases
             :when (workspaces.tu/driver-loadable? driver)]
       (testing (str fixture-driver " fixture -> rewriter chain")
         (let [section          (load-fixture-section fixture-driver)
               [db-name wsd]    (fixture-wsd section)
               first-input      (first (:input_schemas wsd))
-              ;; The fixture's `:output` is already the expanded `{:db ?, :schema ?}`
-              ;; map (`workspaces.config/build-workspace-config` emits the runtime
-              ;; shape directly); the loader stores its schema and db-workspace-namespace
-              ;; re-expands it, so the two must agree.
-              expected-output  (:output wsd)
-              fake-db          {:engine engine :details details}
-              ;; The from-spec handed to the rewriter must match what the driver
-              ;; actually *emits* in SQL, which is governed by qualified-name-components.
-              emitted-slots    (set (driver/qualified-name-components driver))
-              input-positions  (ws/engine-namespace-positions fake-db {:schema first-input})
-              from-spec        {:db     (if (:db emitted-slots)     (or (:db input-positions)     "") "")
-                                :schema (if (:schema emitted-slots) (or (:schema input-positions) "") "")
-                                :table  source-table}]
+              expected-schema  (:schema (:output wsd))
+              from-spec        {:schema first-input :table source-table}]
           (mt/with-empty-h2-app-db!
             (mt/with-temp [:model/Database {db-id :id} {:name db-name :engine engine :details details}]
               (mt/with-premium-features #{:workspaces}
                 (try
                   ;; 1. Load through the production loader. Sets the workspace settings.
                   (advanced-config.file.workspace/apply-workspace-section! section)
-                  ;; 2. Read the namespace via the production reader.
-                  (let [ws-ns      (ws/db-workspace-namespace db-id)
-                        to-spec    (merge from-spec ws-ns)
+                  ;; 2. Read the schema via the production reader.
+                  (let [ws-schema  (:schema (ws/db-workspace-namespace db-id))
+                        to-spec    (assoc from-spec :schema ws-schema)
                         {:keys [tables rewritten]} (rewrite-and-parse
                                                     driver canonical-sql
                                                     {(ws.table-remapping/prune-no-level from-spec)
                                                      (ws.table-remapping/prune-no-level to-spec)})]
-                    (testing "db-workspace-namespace matches the fixture's expanded :output"
-                      (is (= expected-output ws-ns)
-                          "db-workspace-namespace must return the loader's expanded :output map"))
-                    ;; MySQL is special-cased: it has no schema layer, so Phase 1 (table
-                    ;; metadata mutation) adds the iso `:db` qualifier — Phase 2's SQLGlot
-                    ;; rewriter never sees a qualifier to swap. Skip the rewriter SQL
-                    ;; assertions for MySQL; the db-workspace-namespace assertion above is what matters.
-                    (when (not= driver :mysql)
-                      (testing "rewritten SQL parses to the workspace :schema slot"
-                        (let [expected-schema (or (:schema expected-output) (:db expected-output))]
-                          (is (contains? tables {:schema expected-schema :table source-table})
-                              (str "expected {:schema " expected-schema ", :table " source-table
-                                   "} in parsed tables; got: " tables
-                                   "\n  rewritten SQL: " rewritten))))
-                      (testing "rewritten SQL no longer references the canonical schema"
-                        (when (:schema input-positions)
-                          (is (not-any? #(= (:schema %) (:schema input-positions)) tables)
-                              (str "expected canonical schema " (pr-str (:schema input-positions))
-                                   " gone from parsed refs; got: " tables))))
-                      ;; 3-slot drivers (where workspace output has :db): parser is lossy on :db,
-                      ;; so verify via the rewritten string.
-                      (when-let [output-db (:db expected-output)]
-                        (let [from-text (str (re-find #"(?i)\bFROM\b.*$" rewritten))]
-                          (testing "rewritten FROM clause contains workspace :db slot"
-                            (is (re-find (re-pattern (java.util.regex.Pattern/quote output-db)) from-text)
-                                (str "expected " (pr-str output-db) " in FROM; got: " from-text)))))))
+                    (testing "db-workspace-namespace matches the fixture's :output"
+                      (is (= expected-schema ws-schema)))
+                    (testing "rewritten SQL parses to the workspace :schema slot"
+                      (is (contains? tables {:schema expected-schema :table source-table})
+                          (str "expected {:schema " expected-schema ", :table " source-table
+                               "} in parsed tables; got: " tables
+                               "\n  rewritten SQL: " rewritten)))
+                    (testing "rewritten SQL no longer references the canonical schema"
+                      (is (not-any? #(= (:schema %) first-input) tables)
+                          (str "expected canonical schema " (pr-str first-input)
+                               " gone from parsed refs; got: " tables)))
+                    (when catalog
+                      (let [from-text (str (re-find #"(?i)\bFROM\b.*$" rewritten))]
+                        (testing "rewritten FROM clause keeps the catalog"
+                          (is (re-find (re-pattern (java.util.regex.Pattern/quote catalog)) from-text)
+                              (str "expected " (pr-str catalog) " in FROM; got: " from-text))))))
                   (finally
                     (ws/clear-instance-workspace!)))))))))))

@@ -1,9 +1,8 @@
 # SQL Server workspace - 3-slot identifiers.
 #
 # SQL Server emits `database.schema.table` when crossing databases
-# (qualified-name-components is [:db :schema]). Same wire shape as
-# BigQuery; vocabulary differs (SQL Server calls them
-# "database" and "schema" - matches our slot names directly).
+# (qualified-name-components is [:db :schema]). The database that holds the
+# schemas is in :details, not in the workspace section.
 version: 1
 config:
   databases:
@@ -27,5 +26,4 @@ config:
         input_schemas:
         - dbo
         output:
-          db: AnalyticsDB
           schema: ws_alice

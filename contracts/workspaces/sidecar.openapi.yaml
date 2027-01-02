@@ -70,7 +70,7 @@ info:
       Booting without the `workspace:` section does not turn `workspaces-enabled` off.
     - `database-workspace-schema`: database-local string, set with `PUT /api/database/{id}`
       `{"settings": {"database-workspace-schema": "..."}}`. It names the output namespace: the schema that
-      database's transforms write to (on MySQL, a database name).
+      database's transforms write to.
 
     Env lock (#86735, decision 0014). While `MB_WORKSPACES_ENABLED` is set, to `true` or to `false`, the sidecar
     refuses with 400:
@@ -108,8 +108,8 @@ info:
        `POST /api/database/{id}/sync_schema`. Stub databases and the sample database are optional; they only make
        the sidecar's metadata match the parent's.
     3. Enter workspace mode with the sidecar's new database ids:
-       `POST /current` `{databases: [{database_id, schema}]}`, where `schema` is `output.schema`
-       (`output.db` on MySQL). Equivalent: `PUT /api/database/{id}` `{"settings": {"database-workspace-schema":
+       `POST /current` `{databases: [{database_id, schema}]}`, where `schema` is `output.schema`.
+       Equivalent: `PUT /api/database/{id}` `{"settings": {"database-workspace-schema":
        "..."}}` per database (`setDatabaseWorkspaceSchema`), then `PUT /api/setting/workspaces-enabled`
        `{"value": true}` last (`setWorkspacesEnabled`).
     4. Check with `GET /current`.
@@ -250,7 +250,6 @@ paths:
               required: [database_id, from_table_name]
               properties:
                 database_id: { type: integer }
-                from_db: { type: [string, "null"] }
                 from_schema: { type: [string, "null"] }
                 from_table_name: { type: string }
       responses:
@@ -310,7 +309,7 @@ paths:
                   properties:
                     database-workspace-schema:
                       type: [string, "null"]
-                      description: The schema (on MySQL, a database name). `null` unsets it.
+                      description: The schema. `null` unsets it.
       responses:
         "200":
           description: The updated database. The 200 returns the value as sent.
@@ -426,9 +425,8 @@ components:
     WorkspaceInstanceSettings:
       x-pr: 86735
       description: |
-        Each database with a `database-workspace-schema`. `databases` is a list, not a map keyed by id.
-        The `{db, schema}` the sidecar writes to is derived: `schema` is this value, `db` is the database's own
-        catalog on SQL Server and BigQuery; on MySQL the value is the `db`. Unknown keys are ignored: the server
+        Each database with a `database-workspace-schema`, the schema that its transforms write to. `databases` is a
+        list, not a map keyed by id. Unknown keys are ignored: the server
         accepts and drops them. That includes `workspace_id` and `parent_url`, which an earlier draft of this
         contract listed (decision 0034). The sidecar stores and returns neither.
       type: object
@@ -452,15 +450,13 @@ components:
         The row is written after the run's write to the workspace copy returns (#86604). A run that fails before
         its write records nothing. A run can still fail after the row is written.
       type: object
-      required: [id, database_id, from_db, from_schema, from_table_name, to_db, to_schema, to_table_name, created_at]
+      required: [id, database_id, from_schema, from_table_name, to_schema, to_table_name, created_at]
       x-source: EE/models/table_remapping.clj:4
       properties:
         id: { type: integer }
         database_id: { type: integer }
-        from_db: { type: string, description: '"" when the engine has no db slot. Never null.' }
-        from_schema: { type: string, description: '"" when the engine has no schema slot. Never null.' }
+        from_schema: { type: string, description: '"" for a table without a schema. Never null.' }
         from_table_name: { type: string }
-        to_db: { type: string, description: '"" when absent. Never null.' }
         to_schema: { type: string, description: '"" when absent. Never null.' }
         to_table_name:
           type: string

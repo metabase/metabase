@@ -95,8 +95,7 @@
 (defmethod driver/qualified-name-components :sqlserver
   [_driver]
   ;; SQL Server emits `db.schema.table` (3-part) when crossing databases. Single-DB
-  ;; queries are typically `schema.table`, but workspace remap rows must be keyed
-  ;; on the more general 3-part shape.
+  ;; queries are typically `schema.table`.
   [:db :schema])
 
 (defmethod driver.sql/table-qualification-style :sqlserver

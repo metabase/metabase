@@ -8,7 +8,6 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
-   [metabase.driver.connection.workspaces :as driver.w]
    [metabase.driver.db :as driver.db]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
@@ -28,10 +27,8 @@
    [metabase.util.performance :refer [get-in mapv select-keys]]
    [potemkin :as p])
   (:import
-   (com.google.common.cache Cache CacheBuilder RemovalNotification)
    (com.mchange.v2.c3p0 C3P0ProxyConnection ConnectionCustomizer DataSources PooledDataSource)
    (java.sql Connection SQLException)
-   (java.time Duration)
    (javax.sql DataSource)
    (org.apache.logging.log4j Level)))
 
@@ -286,30 +283,19 @@
 ;;
 ;;   {:pools     {[database-id connection-type] pool-spec}
 ;;    :hashes    {[database-id connection-type] details-hash}
-;;    :databases {identity-token [driver database]}
-;;    :swapped   Guava Cache of [database-id details-hash] -> pool-spec}
-;;
-;; `:databases` holds the tokens of swapped pools as well as canonical ones. The swapped pools live in a cache of
-;; their own, made at start, because the cache evicts and closes them by itself after a time without use.
+;;    :databases {identity-token [driver database]}}
 ;;
 ;; Pools are keyed by database id alone, so a test that binds another app DB shares pools with the root app DB's
 ;; Databases of the same ids.
 (def ^:private pools-component
   (system/mutable-component-handle ::pools (constantly nil)))
 
-(declare new-swapped-pools-cache)
-
 (defn- close-all-pools!
   "Destroy every pool in the pools state `state`, as the global system halts.
-  The swapped pools go first, through their cache's removal listener, which logs a failed close and goes on.
-  A canonical pool that fails to close does not stop the rest.
+  A pool that fails to close does not stop the rest.
   Once all have been tried, throws an ex-info whose `:failures` holds each database id with its exception, and whose
   cause is the first failure, with the others attached to it as suppressed exceptions."
-  [{:keys [pools ^Cache swapped]}]
-  ;; [[system/stop!]] calls this without the slot lock, which the removal listener takes as it closes each pool
-  (when swapped
-    (.invalidateAll swapped)
-    (.cleanUp swapped))
+  [{:keys [pools]}]
   (let [failures (u/run-each! (for [[[database-id _connection-type] pool-spec] pools]
                                 [database-id #(destroy-pool! database-id pool-spec)]))]
     (when (seq failures)
@@ -328,7 +314,7 @@
   []
   (system/ensure-started! pools-component
                           (fn []
-                            {:pools {}, :hashes {}, :databases {}, :swapped (new-swapped-pools-cache)})
+                            {:pools {}, :hashes {}, :databases {}})
                           close-all-pools!))
 
 (defn- swap-pools-state!
@@ -360,50 +346,6 @@
 
       token
       (update :databases dissoc token))))
-
-(def ^:private swapped-pool-ttl-minutes
-  "Time-to-live in minutes for swapped connection pools.
-  Pools are evicted after this duration of inactivity (no access)."
-  15)
-
-(defn- live-swapped-cache?
-  "Whether `cache` is the swapped-pool cache of the pools state this thread sees, without starting one."
-  [cache]
-  (identical? cache (:swapped @pools-component)))
-
-(defn- new-swapped-pools-cache
-  "A Guava cache of swapped connection pools with TTL-based expiration, keyed by `[database-id details-hash]`.
-  Pools are evicted after inactivity, and the removal listener closes each one it removes.
-  Different swapped details for the same database get separate pools, while identical details share a pool."
-  ^Cache []
-  (let [cache (promise)]
-    (deliver cache
-             (.. (CacheBuilder/newBuilder)
-                 (expireAfterAccess (Duration/ofMinutes swapped-pool-ttl-minutes))
-                 (removalListener
-                  (reify com.google.common.cache.RemovalListener
-                    (^void onRemoval [_ ^RemovalNotification rn]
-                      (let [[database-id _details-hash] (.getKey rn)
-                            pool-spec                   (.getValue rn)]
-                        (log/debugf "Evicting swapped pool for database %d (cause: %s)"
-                                    database-id (.getCause rn))
-                        (try
-                          ;; a plain write, which starts nothing: once a stop has taken this cache out of the state,
-                          ;; its tokens went with it
-                          (mc/swap! pools-component
-                                    (fn [state]
-                                      (cond-> state
-                                        (identical? @cache (:swapped state)) (without-pool nil pool-spec))))
-                          (finally
-                            (destroy-pool! database-id pool-spec)))
-                        nil))))
-                 (build)))
-    @cache))
-
-(defn- swapped-connection-pools
-  "The swapped-pool cache of the current pools state."
-  ^Cache []
-  (:swapped (pools-state)))
 
 (defn- pool-cache-key->connection-pool
   "The open pools, keyed by `[database-id connection-type]`."
@@ -513,17 +455,15 @@
   [{driver :engine, :as database} :- ::lib.schema.metadata/database]
   (hash (connection-details->spec driver (driver.conn/effective-details database))))
 
-(defn- set-canonical-pool!
-  "Atomically update the canonical connection pool for a database and connection type.
+(defn- set-cached-pool!
+  "Atomically update the cached connection pool for a database and connection type.
 
   Use this function instead of writing the pools state directly because it properly closes down old pools in a
-  thread-safe way, ensuring no more than one canonical pool is ever open for a specific database and connection type.
+  thread-safe way, ensuring no more than one cached pool is ever open for a specific database and connection type.
 
   `database` is the database the pool connects to, which [[WarehouseConnectionCustomizer]] reads on each checkout.
   If the pool cannot be cached, for example because the pools state is being stopped, the pool is destroyed and the
-  error rethrown.
-
-  This function is only for canonical (non-swapped) pools. Swapped pools are managed by the Guava cache."
+  error rethrown."
   [cache-key details-hash pool-spec database]
   {:pre [(vector? cache-key) (some? details-hash) (some? pool-spec)]}
   (let [[database-id _connection-type] cache-key
@@ -552,22 +492,15 @@
   nil)
 
 (mu/defn invalidate-pool-for-db!
-  "Invalidates all connection pools for the Database with `db-id` (canonical -- all connection types -- and swapped) by
-  closing them and removing from cache."
+  "Invalidates the connection pools of every connection type for the Database with `db-id` by closing them and removing
+  them from the cache."
   [db-id :- ::lib.schema.id/database]
-  (let [canonical-keys  (mapv (fn [conn-type] [db-id conn-type])
-                              driver.conn/connection-types)
+  (let [cache-keys  (mapv (fn [conn-type] [db-id conn-type])
+                          driver.conn/connection-types)
         pool-map        (pool-cache-key->connection-pool)
-        canonical-count (count (filter pool-map canonical-keys))
-        swapped         (swapped-connection-pools)
-        ;; Find all swapped pool keys for this database (keys are [db-id, details-hash] tuples)
-        swapped-keys    (filter (fn [[cached-db-id _details-hash]]
-                                  (= cached-db-id db-id))
-                                (keys (.asMap swapped)))]
-    (log/infof "Invalidating connection pools for database %d (canonical count: %d, swapped count: %d)"
-               db-id canonical-count (count swapped-keys))
-    ;; Clear canonical pools for both connection types
-    (doseq [cache-key canonical-keys
+        pool-count (count (filter pool-map cache-keys))]
+    (log/infof "Invalidating connection pools for database %d (count: %d)" db-id pool-count)
+    (doseq [cache-key cache-keys
             :let      [[old-state] (swap-pools-state!
                                     (fn [state]
                                       (if-let [pool-spec (get-in state [:pools cache-key])]
@@ -575,11 +508,7 @@
                                         state)))
                        pool-spec (get-in old-state [:pools cache-key])]
             :when     pool-spec]
-      (destroy-pool! db-id pool-spec))
-    ;; Clear all swapped pools for this DB (removal listener will call destroy-pool!), outside the slot lock, which the
-    ;; listener takes
-    (doseq [cache-key swapped-keys]
-      (.invalidate swapped cache-key))))
+      (destroy-pool! db-id pool-spec))))
 
 (defn- empty-pool?
   [data-source]
@@ -604,14 +533,7 @@
             ;; only the thread whose swap removed the pool closes it
             :when (identical? pool-spec (get-in old-state [:pools cache-key]))]
       (log/warnf "Could not acquire a connection for database %d; closing its empty connection pool" db-id)
-      (destroy-pool! db-id pool-spec))
-    ;; swapped pools live in their own cache; its removal listener destroys the pool. Remove the entry only if it
-    ;; still holds this pool, so that a newer pool that another thread put in the cache stays there.
-    (doseq [[cache-key pool-spec] (.asMap ^Cache (swapped-connection-pools))
-            :when (identical? (:datasource pool-spec) data-source)]
-      (log/warnf "Could not acquire a connection for database %d; closing its empty swapped connection pool"
-                 (first cache-key))
-      (.remove (.asMap ^Cache (swapped-connection-pools)) cache-key pool-spec))))
+      (destroy-pool! db-id pool-spec))))
 
 (defn- log-ssh-tunnel-reconnect-msg! [db-id]
   (log/warn (u/format-color :red "ssh tunnel for database %s looks closed; marking pool invalid to reopen it" db-id))
@@ -664,75 +586,8 @@
       nil)
     pool-spec))
 
-(defn- swap-cache-key
-  "Generate cache key for swapped pools: [database-id, jdbc-spec-hash].
-  Different details (e.g., different user credentials) will produce different keys,
-  ensuring each unique swap gets its own connection pool.
-  Uses jdbc-spec-hash for stable hashing based on the actual connection spec."
-  [{:keys [id] :as db}]
-  [id (jdbc-spec-hash db)])
-
-(defn- get-swapped-pool
-  "Get or create a swapped connection pool from the Guava cache of the current pools state.
-  Validates that existing pools are still valid (password not expired, tunnel open).
-  Pools are keyed by [database-id, details-hash] so different swapped details get separate pools.
-  The `db` should already have swapped details applied.
-  A pool made in a cache that a stop took out of the state meanwhile is closed, and the lookup runs again on the
-  current state, which throws once the global system has halted."
-  [{:keys [id] :as db}]
-  (let [cache     (swapped-connection-pools)
-        cache-key (swap-cache-key db)
-        existing  (.getIfPresent cache cache-key)]
-    (cond
-      ;; No existing pool - create a new one
-      (nil? existing)
-      (let [pool-spec (.get cache
-                            cache-key
-                            (reify java.util.concurrent.Callable
-                              (call [_]
-                                (log/debugf "Creating new swapped connection pool for database %d with spec hash %d"
-                                            id (second cache-key))
-                                (let [pool-spec (create-pool! db)
-                                      token     (pool-token pool-spec)]
-                                  ;; checkouts read the database from the pools state, as for a canonical pool. A plain
-                                  ;; write, so a stop meanwhile is not undone by a start; the check below catches it.
-                                  (try
-                                    (when token
-                                      (mc/swap! pools-component
-                                                (fn [state]
-                                                  (cond-> state
-                                                    (identical? cache (:swapped state))
-                                                    (assoc-in [:databases token] [(:engine db) db])))))
-                                    (catch Throwable e
-                                      (try
-                                        (destroy-pool! id pool-spec)
-                                        (catch Throwable cleanup-error
-                                          (.addSuppressed e cleanup-error)))
-                                      (throw e)))
-                                  pool-spec))))]
-        (if (live-swapped-cache? cache)
-          pool-spec
-          (do
-            (log/debugf "Swapped connection pool for database %d was made as the pools stopped, recreating" id)
-            ;; the removal listener closes it
-            (.invalidate cache cache-key)
-            (recur db))))
-
-      ;; Existing pool is invalid (password expired, tunnel closed) - invalidate and recreate
-      (nil? (get-pool-if-valid existing id true))
-      (do
-        (log/debugf "Swapped connection pool for database %d is invalid, recreating" id)
-        (.invalidate cache cache-key)
-        (recur db))
-
-      ;; Existing pool is valid - use it
-      :else
-      (do
-        (log/debugf "Using existing swapped connection pool for database %d" id)
-        existing))))
-
-(defn- canonical-pool-hash-changed?
-  "Check if `curr-hash`, the details hash the canonical pool was made from, differs from the expected hash.
+(defn- cached-pool-hash-changed?
+  "Check if `curr-hash`, the details hash the cached pool was made from, differs from the expected hash.
   Handles stale DatabaseInstance by re-fetching from app DB.
   `cache-key` is a `[database-id, connection-type]` tuple."
   [cache-key curr-hash expected-hash]
@@ -745,8 +600,8 @@
           (not= curr-hash (-> (driver.u/lib-database database-id)
                               jdbc-spec-hash))))))
 
-(defn- get-canonical-pool
-  "Get a canonical pool if it exists and is valid, otherwise return nil.
+(defn- get-cached-pool
+  "Get the cached pool if it exists and is valid, otherwise return nil.
   `cache-key` is a `[database-id, connection-type]` tuple."
   [cache-key details-hash log-invalidation?]
   ;; the pool and its hash come from one read of the state, so they belong together
@@ -758,7 +613,7 @@
       nil
 
       ;; Check if the hash has changed (details were updated in DB)
-      (canonical-pool-hash-changed? cache-key (get-in state [:hashes cache-key]) details-hash)
+      (cached-pool-hash-changed? cache-key (get-in state [:hashes cache-key]) details-hash)
       (do
         (when log-invalidation?
           (log-pool-invalidation! database-id :hash-changed))
@@ -772,20 +627,13 @@
   "Return a JDBC connection spec that includes a c3p0 `ComboPooledDataSource` for the Lib metadata `db` of a Database.
   These connection pools are cached so we don't create multiple ones for the same DB and connection type. The
   connection type follows the current connection context — use [[driver.conn/with-write-connection]] to get a write
-  connection pool.
-
-  When [[metabase.driver/with-swapped-connection-details]] is active for a database, the database details are
-  modified before creating the connection pool. Swapped pools are stored in a separate Guava cache with TTL-based
-  eviction (see [[swapped-pool-ttl-minutes]]), while canonical pools are stored in the pools state."
+  connection pool."
   [db :- ::lib.schema.metadata/database]
   (driver-api/check-allowed-access! db)
   (let [db           (driver.conn/connection-database db)
         _            (driver.u/check-not-stub db)
         cache-key    (pool-cache-key db)
-        ;; Check for workspace detail swaps (for pool routing: canonical pools state vs Guava TTL cache).
-        ;; The actual swap is applied inside effective-details, not here.
-        has-swap?    (driver.w/has-connection-swap? (:id db))
-        ;; Calculate hash from effective details (includes write-connection merge + workspace swap)
+        ;; Calculate hash from effective details (includes write-connection merge)
         details-hash (jdbc-spec-hash db)]
     (driver.conn/track-connection-acquisition! (driver.conn/effective-details db))
     (cond
@@ -798,25 +646,20 @@
       (throw (ex-info (tru "Cannot open a connection for an analytics-dev database unless analytics dev mode is enabled.")
                       {:database-id (:id db)}))
 
-      ;; Swapped pool: use Guava cache with TTL
-      has-swap?
-      (get-swapped-pool db)
-
-      ;; Canonical pool: use the pools state
       :else
       (or
        ;; we have an existing valid pool for this database, so use it
-       (get-canonical-pool cache-key details-hash true)
+       (get-cached-pool cache-key details-hash true)
        ;; We don't want to end up with a bunch of simultaneous threads creating pools only to have them destroyed
        ;; the very next instant. This will cause their queries to fail. Thus we should do the usual locking here
        ;; and make sure only one thread will be creating a pool at a given instant.
        (locking pool-lock/monitor
          (or
           ;; check if another thread created the pool while we were waiting to acquire the lock
-          (get-canonical-pool cache-key details-hash false)
+          (get-cached-pool cache-key details-hash false)
           ;; create a new pool and add it to our cache, then return it
           (u/prog1 (create-pool! db)
-            (set-canonical-pool! cache-key details-hash <> db)
+            (set-cached-pool! cache-key details-hash <> db)
             ;; the row again, since the Database can have become a stub while the pool was being made
             (when-let [row (driver.db/database-stub-flag (:id db))]
               (when (driver.u/stub? row)
