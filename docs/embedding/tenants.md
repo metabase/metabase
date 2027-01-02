@@ -23,9 +23,21 @@ To get started with tenants:
 
 1. [Get familiar with tenant concepts](#concepts).
 2. [Enable tenants](#enable-multi-tenant-strategy).
-3. Create a [tenant](#create-new-tenants-in-metabase) and [tenant users](#create-tenant-users-in-metabase), or [provision them with SSO](#provisioning-and-assigning-tenants-with-jwt).
+3. Create a [tenant](#create-new-tenants-in-metabase) and [tenant users](#create-tenant-users-in-metabase), or provision them with SSO, using [JWT](#provisioning-and-assigning-tenants-with-jwt) or [SAML](#provisioning-and-assigning-tenants-with-saml).
 4. [Create shared collections](#create-shared-collections-for-tenants).
 5. Set up [data](#data-permission-overview) and [collection](#collection-permissions-for-tenants) permissions.
+
+## When to use tenants
+
+Tenants work when each of your customers' users has their own Metabase account. That's the case when you use:
+
+- [Modular embedding with SSO](./authentication.md).
+- [Full app embedding](./full-app-embedding.md).
+- No embedding at all: your customers' users log in to your Metabase directly.
+
+Tenants don't apply to [guest embeds](./guest-embedding.md). Guest embeds don't sign people in, so there's no user to assign to a tenant. To show each customer only their own data in a guest embed, use [locked parameters](./parameters.md#restrict-data-on-guest-embeds) instead.
+
+Each tenant user is a Metabase account, so tenant users count toward your plan's user accounts, just like internal users. See [How billing works](https://www.metabase.com/how-billing-works).
 
 ## Concepts
 
@@ -162,7 +174,19 @@ To add tenant users in Metabase:
 
    If your tenant has [tenant attributes](#tenant-attributes), they'll be inherited by the user, but you can override the value in "Attributes".
 
-You can also [provision tenant users with JWT](#provisioning-and-assigning-tenants-with-jwt).
+You can also provision tenant users with [JWT](#provisioning-and-assigning-tenants-with-jwt) or [SAML](#provisioning-and-assigning-tenants-with-saml).
+
+### Tenant users don't get an invitation email
+
+Unlike internal users, tenant users don't get an email when you create their account. Many people embed Metabase in their own app, and don't want their customers to get emails about a tool they've never heard of.
+
+If your tenant users log in to Metabase directly with a password, you can email them a link to set one:
+
+1. Go to **Embedding hub > Tenancy**.
+2. On the **Tenant users** tab, click the **three dots** next to the person.
+3. Select **Reset password** and confirm.
+
+If you haven't [set up email](../configuring-metabase/email.md), Metabase will show you a temporary password to share with them instead.
 
 ## Create shared collections for tenants
 
@@ -262,8 +286,24 @@ You can [turn on JWT user provisioning](../authentication/jwt.md) so that Metaba
 When user provisioning with JWT is enabled:
 
 1. Metabase reads the tenant identifier from the JWT claim. By default, this is the `@tenant` key (you can configure this).
-2. If the tenant doesn't exist, Metabase automatically creates it. Metabase will use the value of the `@tenant` key (or your chosen assignment attribute) as the tenant slug.
+2. If the tenant doesn't exist, Metabase automatically creates it. Metabase will use the value of the `@tenant` key (or your chosen assignment attribute) as both the tenant slug and the tenant name.
 3. New users are automatically assigned to the tenant from their JWT.
+
+You can't set a separate tenant name in the JWT. If your slugs are IDs, and you want to see readable names in Metabase, you can either:
+
+- Rename the tenant after Metabase creates it. Go to **Embedding hub > Tenancy > Tenants**, click the **three dots** next to the tenant, and select **Edit tenant**. Or use the API:
+
+  ```sh
+  PUT /api/ee/tenant/:id
+  {"name": "Meowdern Solutions"}
+  ```
+
+- Create the tenant before anyone from that tenant signs in. Metabase will match people to the existing tenant by its slug:
+
+  ```sh
+  POST /api/ee/tenant
+  {"name": "Meowdern Solutions", "slug": "175924"}
+  ```
 
 ### Setting tenant attributes using tenant claims
 
@@ -294,6 +334,22 @@ Some common auth error messages and what they mean:
 - **Tenant claim required for external user**: JWT lacks a tenant claim, but the user is an external user.
 - **Tenant ID mismatch with existing user**: JWT has a different tenant than the user's assigned tenant.
 - **Tenant is not active**: The tenant exists but has been deactivated.
+
+## Provisioning and assigning tenants with SAML
+
+If you use [SAML](../authentication/saml.md), you can assign people to tenants with a SAML attribute:
+
+1. [Enable multi-tenant strategy](#enable-multi-tenant-strategy), if you haven't yet. The setting in step 3 only shows up once multi-tenant strategy is on.
+2. In your identity provider, add an attribute whose value is the slug of the person's tenant. You can give the attribute any name, like `tenant`. Slugs can only contain lowercase letters, numbers, hyphens, and underscores.
+3. In Metabase, go to **Admin > Settings > Authentication > SAML**. Under **SAML attributes**, set **Tenant assignment attribute** to the name of that attribute, and save your changes. Unlike JWT, SAML has no default attribute name, so Metabase ignores tenants until you fill this in.
+
+When someone signs in for the first time, Metabase creates their account and assigns them to the tenant. If the tenant doesn't exist yet, Metabase creates the tenant too, with the attribute's value as both its slug and its name. Both require SAML [user provisioning](../authentication/saml.md#user-provisioning), which is on by default.
+
+> Make sure your identity provider sends the attribute for every tenant user. If a new person signs in without the attribute, Metabase creates them as an _internal_ user.
+
+You can't set [tenant attributes](#tenant-attributes) with SAML. Add them in Metabase instead.
+
+The [JWT error messages](#troubleshooting-jwt-authentication-with-tenants) apply to SAML too. For example, "Tenant claim required for external user" means that the SAML response didn't include the tenant attribute for someone who's already a tenant user.
 
 ## Data permissions for tenants
 
@@ -345,6 +401,8 @@ Permissions are granted to groups. Which permissions are available to each group
   See [Configuring shared collection permissions](#configuring-shared-collections-permissions).
 
 - For **tenant collections**, tenant users will always have **Curate** permissions, which means that tenant users will always be able to save new questions in their tenant collection.
+
+  You can't change this for subcollections, either. Everyone in the tenant has Curate access to everything in their tenant collection. If people in the same tenant need different levels of access, put the content in a [shared collection](#configuring-shared-collections-permissions) and grant View access to a [tenant group](#create-tenant-groups) that only includes the right people from that tenant.
 
   If you don't want your tenant users to create and save their own charts, you'll need to disable "Create queries" [data permissions](#data-permissions-for-tenants) for tenant users, and, if you're embedding Metabase, configure the embedded UI components to disable saving.
 
@@ -433,7 +491,17 @@ If you disable multi-tenant strategy, _all your tenant users will be deactivated
 
   If you don't want your tenant users to create and save their own charts, you can disable "Create queries" [data permissions](#data-permissions-for-tenants), and, if you're embedding Metabase, configure the embedded UI components to disable saving.
 
-- **Tenant users can't change tenants.** Once an external user is assigned to a tenant, they cannot switch to another tenant.
+- **You can't set permissions on subcollections of a tenant collection**.
+
+  Everyone in a tenant can view and edit everything in their tenant collection. See [Tenant user collection permissions](#tenant-user-collection-permissions).
+
+- **Tenant users can't start a new question from a saved question**.
+
+  When tenant users pick their starting data in the query builder, they'll see tables, models, and metrics, but not saved questions. If you want tenant users to build on a question, [turn it into a model](../data-modeling/models/models.md).
+
+- **Tenant users can't change tenants.** Once an external user is assigned to a tenant, they cannot switch to another tenant. If someone signs in with a different tenant in their JWT or SAML response, Metabase won't move them to the new tenant: the sign-in will fail with a "Tenant ID mismatch with existing user" error.
+
+- **Tenant users don't get an invitation email**. See [how to send them a link to set a password](#tenant-users-dont-get-an-invitation-email).
 
 - **If you disable multi-tenant strategy, deactivated tenant users will not show up in "Deactivated users"**, but Metabase will still keep track of them and won't allow creating new users with the same email.
 
@@ -443,5 +511,6 @@ If you disable multi-tenant strategy, _all your tenant users will be deactivated
 
 - [Embedding overview](./start.md)
 - [JWT authentication](../authentication/jwt.md)
+- [SAML authentication](../authentication/saml.md)
 - [Permissions overview](../permissions/start.md)
 - [Data isolation methods](../permissions/data-isolation-methods.md)
