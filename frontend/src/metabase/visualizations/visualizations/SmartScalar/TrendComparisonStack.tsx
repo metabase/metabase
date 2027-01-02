@@ -1,4 +1,5 @@
 import { Ellipsified, Stack, Text } from "metabase/ui";
+import { COMPARISON_ROW_GAP } from "metabase/visualizations/components/ScalarValue/sizing";
 import type { ColumnSettings } from "metabase-types/api";
 
 import {
@@ -13,8 +14,6 @@ import {
 } from "./compute";
 import { TEXT_SPACING } from "./constants";
 import { getChangeText } from "./utils";
-
-const ROW_GAP = 8;
 
 interface SecondaryComparisonLineProps {
   comparison: ComparisonResult;
@@ -64,7 +63,7 @@ export function TrendComparisonStack({
 
   return (
     <Stack
-      gap={ROW_GAP}
+      gap={COMPARISON_ROW_GAP}
       align="center"
       maw="100%"
       data-testid="scalar-comparison-list"

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import DashboardS from "metabase/css/dashboard.module.css";
-import { Box, Stack, Text } from "metabase/ui";
+import { Box, Stack, Text, useMantineTheme } from "metabase/ui";
 import { useIsTruncated } from "metabase/ui/hooks/use-is-truncated";
 import { assignLazily } from "metabase/utils/merge-lazily";
 import {
@@ -12,6 +12,10 @@ import {
   ScalarValue,
   ScalarWrapper,
 } from "metabase/visualizations/components/ScalarValue/ScalarValue";
+import {
+  getComparisonListShift,
+  getScalarValueHeight,
+} from "metabase/visualizations/components/ScalarValue/sizing";
 import { useBrowserRenderingContext } from "metabase/visualizations/hooks/use-browser-rendering-context";
 import {
   compactifyValue,
@@ -45,6 +49,7 @@ function SmartScalarComponent(
     fontFamily,
     onRenderError,
     actionButtons,
+    hasCardLevelFilters,
     isQueryBuilder,
     isStandaloneQuestion,
   } = props;
@@ -53,6 +58,9 @@ function SmartScalarComponent(
   const { isTruncated: isValueTruncated, ref: valueRef } =
     useIsTruncated<HTMLHeadingElement>({ ignoreHeightTruncation: true });
   const { getColor } = useBrowserRenderingContext({ fontFamily });
+  const {
+    other: { number: numberTheme },
+  } = useMantineTheme();
 
   const insights = rawSeries?.[0].data?.insights;
   const { trend, error } = useMemo(
@@ -100,10 +108,6 @@ function SmartScalarComponent(
   };
 
   const isCompact = tier.size < 200;
-  const listsAllComparisons =
-    comparisons.length > 1 &&
-    tier.multiComparisonMinHeight != null &&
-    (height ?? 0) >= tier.multiComparisonMinHeight;
 
   const primaryComparison = comparisons[0];
   const symbolDirection =
@@ -127,10 +131,11 @@ function SmartScalarComponent(
     formatOptions,
   );
 
-  const isValueWide =
-    typeof displayValue === "string" &&
-    estimateScalarValueWidth(displayValue, tier.valueFontSize) >
-      centeredValueMaxWidth;
+  const valueWidth =
+    typeof displayValue === "string"
+      ? estimateScalarValueWidth(displayValue, tier.valueFontSize)
+      : 0;
+  const isValueWide = valueWidth > centeredValueMaxWidth;
   const valueMaxWidth = isValueWide
     ? Math.max(availableWidth - symbolAllowance, 0)
     : centeredValueMaxWidth;
@@ -227,12 +232,34 @@ function SmartScalarComponent(
     );
   }
 
+  const comparisonListShift =
+    !isCompact && comparisons.length > 1
+      ? getComparisonListShift({
+          tier,
+          rootFontScale,
+          width,
+          height,
+          // the value renders in rem, unlike its estimated width
+          valueWidth: valueWidth * rootFontScale,
+          symbolWidth: symbolAllowance,
+          hasFilterButton: hasCardLevelFilters,
+          valueHeight: getScalarValueHeight(
+            tier,
+            rootFontScale,
+            numberTheme?.value,
+          ),
+          hasTitle: titleElement != null,
+          comparisonCount: comparisons.length,
+        })
+      : null;
+
   return (
     <ScalarCardShell
       tier={tier}
       actionButtons={actionButtons}
       description={description}
       truncatedTitle={truncatedTitle}
+      contentShift={comparisonListShift ?? undefined}
     >
       <Box {...valueBoxProps}>
         {valueElement}
@@ -243,7 +270,7 @@ function SmartScalarComponent(
         title={titleElement}
         trend={trend}
         availableWidth={availableWidth}
-        listsAllComparisons={listsAllComparisons}
+        listsAllComparisons={comparisonListShift != null}
       />
     </ScalarCardShell>
   );

@@ -95,6 +95,8 @@ interface ScalarCardShellProps {
   actionButtons: ReactNode;
   description?: string | null;
   truncatedTitle?: string | null;
+  /** How many pixels above the center of the card the content sits. */
+  contentShift?: number;
   children: ReactNode;
 }
 
@@ -103,6 +105,7 @@ export function ScalarCardShell({
   actionButtons,
   description,
   truncatedTitle,
+  contentShift,
   children,
 }: ScalarCardShellProps) {
   // A title above a description takes its line height, and a blank line apart.
@@ -136,6 +139,8 @@ export function ScalarCardShell({
         <ScalarActionButtons tier={tier}>{actionButtons}</ScalarActionButtons>
         <Stack
           pos="relative"
+          // Measured pixels must not be rem-scaled.
+          top={contentShift ? `${-contentShift}px` : undefined}
           align="center"
           gap={tier.valueTitleGap}
           w="100%"
