@@ -28,17 +28,33 @@
     (when-let [result (inspector/compute-card-result lens-kw card row)]
       (clj->js result))))
 
+(defn- keywordize-types
+  "`js->clj` leaves the type values as strings such as \"type/PK\", but the scoring
+   rules compare them with keywords such as `:type/PK`."
+  [field]
+  (cond-> field
+    (string? (:semantic_type field)) (update :semantic_type keyword)
+    (string? (:base_type field))     (update :base_type keyword)))
+
+(defn- qualified-name
+  "Keep the namespace of keywords such as `:type/PK` when converting back to JS."
+  [k]
+  (if-let [ns (namespace k)]
+    (str ns "/" (name k))
+    (name k)))
+
 (defn ^:export interestingFields
   "Filter and sort fields by interestingness.
    Returns fields with score above threshold, sorted by score descending.
    Options: visited_fields (ignored for now), threshold (default 0.3), limit (default nil = all)."
   [fields-js visited-fields-js threshold limit]
-  (let [fields (js->clj fields-js :keywordize-keys true)
+  (let [fields (mapv keywordize-types (js->clj fields-js :keywordize-keys true))
         visited-fields (js->clj visited-fields-js :keywordize-keys true)]
     (clj->js (inspector/interesting-fields fields
                                            {:visited_fields visited-fields
                                             :threshold      (or threshold 0.3)
-                                            :limit          limit}))))
+                                            :limit          limit})
+             :keyword-fn qualified-name)))
 
 (defn ^:export isDegenerate
   "Check if a card result is degenerate and shouldn't be displayed.
