@@ -402,9 +402,15 @@
   [^Cell cell value _styles _typed-styles]
   (.setCellValue cell ^String (u/truncate value *number-of-characters-cell*)))
 
+(def ^:private ^BigInteger max-exact-integer
+  "The largest integer that a double holds exactly along with every integer below it: 2^53 - 1, the same limit the app
+  uses for large integers (see [[metabase.query-processor.middleware.large-int]])."
+  (biginteger 9007199254740991))
+
 (defn- integer-too-large-for-double?
-  "Whether `value` is an integer that a double can't hold exactly, such as a 64-bit ID above 2^53. Excel stores every
-  number as a double, so writing one of these as a number would silently change its last digits."
+  "Whether `value` is an integer outside +/-(2^53 - 1), such as a 64-bit ID. Excel stores every number as a double, so
+  above that some integers would silently lose their last digits. All of them are written as text, so a column of IDs
+  doesn't mix text and number cells."
   [value]
   (when-let [^BigInteger n (cond
                              (or (instance? Long value)
@@ -415,9 +421,7 @@
                              (let [stripped (.stripTrailingZeros ^BigDecimal value)]
                                (when (<= (.scale stripped) 0)
                                  (.toBigInteger stripped))))]
-    (let [d (.doubleValue n)]
-      (or (Double/isInfinite d)
-          (not= n (.toBigInteger (BigDecimal. d)))))))
+    (pos? (.compareTo (.abs n) max-exact-integer))))
 
 (defmethod set-cell! Number
   [^Cell cell value styles typed-styles]

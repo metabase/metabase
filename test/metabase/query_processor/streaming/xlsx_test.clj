@@ -746,8 +746,12 @@
            (second (xlsx-export [{:id 0, :name "Col"}] {} [[##-Inf]]))))))
 
 (deftest ^:parallel large-integers-test
-  (testing "integers that a double can't hold exactly are exported as text with every digit (#91287)"
+  (testing "integers outside +/-(2^53 - 1) are exported as text with every digit (#91287)"
     (doseq [[value expected] [[1234567890123456781 "1234567890123456781"]
+                              ;; a double holds this one exactly, but it is text too, so a column doesn't mix both
+                              [1234567890123456768 "1234567890123456768"]
+                              [9007199254740992 "9007199254740992"]
+                              [-9007199254740992 "-9007199254740992"]
                               [1234567890123456782 "1234567890123456782"]
                               [9007199254740993 "9007199254740993"]
                               [-9007199254740993 "-9007199254740993"]
@@ -758,8 +762,8 @@
       (testing (pr-str value)
         (is (= [expected]
                (second (xlsx-export [{:id 0, :name "Col"}] {} [[value]])))))))
-  (testing "integers a double holds exactly stay numbers"
-    (doseq [value [9007199254740992 (bigint 9007199254740992) 1000M 1.5M]]
+  (testing "integers within +/-(2^53 - 1) stay numbers"
+    (doseq [value [9007199254740991 -9007199254740991 (bigint 9007199254740991) 1000M 1.5M]]
       (testing (pr-str value)
         (is (= [(double value)]
                (second (xlsx-export [{:id 0, :name "Col"}] {} [[value]]))))))))
