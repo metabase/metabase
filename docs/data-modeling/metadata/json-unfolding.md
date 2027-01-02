@@ -72,7 +72,7 @@ If performance degrades, or you'd rather keep the JSON contained in the original
 5. Select the table that contains the field.
 6. Select the field containing the original JSON
 7. In the **Behavior** section, locate the **Unfold JSON** option and select **Yes** or **No**. If the column was unfolded, Metabase will have hidden this JSON column from view, so if you want the JSON column to be visible again, you'll need to change the column's visibility to **Everywhere**.
-8. Scroll to the top and click the **Filter values** button and select **Re-scan this field**.
+8. Scroll to the top and click the **Field values** button and select **Re-scan field**.
 
 ![Unfolded JSON setting](https://cdn.metabase.com/docs/1f100d57e41062cb01314d5d18b3425dde65f9470b2185529a097c9f0ef9cbe3/unfold-json-setting.png)
 
