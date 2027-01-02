@@ -160,8 +160,20 @@
                                           (u/lower-case-en report-timezone)))
         no-db-type-dt-eff-type (and (not db-type)
                                     (isa? (h2x/effective-type expr) :type/DateTime))]
-    (if (and report-timezone (or report-tz-db-tz-differ no-db-type-dt-eff-type))
+    (cond
+      (not report-timezone)
+      expr
+
+      report-tz-db-tz-differ
       [:'toTimeZone expr (h2x/literal report-timezone)]
+
+      ;; `toTimeZone` rejects a `Date`, and a value typed as a datetime may be one: a week, month, quarter or year
+      ;; truncation returns a `Date`, and so does an aggregation or a window function over one (QUE-1441).
+      ;; `toDateTime64` takes a `Date` as midnight in the report timezone, and any other value as the same instant.
+      no-db-type-dt-eff-type
+      [:'toDateTime64 expr [:inline 6] (h2x/literal report-timezone)]
+
+      :else
       expr)))
 
 (defmethod sql.qp/date [:clickhouse :default]
