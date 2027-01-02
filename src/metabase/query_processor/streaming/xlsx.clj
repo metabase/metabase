@@ -402,18 +402,44 @@
   [^Cell cell value _styles _typed-styles]
   (.setCellValue cell ^String (u/truncate value *number-of-characters-cell*)))
 
+(def ^:private ^BigInteger max-exact-integer
+  "The largest integer that a double holds exactly along with every integer below it: 2^53 - 1, the same limit the app
+  uses for large integers (see [[metabase.query-processor.middleware.large-int]])."
+  (biginteger 9007199254740991))
+
+(defn- integer-too-large-for-double?
+  "Whether `value` is an integer outside +/-(2^53 - 1), such as a 64-bit ID. Excel stores every number as a double, so
+  above that some integers would silently lose their last digits. All of them are written as text, so a column of IDs
+  doesn't mix text and number cells."
+  [value]
+  (when-let [^BigInteger n (cond
+                             (or (instance? Long value)
+                                 (instance? BigInteger value)
+                                 (instance? clojure.lang.BigInt value))
+                             (biginteger value)
+                             (instance? BigDecimal value)
+                             (let [stripped (.stripTrailingZeros ^BigDecimal value)]
+                               (when (<= (.scale stripped) 0)
+                                 (.toBigInteger stripped))))]
+    (pos? (.compareTo (.abs n) max-exact-integer))))
+
 (defmethod set-cell! Number
   [^Cell cell value styles typed-styles]
-  (let [v (double value)]
-    (.setCellValue cell v)
-    ;; Do not set formatting for ##NaN, ##Inf, or ##-Inf
-    (when (u/real-number? v)
-      (let [[int-style float-style] styles
-            style (if (rounds-to-int? v)
-                    (or int-style (typed-styles :integer))
-                    (or float-style (typed-styles :float)))]
-        (when style
-          (.setCellStyle cell style))))))
+  (if (integer-too-large-for-double? value)
+    ;; Keep every digit by writing the value as text (#91287)
+    (.setCellValue cell ^String (if (instance? BigDecimal value)
+                                  (.toPlainString ^BigDecimal value)
+                                  (str value)))
+    (let [v (double value)]
+      (.setCellValue cell v)
+      ;; Do not set formatting for ##NaN, ##Inf, or ##-Inf
+      (when (u/real-number? v)
+        (let [[int-style float-style] styles
+              style (if (rounds-to-int? v)
+                      (or int-style (typed-styles :integer))
+                      (or float-style (typed-styles :float)))]
+          (when style
+            (.setCellStyle cell style)))))))
 
 (defmethod set-cell! Boolean
   [^Cell cell value _styles _typed-styles]
