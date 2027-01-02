@@ -626,6 +626,24 @@
   [line]
   (mapcat :linters (ignore-matches line)))
 
+(defn- scan-file
+  "The [[scan]] occurrences in the file `f`."
+  [^java.io.File f]
+  (let [content (slurp f)
+        path    (.getPath f)]
+    (when (or (str/includes? content ignore-marker)
+              (re-find namespaced-ignore-prefix-re content))
+      (for [m (try
+                (ignore-matches content)
+                (catch clojure.lang.ExceptionInfo e
+                  (throw (ex-info (format "%s in %s" (.getMessage e) path)
+                                  (assoc (ex-data e) :file path)
+                                  e))))]
+        {:file       path
+         :line       (:line m)
+         :linters    (:linters m)
+         :justified? (:justified? m)}))))
+
 (defn scan
   "Occurrences of inline ignore forms under `roots` (relative to the repo root).
   Returns `{:file \"src/...\", :line 42, :linters [...], :justified? boolean}` maps.
@@ -633,24 +651,24 @@
   ([]
    (scan source-roots))
   ([roots]
-   (for [root  roots
-         ^java.io.File f (file-seq (io/file root))
-         :when (and (.isFile f)
-                    (some #(str/ends-with? (.getPath f) %) source-extensions))
-         :let  [content (slurp f)]
-         :when (or (str/includes? content ignore-marker)
-                   (re-find namespaced-ignore-prefix-re content))
-         m     (try
-                 (ignore-matches content)
-                 (catch clojure.lang.ExceptionInfo e
-                   (let [file (.getPath f)]
-                     (throw (ex-info (format "%s in %s" (.getMessage e) file)
-                                     (assoc (ex-data e) :file file)
-                                     e)))))]
-     {:file       (.getPath f)
-      :line       (:line m)
-      :linters    (:linters m)
-      :justified? (:justified? m)})))
+   (let [files (for [root roots
+                     ^java.io.File f (file-seq (io/file root))
+                     :when (and (.isFile f)
+                                (some #(str/ends-with? (.getPath f) %) source-extensions))]
+                 f)
+         scan-batch (fn [batch]
+                      ;; `pmap` would wrap an exception and hide its data, so return it and throw it below.
+                      (try
+                        (into [] (mapcat scan-file) batch)
+                        (catch clojure.lang.ExceptionInfo e
+                          e)))]
+     (into []
+           (mapcat (fn [result]
+                     (if (instance? Throwable result)
+                       (throw result)
+                       result)))
+           ;; Reading ignore forms is slow in Babashka, so spread the files over the cores.
+           (pmap scan-batch (partition-all 32 files))))))
 
 (defn test-occurrence?
   "Does `occurrence` (as returned by [[scan]]) sit under a directory literally named `test`

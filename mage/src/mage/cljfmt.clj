@@ -27,6 +27,16 @@
   (cond-> ["java" "-Xmx4g" "-cp" classpath "clojure.main" "-m" "mage.cljfmt-check"]
     pr (conj "--pr" (or diff-base ""))))
 
+(defn run-all!
+  "Format every file, or only check them when `force-check?` is true, on the JVM.
+  Preserves the JVM formatter's exit code."
+  [force-check?]
+  (let [{:keys [exit]} (process/shell {:dir u/project-root-directory :continue true}
+                                      "java" "-Xmx4g" "-cp" (classpath) "clojure.main" "-m" "mage.cljfmt-check"
+                                      (if force-check? "--check-all" "--fix-all"))]
+    (when-not (zero? exit)
+      (u/exit exit))))
+
 (defn check!
   "Check formatting, preserving the JVM formatter's exit code."
   [{:keys [options]}]

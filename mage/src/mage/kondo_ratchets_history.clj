@@ -527,7 +527,8 @@
                                   (catch Exception _
                                     ::unreadable))])))]
     (swap! (:tallied repo)
-           #(merge-with merge % (into {} (mapcat (partial blobs repo tally)) (partition-all 500 pending))))))
+           ;; Counting is slow in Babashka, so spread the blobs over the cores.
+           #(merge-with merge % (into {} cat (pmap (partial blobs repo tally) (partition-all 100 pending)))))))
 
 (defn actual-delta
   "How far `commit` moved each measure's actual count, from the [[tallies]] of its files.

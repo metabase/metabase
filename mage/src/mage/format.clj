@@ -2,6 +2,7 @@
   (:require
    [cljfmt.tool]
    [clojure.string :as str]
+   [mage.cljfmt :as cljfmt]
    [mage.color :as c]
    [mage.util :as u]))
 
@@ -50,4 +51,7 @@
   [{{force-check? :force-check} :options}]
   (let [f (select-cljfmt-function force-check?)]
     (println (format "Running %s on all clojure files, sit tight: this could take a minute..." f))
-    (f {})))
+    ;; The JVM formats the whole tree about three times faster than Babashka does.
+    (if (and (u/can-run? "java") (u/can-run? "clojure"))
+      (cljfmt/run-all! force-check?)
+      (f {}))))

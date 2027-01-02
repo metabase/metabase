@@ -3,44 +3,34 @@
    [clojure.string :as str]
    [clojure.tools.cli :as tools.cli]
    [mage.color :as c]
-   [mage.util :as u]
-   [malli.core :as mc]
-   [malli.transform :as mtx]))
+   [mage.util :as u]))
 
 (set! *warn-on-reflection* true)
 
-(defn- arg-name
-  ([arg]
-   (arg-name nil arg))
-  ([idx arg]
-   ;; TODO: support `:maybe` as an optional argument?
-   (or (:name (mc/properties arg))
-       (cond-> "arg"
-         ;; Don't zero index generated argument names
-         idx (str (inc idx))))))
-
-(defn- seq-arg-name
-  [arg]
-  (str (arg-name arg) "..."))
-
-(defn- name-arguments
-  [arg-schema]
-  (case (mc/type arg-schema)
-    :or (map name-arguments (mc/children arg-schema))
-    :tuple (str/join " " (map-indexed arg-name (mc/children arg-schema)))
-    :sequential (seq-arg-name (first (mc/children arg-schema)))))
-
-(defn- desc-arguments
-  [arg-schema]
-  (case (mc/type arg-schema)
-    :or (reduce merge {} (map desc-arguments (mc/children arg-schema)))
-    :tuple (reduce (fn [acc [idx arg]]
-                     (let [desc (:desc (mc/properties arg))]
-                       (cond-> acc
-                         desc (assoc (arg-name idx arg) desc))))
-                   {} (map-indexed vector (mc/children arg-schema)))
-    :sequential (when-let [desc (-> arg-schema mc/children first :desc)]
-                  {(name-arguments arg-schema) desc})))
+(defn- arguments-match?
+  "Whether `arguments`, a sequence of strings, match `arg-schema`, for the schema types that need no Malli.
+  False means \"don't know\": [[coerce-arguments]] asks Malli, which also words the error."
+  [arg-schema arguments]
+  (let [[schema-type & more] (when (vector? arg-schema) arg-schema)
+        children             (if (map? (first more)) (rest more) more)
+        ;; A property such as `:min` would constrain the value, so only the descriptive ones are safe to skip.
+        descriptive?         (or (not (map? (first more)))
+                                 (every? #{:name :desc :description :details} (keys (first more))))
+        one-matches?         (fn [schema argument]
+                               (let [[item-type & item-more] (when (vector? schema) schema)
+                                     props                   (when (map? (first item-more)) (first item-more))]
+                                 (and (every? #{:name :desc :description} (keys props))
+                                      (case item-type
+                                        :string true
+                                        :enum   (contains? (set (if props (rest item-more) item-more)) argument)
+                                        false))))]
+    (and descriptive?
+         (case schema-type
+           :or         (boolean (some #(arguments-match? % arguments) children))
+           :tuple      (and (= (count children) (count arguments))
+                            (every? true? (map one-matches? children arguments)))
+           :sequential (every? #(one-matches? (first children) %) arguments)
+           false))))
 
 (defn- check-print-help [{:keys [options usage-fn arg-schema] :as current-task}]
   (let [command-line-args *command-line-args*
@@ -53,8 +43,7 @@
       (println "\nUsages:")
       (if-not arg-schema
         (println usage-name)
-        (let [arg-usages (name-arguments (mc/schema arg-schema))
-              argument-descriptions (desc-arguments arg-schema)]
+        (let [{:keys [arg-usages argument-descriptions]} ((requiring-resolve 'mage.cli.arg-schema/usage) arg-schema)]
           (if (seq? arg-usages)
             (doseq [arg-usage arg-usages]
               (println (str usage-name " " arg-usage)))
@@ -80,20 +69,20 @@
       (System/exit 0))))
 
 (defn- coerce-arguments [arg-schema current-task arguments]
-  (if-not arg-schema
+  (if (or (nil? arg-schema)
+          (arguments-match? arg-schema arguments))
     arguments
-    (let [decoded-args (try (mc/decode arg-schema arguments mtx/string-transformer)
-                            (catch Exception _e arguments))]
-      #_{:clj-kondo/ignore [:discouraged-java-method :discouraged-var]} ;; TODO: don't run all linters on these files
-      (if (mc/validate arg-schema decoded-args)
-        decoded-args
-        (do (doseq [{:keys [path schema value]} (:errors
-                                                 (mc/explain arg-schema decoded-args))]
+    ;; Malli takes about as long to load as the rest of mage, so it loads only for schemas that need it.
+    (let [{:keys [value errors]} ((requiring-resolve 'mage.cli.arg-schema/coerce) arg-schema arguments)]
+      (if-not errors
+        value
+        (do (doseq [{:keys [path form value]} errors]
               (println (c/red "Invalid Argument at " path
-                              ". It should match: " (mc/form schema)
+                              ". It should match: " form
                               " got: " (pr-str value))))
             (binding [*command-line-args* ["-h"]]
               (check-print-help current-task))
+            #_{:clj-kondo/ignore [:discouraged-java-method]} ;; TODO: don't run all linters on these files
             (System/exit 0))))))
 
 (defn- check-option-errors [option-errors *error-hit? summary]
