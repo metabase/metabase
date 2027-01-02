@@ -9,6 +9,7 @@ import { createDraftSuggestion } from "./draft/plugins/suggestion";
 import { createDraftTyping } from "./draft/plugins/typing";
 import { createDraftValuePicker } from "./draft/plugins/value-picker";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
+import { createAdjacentBoolOps } from "./plugins/adjacent-bool-ops";
 import { createBlankClick } from "./plugins/blank-click";
 import { createCaret } from "./plugins/caret";
 import { createEditorContext } from "./plugins/context";
@@ -49,6 +50,7 @@ export const createEditorExtensions = <F>({
     createSelectionHighlight(),
     createHiddenThen(),
     createTrailingThens(),
+    createAdjacentBoolOps(),
     createBlankClick(),
     createCaret(caretClassName),
     createPrompt(promptClassName),

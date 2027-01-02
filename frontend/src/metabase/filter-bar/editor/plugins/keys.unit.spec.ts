@@ -42,7 +42,7 @@ describe("filter bar keys", () => {
     });
 
     it.each([
-      { name: "a pill", gap: 3, expected: [[A, OR, OR, C]] },
+      { name: "a pill", gap: 3, expected: [[A, OR, C]] },
       { name: "a bool op", gap: 2, expected: [[A, B, OR, C]] },
     ])("removes $name before the caret right away", ({ gap, expected }) => {
       const { editor } = setup({ tokensByTree: [[A, OR, B, OR, C]] });
