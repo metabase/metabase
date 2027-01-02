@@ -4,8 +4,9 @@ import { screen, waitFor } from "__support__/ui";
 import type { SimpleEventSchema } from "metabase-types/analytics/event";
 import type { Engine } from "metabase-types/api";
 
+import { TEST_ENGINES } from "./engines.mock";
 import { mysqlFormConfig } from "./mysql-form-config.mock";
-import { TEST_ENGINES, setup } from "./setup";
+import { setup } from "./setup";
 
 const ENGINES: Record<string, Engine> = {
   ...TEST_ENGINES,

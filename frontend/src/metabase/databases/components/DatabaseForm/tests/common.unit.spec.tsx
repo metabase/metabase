@@ -6,7 +6,8 @@ import type { Engine } from "metabase-types/api";
 
 import * as utils from "../utils";
 
-import { TEST_ENGINES, setup } from "./setup";
+import { TEST_ENGINES } from "./engines.mock";
+import { setup } from "./setup";
 
 describe("DatabaseForm", () => {
   it("should submit default values", async () => {

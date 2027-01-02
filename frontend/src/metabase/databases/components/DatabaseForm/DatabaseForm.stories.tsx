@@ -4,7 +4,7 @@ import { createMockState } from "__support__/state";
 import { ReduxProvider } from "__support__/storybook";
 
 import { DatabaseForm } from "./DatabaseForm";
-import { TEST_ENGINES } from "./tests/setup";
+import { TEST_ENGINES } from "./tests/engines.mock";
 
 export default {
   title: "App/Databases/DatabaseForm",
