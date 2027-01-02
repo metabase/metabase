@@ -90,6 +90,9 @@ services:
       # rspack binds to loopback by default; inside the container it must listen on all
       # interfaces for docker's port forwarding to reach it.
       MB_FRONTEND_DEV_HOST: 0.0.0.0
+      # Keep container-downloaded Linux Babashka out of the bind-mounted repo's bin/bb
+      # so running fe-builder from a macOS host does not clobber the host binary.
+      BB_BIN_DIR: /tmp/metabase-bb
     command:
       - /bin/sh
       - -c
