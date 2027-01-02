@@ -1,9 +1,9 @@
-import _ from "underscore";
-
 import type { Dispatch } from "metabase/redux/store";
 import type { Path } from "metabase/router";
 import { navigate } from "metabase/router";
 import { openUrl } from "metabase/urls";
+import { getWithSiteUrl } from "metabase/utils/dom";
+import { isSafeUrl } from "metabase/value-formatting";
 import type Question from "metabase-lib/v1/Question";
 
 import type {
@@ -82,6 +82,33 @@ export function performAction(
   return didPerform;
 }
 
+function findAlwaysDefaultAction(actions: ClickAction[]) {
+  return actions.find(
+    (candidate) =>
+      "defaultAlways" in candidate && candidate.defaultAlways === true,
+  );
+}
+
+/**
+ * The URL that `performDefaultAction` opens for an action that always runs on
+ * click, for use as a link's `href`. Returns `undefined` if there is no such
+ * action, it does something other than open a URL, or the URL is not safe.
+ */
+export function getAlwaysDefaultActionUrl(
+  actions: ClickAction[],
+): string | undefined {
+  const action = findAlwaysDefaultAction(actions);
+  if (!action || !("url" in action)) {
+    return undefined;
+  }
+
+  const url = action.url();
+  if (!url || !isSafeUrl(url)) {
+    return undefined;
+  }
+  return action.ignoreSiteUrl ? url : getWithSiteUrl(url);
+}
+
 export function performDefaultAction(
   actions: ClickAction[] | null | undefined,
   props: ActionProps,
@@ -96,11 +123,7 @@ export function performDefaultAction(
   }
 
   // "defaultAlways" action even if there's more than one
-  const action = _.find(
-    actions,
-    (candidate) =>
-      "defaultAlways" in candidate && candidate.defaultAlways === true,
-  );
+  const action = findAlwaysDefaultAction(actions);
   if (action) {
     return performAction(action, props);
   }

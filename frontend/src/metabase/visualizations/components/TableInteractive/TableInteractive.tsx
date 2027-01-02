@@ -72,6 +72,7 @@ import type {
   RowValues,
   VisualizationSettings,
 } from "metabase-types/api";
+import { clickBehaviorIsValid } from "metabase-types/guards";
 
 import {
   getHighlightedTableCellKey,
@@ -81,6 +82,7 @@ import {
 import { withMantineTheme } from "./MantineTheme";
 import S from "./TableInteractive.module.css";
 import { TableInteractiveContextProvider } from "./TableInteractiveContext";
+import { ClickBehaviorLink } from "./cells/ClickBehaviorLink";
 import {
   HeaderCellWithColumnInfo,
   type HeaderCellWithColumnInfoProps,
@@ -193,6 +195,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
     getColumnTitle,
     renderTableHeader,
     visualizationIsClickable,
+    getClickHref,
     getColumnSortDirection: getServerColumnSortDirection,
     onVisualizationClick,
     onUpdateVisualizationSettings,
@@ -286,6 +289,9 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       const columnSettings = settings.column?.(col);
       const columnIndex = cols.findIndex((c) => c.name === col.name);
       const wrap = shouldWrap(settings, columnSettings);
+      const clickBehavior = columnSettings?.click_behavior;
+      const hasLinkClickBehavior =
+        clickBehavior?.type === "link" && clickBehaviorIsValid(clickBehavior);
 
       const rich: CellFormatter<RowValue> = memoize(
         (untranslatedValue, rowIndex) => {
@@ -302,7 +308,19 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
             collapseNewlines: !wrap,
           });
 
-          return wrap ? normalizeNewLines(formattedValue) : formattedValue;
+          const content = wrap
+            ? normalizeNewLines(formattedValue)
+            : formattedValue;
+
+          if (!hasLinkClickBehavior || !getClickHref || content == null) {
+            return content;
+          }
+
+          return (
+            <ClickBehaviorLink getHref={() => getClickHref(clicked)}>
+              {content}
+            </ClickBehaviorLink>
+          );
         },
       );
 
@@ -319,7 +337,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
         plain,
       };
     });
-  }, [cols, settings, getCellClickedObject, tc]);
+  }, [cols, settings, getCellClickedObject, getClickHref, tc]);
 
   const handleBodyCellClick = useCallback(
     (

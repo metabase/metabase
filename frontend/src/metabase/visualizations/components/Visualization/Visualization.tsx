@@ -39,7 +39,10 @@ import ChartCaption from "metabase/visualizations/components/ChartCaption";
 import ChartTooltip from "metabase/visualizations/components/ChartTooltip";
 import { ConnectedClickActionsPopover } from "metabase/visualizations/components/ClickActions";
 import { getScalarSizeTier } from "metabase/visualizations/components/ScalarValue/sizing";
-import { performDefaultAction } from "metabase/visualizations/lib/action";
+import {
+  getAlwaysDefaultActionUrl,
+  performDefaultAction,
+} from "metabase/visualizations/lib/action";
 import { hasNoResults } from "metabase/visualizations/lib/no-results";
 import {
   type CardSlownessStatus,
@@ -552,6 +555,15 @@ class Visualization extends PureComponent<
     }
   };
 
+  getClickHref = (clicked: ClickObject): string | undefined => {
+    try {
+      return getAlwaysDefaultActionUrl(this.getClickActions(clicked));
+    } catch (e) {
+      console.warn(e);
+      return undefined;
+    }
+  };
+
   handleVisualizationClick = (clicked: ClickObject | null) => {
     const { handleVisualizationClick } = this.props;
 
@@ -999,6 +1011,13 @@ class Visualization extends PureComponent<
                       }
                       totalNumGridCols={totalNumGridCols}
                       visualizationIsClickable={this.visualizationIsClickable}
+                      getClickHref={
+                        // The SDK host app and custom click handlers decide what a
+                        // click does, which a native link would bypass.
+                        isEmbeddingSdk || this.props.handleVisualizationClick
+                          ? undefined
+                          : this.getClickHref
+                      }
                       width={width}
                       zoomedRowIndex={zoomedRowIndex}
                       onZoomRow={onZoomRow}
