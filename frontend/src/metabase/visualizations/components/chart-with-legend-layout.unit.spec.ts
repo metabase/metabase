@@ -15,6 +15,7 @@ describe("getChartLayout", () => {
     gridSize: undefined,
     aspectRatio: 1,
     legendTitles: ["Series 1", "Series 2"],
+    isChartCentered: false,
   };
 
   it("should lay out a wide chart horizontally with a fixed chart size", () => {
@@ -48,6 +49,37 @@ describe("getChartLayout", () => {
     });
     expect(layout.processedLegendTitles).toEqual([["Series 1"], "Series 2"]);
   });
+
+  it.each([
+    // the chart takes two thirds of the width and the legend gets the rest
+    { isChartCentered: false, height: 600, narrow: 380, wide: 400 },
+    // centering the chart leaves the legend only half of the rest
+    { isChartCentered: true, height: 600, narrow: 740, wide: 760 },
+    // the chart is as wide as it is tall
+    { isChartCentered: true, height: 300, narrow: 550, wide: 560 },
+  ])(
+    "should hide secondary title info by the width left for the legend: %p (metabase#90269)",
+    ({ isChartCentered, height, narrow, wide }) => {
+      const getLayout = (width: number) =>
+        getChartLayout({
+          ...defaultInput,
+          position: "left",
+          isChartCentered,
+          height,
+          width,
+          legendTitles: [["Series 1", "50%"], "Series 2"],
+        });
+
+      expect(getLayout(narrow).processedLegendTitles).toEqual([
+        ["Series 1"],
+        "Series 2",
+      ]);
+      expect(getLayout(wide).processedLegendTitles).toEqual([
+        ["Series 1", "50%"],
+        "Series 2",
+      ]);
+    },
+  );
 
   it("should lay out vertically with joined titles when the grid is tall", () => {
     const layout = getChartLayout({

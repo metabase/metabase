@@ -10,7 +10,9 @@ export const CHART_WITH_LEGEND_PADDING = 14;
 
 const DEFAULT_GRID_SIZE = 100;
 export const HIDE_HORIZONTAL_LEGEND_THRESHOLD = 180;
-export const HIDE_SECONDARY_INFO_THRESHOLD = 260;
+// narrower legends squeeze the names to make room for the secondary info
+const MIN_LEGEND_WIDTH_WITH_SECONDARY_INFO = 120;
+const MAX_FIXED_CHART_WIDTH_RATIO = 2 / 3;
 const MIN_ROW_GRID_HEIGHT = 3;
 const MIN_ROW_GRID_WIDTH = 2;
 
@@ -37,6 +39,7 @@ interface LayoutArea {
   hasDimensions: boolean;
   aspectRatio: number;
   legendTitles: LegendTitle[];
+  isChartCentered: boolean;
 }
 
 export function getChartLayout({
@@ -46,6 +49,7 @@ export function getChartLayout({
   gridSize,
   aspectRatio,
   legendTitles,
+  isChartCentered,
 }: {
   position: LegendPosition;
   width: number;
@@ -53,6 +57,8 @@ export function getChartLayout({
   gridSize: GridSize | undefined;
   aspectRatio: number;
   legendTitles: LegendTitle[];
+  // a spacer as wide as the legend sits on the other side of a centered chart
+  isChartCentered: boolean;
 }): ChartLayout {
   const adjustedWidth = width - CHART_WITH_LEGEND_PADDING * 2;
   const adjustedHeight = height - CHART_WITH_LEGEND_PADDING;
@@ -62,6 +68,7 @@ export function getChartLayout({
     hasDimensions: adjustedWidth > 0 && adjustedHeight > 0,
     aspectRatio,
     legendTitles,
+    isChartCentered,
   };
 
   const placement = getPlacement(position, area, getGridSize(area, gridSize));
@@ -149,17 +156,22 @@ function getSideLayout(
     hasDimensions,
     aspectRatio,
     legendTitles,
+    isChartCentered,
   }: LayoutArea,
   { isLegendBeforeChart }: Pick<ChartLayout, "isLegendBeforeChart">,
 ): ChartLayout {
+  const desiredWidth = adjustedHeight * aspectRatio;
+  const maxFixedWidth = adjustedWidth * MAX_FIXED_CHART_WIDTH_RATIO;
+  const flexChart = desiredWidth > maxFixedWidth;
+  const widthBesideChart =
+    adjustedWidth - Math.min(desiredWidth, maxFixedWidth);
+  const legendWidth = isChartCentered ? widthBesideChart / 2 : widthBesideChart;
   const processedLegendTitles =
-    adjustedWidth < HIDE_SECONDARY_INFO_THRESHOLD
+    legendWidth < MIN_LEGEND_WIDTH_WITH_SECONDARY_INFO
       ? legendTitles.map((title) =>
           Array.isArray(title) ? title.slice(0, 1) : title,
         )
       : legendTitles;
-  const desiredWidth = adjustedHeight * aspectRatio;
-  const flexChart = desiredWidth > adjustedWidth * (2 / 3);
 
   return {
     type: "horizontal",
