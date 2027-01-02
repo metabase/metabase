@@ -22,7 +22,12 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [next.jdbc :as next.jdbc]
+   [toucan2.core :as t2])
+  (:import
+   (java.sql Connection)))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private SearchIndexRow
   "A row of the search index table: `search.spec/attr-columns` (with `:id`/`:created_at`/`:updated_at` renamed the
@@ -232,15 +237,39 @@
                                            {:allow-subquery true})}))))
 
 (mu/defn mysql-batch-upsert!
-  "Upsert search index entries by `(model, model_id)`, replacing every other supplied column."
+  "Upsert search index entries by `(model, model_id)`, replacing every other supplied column.
+  Call this in a transaction, since a failure can leave some of the entries written.
+  Interrupting the thread fails the write. Each entry waits for its row lock in turn, so a blocked write can take many
+  times `innodb_lock_wait_timeout` to fail."
   [table   :- [:or :keyword :string]
    entries :- [:sequential SearchIndexRow]]
   (when (seq entries)
-    (let [update-keys (disj (set (mapcat keys entries)) :id :model :model_id)]
-      (t2/query {:insert-into             table
-                 :values                  entries
-                 :on-duplicate-key-update (with-meta (into {} (map (fn [column] [column [:values column]])) update-keys)
-                                                     {:allow-subquery true})}))))
+    (let [columns      (vec (into #{} (mapcat keys) entries))
+          on-duplicate (with-meta (into {} (map (fn [column] [column [:values column]]))
+                                        (remove #{:id :model :model_id} columns))
+                                  {:allow-subquery true})
+          ;; Write one row per statement. When a statement updates an existing row, MySQL 8.4.13 and 9.7.4 leave the
+          ;; rows it wrote before that one out of the full-text indexes, and searches miss them.
+          ;; Bind every value, nil included, so that the statements share their SQL and can go in one JDBC batch.
+          ;; Select the model in a subquery, because the driver option `rewriteBatchedStatements` would merge plain
+          ;; `VALUES` statements into one multi-row statement. `INSERT ... SELECT` would prevent that too, but with
+          ;; `innodb_autoinc_lock_mode=1`, the MariaDB default, it locks the whole table's auto-increment counter, and
+          ;; concurrent writers deadlock.
+          ->value      (fn [column value]
+                         (cond
+                           (= :model column) ^:allow-subquery {:select [[[:lift value]]]}
+                           (vector? value)   value
+                           :else             [:lift value]))
+          statements   (for [entry entries]
+                         (mdb/compile
+                          {:insert-into             table
+                           :columns                 columns
+                           :values                  [(mapv #(->value % (get entry %)) columns)]
+                           :on-duplicate-key-update on-duplicate}))]
+      (t2/with-connection [^Connection conn]
+        ;; The driver sends 100 statements at a time by default. With `autoReconnect` on, a connection lost during a
+        ;; larger batch can leave it waiting for a reply that never comes.
+        (next.jdbc/execute-batch! conn (ffirst statements) (map rest statements) {:batch-size 100})))))
 
 (mu/defn mysql-fulltext-options
   "The session stopword flag and server token-size limits for InnoDB full-text indexes."
