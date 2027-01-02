@@ -23,11 +23,14 @@ export const providerProps: MetabaseUIProviderProps = {
   theme: { defaultRadius: "md" },
 };
 
-// `Box` comes from Mantine: the augmentation must apply from importing `@metabase/ui` alone.
+// Importing the package must not narrow native Mantine color props.
 export const ok = (
   <>
     <MetabaseUIProvider colorScheme="light">content</MetabaseUIProvider>
-    <Box c="core-brand" />
+    <Box c="brand" />
+    <Box c="dimmed" />
+    <Box c="red" />
+    <MetabaseUIProvider scoped>content</MetabaseUIProvider>
     <Box p="md" />
     <Button color="brand" />
     <Icon name="table" />
@@ -52,10 +55,6 @@ export const bad = (
     <MetabaseUIProvider colorScheme="auto">content</MetabaseUIProvider>
     {/* @ts-expect-error not an icon name */}
     <Icon name="definitely-not-an-icon" />
-    {/* @ts-expect-error augmentation replaces Mantine's stock colour names */}
-    <Box c="red" />
-    {/* @ts-expect-error not a ColorName */}
-    <Box c="definitely-not-a-color" />
   </>
 );
 

@@ -5,7 +5,7 @@ import {
   getDefaultZIndex,
   useMantineTheme,
 } from "@mantine/core";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useCallback, useId, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { deriveFullMetabaseTheme } from "../../src/metabase/ui/colors";
@@ -36,6 +36,7 @@ type ThemeOverride = Omit<
 export interface MetabaseUIProviderProps {
   children: ReactNode;
   colorScheme?: "light" | "dark";
+  scoped?: boolean;
   /** CSS `font-family` value. */
   fontFamily?: string;
   theme?: ThemeOverride;
@@ -46,6 +47,7 @@ const noop = () => undefined;
 // The provider owns these keys; ThemeProvider merges the override last.
 const getThemeOverride = (
   theme: MantineThemeOverride | undefined,
+  portalTarget: string | undefined,
 ): MantineThemeOverride => {
   const {
     fontFamily: _font,
@@ -58,6 +60,14 @@ const getThemeOverride = (
   const overlayZIndex = readOverlayZIndex(otherRest.popover);
   const popoverLayer = getDefaultZIndex("popover");
   const components = { ...rest.components };
+  if (portalTarget) {
+    components.Portal = withPortalTarget(components.Portal, {
+      target: portalTarget,
+    });
+    components.Tooltip = withPortalTarget(components.Tooltip, {
+      portalProps: { target: portalTarget },
+    });
+  }
   const raiseTooltip = overlayZIndex >= popoverLayer + 1;
   if (raiseTooltip || typeof components.Tooltip?.defaultProps === "function") {
     components.Tooltip = withTooltipDefaults(
@@ -98,6 +108,21 @@ function withTooltipDefaults(
   };
 }
 
+function withPortalTarget(
+  component: MantineThemeComponent | undefined,
+  fallback: Record<string, unknown>,
+): MantineThemeComponent {
+  const defaults: unknown = component?.defaultProps;
+  return {
+    ...component,
+    defaultProps:
+      typeof defaults === "function"
+        ? (theme: MantineTheme) =>
+            deepMerge(fallback, readDefaults(defaults(theme)))
+        : deepMerge(fallback, readDefaults(defaults)),
+  };
+}
+
 function readDefaults(props: unknown): Record<string, unknown> {
   return props && typeof props === "object" ? { ...props } : {};
 }
@@ -115,7 +140,10 @@ function readOverlayZIndex(popover: unknown) {
 const CssVariables = ({
   colorScheme,
   fontFamily,
-}: Required<Pick<MetabaseUIProviderProps, "colorScheme" | "fontFamily">>) => {
+  selector = ":root",
+}: Required<Pick<MetabaseUIProviderProps, "colorScheme" | "fontFamily">> & {
+  selector?: string;
+}) => {
   const theme = useMantineTheme();
   const zIndex = readOverlayZIndex(theme.other.popover);
 
@@ -128,8 +156,8 @@ const CssVariables = ({
       `--mb-default-font-family: ${fontFamily};`,
       `--mb-overlay-z-index: ${zIndex};`,
     ];
-    return `:root { ${declarations.join(" ")} }`;
-  }, [colorScheme, fontFamily, zIndex]);
+    return `${selector} { ${declarations.join(" ")} }`;
+  }, [colorScheme, fontFamily, selector, zIndex]);
 
   return <style nonce={getCspNonce()}>{css}</style>;
 };
@@ -138,9 +166,20 @@ export const MetabaseUIProvider = ({
   children,
   colorScheme = "light",
   fontFamily = DEFAULT_FONT_FAMILY,
+  scoped = false,
   theme,
 }: MetabaseUIProviderProps) => {
-  const themeOverride = useMemo(() => getThemeOverride(theme), [theme]);
+  const id = useId();
+  const scope = useRef<HTMLDivElement>(null);
+  const getRootElement = useCallback(() => scope.current ?? undefined, []);
+  const selector = scoped
+    ? `[data-metabase-ui-scope=${JSON.stringify(id)}]`
+    : undefined;
+  const portalTarget = selector && `${selector} > [data-metabase-ui-portal]`;
+  const themeOverride = useMemo(
+    () => getThemeOverride(theme, portalTarget),
+    [theme, portalTarget],
+  );
   const colorSchemeContext = useMemo<ColorSchemeContextType>(
     () => ({
       colorScheme,
@@ -152,16 +191,37 @@ export const MetabaseUIProvider = ({
     [colorScheme],
   );
 
-  return (
+  const content = (
     <ColorSchemeContext.Provider value={colorSchemeContext}>
-      <ThemeProvider theme={themeOverride} resolvedColorScheme={colorScheme}>
-        <CssVariables colorScheme={colorScheme} fontFamily={fontFamily} />
+      <ThemeProvider
+        theme={themeOverride}
+        resolvedColorScheme={colorScheme}
+        cssVariablesSelector={selector}
+        getRootElement={scoped ? getRootElement : undefined}
+      >
+        <CssVariables
+          colorScheme={colorScheme}
+          fontFamily={fontFamily}
+          selector={selector}
+        />
         <OverlayStackProvider>
           {children}
-          {/* Tooltips portal into this container. */}
-          {createPortal(<PortalContainer />, document.body)}
+          {!scoped && createPortal(<PortalContainer />, document.body)}
         </OverlayStackProvider>
       </ThemeProvider>
     </ColorSchemeContext.Provider>
+  );
+
+  return scoped ? (
+    <div
+      ref={scope}
+      data-metabase-ui-scope={id}
+      data-mantine-color-scheme={colorScheme}
+    >
+      <div data-metabase-ui-portal="" />
+      {content}
+    </div>
+  ) : (
+    content
   );
 };

@@ -44,6 +44,7 @@ export interface ThemeProviderProps {
    * CSS selector for Mantine CSS variables injection.
    */
   cssVariablesSelector?: string;
+  getRootElement?: () => HTMLElement | undefined;
 
   /**
    * Keeps brand-derived colors as `color-mix()` over `--mb-color-core-brand` instead of
@@ -59,6 +60,7 @@ export const ThemeProvider = ({
   whitelabelColors,
   onUpdateWhitelabelColors,
   cssVariablesSelector,
+  getRootElement,
   forceDynamicBrandRamp,
 }: ThemeProviderProps) => {
   const colorSchemeContext = useColorScheme();
@@ -114,6 +116,7 @@ export const ThemeProvider = ({
       getStyleNonce={() => getCspNonce() ?? "metabase"}
       classNamesPrefix="mb-mantine"
       cssVariablesSelector={cssVariablesSelector}
+      getRootElement={getRootElement}
       withCssVariables={withCssVariables}
       withGlobalClasses={withGlobalClasses}
     >
