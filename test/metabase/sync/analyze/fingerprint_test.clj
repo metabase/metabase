@@ -2,6 +2,7 @@
   "Basic tests to make sure the fingerprint generatation code is doing something that makes sense."
   (:require
    [clojure.test :refer :all]
+   [metabase.analyze.core :as analyze]
    [metabase.analyze.db :as analyze.db]
    [metabase.analyze.fingerprint.fingerprinters :as fingerprinters]
    [metabase.app-db.core :as app-db]
@@ -10,13 +11,17 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor :as qp]
+   [metabase.sync.analyze.classify :as classify]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
+   [metabase.sync.analyze.sample :as sample]
    [metabase.sync.analyze.test-util :as analyze.tu]
+   [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.interface :as sync.interface]
    [metabase.sync.sync :as sync.sync]
    [metabase.test :as mt]
    [metabase.test.data :as data]
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.warehouse-schema.models.field :as field]
    [toucan2.core :as t2])
@@ -913,3 +918,408 @@
         (is (= 100 (get-in fingerprint [:global :distinct-count])))
         (is (nil? (:parts fingerprint_origin)))
         (is (empty? @catalog-calls))))))
+
+(defn- field-with-origin
+  [table origin]
+  {:table_id (:id table) :fingerprint_origin origin})
+
+(deftest tables-grown-since-fingerprints-test
+  (testing "a Table counts as grown when its estimate is at least twice the largest row count of its fingerprints"
+    (mt/with-temp [:model/Database db          {}
+                   :model/Table    grew        {:db_id (:id db) :estimated_row_count 450}
+                   :model/Table    same        {:db_id (:id db) :estimated_row_count 250}
+                   :model/Table    unknown     {:db_id (:id db) :estimated_row_count 19999}
+                   :model/Table    unknown-big {:db_id (:id db) :estimated_row_count 20000}
+                   :model/Table    no-origin   {:db_id (:id db) :estimated_row_count 1000000}
+                   :model/Table    gone        {:db_id (:id db) :estimated_row_count nil}
+                   :model/Table    pk          {:db_id (:id db) :estimated_row_count 250}
+                   :model/Table    tried       {:db_id (:id db) :estimated_row_count 450}
+                   :model/Field    _           (field-with-origin grew {:source :sample :row-count 100})
+                   :model/Field    _           (field-with-origin grew {:source :sample :row-count 200})
+                   :model/Field    _           (field-with-origin same {:source :sample :row-count 100})
+                   :model/Field    _           (field-with-origin same {:source :sample :row-count 200})
+                   ;; an origin with no row count counts as one from a sample of 10,000 rows
+                   :model/Field    _           (field-with-origin unknown {:source :sample :row-count nil})
+                   :model/Field    _           (field-with-origin unknown-big {:source :sample})
+                   ;; a fingerprint with no origin at all is never sampled again by this rule
+                   :model/Field    _           {:table_id (:id no-origin)}
+                   :model/Field    _           (field-with-origin gone {:source :sample :row-count 100})
+                   ;; a field that sync no longer fingerprints, such as one a classifier made a PK, does not count
+                   :model/Field    _           {:table_id (:id pk) :semantic_type :type/PK
+                                                :fingerprint_origin {:source :sample :row-count 10}}
+                   :model/Field    _           (field-with-origin pk {:source :sample :row-count 200})
+                   ;; a failed try to sample it again at 300 rows waits for 600
+                   :model/Field    _           (field-with-origin tried
+                                                                  {:source :sample :row-count 100 :tried-row-count 300})]
+      (let [tables [grew same unknown unknown-big no-origin gone pk tried]
+            grown  #(#'sync.fingerprint/tables-grown-since-fingerprints tables 2 %)]
+        (is (= #{(:id grew) (:id unknown-big)} (grown nil)))
+        (testing "with a cap, only Tables whose fingerprints read fewer rows than the cap"
+          (is (= #{(:id grew)} (grown 10000)))
+          (is (= #{} (grown 200)))
+          (is (= #{(:id grew)} (grown 201))))))))
+
+(driver/register! ::better-sample, :parent :h2)
+
+(defmethod driver/database-supports? [::better-sample :table-random-sample]
+  [_driver _feature _database]
+  true)
+
+(deftest ^:mb/driver-tests grown-tables-are-fingerprinted-again-by-the-database-pass-test
+  (mt/test-driver :h2
+    (doseq [[engine expected] [[:h2 #{"GREW"}]
+                               [::better-sample #{"GREW" "UNKNOWN"}]]]
+      (testing (str "the pass over a Database of " engine " samples again the Tables that grew twice")
+        (mt/with-temporary-setting-values [fingerprint-max-fields-per-table 1]
+          (mt/with-temp [:model/Database db      {:engine engine}
+                         :model/Table    grew    {:db_id (:id db) :name "GREW" :estimated_row_count 200}
+                         :model/Table    same    {:db_id (:id db) :name "SAME" :estimated_row_count 150}
+                         :model/Table    unknown {:db_id (:id db) :name "UNKNOWN" :estimated_row_count 30000}
+                         :model/Field    _       {:table_id (:id grew) :base_type :type/Text
+                                                  :fingerprint_version sync.interface/*latest-fingerprint-version*
+                                                  :fingerprint_origin {:source :sample :row-count 100}}
+                         :model/Field    _       {:table_id (:id same) :base_type :type/Text
+                                                  :fingerprint_version sync.interface/*latest-fingerprint-version*
+                                                  :fingerprint_origin {:source :sample :row-count 100}}
+                         :model/Field    _       {:table_id (:id unknown) :base_type :type/Text
+                                                  :fingerprint_version sync.interface/*latest-fingerprint-version*
+                                                  :fingerprint_origin {:source :sample :row-count nil}}]
+            (let [sampled      (atom #{})
+                  reads        (atom 0)
+                  read-origins (dynamic-redefs/original-fn #'analyze/fingerprint-origins-of-tables)]
+              (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                          (fn [database table fields]
+                                            (swap! sampled conj (:name table))
+                                            (stub-sample-fingerprints database table fields))
+                                          analyze/fingerprint-origins-of-tables
+                                          (fn [table-ids]
+                                            (swap! reads inc)
+                                            (read-origins table-ids))]
+                (fingerprint-db! (driver.u/lib-database (:id db))))
+              (testing "(the driver without a better sample only for a Table whose fingerprints read all its rows)"
+                (is (= expected @sampled)))
+              (testing "the origins are read once for the chunk of Tables, not again for each group of it"
+                (is (= 1 @reads))))))))))
+
+(deftest grown-table-failed-sample-waits-for-the-next-doubling-test
+  (testing "a failed try to sample a grown Table again records its row count, so it is tried again only at twice that"
+    (mt/with-temp-copy-of-db
+      (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 100})
+      (binding [sync.fingerprint/*refingerprint?* true]
+        (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues))))
+      (let [fingerprint! #(sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues)))
+            origin       #(get (field/fingerprint-origins [(mt/id :venues :name)]) (mt/id :venues :name))]
+        (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 200})
+        (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                    (fn [_database _table _fields] (throw (SQLException. "the query timed out")))]
+          (is (instance? SQLException (:throwable (fingerprint!)))))
+        (is (=? {:row-count 100 :tried-row-count 200} (origin)))
+        (testing "not tried again before it doubles from the failed try"
+          (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 300})
+          (is (zero? (:fingerprints-attempted (fingerprint!)))))
+        (testing "tried again once it has"
+          (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 400})
+          (is (pos? (:updated-fingerprints (fingerprint!))))
+          (is (=? {:row-count 400 :tried-row-count (symbol "nil #_\"key is not present.\"")} (origin))))))))
+
+(deftest grown-table-is-fingerprinted-again-test
+  (testing "a Table that grew a lot since its fingerprints gets new ones, with its new row count in their origin"
+    (mt/with-temp-copy-of-db
+      (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 100})
+      (binding [sync.fingerprint/*refingerprint?* true]
+        (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues))))
+      (let [table        #(t2/select-one :model/Table :id (mt/id :venues))
+            fingerprint! #(sync.fingerprint/fingerprint-table! (table))]
+        (testing "no new fingerprints while the table has grown less than twice"
+          (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 150})
+          (is (zero? (:updated-fingerprints (fingerprint!)))))
+        (testing "new fingerprints once it has grown twice"
+          (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 200})
+          (is (pos? (:updated-fingerprints (fingerprint!))))
+          (is (= 200 (:row-count (get (field/fingerprint-origins [(mt/id :venues :name)]) (mt/id :venues :name))))))
+        (testing "and not again until it doubles from there"
+          (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 300})
+          (is (zero? (:updated-fingerprints (fingerprint!)))))))))
+
+(defn- stub-resample-fingerprints
+  "[[stub-sample-fingerprints]] with the origin that sync saves with each fingerprint of a sample of `table`, which
+  records the Table's row count estimate."
+  [database table fields]
+  (update (stub-sample-fingerprints database table fields) :rows
+          (partial mapv #(assoc % :fingerprint_origin (#'sync.fingerprint/sample-origin table {:method :unspecified})))))
+
+(defn- origin-of
+  [field-id]
+  (get (field/fingerprint-origins [field-id]) field-id))
+
+(defn- fingerprinted-field
+  "The columns of a text Field `field-name` of `table`, fingerprinted at the latest version from a sample of
+  `row-count` rows."
+  [table field-name row-count]
+  {:table_id            (:id table)
+   :name                field-name
+   :base_type           :type/Text
+   :fingerprint_version sync.interface/*latest-fingerprint-version*
+   :fingerprint_origin  {:source :sample :row-count row-count}})
+
+(defn- text-fingerprint
+  [distinct-count average-length]
+  {:global {:distinct-count distinct-count :nil% 0.0}
+   :type   {:type/Text {:percent-json 0.0 :percent-url 0.0 :percent-email 0.0 :percent-state 0.0
+                        :average-length average-length}}})
+
+(defn- list-values-after-a-resample!
+  "The row count of the origin and the FieldValues of an untyped text Field for which an admin chose a list and entered
+  display values, after its Table doubled and sync sampled it again, with a new average length of `average-length`,
+  classified it and updated its FieldValues. With `refingerprint?`, sync sampled it in a refingerprint run."
+  [average-length & {:keys [refingerprint?]}]
+  (mt/with-temp [:model/Database db    {:engine :h2}
+                 :model/Table    table {:db_id (:id db) :name "T" :estimated_row_count 100}
+                 :model/Field    field (assoc (fingerprinted-field table "KIND" 100)
+                                              :database_type "TEXT"
+                                              :fingerprint   (text-fingerprint 3 20.0)
+                                              :last_analyzed (java.time.OffsetDateTime/now))]
+    (mt/user-http-request :crowberto :put 200 (format "field/%d" (:id field)) {:has_field_values "list"})
+    (mt/user-http-request :crowberto :post 200 (format "field/%d/values" (:id field))
+                          {:values [["a" "Alpha"] ["b" "Bravo"] ["c" "Charlie"]]})
+    (t2/update! :model/Table :id (:id table) {:estimated_row_count 200})
+    (let [table (t2/select-one :model/Table :id (:id table))]
+      (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                  (fn [database table fields]
+                                    (update (stub-resample-fingerprints database table fields) :rows
+                                            (partial mapv #(assoc % :fingerprint
+                                                                  (text-fingerprint 2000 average-length)))))]
+        (binding [sync.fingerprint/*refingerprint?* (boolean refingerprint?)]
+          (sync.fingerprint/fingerprint-table! table)))
+      (classify/classify-fields! table)
+      (sync.field-values/update-field-values-for-table! table))
+    {:row-count    (:row-count (origin-of (:id field)))
+     :field-values (mapv #(select-keys % [:values :human_readable_values])
+                         (t2/select :model/FieldValues :field_id (:id field)))}))
+
+(deftest ^:mb/driver-tests resample-keeps-the-list-values-an-admin-set-up-test
+  (mt/test-driver :h2
+    (let [admin-values [{:values ["a" "b" "c"] :human_readable_values ["Alpha" "Bravo" "Charlie"]}]]
+      (testing "control: a new sample of short text keeps the list values"
+        (is (= {:row-count 200 :field-values admin-values} (list-values-after-a-resample! 20.0))))
+      (testing "a new sample whose text is longer than 50 characters on average keeps the list values and display values
+               that an admin set up"
+        (let [{:keys [row-count field-values]} (list-values-after-a-resample! 60.0)]
+          (testing "premise: the Field was sampled again"
+            (is (= 200 row-count)))
+          (is (= admin-values field-values))))
+      (testing "a refingerprint run still lets the classifier hide long text, which removes the list values"
+        (is (= {:row-count 200 :field-values []} (list-values-after-a-resample! 60.0 :refingerprint? true)))))))
+
+(deftest ^:mb/driver-tests grown-table-is-not-sampled-again-from-the-first-rows-test
+  (mt/test-driver :h2
+    (mt/with-temp [:model/Database db  {:engine ::better-sample}
+                   :model/Table    big {:db_id (:id db) :name "BIG" :estimated_row_count 30000}
+                   :model/Field    _   (fingerprinted-field big "A" 10000)]
+      (let [sampled (atom 0)
+            pass!   (fn [prepare!]
+                      (reset! sampled 0)
+                      (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                                  (fn [database table fields]
+                                                    (swap! sampled inc)
+                                                    (stub-sample-fingerprints database table fields))]
+                        (fingerprint-run/do-with-run
+                         (fn []
+                           (prepare!)
+                           (fingerprint-db! (driver.u/lib-database (:id db))))))
+                      @sampled)]
+        (testing "control: with the better sample on, a Table that grew twice since a sample of 10,000 rows is sampled
+                 again"
+          (is (= 1 (pass! (constantly nil)))))
+        (testing "with the better sample off for the run, such a Table is not sampled again, since the sample would read
+                 the same first rows"
+          (is (zero? (pass! #(fingerprint-run/give-up! :sample big
+                                                       "the better sample of an earlier table timed out")))))))))
+
+(deftest ^:mb/driver-tests origin-with-a-huge-row-count-does-not-stop-the-database-pass-test
+  (mt/test-driver :h2
+    (doseq [row-count [4000000000000000000 5000000000000000000]]
+      (testing (str "with an origin of " row-count " rows on one Table, the pass fingerprints a new Field of another")
+        (mt/with-temp [:model/Database db        {:engine :h2}
+                       :model/Table    huge      {:db_id (:id db) :name "HUGE" :estimated_row_count row-count}
+                       :model/Table    other     {:db_id (:id db) :name "OTHER"}
+                       :model/Field    _         (fingerprinted-field huge "A" row-count)
+                       :model/Field    new-field {:table_id (:id other) :base_type :type/Text :fingerprint_version 0}]
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints stub-sample-fingerprints]
+            (is (=? {:updated-fingerprints 1} (fingerprint-db! (driver.u/lib-database (:id db))))))
+          (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (:id new-field)))))))))
+
+(deftest ^:mb/driver-tests grown-table-whose-new-sample-saves-no-fingerprint-waits-for-the-next-doubling-test
+  (mt/test-driver :h2
+    (doseq [[description result] [["no rows"
+                                   (fn [_fields rff] (let [rf (rff nil)] (rf (rf))))]
+                                  ["a failure of the fingerprinter of every Field"
+                                   (fn [fields _rff] (mapv (fn [_] (ex-info "the fingerprinter failed" {})) fields))]]]
+      (testing (str "a grown Table whose new sample gives " description " is not sampled again at the same estimate")
+        (mt/with-temp [:model/Database db {:engine :h2}
+                       :model/Table    t  {:db_id (:id db) :name "T" :estimated_row_count 200}
+                       :model/Field    _  (fingerprinted-field t "A" 100)
+                       :model/Field    _  (fingerprinted-field t "B" 100)]
+          (let [samples (atom 0)]
+            (mt/with-dynamic-fn-redefs [sample/sample (fn [_database _table fields rff _opts]
+                                                        (swap! samples inc)
+                                                        {:method :unspecified :result (result fields rff)})]
+              (fingerprint-db! (driver.u/lib-database (:id db)))
+              (testing "premise: the first pass sampled it"
+                (is (= 1 @samples)))
+              (fingerprint-db! (driver.u/lib-database (:id db))))
+            (is (= 1 @samples))))))))
+
+(deftest ^:mb/driver-tests failed-sample-keeps-an-origin-written-during-the-pass-test
+  (mt/test-driver :h2
+    (testing "an origin that another writer saves between the failed sample of a Table and the save of its group is
+             kept"
+      (mt/with-temp [:model/Database db {:engine :h2}
+                     :model/Table    table-1 {:db_id (:id db) :name "T1" :estimated_row_count 200}
+                     :model/Table    table-2 {:db_id (:id db) :name "T2" :estimated_row_count 200}
+                     :model/Field    _  (fingerprinted-field table-1 "A" 100)
+                     :model/Field    _  (fingerprinted-field table-2 "B" 100)]
+        (let [written {:source :sample :method :unspecified :row-count 200 :collected-at "2026-12-01T00:00:00Z"}
+              sampled (atom [])
+              groups  (atom [])
+              failed  (atom nil)
+              group!  (mt/original-fn #'sync.fingerprint/fingerprint-group!)]
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/fingerprint-group!
+                                      (fn [database acc [group grown] & more]
+                                        (swap! groups conj (mapv :name group))
+                                        (apply group! database acc [group grown] more))
+                                      sync.fingerprint/sample-fingerprints
+                                      (fn [database table fields]
+                                        (swap! sampled conj (:name table))
+                                        (if (= 1 (count @sampled))
+                                          (do (reset! failed (first fields))
+                                              (throw (SQLException. "permission denied")))
+                                          (do (t2/update! :model/Field :id (:id @failed)
+                                                          {:fingerprint stub-fingerprint :fingerprint_origin written})
+                                              (stub-resample-fingerprints database table fields))))]
+            (fingerprint-db! (driver.u/lib-database (:id db))))
+          (testing "premise: both Tables were sampled in one group"
+            (is (= [["T1" "T2"]] @groups))
+            (is (= ["T1" "T2"] @sampled)))
+          (is (=? (select-keys written [:row-count :collected-at]) (origin-of (:id @failed)))))))))
+
+(deftest ^:mb/driver-tests failure-of-a-table-that-did-not-grow-records-no-tried-row-count-test
+  (mt/test-driver :h2
+    (mt/with-temp [:model/Database db {:engine :h2}
+                   :model/Table    t  {:db_id (:id db) :name "T" :estimated_row_count 150}
+                   :model/Field    _  (fingerprinted-field t "A" 100)
+                   :model/Field    b  (assoc (fingerprinted-field t "B" 100) :fingerprint_version 0)]
+      (let [sampled      (atom [])
+            fingerprint! (fn [sample-fingerprints]
+                           (reset! sampled [])
+                           (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                                       (fn [database table fields]
+                                                         (swap! sampled conj (mapv :name fields))
+                                                         (sample-fingerprints database table fields))]
+                             (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (:id t))))
+                           @sampled)]
+        (binding [sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted*
+                  {sync.interface/*latest-fingerprint-version* #{:type/Text}}]
+          (testing "premise: the Field of an older fingerprint version is sampled, and the sample fails"
+            (is (= [["B"]] (fingerprint! (fn [_database _table _fields] (throw (SQLException. "permission denied"))))))
+            (is (= sync.interface/*latest-fingerprint-version*
+                   (t2/select-one-fn :fingerprint_version :model/Field :id (:id b))))))
+        (testing "the failure of a Table that did not grow records no :tried-row-count"
+          (is (=? {:row-count 100 :tried-row-count (symbol "nil #_\"key is not present.\"")} (origin-of (:id b)))))
+        (testing "so the Table is sampled again once it has grown twice since its fingerprints"
+          (t2/update! :model/Table :id (:id t) {:estimated_row_count 200})
+          (is (= [["A" "B"]] (fingerprint! stub-resample-fingerprints))))))))
+
+(deftest ^:mb/driver-tests grown-table-failed-save-records-tried-row-count-test
+  (mt/test-driver :h2
+    (testing "when saving the new fingerprints of a grown Table fails, the origin records the Table's estimate"
+      (mt/with-temp [:model/Database db {:engine :h2}
+                     :model/Table    t  {:db_id (:id db) :name "T" :estimated_row_count 200}
+                     :model/Field    a  (fingerprinted-field t "A" 100)]
+        (let [save! (mt/original-fn #'sync.fingerprint/save-fingerprints!)]
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints stub-resample-fingerprints
+                                      sync.fingerprint/save-fingerprints!  (fn [rows fields]
+                                                                             (when (some :fingerprint rows)
+                                                                               (throw (ex-info "save failed" {})))
+                                                                             (save! rows fields))]
+            (is (=? {:failed-fingerprints 1} (fingerprint-db! (driver.u/lib-database (:id db)))))))
+        (is (=? {:row-count 100 :tried-row-count 200} (origin-of (:id a))))))))
+
+(deftest ^:mb/driver-tests grown-table-transient-error-is-tried-again-at-the-next-pass-test
+  (mt/test-driver :h2
+    (mt/with-temp [:model/Database db {:engine :h2}
+                   :model/Table    t  {:db_id (:id db) :name "T" :estimated_row_count 200}
+                   :model/Field    a  (fingerprinted-field t "A" 100)]
+      (let [sampled (atom 0)]
+        (testing "a transient error in the new sample of a grown Table leaves its origin as it was"
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                      (fn [_database _table _fields]
+                                        (swap! sampled inc)
+                                        (throw (ConnectException. "connection refused")))]
+            (fingerprint-db! (driver.u/lib-database (:id db))))
+          (testing "(premise: the grown Table was sampled)"
+            (is (= 1 @sampled)))
+          (is (= {:source :sample :row-count 100} (origin-of (:id a)))))
+        (testing "and the next pass samples it again, and records the new row count"
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                      (fn [database table fields]
+                                        (swap! sampled inc)
+                                        (stub-resample-fingerprints database table fields))]
+            (fingerprint-db! (driver.u/lib-database (:id db))))
+          (is (= 2 @sampled))
+          (is (= 200 (:row-count (origin-of (:id a))))))))))
+
+(deftest primary-key-origin-alone-does-not-make-a-table-grown-test
+  (testing "the origin of a primary key, which sync no longer fingerprints, does not count for the baseline"
+    (mt/with-temp [:model/Database db      {}
+                   :model/Table    pk-only {:db_id (:id db) :estimated_row_count 250}
+                   :model/Table    control {:db_id (:id db) :estimated_row_count 250}
+                   :model/Field    _       {:table_id (:id pk-only) :semantic_type :type/PK
+                                            :fingerprint_origin {:source :sample :row-count 10}}
+                   :model/Field    _       {:table_id (:id control)
+                                            :fingerprint_origin {:source :sample :row-count 10}}]
+      (let [grown #(#'sync.fingerprint/tables-grown-since-fingerprints [%] 2 nil)]
+        (testing "control: the same origin on a Field that is not a primary key makes the Table grown"
+          (is (= #{(:id control)} (grown control))))
+        (is (= #{} (grown pk-only)))))))
+
+(deftest ^:mb/driver-tests grown-tables-count-all-their-fields-in-the-group-budget-test
+  (mt/test-driver :h2
+    (mt/with-temporary-setting-values [fingerprint-max-fields-per-table 1]
+      (mt/with-temp [:model/Database db {:engine :h2}
+                     :model/Table    table-1 {:db_id (:id db) :name "T1" :estimated_row_count 200}
+                     :model/Table    table-2 {:db_id (:id db) :name "T2" :estimated_row_count 200}
+                     :model/Field    _  (fingerprinted-field table-1 "A" 100)
+                     :model/Field    _  (fingerprinted-field table-1 "B" 100)
+                     :model/Field    _  (fingerprinted-field table-2 "A" 100)
+                     :model/Field    _  (fingerprinted-field table-2 "B" 100)]
+        (let [groups       (atom [])
+              reads        (atom 0)
+              group!       (mt/original-fn #'sync.fingerprint/fingerprint-group!)
+              read-origins (mt/original-fn #'analyze/fingerprint-origins-of-tables)]
+          (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints stub-resample-fingerprints
+                                      sync.fingerprint/fingerprint-group!
+                                      (fn [database acc [group grown] & more]
+                                        (swap! groups conj (mapv :name group))
+                                        (apply group! database acc [group grown] more))
+                                      analyze/fingerprint-origins-of-tables
+                                      (fn [table-ids]
+                                        (swap! reads inc)
+                                        (read-origins table-ids))]
+            (fingerprint-db! (driver.u/lib-database (:id db))))
+          (testing "each grown Table counts its 2 Fields against a budget of 2, so the chunk splits in two"
+            (is (= [["T1"] ["T2"]] @groups)))
+          (testing "the origins are read once for the chunk"
+            (is (= 1 @reads))))))))
+
+(deftest grown-table-gets-new-fingerprints-for-all-its-fingerprinted-fields-test
+  (testing "a new sample of a grown Table gives every Field that sync fingerprints the new row count"
+    (mt/with-temp-copy-of-db
+      (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 100})
+      (binding [sync.fingerprint/*refingerprint?* true]
+        (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues))))
+      (let [field-ids (map #(mt/id :venues %) [:category_id :latitude :longitude :name :price])]
+        (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 200})
+        (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues)))
+        (is (= (zipmap field-ids (repeat 200))
+               (update-vals (field/fingerprint-origins (vec field-ids)) :row-count)))))))
