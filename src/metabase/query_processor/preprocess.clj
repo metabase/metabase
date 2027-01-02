@@ -2,6 +2,7 @@
   (:refer-clojure :exclude [not-empty])
   (:require
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.query-processor.debug :as qp.debug]
    [metabase.query-processor.error-type :as qp.error-type]
@@ -70,6 +71,7 @@
    #'expand-aggregations/expand-aggregations
    #'metrics/adjust
    #'measures/adjust
+   #'lib/expand-filtered-aggregations
    #'expand-macros/expand-macros
    #'nest-for-pivot/nest-for-pivot
    #'qp.resolve-referenced/resolve-referenced-card-resources

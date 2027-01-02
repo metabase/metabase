@@ -2516,6 +2516,34 @@
                         (is (= [[18760]]
                                (mt/rows (qp/process-query (:dataset_query metric)))))))))))))))))
 
+(deftest filtered-metric-permissions-test
+  (testing "a metric inside a :filtered clause needs the same permissions as a metric that is referenced directly"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection collection {}]
+        (let [mp     (mt/metadata-provider)
+              orders (lib.metadata/table mp (mt/id :orders))]
+          (mt/with-temp [:model/Card {metric-id :id} {:collection_id (u/the-id collection)
+                                                      :type          :metric
+                                                      :dataset_query (lib/aggregate (lib/query mp orders)
+                                                                                    (lib/count))}]
+            (let [mp     (mt/metadata-provider)
+                  recent (lib/>= (lib.metadata/field mp (mt/id :orders :created_at)) "2019-01-01")
+                  query  (lib/aggregate (lib/query mp orders)
+                                        (lib/filtered (lib.metadata/metric mp metric-id) recent))]
+              (is (= #{metric-id}
+                     (lib/all-source-card-ids query)))
+              (testing "without access to the metric"
+                (mt/with-test-user :rasta
+                  (is (thrown-with-msg?
+                       ExceptionInfo
+                       #"You do not have permissions to view Card"
+                       (qp/process-query query)))))
+              (testing "with access to the metric"
+                (perms/grant-collection-read-permissions! (perms/all-users-group) collection)
+                (mt/with-test-user :rasta
+                  (is (= [[8572]]
+                         (mt/formatted-rows [int] (qp/process-query query)))))))))))))
+
 (deftest post-agg-filter-over-native-model-nosql-user-test
   (testing "a GUI/nosql user can run a multi-stage query over a native-SQL model with a post-aggregation filter (#48771)"
     (mt/with-non-admin-groups-no-root-collection-perms

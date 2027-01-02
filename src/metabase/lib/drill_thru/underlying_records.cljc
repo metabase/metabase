@@ -190,6 +190,22 @@
      query
      filter-clauses)))
 
+(defn- aggregation-filters
+  "The filters that `aggregation` applies to its input rows, if any."
+  [aggregation]
+  (case (first aggregation)
+    ;; Fancy aggregations that filter the input - the filter is the last part of the aggregation.
+    (:sum-where :count-where :share)
+    [(last aggregation)]
+
+    ;; The aggregation that `:filtered` wraps can filter its input as well.
+    :filtered
+    (let [[_filtered _opts wrapped condition] aggregation]
+      (conj (vec (aggregation-filters wrapped)) condition))
+
+    ;; Default: no filters to add.
+    nil))
+
 (defn drill-underlying-records
   "Drops aggregations, breakouts, orders, limits and field, then applies a filter for each of the dimensions (including
   for metrics, and aggregations that imply a filter like `:sum-where`).
@@ -217,13 +233,7 @@
                              ;; If we found an aggregation, check if it implies further filtering.
                              ;; Simple aggregations like :sum don't add more filters; metrics or fancy aggregations like :sum-where do.
                              (when aggregation
-                               (case (first aggregation)
-                                 ;; Fancy aggregations that filter the input - the filter is the last part of the aggregation.
-                                 (:sum-where :count-where :share)
-                                 [(last aggregation)]
-
-                                 ;; Default: no filters to add.
-                                 nil)))
+                               (aggregation-filters aggregation)))
         ;; A join with no `:fields` contributes no columns, so default it to `:all` (#48032).
         ;; Joins with explicit `:fields` keep the user's column selection (#69105).
         new-joins (mapv #(u/assoc-default % :fields :all)
