@@ -67,6 +67,17 @@
                [""                                     (h2x/identifier :field-alias "Expr")]
                [123                                    (h2x/identifier :field-alias "Expr")]]))))))
 
+(deftest ^:parallel select-clause-deduplicate-aliases-large-suffix-test
+  (testing "should increment numeric suffixes too large for an int or a long (#90602)"
+    (are [alias expected] (= [[(h2x/identifier :field "A" alias) (h2x/identifier :field-alias alias)]
+                              [(h2x/identifier :field "E" alias) (h2x/identifier :field-alias expected)]]
+                             (sql.u/select-clause-deduplicate-aliases
+                              [(h2x/identifier :field "A" alias)
+                               (h2x/identifier :field "E" alias)]))
+      "D_3000000000"           "D_3000000001"
+      "total_20240101123045"   "total_20240101123046"
+      "D_99999999999999999999" "D_100000000000000000000")))
+
 (deftest ^:parallel escape-sql-test
   (doseq [[escape-strategy s->expected]
           {:ansi

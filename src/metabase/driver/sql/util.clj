@@ -40,7 +40,9 @@
   [last-component :- :string]
   (if-let [[_ existing-suffix] (re-find #"^.*_(\d+$)" last-component)]
     ;; if last-component already has an alias like col_2 then increment it to col_3
-    (let [new-suffix (str (inc (Integer/parseInt existing-suffix)))]
+    ;; the suffix can be huge, e.g. a timestamp like col_20240101123045
+    ;; so we use bigint to increment it indefinitely without fear of overflow
+    (let [new-suffix (str (inc (bigint existing-suffix)))]
       (str/replace last-component (re-pattern (str existing-suffix \$)) new-suffix))
     ;; otherwise just stick a _2 on the end so it's col_2
     (str last-component "_2")))
