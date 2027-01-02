@@ -43,7 +43,7 @@ jobs:
       ${{ needs.gate.outputs.verdict == 'defer'
       && !contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - static-viz-files-changed'] }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       static_viz: ${{ steps.static_viz.outputs.static_viz }}
     steps:

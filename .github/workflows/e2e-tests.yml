@@ -13,6 +13,21 @@ on:
         type: string
         required: false
         default: ""
+      prebuilt-matrix:
+        description: "Optional pre-built matrix JSON computed in parallel with uberjar."
+        type: string
+        required: false
+        default: ""
+      prebuilt-regular-chunks:
+        description: "Optional regularChunks output paired with prebuilt-matrix."
+        type: string
+        required: false
+        default: ""
+      prebuilt-has-tests:
+        description: "Optional hasTests output paired with prebuilt-matrix."
+        type: string
+        required: false
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-e2e
@@ -34,7 +49,7 @@ jobs:
 
   e2e-matrix-builder:
     needs: [gate, runners]
-    if: ${{ needs.gate.outputs.run == 'true' }}
+    if: ${{ needs.gate.outputs.run == 'true' && inputs.prebuilt-matrix == '' }}
     uses: ./.github/workflows/e2e-matrix-builder.yml
     with:
       chunks: 50
@@ -44,8 +59,10 @@ jobs:
 
   e2e-snapshots:
     name: Generate E2E snapshots
-    needs: [e2e-matrix-builder, runners]
-    if: ${{ needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
+    needs: [gate, e2e-matrix-builder, runners]
+    if: >-
+      ${{ !cancelled() && needs.gate.outputs.run == 'true'
+      && (inputs.prebuilt-has-tests == 'true' || needs.e2e-matrix-builder.outputs.hasTests == 'true') }}
     continue-on-error: true
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests - e2e-snapshots'] }}
     timeout-minutes: 15
@@ -161,19 +178,22 @@ jobs:
     # with it. Each shard waits briefly for the snapshots artifact and generates the snapshots itself
     # when it is not ready (or e2e-snapshots failed). The matrix builder must succeed, because the
     # strategy below cannot parse a matrix it never produced.
-    needs: e2e-matrix-builder
-    if: ${{ !cancelled() && needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.hasTests == 'true' }}
+    needs: [gate, e2e-matrix-builder]
+    if: >-
+      ${{ !cancelled() && needs.gate.outputs.run == 'true'
+      && ((inputs.prebuilt-matrix != '' && inputs.prebuilt-has-tests == 'true')
+      || (needs.e2e-matrix-builder.result == 'success' && needs.e2e-matrix-builder.outputs.hasTests == 'true')) }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.e2e-matrix-builder.outputs.matrix) }}
+      matrix: ${{ fromJson(inputs.prebuilt-matrix != '' && inputs.prebuilt-matrix || needs.e2e-matrix-builder.outputs.matrix) }}
     secrets: inherit
     with:
       name: ${{ matrix.name }}
       edition: ${{ matrix.edition }}
       specs: ${{ matrix.specs }}
-      test-plan-artifact-id: ${{ needs.e2e-matrix-builder.outputs.test-plan-artifact-id }}
+      test-plan-artifact-id: ${{ inputs.prebuilt-matrix != '' && inputs.test-plan-artifact-id || needs.e2e-matrix-builder.outputs.test-plan-artifact-id }}
       snapshots-artifact: e2e-snapshots-ee-${{ github.event.pull_request.head.sha || github.sha }}
-      total_chunks: ${{ fromJson(needs.e2e-matrix-builder.outputs.regularChunks) }}
+      total_chunks: ${{ fromJson(inputs.prebuilt-regular-chunks != '' && inputs.prebuilt-regular-chunks || needs.e2e-matrix-builder.outputs.regularChunks) }}
       split_index: ${{ strategy.job-index }}
       tags: ${{ matrix.tags }}
       runner: ${{ matrix.runner }}
@@ -251,8 +271,8 @@ jobs:
     if: ${{ !cancelled() }}
     env:
       E2E_TESTS_RESULT: ${{ needs.e2e-tests.result }}
-      MATRIX_RESULT: ${{ needs.e2e-matrix-builder.result }}
-      HAS_TESTS: ${{ needs.e2e-matrix-builder.outputs.hasTests }}
+      MATRIX_RESULT: ${{ inputs.prebuilt-matrix != '' && 'success' || needs.e2e-matrix-builder.result }}
+      HAS_TESTS: ${{ inputs.prebuilt-has-tests != '' && inputs.prebuilt-has-tests || needs.e2e-matrix-builder.outputs.hasTests }}
       GATE_RESULT: ${{ needs.gate.result }}
       RUN: ${{ needs.gate.outputs.run }}
     steps:
