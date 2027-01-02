@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock, { type CallLog } from "fetch-mock";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import {
   setupBulkUpdateTransformJobsActiveEndpoint,
@@ -44,11 +44,14 @@ jest.mock("metabase/ui/components/data-display/TreeTable/TreeTable", () => {
     TreeTable: ({
       instance,
       emptyState,
-      onRowClick,
+      renderRowLink,
     }: {
       instance: MockTreeTableInstance;
       emptyState: ReactNode;
-      onRowClick?: (row: MockTreeTableRow, event: unknown) => void;
+      renderRowLink: (
+        row: MockTreeTableRow,
+        props: { className: string; children: ReactNode },
+      ) => ReactNode;
     }) => {
       const rows = instance.table.getRowModel().rows;
       if (rows.length === 0) {
@@ -57,18 +60,23 @@ jest.mock("metabase/ui/components/data-display/TreeTable/TreeTable", () => {
       return (
         <div data-testid="tree-table-mock">
           {rows.map((row) => (
-            <div
-              key={row.id}
-              data-testid="job-row"
-              data-job-id={row.original.id}
-              onClick={(event) => onRowClick?.(row, event)}
-            >
-              {row.getVisibleCells().map((cell) => (
-                <div key={cell.id} data-testid={`job-cell-${cell.id}`}>
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </div>
-              ))}
-            </div>
+            <Fragment key={row.id}>
+              {renderRowLink(row, {
+                className: "",
+                children: (
+                  <div data-testid="job-row" data-job-id={row.original.id}>
+                    {row.getVisibleCells().map((cell) => (
+                      <div key={cell.id} data-testid={`job-cell-${cell.id}`}>
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext(),
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ),
+              })}
+            </Fragment>
           ))}
         </div>
       );
@@ -170,6 +178,15 @@ describe("JobListPage", () => {
     const disabledRow = await findRow(2);
     expect(within(enabledRow).queryByText("Disabled")).not.toBeInTheDocument();
     expect(within(disabledRow).getByText("Disabled")).toBeInTheDocument();
+  });
+
+  it("links each row to the job's detail page", async () => {
+    await setup({ jobs: [createMockTransformJob({ id: 1, name: "Nightly" })] });
+
+    expect(screen.getByRole("link", { name: /Nightly/ })).toHaveAttribute(
+      "href",
+      Urls.transformJob(1),
+    );
   });
 
   it("opens the row action menu without navigating to the detail page", async () => {

@@ -3,7 +3,7 @@ import { t } from "ttag";
 
 import { useListTransformJobsQuery } from "metabase/api";
 import { DateTime } from "metabase/common/components/DateTime";
-import { ForwardRefLink } from "metabase/common/components/Link";
+import { ForwardRefLink, Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
@@ -18,7 +18,7 @@ import {
   canCreateTransformJobs,
   canUpdateAllTransformJobs,
 } from "metabase/transforms/selectors";
-import type { TreeTableColumnDef } from "metabase/ui";
+import type { RenderRowLink, TreeTableColumnDef } from "metabase/ui";
 import {
   Button,
   Card,
@@ -41,6 +41,10 @@ import {
   type JobModalState,
   JobMoreMenu,
 } from "../../components/JobMoreMenu";
+
+const renderRowLink: RenderRowLink<TransformJob> = (row, props) => (
+  <Link to={Urls.transformJob(row.original.id)} {...props} />
+);
 
 export const JobListPage = () => {
   const navigate = useNavigate();
@@ -169,7 +173,7 @@ export const JobListPage = () => {
                 emptyState={
                   emptyMessage ? <ListEmptyState label={emptyMessage} /> : null
                 }
-                onRowClick={handleRowActivate}
+                renderRowLink={renderRowLink}
               />
             )}
           </Card>

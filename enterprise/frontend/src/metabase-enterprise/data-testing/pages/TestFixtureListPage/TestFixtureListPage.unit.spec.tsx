@@ -95,12 +95,14 @@ describe("TestFixtureListPage", () => {
   it("opens a fixture's page when its row is clicked", async () => {
     const { router } = setup({ fixtures: FIXTURES });
 
-    await userEvent.click(await screen.findByText("One person"));
+    const url = Urls.dataStudioTestFixture({ id: 2, name: "One person" });
+    expect(
+      await screen.findByRole("link", { name: /One person/ }),
+    ).toHaveAttribute("href", url);
+    await userEvent.click(screen.getByText("One person"));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(
-      Urls.dataStudioTestFixture({ id: 2, name: "One person" }),
-    );
+    expect(router?.location.pathname).toBe(url);
   });
 
   it("says how to create a fixture when there are none", async () => {

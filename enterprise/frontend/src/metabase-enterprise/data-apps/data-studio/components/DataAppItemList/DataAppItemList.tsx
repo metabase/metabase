@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { useListCollectionItemsQuery } from "metabase/api";
+import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useNavigate } from "metabase/router";
@@ -9,6 +10,7 @@ import {
   Card,
   Flex,
   Icon,
+  type RenderRowLink,
   Stack,
   TextInput,
   TreeTable,
@@ -52,6 +54,11 @@ export function DataAppItemList({
     [navigate, getItemUrl],
   );
 
+  const renderRowLink = useCallback<RenderRowLink<CollectionItem>>(
+    (row, props) => <Link to={getItemUrl(row.original)} {...props} />,
+    [getItemUrl],
+  );
+
   const columns = useMemo(() => getColumns(), []);
 
   const treeTableInstance = useTreeTableInstance({
@@ -88,7 +95,7 @@ export function DataAppItemList({
                   label={searchQuery ? t`Nothing found` : emptyMessage}
                 />
               }
-              onRowClick={handleRowActivate}
+              renderRowLink={renderRowLink}
             />
           )}
         </Card>

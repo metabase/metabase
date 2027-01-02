@@ -4,6 +4,7 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { DateTime } from "metabase/common/components/DateTime";
+import { Link } from "metabase/common/components/Link";
 import { useScrollToTop, useSortingStateChange } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -12,6 +13,7 @@ import { useNavigate } from "metabase/router";
 import {
   Ellipsified,
   LoadingOverlay,
+  type RenderRowLink,
   Text,
   TreeTable,
   type TreeTableColumnDef,
@@ -30,6 +32,10 @@ import type {
 import { DEFAULT_SORTING, TASK_SORT_COLUMNS } from "./utils";
 
 const COLUMN_WIDTHS = [0.25, 0.15, 0.12, 0.16, 0.16, 0.1, 0.06];
+
+const renderRowLink: RenderRowLink<Task> = (row, props) => (
+  <Link to={Urls.monitorTaskDetails(row.original.id)} {...props} />
+);
 
 interface Props {
   databases: Database[];
@@ -103,7 +109,7 @@ export const TasksTable = ({
             ariaLabel={t`Tasks`}
             emptyState={<MonitorEmptyState label={t`No results`} />}
             getRowProps={() => ({ "data-testid": "task" })}
-            onRowClick={handleRowActivate}
+            renderRowLink={renderRowLink}
           />
         </>
       )}

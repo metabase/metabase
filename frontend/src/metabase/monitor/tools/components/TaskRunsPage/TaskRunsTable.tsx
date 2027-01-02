@@ -3,6 +3,7 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
+import { Link } from "metabase/common/components/Link";
 import { useScrollToTop, useSortingStateChange } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -10,6 +11,7 @@ import { useNavigate } from "metabase/router";
 import {
   Ellipsified,
   LoadingOverlay,
+  type RenderRowLink,
   Text,
   TreeTable,
   type TreeTableColumnDef,
@@ -30,6 +32,10 @@ import { TaskRunStatusBadge } from "../TaskRunStatusBadge";
 import { DEFAULT_SORTING, TASK_RUN_SORT_COLUMNS } from "./utils";
 
 const COLUMN_WIDTHS = [0.2, 0.2, 0.17, 0.17, 0.13, 0.13];
+
+const renderRowLink: RenderRowLink<TaskRun> = (row, props) => (
+  <Link to={Urls.monitorTaskRunDetails(row.original.id)} {...props} />
+);
 
 type TaskRunsTableProps = {
   isFetching: boolean;
@@ -96,7 +102,7 @@ export const TaskRunsTable = ({
             ariaLabel={t`Task runs`}
             emptyState={<MonitorEmptyState label={t`No results`} />}
             getRowProps={() => ({ "data-testid": "task-run" })}
-            onRowClick={handleRowActivate}
+            renderRowLink={renderRowLink}
           />
         </>
       )}

@@ -109,6 +109,10 @@ describe("JobInfoApp", () => {
     });
 
     const row = await screen.findByTestId("job");
+    expect(screen.getByRole("link", { name: /a-job-key/ })).toHaveAttribute(
+      "href",
+      Urls.monitorJobTriggers("a-job-key"),
+    );
     await userEvent.click(row);
 
     expect(router?.location.pathname).toBe(

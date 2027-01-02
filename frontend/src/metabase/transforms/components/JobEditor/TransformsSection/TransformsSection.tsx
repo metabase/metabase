@@ -3,12 +3,18 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { useListTransformJobTransformsQuery } from "metabase/api";
+import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import CS from "metabase/css/core/index.css";
 import { useNavigate } from "metabase/router";
-import { Card, TreeTable, useTreeTableInstance } from "metabase/ui";
+import {
+  Card,
+  type RenderRowLink,
+  TreeTable,
+  useTreeTableInstance,
+} from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type {
   Transform,
@@ -19,6 +25,10 @@ import type {
 import type { TransformRunByTransformId } from "./types";
 import { useJobRunTransformRuns } from "./use-job-run-transform-runs";
 import { getColumns } from "./utils";
+
+const renderRowLink: RenderRowLink<Transform> = (row, props) => (
+  <Link to={Urls.transform(row.original)} {...props} />
+);
 
 type TransformsSectionProps = {
   jobId: TransformJobId;
@@ -101,7 +111,7 @@ export function TransformTable({
           <ListEmptyState label={t`There are no transforms for this job.`} />
         }
         ariaLabel={t`Job transforms`}
-        onRowClick={handleRowActivate}
+        renderRowLink={renderRowLink}
       />
     </Card>
   );

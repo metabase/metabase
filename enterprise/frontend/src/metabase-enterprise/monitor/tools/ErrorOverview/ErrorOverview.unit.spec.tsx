@@ -660,7 +660,7 @@ describe("ErrorOverview", () => {
     });
   });
 
-  it("does not navigate in the current tab on cmd/shift-click, leaving it to the native link", async () => {
+  it("does not navigate in the current tab on cmd/ctrl/shift-click, leaving it to the native link", async () => {
     const { router } = await setup({ cards: [{ id: 42 }] });
 
     await screen.findByTestId("erroring-question");
@@ -668,6 +668,7 @@ describe("ErrorOverview", () => {
     const startingPathname = router?.location.pathname;
 
     fireEvent.click(link, { metaKey: true });
+    fireEvent.click(link, { ctrlKey: true });
     fireEvent.click(link, { shiftKey: true });
 
     expect(router?.location.pathname).toBe(startingPathname);
