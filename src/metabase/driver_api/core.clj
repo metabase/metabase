@@ -344,6 +344,10 @@
   "::add/desired-alias"
   ::add/desired-alias)
 
+(def qp.add.inherited-temporal-unit
+  "::add/inherited-temporal-unit"
+  ::add/inherited-temporal-unit)
+
 (def qp.util.transformations.nest-breakouts.externally-remapped-field
   ":metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field"
   ::qp.util.transformations.nest-breakouts/externally-remapped-field)

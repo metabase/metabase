@@ -196,8 +196,10 @@
   (lib/update-options
    field-ref #(-> %
                   (assoc ::source-table (source-table query path col)
-                         ::source-alias (escaped-source-alias query path (:lib/join-alias col) (:lib/source-column-alias col)))
-                  (m/assoc-some ::nfc-path (not-empty (:nfc-path col))))))
+                         ::source-alias (escaped-source-alias
+                                         query path (:lib/join-alias col) (:lib/source-column-alias col)))
+                  (m/assoc-some ::nfc-path                (not-empty (:nfc-path col))
+                                ::inherited-temporal-unit (:inherited-temporal-unit col)))))
 
 (defn- fix-field-ref-if-it-should-actually-be-an-expression-ref
   "I feel evil about doing this, since generally this namespace otherwise just ADDs info and does not in any other way
@@ -383,9 +385,11 @@
         source-table          (escaped-join-alias query parent-stage-path (:join-alias opts))]
     ;; don't need to calculate `::desired-alias` because it may not be returned and even if it is it's not getting
     ;; returned in the join conditions
-    (lib/update-options field-ref assoc
-                        ::source-alias source-alias
-                        ::source-table source-table)))
+    (lib/update-options
+     field-ref #(-> %
+                    (assoc ::source-alias source-alias
+                           ::source-table source-table)
+                    (m/assoc-some ::inherited-temporal-unit (:inherited-temporal-unit col))))))
 
 (defn- cartesian-join-condition-exception
   "Exception thrown when a join condition contains a field ref to an 'other' field, ie. one whose `:join-alias` is not

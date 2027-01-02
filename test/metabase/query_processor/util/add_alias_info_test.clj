@@ -984,18 +984,20 @@
                       (-> stages (nth 0) (dissoc :joins)))))
             (testing "second stage"
               ;; we should be using `Reviews__` here for names
-              (is (=? {:source-query/model? true
-                       :breakout            [[:field
-                                              {::add/source-alias "Reviews__CREATED_AT", ::add/desired-alias "Reviews__CREATED_AT"}
-                                              "Reviews__CREATED_AT"]]
-                       :aggregation         [[:avg
-                                              {::add/desired-alias "avg"}
-                                              [:field {::add/source-alias "RATING"} "RATING"]]]
-                       :order-by            [[:asc
-                                              {}
-                                              [:field
-                                               {::add/source-alias "Reviews__CREATED_AT", ::add/desired-alias "Reviews__CREATED_AT"}
-                                               "Reviews__CREATED_AT"]]]}
+              (is (=? {:qp/stage-had-source-card pos-int?
+                       :breakout                 [[:field
+                                                   {::add/source-alias  "Reviews__CREATED_AT"
+                                                    ::add/desired-alias "Reviews__CREATED_AT"}
+                                                   "Reviews__CREATED_AT"]]
+                       :aggregation              [[:avg
+                                                   {::add/desired-alias "avg"}
+                                                   [:field {::add/source-alias "RATING"} "RATING"]]]
+                       :order-by                 [[:asc
+                                                   {}
+                                                   [:field
+                                                    {::add/source-alias  "Reviews__CREATED_AT"
+                                                     ::add/desired-alias "Reviews__CREATED_AT"}
+                                                    "Reviews__CREATED_AT"]]]}
                       (nth stages 1))))))))))
 
 ;;; adapted from [[metabase.query-processor.uuid-test/joined-uuid-query-test]]
@@ -1500,3 +1502,36 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo
                             #"Column \"foo\" in the condition of join \"Card 1\" does not exist in the joined source\. It may have been renamed or removed\. Available columns: bar\."
                             (add-alias-info query))))))
+
+(deftest ^:parallel propagates-inherited-temporal-unit-for-sql-compilation-test
+  (let [mp        meta/metadata-provider
+        sub-q     (-> (lib/query mp (meta/table-metadata :orders))
+                      (lib/breakout (meta/field-metadata :orders :user-id))
+                      (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :month))
+                      (lib/aggregate (lib/count)))
+        stage-q   (as-> (lib/append-stage sub-q) $q
+                    (let [created (m/find-first #(= (:lib/source-column-alias %) "CREATED_AT")
+                                                (lib/breakoutable-columns $q 1))]
+                      (-> $q
+                          (lib/breakout 1 (lib/with-temporal-bucket created :year))
+                          (lib/aggregate 1 (lib/sum (m/find-first #(= (:lib/source-column-alias %) "count")
+                                                                  (lib/breakoutable-columns $q 1)))))))
+        join-uid  (m/find-first #(= (:lib/desired-column-alias %) "USER_ID") (lib/returned-columns sub-q))
+        join-q    (as-> (lib/query mp (meta/table-metadata :people)) $q
+                    (lib/join $q (-> (lib/join-clause sub-q [(lib/= (meta/field-metadata :people :id) join-uid)])
+                                     (lib/with-join-alias "MonthlyOrders")))
+                    (let [joined-dt (m/find-first #(and (= (:lib/join-alias %) "MonthlyOrders")
+                                                        (= (:lib/source-column-alias %) "CREATED_AT"))
+                                                  (lib/breakoutable-columns $q))]
+                      (-> $q
+                          (lib/breakout (lib/with-temporal-bucket joined-dt :year))
+                          (lib/aggregate (lib/count)))))]
+    (qp.store/with-metadata-provider mp
+      (driver/with-driver :h2
+        (let [stage-aliased (-> stage-q qp.preprocess/preprocess add/add-alias-info)
+              stage-1-bo    (first (:breakout (lib/query-stage stage-aliased 1)))
+              join-aliased  (-> join-q qp.preprocess/preprocess add/add-alias-info)
+              join-0-bo     (first (:breakout (lib/query-stage join-aliased 0)))]
+          (is (not (contains? (second (first (lib/breakouts stage-q 1))) :inherited-temporal-unit)))
+          (is (= :month (::add/inherited-temporal-unit (second stage-1-bo))))
+          (is (= :month (::add/inherited-temporal-unit (second join-0-bo)))))))))

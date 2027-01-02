@@ -380,8 +380,12 @@
               base (count-query mp (table mp :reviews))
               join (join-on-product-id mp base (lib.metadata/card mp model-id) "Model")]
           (mt/with-temp [:model/Card {card-id :id} {:type :metric, :dataset_query (lib/join base join)}]
-            (is (= [{:column "PRODUCTS__via__PRODUCT_ID__CATEGORY", :join-alias "Model"}]
-                   (map column-key (filter #(= "Product → Category" (:display-name %)) (check-parity! card-id)))))))))))
+            (is (= [{:column       "PRODUCTS__via__PRODUCT_ID__CATEGORY"
+                     :join-alias   "Model"
+                     :display-name "Model → Category"}]
+                   (map #(select-keys % [:column :join-alias :display-name])
+                        (filter #(= "PRODUCTS__via__PRODUCT_ID__CATEGORY" (:column %))
+                                (check-parity! card-id)))))))))))
 
 (deftest foreign-key-without-source-field-name-parity-test
   (testing "on a Metric on a model, a reference through a foreign key without `source-field-name` is orphaned, as in

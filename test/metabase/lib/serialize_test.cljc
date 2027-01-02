@@ -174,10 +174,12 @@
    :metabase.query-processor.util.add-alias-info/source-alias               "ID"
    :metabase.query-processor.util.add-alias-info/desired-alias              "ID_2"
    :metabase.query-processor.util.add-alias-info/nfc-path                   ["parent" "child"]
+   :metabase.query-processor.util.add-alias-info/inherited-temporal-unit    :month
    :metabase.query-processor.util.add-alias-info/resolved                   {:lib/type  :metadata/column
                                                                              :name      "ID"
                                                                              :base-type :type/Integer}
    :metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field true
+   :metabase.query-processor.util.transformations.nest-breakouts/temporal-unit             :month
    :metabase.query-processor.middleware.add-remaps/new-field-dimension-id      1
    :metabase.query-processor.middleware.add-remaps/original-field-dimension-id 1
    :metabase.driver.sql.query-processor/forced-alias                        true
@@ -324,6 +326,10 @@
    :values/values                                            [1 2]
    :values/human-readable-values                             ["One" "Two"]})
 
+(def ^:private stage-metadata-internal-keys
+  "Every internal key added to `:lib/stage-metadata` (`::lib.schema.metadata/stage`)."
+  {:qp/model? true})
+
 (def ^:private info-internal-keys
   "Every internal key added to a query's `:info`."
   {:metadata/own-model-query? true
@@ -343,6 +349,7 @@
       ::lib.schema/stage.mbql       (keys stage-internal-keys)
       ::lib.schema/stage.native     (list* :query-permissions/referenced-card-ids :qp/table-name (keys stage-internal-keys))
       ::lib.schema.metadata/column  (keys column-internal-keys)
+      ::lib.schema.metadata/stage   (keys stage-metadata-internal-keys)
       ::lib.schema.info/info        (keys info-internal-keys))))
 
 (deftest ^:parallel internal-keys-are-valid-mbql-test
@@ -368,9 +375,11 @@
                         :base-type :type/Integer
                         :lib/original-ref-style-for-result-metadata-purposes :original-ref-style/id}
           column       (merge clean-column column-internal-keys)
+          stage-meta   (merge {:lib/type :metadata/results, :columns [column]}
+                              stage-metadata-internal-keys)
           query        (-> clean-query
-                           (assoc-in [:stages 1 :lib/stage-metadata] {:lib/type :metadata/results, :columns [column]})
+                           (assoc-in [:stages 1 :lib/stage-metadata] stage-meta)
                            (update :info merge info-internal-keys))]
       (is (nil? (mr/explain ::lib.schema/query query)))
-      (is (= (assoc-in query [:stages 1 :lib/stage-metadata :columns 0] clean-column)
+      (is (= (assoc-in query [:stages 1 :lib/stage-metadata] {:lib/type :metadata/results, :columns [clean-column]})
              (lib.serialize/prepare-after-deserialization query))))))

@@ -833,14 +833,12 @@
                          :display-name "Custom Foo"
                          :settings {:show_mini_bar true}
                          :visibility-type :details-only
-                         :fk-target-field-id 42
-                         :lib/source-display-name "Original Foo")]
+                         :fk-target-field-id 42)]
     (testing "all preserved keys flow from model to result"
       (is (=? [{:display-name "Custom Foo"
                 :settings {:show_mini_bar true}
                 :visibility-type :details-only
-                :fk-target-field-id 42
-                :lib/source-display-name "Original Foo"}]
+                :fk-target-field-id 42}]
               (lib.card/merge-model-metadata [result-col] [model-col]))))
     (testing "native model also preserves :id"
       (is (=? [{:id 200}]

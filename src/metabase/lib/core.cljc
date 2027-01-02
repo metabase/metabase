@@ -1873,6 +1873,9 @@
   metabase.lib.parameters.parse.types/no-value)
 
 (shared.ns/import-fns
+ [metabase.lib.card
+  apply-stage-metadata
+  normalize-stage-metadata-for-card]
  [lib.visualization
   column-name->column-settings-key
   column-settings-for-field-id

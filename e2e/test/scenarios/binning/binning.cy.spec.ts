@@ -98,12 +98,12 @@ describe("scenarios > binning", () => {
 
     cy.findByTestId("filter-pill").should(
       "have.text",
-      "Created At: Day of week is equal to 6",
+      "Created At: Day of week is Friday",
     );
     cy.findAllByTestId("cell-data").should("contain", "37.65");
     H.openNotebook();
     H.getNotebookStep("filter")
-      .findByText("Created At: Day of week is equal to 6")
+      .findByText("Created At: Day of week is Friday")
       .should("be.visible");
   });
 });

@@ -357,7 +357,7 @@
       (is (=? [[:field {:base-type :type/BigInteger} "ID"]
                [:field {:base-type :type/Float} "People__LONGITUDE"]
                [:field
-                {:inherited-temporal-unit :default
+                {:inherited-temporal-unit (symbol "nil #_\"key is not present.\"")
                  :base-type               :type/Date
                  :temporal-unit           (symbol "nil #_\"key is not present.\"")}
                 "People__BIRTH_DATE"]

@@ -137,9 +137,12 @@
   ;; `toStartOfWeek`/`Month`/`Quarter`/`Year` return `Date`, not `DateTime`. When such a ref reaches an
   ;; outer stage, downgrade a DateTime-derived effective type to `:type/Date` so `in-report-timezone`
   ;; doesn't wrap a `Date` in `toTimeZone` (ClickHouse rejects that with Code 43). See #79648.
-  (let [{:keys [inherited-temporal-unit effective-type base-type]} (lib.options/options clause)
+  (let [opts          (lib.options/options clause)
+        {:keys [effective-type base-type]} opts
+        inherited-unit (or (driver-api/qp.add.inherited-temporal-unit opts)
+                           (:inherited-temporal-unit opts))
         clause        (cond-> clause
-                        (and (contains? date-granular-truncation-units inherited-temporal-unit)
+                        (and (contains? date-granular-truncation-units inherited-unit)
                              (isa? (or effective-type base-type) :type/DateTime))
                         (lib.options/update-options assoc :effective-type :type/Date :base-type :type/Date))
         stored-field  (when (integer? id-or-name)

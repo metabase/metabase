@@ -204,7 +204,7 @@
                                         {}
                                         [:field {:binning {:bin-width 20.0, :max-value 160.0, :min-value 0.0, :num-bins 8, :strategy :num-bins}}
                                          any?]]]}
-                        {:fields [[:field {:lib/original-binning {:bin-width 20.0, :max-value 160.0, :min-value 0.0, :num-bins 8, :strategy :num-bins}} "TOTAL"]
+                        {:fields [[:field {:lib/original-binning (symbol "nil #_\"key is not present.\"")} "TOTAL"]
                                   [:field {} "count"]]}]}
               query))
       (testing `lib/returned-columns

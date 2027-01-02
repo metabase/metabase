@@ -137,7 +137,12 @@
     (and (seq parameters)
          (:metadata/model-metadata info)
          (not (lib/native-stage? (lib/query-stage query -1))))
-    lib/append-stage
+    (as-> $q
+          (let [stage-meta (:lib/stage-metadata (lib/query-stage $q -1))]
+            (cond-> (-> $q
+                        (lib/update-query-stage -1 dissoc :lib/stage-metadata)
+                        lib/append-stage)
+              stage-meta (lib/update-query-stage -1 assoc :lib/stage-metadata stage-meta))))
 
     (seq parameters)
     (-> (move-top-level-params-to-stage* parameters)

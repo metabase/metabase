@@ -356,9 +356,15 @@
    [:metabase.query-processor.util.add-alias-info/source-table  {:optional true} [:maybe [:or :int :string :keyword]]]
    [:metabase.query-processor.util.add-alias-info/source-alias  {:optional true} [:maybe :string]]
    [:metabase.query-processor.util.add-alias-info/desired-alias {:optional true} [:maybe :string]]
+   [:metabase.query-processor.util.add-alias-info/inherited-temporal-unit
+    {:optional true}
+    [:maybe ::lib.schema.temporal-bucketing/unit]]
    [:metabase.query-processor.middleware.add-remaps/original-field-dimension-id {:optional true} [:maybe ::lib.schema.id/dimension]]
    [:metabase.query-processor.middleware.add-remaps/new-field-dimension-id      {:optional true} [:maybe ::lib.schema.id/dimension]]
-   [:metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field {:optional true} :boolean]])
+   [:metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field {:optional true} :boolean]
+   [:metabase.query-processor.util.transformations.nest-breakouts/temporal-unit
+    {:optional true}
+    [:ref ::lib.schema.temporal-bucketing/unit]]])
 
 (mr/def ::column.lib-options
   "What [[metabase.lib.options/with-options]] puts under `:lib/options` when it is handed a column rather than a
@@ -451,11 +457,8 @@
    ;; this happened in a previous stage they should get propagated as the keys below instead.
    [:lib/temporal-unit {:optional true} [:maybe ::lib.schema.temporal-bucketing/unit]]
    [:lib/binning       {:optional true} [:maybe ::lib.schema.binning/binning]]
-   ;; For nested fields (fields with a `:parent-id`, e.g. JSON columns), the pre-computed display name including the
-   ;; full parent chain prefix, e.g. `"Grandparent: Parent: Child"`. Used as the highest-priority initial display
-   ;; name in the display name pipeline, before join alias, binning, and temporal bucketing decorations are added.
-   ;; This is distinct from `:lib/original-display-name`, which for a nested field stores just the leaf name
-   ;; (e.g. `"Child"`) — both may coexist on the same column.
+   ;; Legacy key retained for stored `result_metadata` compatibility; nested display names are now populated directly
+   ;; on `:lib/original-display-name` and `:display-name`.
    [:lib/simple-display-name {:optional true} [:maybe ::lib.schema.common/non-blank-string]]
    [:lib/original-effective-type {:optional true} [:maybe ::lib.schema.common/base-type]]
    [:lib/transformation-added-base-type {:optional true} [:maybe :boolean]]
@@ -488,11 +491,8 @@
    ;; used for creating column groups. AFAIK this should get propagated indefinitely -- Cam
    [:lib/card-id {:optional true} [:maybe ::lib.schema.id/card]]
    ;;
-   ;; Whether this column originally was introduced by a Model. Model metadata has special rules, for example because
-   ;; `:display-name` can be user-edited we should be careful not to recalculate it unnecessarily. See for
-   ;; example [[metabase.query-processor.model-test/preserve-model-display-names-test]].
-   ;;
-   ;; This key should get propagated indefinitely.
+   ;; Legacy key retained for stored `result_metadata` compatibility; Model overrides are now applied at the Model's
+   ;; own stage boundary via `:lib/stage-metadata`.
    [:lib/from-model? {:optional true} [:maybe :boolean]]
    ;;
    ;; this stuff is adapted from [[metabase.query-processor.util.add-alias-info]]. It is included in
@@ -510,14 +510,18 @@
    [:lib/original-name     {:optional true} ::original-name]
    [:lib/deduplicated-name {:optional true} ::deduplicated-name]
    ;;
-   ;; the original display name of this column before adding join/temporal bucketing/binning stuff to it. `Join ->
-   ;; <whatever>` or `<whatever>: Month` or `<whatever>: Auto-binned`. Should be equal to the very first
-   ;; `:display-name` we see when the column comes out of a metadata provider. Usually this is auto-generated with
-   ;; humanized names from `:name`, but may differ.
-   ;;
-   ;; For model columns, this is set to the clean column name from the model's result_metadata with any
-   ;; join arrow prefix stripped (e.g. "Products → Category" becomes "Category").
+   ;; Undecorated base display name of this column without join prefixes, binning suffixes, or temporal bucketing
+   ;; suffixes. For nested (`:parent-id`) fields, includes the ancestor path (`"Grandparent: Parent: Child"`). For
+   ;; Model columns, holds the user-customized base name after stripping active join, binning, and bucketing parts.
    [:lib/original-display-name {:optional true} [:maybe :string]]
+   ;; Current-stage human-readable join display prefix (`"Products"`, or stripped FK name `"Product"`), or `:none`
+   ;; when cleared by a Model column rename.
+   [:lib/join-display-name {:optional true} [:maybe [:or :string [:= {:decode/normalize keyword} :none]]]]
+   ;; Previous-stage human-readable join display prefix (or `:none` when cleared), replaced whenever the column is
+   ;; joined again in a later stage.
+   [:lib/original-join-display-name {:optional true} [:maybe [:or :string [:= {:decode/normalize keyword} :none]]]]
+   ;; `:long` display name for an aggregation column whose operand carries a join prefix (e.g., `"Max of Cat → ID"`).
+   [:lib/long-display-name {:optional true} [:maybe :string]]
    ;;
    ;; If this metadata was resolved from a ref (e.g. a `:field` ref) that contained a `:display-name` in the options,
    ;; this is that display name. `:lib/ref-display-name` should override any display names specified in the metadata.
@@ -604,6 +608,7 @@
    [:lib/original-fk-field-name  {:optional true} [:maybe :string]]
    [:lib/original-fk-join-alias  {:optional true} [:maybe ::lib.schema.join/alias]]
    [:lib/original-join-name      {:optional true} [:maybe :string]]
+   ;; Legacy key retained for stored `result_metadata` compatibility.
    [:lib/source-display-name     {:optional true} [:maybe :string]]
    [:metabase.lib.join/HACK-from-incomplete-join? {:optional true} [:maybe :boolean]]
    ;; where the Mongo driver keeps the aliases of a `:field` ref while it compiles the ref as a column
@@ -1184,12 +1189,12 @@
   [:ref :metabase.lib.metadata.protocols/metadata-providerable])
 
 (mr/def ::stage
-  "Metadata about the columns returned by a particular stage of a MBQL 5 query. For example a single-stage native query
-  like
+  "Metadata about the columns returned by a particular stage of an MBQL 5 query. For example, a single-stage native
+  query like
 
     {:database 1
      :lib/type :mbql/query
-     :stages   [{:lib/type :mbql.stage/mbql
+     :stages   [{:lib/type :mbql.stage/native
                  :native   \"SELECT id, name FROM VENUES;\"}]}
 
   might have stage metadata like
@@ -1199,22 +1204,16 @@
 
   associated with the query's lone stage.
 
-  At some point in the near future we will hopefully attach this metadata directly to each stage in a query, so a
-  multi-stage query will have `:lib/stage-metadata` for each stage. The main goal is to facilitate things like
-  returning lists of visible or filterable columns for a given stage of a query. This is TBD, see #28717 for a WIP
-  implementation of this idea.
-
-  This is the same format as the results metadata returned with QP results in `data.results_metadata`. The `:columns`
-  portion of this (`data.results_metadata.columns`) is also saved as `Card.result_metadata` for Saved Questions.
-
-  Note that queries currently actually come back with both `data.results_metadata` AND `data.cols`; it looks like the
-  Frontend actually *merges* these together -- see `applyMetadataDiff` in
-  `frontend/src/metabase/query_builder/selectors.js` -- but this is ridiculous. Let's try to merge anything missing in
-  `results_metadata` into `cols` going forward so things don't need to be manually merged in the future."
+  On Model stages, the query processor also marks `:qp/model?` so user-edited Model column overrides in `:columns` are
+  applied at the Model's own stage boundary."
   [:map
-   {:decode/normalize lib.schema.common/normalize-map :closed true}
+   {:decode/normalize lib.schema.common/normalize-map
+    :decode/api       lib.schema.common/remove-internal-keys
+    :encode/serialize lib.schema.common/remove-internal-keys
+    :closed           true}
    [:lib/type [:= {:default :metadata/results} :metadata/results]]
-   [:columns [:sequential ::column]]])
+   [:columns [:sequential ::column]]
+   [:qp/model? {:optional true} :boolean]])
 
 (mr/def ::transform.source-incremental-strategy
   "Incremental strategy of a Transform source, as stored in the app DB."

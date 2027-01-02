@@ -16,7 +16,6 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as id]
-   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
@@ -1506,29 +1505,29 @@
       (binding [lib.metadata.calculation/*display-name-style* :long]
         (testing "ID"
           (let [field-ref (field-ref (meta/id :venues :id))]
-            (is (=? {:display-name                 "ID → Name"
-                     :id                           (meta/id :categories :name)
-                     :semantic-type                :type/Name
-                     :lib/deduplicated-name        "NAME_2"
-                     :lib/original-fk-field-id    (meta/id :venues :id)
-                     :lib/original-join-alias      "J"
-                     :lib/original-name            "NAME"
-                     :lib/source                   :source/joins
-                     :lib/source-column-alias      "CATEGORIES__via__ID__NAME"
-                     :lib/join-alias "J"}
+            (is (=? {:display-name              "J → Name"
+                     :id                        (meta/id :categories :name)
+                     :semantic-type             :type/Name
+                     :lib/deduplicated-name     "NAME_2"
+                     :lib/original-fk-field-id  (meta/id :venues :id)
+                     :lib/original-join-alias   "J"
+                     :lib/original-name         "NAME"
+                     :lib/source                :source/joins
+                     :lib/source-column-alias   "CATEGORIES__via__ID__NAME"
+                     :lib/join-alias            "J"}
                     (lib.field.resolution/resolve-field-ref query 0 field-ref)))))
         (testing "CATEGORY_ID"
           (let [field-ref (field-ref (meta/id :venues :category-id))]
-            (is (=? {:display-name                 "Category → Name"
-                     :id                           (meta/id :categories :name)
-                     :semantic-type                :type/Name
-                     :lib/deduplicated-name        "NAME"
-                     :lib/original-fk-field-id     (meta/id :venues :category-id)
-                     :lib/original-join-alias      "J"
-                     :lib/original-name            "NAME"
-                     :lib/source                   :source/joins
-                     :lib/source-column-alias      "CATEGORIES__via__CATEGORY_ID__NAME"
-                     :lib/join-alias "J"}
+            (is (=? {:display-name              "J → Name"
+                     :id                        (meta/id :categories :name)
+                     :semantic-type             :type/Name
+                     :lib/deduplicated-name     "NAME"
+                     :lib/original-fk-field-id  (meta/id :venues :category-id)
+                     :lib/original-join-alias   "J"
+                     :lib/original-name         "NAME"
+                     :lib/source                :source/joins
+                     :lib/source-column-alias   "CATEGORIES__via__CATEGORY_ID__NAME"
+                     :lib/join-alias            "J"}
                     (lib.field.resolution/resolve-field-ref query 0 field-ref)))))))))
 
 (deftest ^:parallel resolve-implicit-column-test
@@ -1892,17 +1891,20 @@
                    {:cards [{:id             2
                              :dataset-query  (lib/query $mp (lib.metadata/card $mp 1))
                              :source-card-id 1}]}))
-          query (lib/normalize
-                 ::lib.schema/query
-                 {:database     (meta/id)
-                  :lib/type     :mbql/query
-                  :lib/metadata mp
-                  :stages       [(-> (lib/query-stage (:dataset-query (lib.metadata/card mp 1)) 0)
-                                     (assoc :qp/stage-is-from-source-card 1))
-                                 (-> (lib/query-stage (:dataset-query (lib.metadata/card mp 2)) 0)
-                                     (dissoc :source-card)
-                                     (assoc :qp/stage-had-source-card     1
-                                            :qp/stage-is-from-source-card 2))]})]
+          card-1 (lib.metadata/card mp 1)
+          query  (lib/normalize
+                  ::lib.schema/query
+                  {:database     (meta/id)
+                   :lib/type     :mbql/query
+                   :lib/metadata mp
+                   :stages       [(-> (lib/query-stage (:dataset-query card-1) 0)
+                                      (assoc :qp/stage-is-from-source-card 1
+                                             :lib/stage-metadata
+                                             (lib/normalize-stage-metadata-for-card (:result-metadata card-1) true)))
+                                  (-> (lib/query-stage (:dataset-query (lib.metadata/card mp 2)) 0)
+                                      (dissoc :source-card)
+                                      (assoc :qp/stage-had-source-card     1
+                                             :qp/stage-is-from-source-card 2))]})]
       (is (=? {:base-type                 :type/BigInteger
                :display-name              "[RENAMED]"
                :id                        (meta/id :products :id)
@@ -1910,19 +1912,11 @@
                :table-id                  (meta/id :products)
                :visibility-type           :normal
                :lib/card-id               1
-               :lib/from-model?           true
                :lib/original-display-name "[RENAMED]"
                :lib/original-join-alias   "Products"
-               :lib/original-name         "ID_2"
                :lib/type                  :metadata/column}
-              (#'lib.field.resolution/additional-metadata-from-source-card
+              (lib.field.resolution/resolve-field-ref
                query
                -1
-               (lib/normalize
-                ::lib.schema.metadata/column
-                {:lib/type                :metadata/column
-                 :lib/source              :source/previous-stage
-                 :id                      (meta/id :products :id)
-                 :name                    "Products__ID"
-                 :lib/source-column-alias "Products__ID"
-                 :base-type               :type/Integer})))))))
+               [:field {:lib/uuid "00000000-0000-0000-0000-000000000001", :base-type :type/BigInteger}
+                "Products__ID"]))))))
