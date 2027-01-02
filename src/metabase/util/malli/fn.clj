@@ -158,7 +158,7 @@
 (defn- maybe-test-prepost [lang preds]
   ;; Perhaps surprisingly, we want to generate the preconditions in CLJS in dev and prod mode - that's because the CLJ
   ;; side compiler is always in prod mode when compiling CLJS. The `:pre` and `:post` conditions are stripped out
-  ;; entirely by the shadow-cljs compiler in release mode.
+  ;; entirely by the CLJS compiler in release mode.
   (when (or (not config/is-prod?)
             (= lang :cljs))
     (case lang

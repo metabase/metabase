@@ -79,6 +79,15 @@ CYPRESS_VERSION="$CYPRESS_VERSIONS"
 # and the key that identifies its cache entry cannot drift apart.
 CLOJURE_VERSION="1.12.0.1488"
 
+# Hash the pinned cljs_ts version and SHA-256 digests from mage/src/mage/cljs.clj so the cached binary
+# invalidates whenever the compiler pin changes without busting the larger M2 cache.
+CLJS_TS_PIN="$(awk '/^\(def \^:private default-release-version/,/^\(defn- unsupported-platform-error/' mage/src/mage/cljs.clj)"
+if [ -z "$CLJS_TS_PIN" ] || ! printf '%s\n' "$CLJS_TS_PIN" | grep -q 'pinned-release-digests'; then
+  echo "::error::cache-keys.sh: could not extract cljs_ts version/digests from mage/src/mage/cljs.clj" >&2
+  exit 1
+fi
+CLJS_TS_HASH="$(printf '%s\n' "$CLJS_TS_PIN" | sha256)"
+
 emit_multiline() {
   local name="$1"; shift
   printf '%s<<CACHE_KEYS_EOF\n' "$name"
@@ -94,6 +103,10 @@ spec() {
   emit_multiline m2-path "$HOME/.m2" "$HOME/.gitlibs" "$HOME/.deps.clj" 'bin/bb'
   echo "m2-key=M2-$OS-$DEPS_HASH"
   echo "m2-restore-key=M2-$OS-"
+
+  echo "cljs-ts-path=bin/.cljs_ts-cache"
+  echo "cljs-ts-key=cljs-ts-$OS-$CLJS_TS_HASH"
+  echo "cljs-ts-restore-key=cljs-ts-$OS-"
 
   # Pinned rather than discovered via `bun pm cache` so that the path is known before bun is installed;
   # prepare-frontend exports BUN_INSTALL_CACHE_DIR to match and fails if bun disagrees.

@@ -32,7 +32,6 @@
 
   :test
   {:target           :node-test
-   :output-to        "target/node-tests.js"
    :ns-regexp        "-test$"
    :compiler-options {:reader-features #{:cljs-test}
                       :warnings        {:fn-deprecated false}}}}}

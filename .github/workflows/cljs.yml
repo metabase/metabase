@@ -41,3 +41,5 @@ jobs:
       uses: ./.github/actions/prepare-backend
     - name: Run Cljs tests
       run: bun run test-cljs
+    - name: Run mage cljs integration tests
+      run: ./bin/mage -cljs-integration-test
