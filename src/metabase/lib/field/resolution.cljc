@@ -20,6 +20,7 @@
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
+   [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -648,7 +649,18 @@
           (cond-> $col
             (and (contains? #{nil :type/*} (:effective-type $col))
                  (not (contains? #{nil :type/*} (:base-type $col))))
-            (assoc :effective-type (:base-type $col))))
+            (assoc :effective-type (:base-type $col))
+
+            (contains? lib.schema.temporal-bucketing/datetime-integer-extraction-units
+                       (:temporal-unit clean-opts))
+            (as-> $c
+                  (let [orig-eff (or (:lib/original-effective-type $c)
+                                     (when (not= (:effective-type $c) :type/Integer)
+                                       (:effective-type $c))
+                                     (:base-type $c))]
+                    (-> $c
+                        (assoc :effective-type :type/Integer)
+                        (m/assoc-some :lib/original-effective-type orig-eff))))))
         ;; `:lib/desired-column-alias` needs to be recalculated in the context of the stage where the ref
         ;; appears, go ahead and remove it so we don't accidentally try to use it when it may or may not be
         ;; accurate at all.

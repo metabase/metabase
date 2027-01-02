@@ -199,11 +199,14 @@
           (lib.util/update-query-stage -1 assoc :lib/stage-metadata
                                        (lib/normalize-stage-metadata-for-card model-metadata true false)))
 
+      ;; Single-stage native Model runs apply `[:info :metadata/model-metadata]` onto live driver `initial-cols` in
+      ;; `result-metadata/merge-model-metadata` after SQL execution.
+      (lib/native-stage? query -1)
+      query
+
       :else
-      (let [native?    (lib/native-stage? query -1)
-            stage-meta (cond-> (lib/normalize-stage-metadata-for-card model-metadata true native?)
-                         native? (assoc :qp/direct-native-model? true))]
-        (lib.util/update-query-stage query -1 assoc :lib/stage-metadata stage-meta)))))
+      (lib.util/update-query-stage query -1 assoc :lib/stage-metadata
+                                   (lib/normalize-stage-metadata-for-card model-metadata true false)))))
 
 (mu/defn resolve-source-cards :- ::lib.schema/query
   "If a stage has a `:source-card`, fetch the Card and prepend its underlying stages to the pipeline."

@@ -171,7 +171,11 @@
                          (assoc :visibility-type (:visibility-type meta-col)))
         col'           (cond-> col'
                          (not= (:semantic-type col') :type/FK)
-                         (assoc :fk-target-field-id nil))
+                         (as-> $c
+                               (if (or (contains? meta-col :fk-target-field-id)
+                                       (some? (:fk-target-field-id col)))
+                                 (assoc $c :fk-target-field-id nil)
+                                 (dissoc $c :fk-target-field-id))))
         live-field     (when-let [field-id (:id col')]
                          (or (get live-fields-by-id field-id)
                              (lib.metadata/field metadata-providerable field-id)))
@@ -371,6 +375,15 @@
     model?                :- :boolean
     native-card?          :- :boolean
     field-metadata        :- [:maybe ::lib.schema.metadata/column]]
+   (->card-metadata-column metadata-providerable source-metadata-col card-id model? native-card? field-metadata nil))
+
+  ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+    source-metadata-col   :- :map
+    card-id               :- [:maybe ::lib.schema.id/card]
+    model?                :- :boolean
+    native-card?          :- :boolean
+    field-metadata        :- [:maybe ::lib.schema.metadata/column]
+    inferred-agg-col      :- [:maybe ::lib.schema.metadata/column]]
    (let [raw-meta-col   (perf/update-keys source-metadata-col u/->kebab-case-en)
          inferred-src   (or (:lib/source raw-meta-col)
                             (legacy-source->lib-source (:source raw-meta-col)))
@@ -448,13 +461,24 @@
                               (:lib/original-display-name prepared-field)
                               peeled)))
          inferred-base  (or (:lib/original-display-name raw-meta-col)
+                            (when (and inferred-agg-col
+                                       (or model?
+                                           (nil? saved-display)
+                                           (= saved-display (:lib/long-display-name inferred-agg-col))))
+                              (:lib/original-display-name inferred-agg-col))
                             peeled-saved
                             (:lib/original-display-name prepared-field))
+         inferred-long  (or (:lib/long-display-name raw-meta-col)
+                            (when (and inferred-agg-col
+                                       (or model?
+                                           (nil? saved-display)
+                                           (= saved-display (:lib/long-display-name inferred-agg-col))))
+                              (:lib/long-display-name inferred-agg-col)))
          base-col       (cond-> (-> base-col
                                     (m/assoc-some :lib/original-display-name      inferred-base
+                                                  :lib/long-display-name          inferred-long
                                                   :lib/original-join-display-name inferred-join))
-                          (and (contains? raw-meta-col :semantic-type)
-                               (not= (some-> (:semantic-type raw-meta-col) keyword) :type/FK))
+                          (and (not model?) (not= (:semantic-type base-col) :type/FK))
                           (assoc :fk-target-field-id nil))
          normalized     (-> (lib.normalize/normalize ::lib.schema.metadata/column base-col)
                             lib.field.util/update-keys-for-col-from-previous-stage
@@ -510,8 +534,33 @@
            fields            (when field-ids
                                (lib.metadata.protocols/metadatas metadata-provider
                                                                  {:lib/type :metadata/column, :id field-ids}))
-           field-id->field   (m/index-by :id fields)]
-       (mapv #(->card-metadata-column metadata-provider % card-id model? native-card? (get field-id->field (:id %)))
+           field-id->field   (m/index-by :id fields)
+           needs-agg-infer?  (and card
+                                  (not native-card?)
+                                  (some (fn [c]
+                                          (and (nil? (:lib/original-display-name c))
+                                               (= (or (:lib/source c) (legacy-source->lib-source (:source c)))
+                                                  :source/aggregations)))
+                                        cols))
+           inferred-aggs     (when needs-agg-infer?
+                               (not-empty
+                                (filter #(= (:lib/source %) :source/aggregations)
+                                        (u/ignore-exceptions
+                                          (infer-returned-columns metadata-provider card)))))
+           agg-by-alias      (when inferred-aggs
+                               (merge (m/index-by :name inferred-aggs)
+                                      (m/index-by :lib/deduplicated-name (filter :lib/deduplicated-name inferred-aggs))
+                                      (m/index-by :lib/desired-column-alias
+                                                  (filter :lib/desired-column-alias inferred-aggs))))]
+       (mapv (fn [col]
+               (let [col-key ((some-fn :lib/desired-column-alias :lib/deduplicated-name :name) col)]
+                 (->card-metadata-column metadata-provider
+                                         col
+                                         card-id
+                                         model?
+                                         native-card?
+                                         (get field-id->field (:id col))
+                                         (when agg-by-alias (get agg-by-alias col-key)))))
              cols)))))
 
 (mr/def ::column

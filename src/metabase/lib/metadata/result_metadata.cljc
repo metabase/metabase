@@ -373,23 +373,16 @@
   list) or for direct callers passing `[:info :metadata/model-metadata]` without stage preprocessing."
   [query :- ::lib.schema/query
    cols  :- [:sequential ::kebab-cased-map]]
-  (let [last-stage         (lib.util/query-stage query -1)
-        last-stage-meta    (:lib/stage-metadata last-stage)
-        own-model-query?   (boolean (get-in query [:info :metadata/own-model-query?]))
-        already-applied?   (if own-model-query?
-                             (boolean (:qp/model? last-stage-meta))
-                             (boolean (some #(get-in % [:lib/stage-metadata :qp/model?]) (:stages query))))
-        direct-native-meta (when (:qp/direct-native-model? last-stage-meta)
-                             last-stage-meta)
-        info-model-cols    (when-not already-applied?
-                             (not-empty (get-in query [:info :metadata/model-metadata])))]
-    (cond
-      direct-native-meta
-      (vec (lib.card/apply-stage-metadata query direct-native-meta cols
-                                          {:native-stage?    true
-                                           :own-model-stage? true}))
-
-      info-model-cols
+  (let [last-stage       (lib.util/query-stage query -1)
+        last-stage-meta  (:lib/stage-metadata last-stage)
+        own-model-query? (boolean (get-in query [:info :metadata/own-model-query?]))
+        already-applied? (if own-model-query?
+                           (boolean (:qp/model? last-stage-meta))
+                           (boolean (some #(get-in % [:lib/stage-metadata :qp/model?]) (:stages query))))
+        info-model-cols  (when-not already-applied?
+                           (not-empty (get-in query [:info :metadata/model-metadata])))]
+    (if-not info-model-cols
+      cols
       (let [native-model?  (lib.util/native-stage? last-stage)
             stage-metadata (lib.card/normalize-stage-metadata-for-card info-model-cols true native-model?)]
         (if (empty? cols)
@@ -408,10 +401,7 @@
                   (let [c (first remaining)]
                     (if (= (:lib/source c) :source/aggregations)
                       (recur (rest remaining) merged (conj! acc c))
-                      (recur (rest remaining) (rest merged) (conj! acc (first merged)))))))))))
-
-      :else
-      cols)))
+                      (recur (rest remaining) (rest merged) (conj! acc (first merged))))))))))))))
 
 (defn- add-source-and-desired-aliases [query cols]
   (into []

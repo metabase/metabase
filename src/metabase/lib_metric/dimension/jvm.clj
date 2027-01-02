@@ -77,15 +77,17 @@
                   cols)))))
 
 (defn- field-id-ref
-  "Build a field ref using the column's integer ID rather than its name.
-   Source-card columns have integer :id but `lib/ref` produces name-based refs;
-   dimension mappings need integer field IDs for the AST.
-
-   For source-card columns that are FK-remapped (e.g. PRODUCTS.TITLE appearing as
-   display value for ORDERS.PRODUCT_ID), `:lib/original-fk-field-id` captures the FK
-   column. We include it as `:source-field` so the compiled query gets the implicit join."
+  "Build a legacy dimension-mapping `:field` ref using the column's integer ID rather than its name.
+   Source-card columns have integer `:id` but `lib/ref` produces name-based refs without inherited stage options;
+   legacy dimension mappings need integer field IDs, `:source-field`, and inherited bucketing/binning to match
+   pre-v64 stored mappings and exports."
   [column]
-  (let [ref (lib/ref column)]
+  (let [ref (cond-> (lib/ref column)
+              (:inherited-temporal-unit column)
+              (lib/update-options assoc :inherited-temporal-unit (:inherited-temporal-unit column))
+
+              (:lib/original-binning column)
+              (lib/update-options assoc :lib/original-binning (:lib/original-binning column)))]
     (if (and (pos-int? (:id column))
              (not (pos-int? (nth ref 2 nil))))
       (cond-> (assoc ref 2 (:id column))

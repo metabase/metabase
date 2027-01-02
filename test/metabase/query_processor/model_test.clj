@@ -305,18 +305,16 @@
         (is (nil? (:semantic_type prod-col)))
         (is (nil? (:fk_target_field_id prod-col)))
         (is (nil? (:description prod-col)))))
-    (testing "API deserialization strips internal :qp/model? and :qp/direct-native-model? flags from stage-metadata"
+    (testing "API deserialization strips internal :qp/model? flag from stage-metadata"
       (let [forged (lib/update-query-stage
                     model-query 0 assoc :lib/stage-metadata
-                    {:lib/type                :metadata/results
-                     :qp/model?               true
-                     :qp/direct-native-model? true
-                     :columns                 [{:lib/type  :metadata/column
-                                                :name      "CREATED_AT"
-                                                :base-type :type/DateTime}]})
+                    {:lib/type  :metadata/results
+                     :qp/model? true
+                     :columns   [{:lib/type  :metadata/column
+                                  :name      "CREATED_AT"
+                                  :base-type :type/DateTime}]})
             cleaned (lib.serialize/prepare-after-deserialization forged)]
-        (is (not (contains? (get-in cleaned [:stages 0 :lib/stage-metadata]) :qp/model?)))
-        (is (not (contains? (get-in cleaned [:stages 0 :lib/stage-metadata]) :qp/direct-native-model?)))))))
+        (is (not (contains? (get-in cleaned [:stages 0 :lib/stage-metadata]) :qp/model?)))))))
 
 (deftest ^:parallel qp-model-on-model-own-overrides-test
   (let [base-mp      (mt/metadata-provider)

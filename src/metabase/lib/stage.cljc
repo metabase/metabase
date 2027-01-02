@@ -76,14 +76,12 @@
           (lib.card/normalize-stage-metadata-for-card raw-cols (= (:type card) :model)))))))
 
 (mu/defn- existing-stage-metadata :- [:maybe ::lib.metadata.calculation/returned-columns]
-  "Return existing stage metadata attached to a native or `:source-card` stage when present, skipping direct native
-  Model runs (`:qp/direct-native-model?`) so live driver columns remain authoritative."
+  "Return existing stage metadata attached to a native or `:source-card` stage when present."
   [query        :- ::lib.schema/query
    stage-number :- :int]
   (let [{stage-type :lib/type, :keys [source-card] :as stage} (lib.util/query-stage query stage-number)]
     (when-let [metadata (effective-stage-metadata query stage-number stage)]
       (when (and (not-empty (:columns metadata))
-                 (not (:qp/direct-native-model? metadata))
                  (or (= stage-type :mbql.stage/native)
                      (and (empty? (dissoc stage :lib/type :lib/stage-metadata :source-card))
                           source-card)))

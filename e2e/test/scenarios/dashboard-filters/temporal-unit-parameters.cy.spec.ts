@@ -258,7 +258,7 @@ describe("scenarios > dashboard > temporal unit parameters", () => {
       addQuestion(multiStageQuestionDetails.name);
       editParameter(parameterDetails.name);
       H.getDashboardCard().findByText("Select…").click();
-      H.popover().findByText("Created At: Month: Year").click();
+      H.popover().findByText("Created At: Year").click();
       H.saveDashboard();
       H.filterWidget().click();
       H.popover().findByText("Quarter").click();

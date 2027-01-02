@@ -174,6 +174,7 @@
    :metabase.query-processor.util.add-alias-info/source-alias               "ID"
    :metabase.query-processor.util.add-alias-info/desired-alias              "ID_2"
    :metabase.query-processor.util.add-alias-info/nfc-path                   ["parent" "child"]
+   :metabase.query-processor.util.add-alias-info/inherited-temporal-unit    :month
    :metabase.query-processor.util.add-alias-info/resolved                   {:lib/type  :metadata/column
                                                                              :name      "ID"
                                                                              :base-type :type/Integer}
@@ -327,8 +328,7 @@
 
 (def ^:private stage-metadata-internal-keys
   "Every internal key added to `:lib/stage-metadata` (`::lib.schema.metadata/stage`)."
-  {:qp/model?               true
-   :qp/direct-native-model? true})
+  {:qp/model? true})
 
 (def ^:private info-internal-keys
   "Every internal key added to a query's `:info`."

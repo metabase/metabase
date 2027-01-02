@@ -8,7 +8,8 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.result-metadata :as result-metadata]
    [metabase.lib.test-metadata :as meta]
-   [metabase.lib.test-util :as lib.tu]))
+   [metabase.lib.test-util :as lib.tu]
+   [metabase.lib.types.isa :as lib.types.isa]))
 
 #?(:cljs
    (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
@@ -123,12 +124,17 @@
                 "Total: 50 bins"
                 "Count"]
                (long-display-names stage-1)))))
-    (testing "extraction temporal unit updates effective-type to :type/Integer and unbucketing restores temporal type"
+    (testing "extraction temporal unit keeps input column temporal for breakout-column while ref is :type/Integer"
       (let [created-col (meta/field-metadata :orders :created-at)
             extracted   (lib/with-temporal-bucket created-col :day-of-week)
             restored    (lib/with-temporal-bucket extracted nil)
-            rebucketed  (lib/with-temporal-bucket extracted :quarter)]
-        (is (= :type/Integer (:effective-type extracted)))
+            rebucketed  (lib/with-temporal-bucket extracted :quarter)
+            bo-query    (lib/breakout (lib/query meta/metadata-provider (meta/table-metadata :orders)) extracted)
+            bo-col      (lib/breakout-column bo-query (first (lib/breakouts bo-query)))]
+        (is (= (:effective-type created-col) (:effective-type extracted)))
+        (is (= :type/Integer (lib/type-of bo-query extracted)))
+        (is (= :type/Integer (:effective-type (lib/options (lib/ref extracted)))))
+        (is (lib.types.isa/temporal? bo-col))
         (is (= (:effective-type created-col) (:effective-type restored)))
         (is (= (:effective-type created-col) (:effective-type rebucketed)))))))
 
@@ -381,10 +387,12 @@
         (is (empty? (filter #(= (:lib/source %) :source/implicitly-joinable)
                             (lib/visible-columns outer-query))))))
     (testing "non-field MBQL expression column refuses stale :id and :type/FK overrides while keeping :description"
-      (let [expr-col (col-by-alias stage-cols "PRODUCT_ID_EXPR")]
+      (let [expr-col (col-by-alias stage-cols "PRODUCT_ID_EXPR")
+            tax-col  (col-by-alias stage-cols "TAX")]
         (is (= "Expression override" (:description expr-col)))
         (is (not= :type/FK (:semantic-type expr-col)))
-        (is (nil? (:fk-target-field-id expr-col)))))
+        (is (nil? (:fk-target-field-id expr-col)))
+        (is (not (contains? tax-col :fk-target-field-id)))))
     (testing "live Field :active false and :visibility-type :sensitive override stale saved Model result_metadata"
       (is (false? (:active (col-by-alias stage-cols "TAX"))))
       (is (= :sensitive (:visibility-type (col-by-alias stage-cols "SUBTOTAL"))))
@@ -406,6 +414,20 @@
                                                      "Eastern Created"]
                                                     1
                                                     :day))
+                  (lib/expression "Case With Default Eastern"
+                                  (lib/case [[(lib/> (meta/field-metadata :orders :total) 10)
+                                              (lib/convert-timezone (meta/field-metadata :orders :created-at)
+                                                                    "America/New_York"
+                                                                    "UTC")]]
+                                    (meta/field-metadata :orders :created-at)))
+                  (lib/expression "Case Conflicting Zones"
+                                  (lib/case [[(lib/> (meta/field-metadata :orders :total) 10)
+                                              (lib/convert-timezone (meta/field-metadata :orders :created-at)
+                                                                    "America/New_York"
+                                                                    "UTC")]]
+                                    (lib/convert-timezone (meta/field-metadata :orders :created-at)
+                                                          "Asia/Seoul"
+                                                          "UTC")))
                   (lib/expression "Year Eastern"
                                   (lib/get-year [:expression
                                                  {:lib/uuid       "00000000-0000-0000-0000-000000000012"
@@ -429,5 +451,504 @@
         cols  (lib/returned-columns query)]
     (is (= "America/New_York" (:converted-timezone (col-by-alias cols "Eastern Created"))))
     (is (= "America/New_York" (:converted-timezone (col-by-alias cols "Next Day Eastern"))))
+    (is (= "America/New_York" (:converted-timezone (col-by-alias cols "Case With Default Eastern"))))
+    (is (nil? (:converted-timezone (col-by-alias cols "Case Conflicting Zones"))))
     (is (nil? (:converted-timezone (col-by-alias cols "Year Eastern"))))
     (is (nil? (:converted-timezone (col-by-alias cols "Cyclic A"))))))
+
+(deftest ^:parallel three-level-nested-joins-and-inline-subquery-joins-test
+  (let [base-mp   meta/metadata-provider
+        m1-base   (lib/query base-mp (meta/table-metadata :orders))
+        m1-vis    (lib/visible-columns m1-base 0 {:include-implicitly-joinable? true})
+        fk-cat    (m/find-first #(and (= (:name %) "CATEGORY")
+                                      (= (:fk-field-id %) (meta/id :orders :product-id)))
+                                m1-vis)
+        fk-title  (m/find-first #(and (= (:name %) "TITLE")
+                                      (= (:fk-field-id %) (meta/id :orders :product-id)))
+                                m1-vis)
+        m1-query  (-> m1-base
+                      (lib/join (-> (lib/join-clause
+                                     (meta/table-metadata :products)
+                                     [(lib/= (meta/field-metadata :orders :product-id)
+                                             (meta/field-metadata :products :id))])
+                                    (lib/with-join-alias "VendorProducts")
+                                    (lib/with-join-fields [(meta/field-metadata :products :price)])))
+                      (lib/with-fields [(meta/field-metadata :orders :id)
+                                        (meta/field-metadata :orders :user-id)
+                                        fk-cat
+                                        fk-title]))
+        m1-rm     (mapv (fn [col]
+                          (case (:display-name col)
+                            "Product → Title"        (-> col
+                                                         (assoc :display-name "Item Title")
+                                                         (dissoc :lib/original-display-name
+                                                                 :lib/original-join-display-name))
+                            "VendorProducts → Price" (-> col
+                                                         (assoc :display-name "Supplier → Unit Cost")
+                                                         (dissoc :lib/original-display-name
+                                                                 :lib/original-join-display-name))
+                            col))
+                        (result-metadata/returned-columns m1-query))
+        mp1       (lib.tu/mock-metadata-provider
+                   base-mp
+                   {:cards [{:id              101
+                             :name            "Inner Model M1"
+                             :database-id     (meta/id)
+                             :type            :model
+                             :dataset-query   m1-query
+                             :result-metadata m1-rm}]})
+        m1-card   (lib.metadata/card mp1 101)
+        m1-uid    (col-by-alias (lib/returned-columns (lib/query mp1 m1-card)) "USER_ID")
+        q2-query  (-> (lib/query mp1 (meta/table-metadata :people))
+                      (lib/join (-> (lib/join-clause
+                                     m1-card
+                                     [(lib/= (meta/field-metadata :people :id) m1-uid)])
+                                    (lib/with-join-alias "CustomerOrders")
+                                    (lib/with-join-fields :all)))
+                      (lib/with-fields [(meta/field-metadata :people :id)
+                                        (meta/field-metadata :people :name)]))
+        q2-rm     (result-metadata/returned-columns q2-query)
+        mp2       (lib.tu/mock-metadata-provider
+                   mp1
+                   {:cards [{:id              102
+                             :name            "Middle Question Q2"
+                             :database-id     (meta/id)
+                             :type            :question
+                             :dataset-query   q2-query
+                             :result-metadata q2-rm}]})
+        q2-card   (lib.metadata/card mp2 102)
+        q2-pid    (col-by-alias (lib/returned-columns (lib/query mp2 q2-card)) "ID")
+        outer-q   (-> (lib/query mp2 (meta/table-metadata :reviews))
+                      (lib/join (-> (lib/join-clause
+                                     q2-card
+                                     [(lib/= (meta/field-metadata :reviews :id) q2-pid)])
+                                    (lib/with-join-alias "ReviewerOrders")
+                                    (lib/with-join-fields :all)))
+                      (lib/with-fields [(meta/field-metadata :reviews :id)]))
+        outer-s2  (lib/append-stage outer-q)]
+    (testing "3-level nested joins replace inner prefixes at every level without forming 2- or 3-arrow chains"
+      (is (= ["ID" "User ID" "Product → Category" "Item Title" "Supplier → Unit Cost"]
+             (long-display-names (lib/query mp1 m1-card))))
+      (is (= ["ID" "Name"
+              "CustomerOrders → ID" "CustomerOrders → User ID"
+              "CustomerOrders → Category" "CustomerOrders → Item Title" "CustomerOrders → Unit Cost"]
+             (long-display-names q2-query)))
+      (is (= ["ID"
+              "ReviewerOrders → ID" "ReviewerOrders → Name"
+              "ReviewerOrders → ID" "ReviewerOrders → User ID"
+              "ReviewerOrders → Category" "ReviewerOrders → Item Title" "ReviewerOrders → Unit Cost"]
+             (long-display-names outer-q)
+             (long-display-names outer-s2)))))
+  (testing "inline multi-stage subquery join replaces inner join prefixes on both fields and aggregations"
+    (let [mp        meta/metadata-provider
+          inner-j-q (as-> (lib/query mp (meta/table-metadata :orders)) $q
+                      (lib/join $q (-> (lib/join-clause
+                                        (meta/table-metadata :products)
+                                        [(lib/= (meta/field-metadata :orders :product-id)
+                                                (meta/field-metadata :products :id))])
+                                       (lib/with-join-alias "InnerProd")))
+                      (let [vis   (lib/visible-columns $q 0 {:include-implicitly-joinable? false})
+                            p-cat (m/find-first #(and (= (:name %) "CATEGORY")
+                                                      (= (:lib/join-alias %) "InnerProd"))
+                                                vis)
+                            p-prc (m/find-first #(and (= (:name %) "PRICE")
+                                                      (= (:lib/join-alias %) "InnerProd"))
+                                                vis)]
+                        (-> $q
+                            (lib/breakout (meta/field-metadata :orders :user-id))
+                            (lib/breakout p-cat)
+                            (lib/aggregate (lib/sum p-prc)))))
+          j-uid     (col-by-alias (lib/returned-columns inner-j-q) "USER_ID")
+          sub-join  (-> (lib/query mp (meta/table-metadata :people))
+                        (lib/join (-> (lib/join-clause inner-j-q [(lib/= (meta/field-metadata :people :id) j-uid)])
+                                      (lib/with-join-alias "InlineStats")
+                                      (lib/with-join-fields :all)))
+                        (lib/with-fields [(meta/field-metadata :people :id)]))
+          binned-3s (as-> (lib/append-stage inner-j-q) $q
+                      (let [sum-col (col-by-alias (lib/breakoutable-columns $q 1) "sum")]
+                        (-> $q
+                            (lib/breakout 1 (lib/with-binning sum-col {:strategy :num-bins, :num-bins 10}))
+                            (lib/aggregate 1 (lib/count))
+                            lib/append-stage))
+                      (let [sum-col-2 (col-by-alias (lib/breakoutable-columns $q 2) "sum")]
+                        (-> $q
+                            (lib/breakout 2 (lib/with-binning sum-col-2 {:strategy :num-bins, :num-bins 50}))
+                            (lib/aggregate 2 (lib/count)))))]
+      (is (= ["ID" "User ID" "Category" "Sum of Price"]
+             (mapv #(lib/display-name sub-join 0 % :default) (lib/returned-columns sub-join))))
+      (is (= ["ID" "InlineStats → User ID" "InlineStats → Category" "InlineStats → Sum of Price"]
+             (long-display-names sub-join)))
+      (is (= ["Sum of InnerProd → Price: 50 bins" "Count"]
+             (long-display-names binned-3s))))))
+
+(deftest ^:parallel temporal-extraction-and-duplicate-column-buckets-across-stages-test
+  (let [mp          meta/metadata-provider
+        created-col (meta/field-metadata :orders :created-at)
+        total-col   (meta/field-metadata :orders :total)
+        query       (-> (lib/query mp (meta/table-metadata :orders))
+                        (lib/breakout (lib/with-temporal-bucket created-col :month))
+                        (lib/breakout (lib/with-temporal-bucket created-col :day-of-week))
+                        (lib/breakout (lib/with-binning total-col {:strategy :num-bins, :num-bins 10}))
+                        (lib/breakout (lib/with-binning total-col {:strategy :num-bins, :num-bins 50}))
+                        (lib/aggregate (lib/count))
+                        lib/append-stage)
+        s1-cols     (lib/breakoutable-columns query 1)
+        c-month     (col-by-alias s1-cols "CREATED_AT")
+        c-dow       (col-by-alias s1-cols "CREATED_AT_2")
+        t-10        (col-by-alias s1-cols "TOTAL")
+        t-50        (col-by-alias s1-cols "TOTAL_2")
+        legacy-q    (-> (lib/query mp {:database (meta/id)
+                                       :type     :query
+                                       :query    {:source-table (meta/id :orders)
+                                                  :breakout     [[:field (meta/id :orders :created-at)
+                                                                  {:temporal-unit :day-of-week}]]
+                                                  :aggregation  [[:count]]}})
+                        lib/append-stage)
+        legacy-s0   (first (lib/returned-columns legacy-q 0))
+        legacy-s1   (col-by-alias (lib/breakoutable-columns legacy-q 1) "CREATED_AT")]
+    (testing "same field broken out multiple times in stage 0 keeps independent types and buckets in stage 1"
+      (is (seq (lib/available-temporal-buckets query 1 c-month)))
+      (is (= :type/Integer (:effective-type c-dow)))
+      (is (empty? (lib/available-temporal-buckets query 1 c-dow)))
+      (let [stage-2 (-> query
+                        (lib/breakout 1 (lib/with-temporal-bucket c-month :year))
+                        (lib/breakout 1 c-dow)
+                        (lib/breakout 1 (lib/with-binning t-10 {:strategy :num-bins, :num-bins 20}))
+                        (lib/breakout 1 (lib/with-binning t-50 {:strategy :num-bins, :num-bins 100}))
+                        (lib/aggregate 1 (lib/sum (col-by-alias s1-cols "count"))))]
+        (is (= ["Created At: Year"
+                "Created At: Day of week"
+                "Total: 20 bins"
+                "Total: 100 bins"
+                "Sum of Count"]
+               (long-display-names stage-2)))))
+    (testing "converted legacy MBQL integer extraction resolves to :type/Integer and offers no buckets in stage 1"
+      (is (= :type/Integer (:effective-type legacy-s0)))
+      (is (seq (lib/available-temporal-buckets legacy-q 0 legacy-s0)))
+      (is (= :type/Integer (:effective-type legacy-s1)))
+      (is (nil? (:lib/original-effective-type legacy-s1)))
+      (is (empty? (lib/available-temporal-buckets legacy-q 1 legacy-s1))))))
+
+(deftest ^:parallel coordinate-binning-and-nested-parent-fields-across-stages-and-models-test
+  (let [mp        meta/metadata-provider
+        lat-col   (meta/field-metadata :venues :latitude)
+        lat-q     (as-> (lib/query mp (meta/table-metadata :venues)) $q
+                    (lib/breakout $q (lib/with-binning lat-col {:strategy :bin-width, :bin-width 1.0}))
+                    (lib/aggregate $q (lib/count))
+                    (lib/append-stage $q)
+                    (let [c (first (lib/breakoutable-columns $q 1))]
+                      (-> $q
+                          (lib/breakout 1 (lib/with-binning c {:strategy :bin-width, :bin-width 10.0}))
+                          (lib/aggregate 1 (lib/count)))))
+        lat-m-q   (lib/drop-stage lat-q)
+        lat-m-rm  (mapv #(if (= (:name %) "LATITUDE")
+                           (-> %
+                               (assoc :display-name "Venue Lat: 1°")
+                               (dissoc :lib/original-display-name))
+                           %)
+                        (result-metadata/returned-columns lat-m-q))
+        lat-mp    (lib.tu/mock-metadata-provider
+                   mp
+                   {:cards [{:id              201
+                             :name            "Venue Grid Model"
+                             :database-id     (meta/id)
+                             :type            :model
+                             :dataset-query   lat-m-q
+                             :result-metadata lat-m-rm}]})
+        lat-outer (as-> (lib/query lat-mp (lib.metadata/card lat-mp 201)) $q
+                    (let [c (col-by-alias (lib/breakoutable-columns $q) "LATITUDE")]
+                      (-> $q
+                          (lib/breakout (lib/with-binning c {:strategy :bin-width, :bin-width 5.0}))
+                          (lib/aggregate (lib/count)))))]
+    (testing "coordinate binning replaces degree suffix across stages and through a Model"
+      (is (= ["Latitude: 10°" "Count"] (long-display-names lat-q)))
+      (is (= ["Venue Lat: 5°" "Count"] (long-display-names lat-outer)))))
+  (testing "nested :parent-id fields and fields whose own base display name contains a colon preserve their base path"
+    (let [nested-mp (lib.tu/mock-metadata-provider
+                     meta/metadata-provider
+                     {:fields [{:id           9001
+                                :table-id     (meta/id :orders)
+                                :name         "profile"
+                                :display-name "Profile"
+                                :base-type    :type/Dictionary}
+                               {:id           9002
+                                :table-id     (meta/id :orders)
+                                :name         "address"
+                                :display-name "Address"
+                                :base-type    :type/Dictionary
+                                :parent-id    9001}
+                               {:id           9003
+                                :table-id     (meta/id :orders)
+                                :name         "created"
+                                :display-name "Created"
+                                :base-type    :type/DateTime
+                                :parent-id    9002}
+                               {:id           9004
+                                :table-id     (meta/id :orders)
+                                :name         "placed_at"
+                                :display-name "Time: Placed"
+                                :base-type    :type/DateTime}]})
+          leaf-col  (lib.metadata/field nested-mp 9003)
+          colon-col (lib.metadata/field nested-mp 9004)
+          nested-q  (as-> (lib/query nested-mp (lib.metadata/table nested-mp (meta/id :orders))) $q
+                      (lib/breakout $q (lib/with-temporal-bucket leaf-col :month))
+                      (lib/aggregate $q (lib/count))
+                      (lib/append-stage $q)
+                      (let [c (first (lib/breakoutable-columns $q 1))]
+                        (-> $q
+                            (lib/breakout 1 (lib/with-temporal-bucket c :year))
+                            (lib/aggregate 1 (lib/count)))))
+          model-q   (-> (lib/query nested-mp (lib.metadata/table nested-mp (meta/id :orders)))
+                        (lib/breakout (lib/with-temporal-bucket colon-col :month))
+                        (lib/breakout (meta/field-metadata :orders :subtotal))
+                        (lib/aggregate (lib/count)))
+          model-rm  (mapv (fn [col]
+                            (case (:name col)
+                              "placed_at" (-> col
+                                              (assoc :display-name "Time: Placed")
+                                              (dissoc :lib/original-display-name))
+                              "SUBTOTAL"  (-> col
+                                              (assoc :display-name "Revenue: Gross: USD")
+                                              (dissoc :lib/original-display-name))
+                              col))
+                          (result-metadata/returned-columns model-q))
+          model-mp  (lib.tu/mock-metadata-provider
+                     nested-mp
+                     {:cards [{:id              202
+                               :name            "Protected Colon Model"
+                               :database-id     (meta/id)
+                               :type            :model
+                               :dataset-query   model-q
+                               :result-metadata model-rm}]})
+          outer-q   (as-> (lib/query model-mp (lib.metadata/card model-mp 202)) $q
+                      (let [cols (lib/breakoutable-columns $q)]
+                        (-> $q
+                            (lib/breakout (lib/with-temporal-bucket (col-by-alias cols "placed_at") :year))
+                            (lib/breakout (lib/with-binning (col-by-alias cols "SUBTOTAL")
+                                                            {:strategy :num-bins, :num-bins 20}))
+                            (lib/aggregate (lib/count)))))
+          spliced-q (as-> (lib/append-stage
+                           (lib.card/card->underlying-query model-mp (lib.metadata/card model-mp 202))) $q
+                      (let [cols (lib/breakoutable-columns $q 1)]
+                        (-> $q
+                            (lib/breakout 1 (lib/with-temporal-bucket (col-by-alias cols "placed_at") :year))
+                            (lib/breakout 1 (lib/with-binning (col-by-alias cols "SUBTOTAL")
+                                                              {:strategy :num-bins, :num-bins 20}))
+                            (lib/aggregate 1 (lib/count)))))]
+      (is (= "Profile: Address: Created: Month"
+             (lib/display-name nested-q 0 (first (lib/returned-columns nested-q 0)) :long)))
+      (is (= ["Profile: Address: Created: Year" "Count"]
+             (long-display-names nested-q)))
+      (is (= ["Time: Placed: Year" "Revenue: Gross: USD: 20 bins" "Count"]
+             (long-display-names outer-q)
+             (long-display-names spliced-q))))))
+
+(deftest ^:parallel model-aggregations-native-model-fk-and-model-on-model-test
+  (let [mp         meta/metadata-provider
+        agg-base   (as-> (lib/query mp (meta/table-metadata :orders)) $q
+                     (lib/join $q (-> (lib/join-clause
+                                       (meta/table-metadata :products)
+                                       [(lib/= (meta/field-metadata :orders :product-id)
+                                               (meta/field-metadata :products :id))])
+                                      (lib/with-join-alias "Supplier")))
+                     (let [vis         (lib/visible-columns $q 0 {:include-implicitly-joinable? false})
+                           sup-created (m/find-first #(and (= (:name %) "CREATED_AT")
+                                                           (= (:lib/join-alias %) "Supplier"))
+                                                     vis)
+                           sup-price   (m/find-first #(and (= (:name %) "PRICE")
+                                                           (= (:lib/join-alias %) "Supplier"))
+                                                     vis)]
+                       (-> $q
+                           (lib/breakout (meta/field-metadata :orders :user-id))
+                           (lib/breakout (lib/with-temporal-bucket sup-created :month))
+                           (lib/aggregate (lib/sum sup-price))
+                           (lib/aggregate (-> (lib/sum sup-price)
+                                              (lib/with-expression-name "Total Supplier Spend"))))))
+        agg-rm     (mapv (fn [col]
+                           (if (= (:display-name col) "Total Supplier Spend")
+                             (-> col
+                                 (assoc :display-name "Renamed Revenue")
+                                 (dissoc :lib/original-display-name :lib/long-display-name))
+                             (dissoc col :lib/original-display-name :lib/long-display-name)))
+                         (result-metadata/returned-columns agg-base))
+        nat-rm     [{:name         "ID"
+                     :display_name "Order #"
+                     :base_type    :type/BigInteger
+                     :id           (meta/id :orders :id)
+                     :table_id     (meta/id :orders)}
+                    {:name         "CREATED_AT"
+                     :display_name "Ordered At"
+                     :base_type    :type/DateTime
+                     :id           (meta/id :orders :created-at)
+                     :table_id     (meta/id :orders)}
+                    {:name               "PRODUCT_ID"
+                     :display_name       "Item FK"
+                     :base_type          :type/Integer
+                     :semantic_type      :type/FK
+                     :id                 (meta/id :orders :product-id)
+                     :table_id           (meta/id :orders)
+                     :fk_target_field_id (meta/id :products :id)}]
+        m1-q       (-> (lib/query mp (meta/table-metadata :orders))
+                       (lib/breakout (meta/field-metadata :orders :total))
+                       (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :month))
+                       (lib/aggregate (lib/count)))
+        m1-rm      (mapv (fn [col]
+                           (case (:name col)
+                             "TOTAL"      (-> col
+                                              (assoc :display-name "Inner Total")
+                                              (dissoc :lib/original-display-name))
+                             "CREATED_AT" (-> col
+                                              (assoc :display-name "Inner Date: Month")
+                                              (dissoc :lib/original-display-name))
+                             col))
+                         (result-metadata/returned-columns m1-q))
+        mp1        (lib.tu/mock-metadata-provider
+                    mp
+                    {:cards [{:id              301
+                              :name            "Supplier Agg Model"
+                              :database-id     (meta/id)
+                              :type            :model
+                              :dataset-query   agg-base
+                              :result-metadata agg-rm}
+                             {:id              302
+                              :name            "Native Orders Model"
+                              :database-id     (meta/id)
+                              :type            :model
+                              :dataset-query   (lib/native-query mp "SELECT ID, CREATED_AT, PRODUCT_ID FROM ORDERS")
+                              :result-metadata nat-rm}
+                             {:id              303
+                              :name            "Inner Model"
+                              :database-id     (meta/id)
+                              :type            :model
+                              :dataset-query   m1-q
+                              :result-metadata m1-rm}]})
+        m301       (lib.metadata/card mp1 301)
+        m302       (lib.metadata/card mp1 302)
+        m303       (lib.metadata/card mp1 303)
+        m2-q       (lib/query mp1 m303)
+        m2-rm      (mapv (fn [col]
+                           (if (= (:name col) "TOTAL")
+                             (-> col (assoc :display-name "Outer Total") (dissoc :lib/original-display-name))
+                             (dissoc col :lib/original-display-name)))
+                         (result-metadata/returned-columns m2-q))
+        mp2        (lib.tu/mock-metadata-provider
+                    mp1
+                    {:cards [{:id              304
+                              :name            "Outer Model"
+                              :database-id     (meta/id)
+                              :type            :model
+                              :dataset-query   m2-q
+                              :result-metadata m2-rm}]})
+        m304       (lib.metadata/card mp2 304)]
+    (testing "unedited Model aggregation on joined column drops inner join prefix when joined, renamed keeps name"
+      (is (= ["User ID" "Supplier → Created At: Month" "Sum of Supplier → Price" "Renamed Revenue"]
+             (long-display-names (lib.card/card->underlying-query mp1 m301))
+             (long-display-names (lib/query mp1 m301))))
+      (let [m-uid  (col-by-alias (lib/returned-columns (lib/query mp1 m301)) "USER_ID")
+            joined (-> (lib/query mp1 (meta/table-metadata :people))
+                       (lib/join (-> (lib/join-clause m301 [(lib/= (meta/field-metadata :people :id) m-uid)])
+                                     (lib/with-join-alias "Stats")
+                                     (lib/with-join-fields :all)))
+                       (lib/with-fields [(meta/field-metadata :people :id)]))]
+        (is (= ["ID"
+                "Stats → User ID"
+                "Stats → Created At: Month"
+                "Stats → Sum of Price"
+                "Stats → Renamed Revenue"]
+               (long-display-names joined)))))
+    (testing "Native Model with mapped Field IDs and FK target supports implicit FK joins and multi-stage re-bucketing"
+      (let [nat-s1 (as-> (lib/query mp1 m302) $q
+                     (let [vis    (lib/visible-columns $q 0 {:include-implicitly-joinable? true})
+                           ord-at (col-by-alias vis "CREATED_AT")
+                           fk-cat (m/find-first #(and (= (:name %) "CATEGORY")
+                                                      (= (:fk-field-id %) (meta/id :orders :product-id)))
+                                                vis)]
+                       (-> $q
+                           (lib/breakout (lib/with-temporal-bucket ord-at :month))
+                           (lib/breakout fk-cat)
+                           (lib/aggregate (lib/count))
+                           lib/append-stage)))
+            nat-s2 (let [vis2 (lib/breakoutable-columns nat-s1 1)]
+                     (-> nat-s1
+                         (lib/breakout 1 (lib/with-temporal-bucket (col-by-alias vis2 "CREATED_AT") :year))
+                         (lib/breakout 1 (col-by-alias vis2 "PRODUCTS__via__PRODUCT_ID__CATEGORY"))
+                         (lib/aggregate 1 (lib/sum (col-by-alias vis2 "count")))))]
+        (is (= ["Ordered At: Month" "Product → Category" "Count"]
+               (mapv #(lib/display-name nat-s2 0 % :long) (lib/returned-columns nat-s2 0))))
+        (is (= ["Ordered At: Year" "Product → Category" "Sum of Count"]
+               (long-display-names nat-s2)))))
+    (testing "Model built on another Model applies its own overrides and preserves inner Model decomposition"
+      (is (= ["Outer Total" "Inner Date: Month" "Count"]
+             (long-display-names (lib.card/card->underlying-query mp2 m304))
+             (long-display-names (lib/query mp2 m304))))
+      (let [q3 (as-> (lib/query mp2 m304) $q
+                 (let [cols (lib/breakoutable-columns $q)]
+                   (-> $q
+                       (lib/breakout (col-by-alias cols "TOTAL"))
+                       (lib/breakout (lib/with-temporal-bucket (col-by-alias cols "CREATED_AT") :year))
+                       (lib/aggregate (lib/sum (col-by-alias cols "count"))))))]
+        (is (= ["Outer Total" "Inner Date: Year" "Sum of Count"]
+               (long-display-names q3)))))))
+
+(deftest ^:parallel custom-expressions-with-colons-and-timezone-across-stages-test
+  (let [mp    meta/metadata-provider
+        query (as-> (lib/query mp (meta/table-metadata :orders)) $q
+                (lib/expression $q "Ratio: Gross / Net"
+                                (lib// (meta/field-metadata :orders :subtotal)
+                                       (meta/field-metadata :orders :total)))
+                (lib/expression $q "Shifted: Eastern"
+                                (lib/convert-timezone (meta/field-metadata :orders :created-at)
+                                                      "US/Eastern"
+                                                      "UTC"))
+                (let [vis (lib/visible-columns $q 0)]
+                  (-> $q
+                      (lib/breakout (lib/with-temporal-bucket (col-by-alias vis "Shifted: Eastern") :month))
+                      (lib/breakout (col-by-alias vis "Ratio: Gross / Net"))
+                      (lib/aggregate (-> (lib/count) (lib/with-expression-name "Orders: Total Count")))
+                      (lib/aggregate (lib/sum (meta/field-metadata :orders :total)))))
+                (lib/append-stage $q)
+                (let [vis1 (lib/visible-columns $q 1)]
+                  (-> $q
+                      (lib/breakout 1 (lib/with-temporal-bucket (col-by-alias vis1 "Shifted: Eastern") :year))
+                      (lib/breakout 1 (col-by-alias vis1 "Ratio: Gross / Net"))
+                      (lib/aggregate 1 (lib/sum (col-by-alias vis1 "Orders: Total Count")))
+                      (lib/aggregate 1 (lib/avg (col-by-alias vis1 "sum"))))))
+        cols  (result-metadata/returned-columns query)]
+    (is (= [["Shifted: Eastern: Year" "US/Eastern"]
+            ["Ratio: Gross / Net" nil]
+            ["Sum of Orders: Total Count" nil]
+            ["Average of Sum of Total" nil]]
+           (mapv (juxt :display-name :converted-timezone) cols)))))
+
+(deftest ^:parallel stale-saved-ref-options-yield-to-live-previous-stage-metadata-test
+  (let [mp          meta/metadata-provider
+        query       (-> (lib/query mp (meta/table-metadata :orders))
+                        (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :quarter))
+                        (lib/breakout (lib/with-binning (meta/field-metadata :orders :total)
+                                                        {:strategy :num-bins, :num-bins 50}))
+                        (lib/aggregate (lib/count))
+                        lib/append-stage
+                        (update-in [:stages 1] assoc :fields
+                                   [[:field {:lib/uuid                "00000000-0000-0000-0000-000000000021"
+                                             :base-type               :type/DateTimeWithLocalTZ
+                                             :effective-type          :type/DateTimeWithLocalTZ
+                                             :inherited-temporal-unit :month}
+                                     "CREATED_AT"]
+                                    [:field {:lib/uuid             "00000000-0000-0000-0000-000000000022"
+                                             :base-type            :type/Float
+                                             :effective-type       :type/Float
+                                             :lib/original-binning {:strategy :num-bins, :num-bins 10}}
+                                     "TOTAL"]]))
+        native-fb-q (-> (lib/native-query mp "SELECT CREATED_AT FROM ORDERS")
+                        lib/append-stage
+                        (update-in [:stages 1] assoc :fields
+                                   [[:field {:lib/uuid                "00000000-0000-0000-0000-000000000023"
+                                             :base-type               :type/DateTime
+                                             :effective-type          :type/DateTime
+                                             :inherited-temporal-unit :month}
+                                     "CREATED_AT"]]))]
+    (testing "resolved stage-1 refs take inherited bucketing and binning from stage 0 rather than stale ref options"
+      (is (= ["Created At: Quarter" "Total: 50 bins"]
+             (long-display-names query))))
+    (testing "fallback metadata for unresolved native columns still preserves ref options"
+      (is (= :month (:inherited-temporal-unit (first (lib/returned-columns native-fb-q 1))))))))

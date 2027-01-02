@@ -100,7 +100,7 @@
             (= tag :convert-timezone)
             (second args)
 
-            (contains? #{:datetime-add :datetime-subtract} tag)
+            (contains? #{:datetime-add :datetime-subtract :date} tag)
             (expression-converted-timezone* query stage-number (first args) seen)
 
             (contains? #{:+ :-} tag)
@@ -109,17 +109,16 @@
                 (first tzs)))
 
             (= tag :coalesce)
-            (let [non-nil-args (remove nil? args)
-                  tzs          (map #(expression-converted-timezone* query stage-number % seen) non-nil-args)]
-              (when (and (seq tzs) (every? some? tzs) (apply = tzs))
+            (let [tzs (keep #(expression-converted-timezone* query stage-number % seen) args)]
+              (when (and (seq tzs) (apply = tzs))
                 (first tzs)))
 
             (contains? #{:case :if} tag)
             (let [[cases fallback] args
                   branches         (cond-> (mapv second cases)
                                      (some? fallback) (conj fallback))
-                  tzs              (map #(expression-converted-timezone* query stage-number % seen) branches)]
-              (when (and (seq tzs) (every? some? tzs) (apply = tzs))
+                  tzs              (keep #(expression-converted-timezone* query stage-number % seen) branches)]
+              (when (and (seq tzs) (apply = tzs))
                 (first tzs)))
 
             (= tag :expression)

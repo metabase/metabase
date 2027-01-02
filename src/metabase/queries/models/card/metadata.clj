@@ -189,12 +189,21 @@ saved later when it is ready."
       :else
       (maybe-async-recomputed-metadata query original-metadata))))
 
+(defn- native-only-card-query?
+  [query]
+  (boolean
+   (and (map? query)
+        (or (= (keyword (:type query)) :native)
+            (and (= (keyword (:lib/type query)) :mbql/query)
+                 (lib/native-only-query? query))))))
+
 (defn infer-metadata
   "Infer the default result_metadata to store for MBQL cards, as no user, ignoring any already present."
   [query]
-  (not-empty (request/with-current-user nil
-               (u/ignore-exceptions
-                 (qp.preprocess/query->expected-cols query)))))
+  (when-not (native-only-card-query? query)
+    (not-empty (request/with-current-user nil
+                 (u/ignore-exceptions
+                   (qp.preprocess/query->expected-cols query))))))
 
 (defn infer-metadata-with-model-overrides
   "Does a fresh [[infer-metadata]] for the provided query.
@@ -257,7 +266,7 @@ saved later when it is ready."
          ;;
          ;; we can't infer the metadata for a native query without running it, so it's better to have no metadata than
          ;; possibly incorrect metadata.
-         (= (:type query) :native)
+         (native-only-card-query? query)
          (do
            (log/debug "Can't infer result metadata for Card: query is a native query. Setting result metadata to nil")
            (assoc card :result_metadata nil))

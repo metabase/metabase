@@ -356,6 +356,9 @@
    [:metabase.query-processor.util.add-alias-info/source-table  {:optional true} [:maybe [:or :int :string :keyword]]]
    [:metabase.query-processor.util.add-alias-info/source-alias  {:optional true} [:maybe :string]]
    [:metabase.query-processor.util.add-alias-info/desired-alias {:optional true} [:maybe :string]]
+   [:metabase.query-processor.util.add-alias-info/inherited-temporal-unit
+    {:optional true}
+    [:maybe ::lib.schema.temporal-bucketing/unit]]
    [:metabase.query-processor.middleware.add-remaps/original-field-dimension-id {:optional true} [:maybe ::lib.schema.id/dimension]]
    [:metabase.query-processor.middleware.add-remaps/new-field-dimension-id      {:optional true} [:maybe ::lib.schema.id/dimension]]
    [:metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field {:optional true} :boolean]
@@ -1201,8 +1204,8 @@
 
   associated with the query's lone stage.
 
-  On Model stages, the query processor also marks `:qp/model?` (and `:qp/direct-native-model?` when running a native
-  Model directly) so user-edited Model column overrides in `:columns` are applied at the Model's own stage boundary."
+  On Model stages, the query processor also marks `:qp/model?` so user-edited Model column overrides in `:columns` are
+  applied at the Model's own stage boundary."
   [:map
    {:decode/normalize lib.schema.common/normalize-map
     :decode/api       lib.schema.common/remove-internal-keys
@@ -1210,8 +1213,7 @@
     :closed           true}
    [:lib/type [:= {:default :metadata/results} :metadata/results]]
    [:columns [:sequential ::column]]
-   [:qp/model? {:optional true} :boolean]
-   [:qp/direct-native-model? {:optional true} :boolean]])
+   [:qp/model? {:optional true} :boolean]])
 
 (mr/def ::transform.source-incremental-strategy
   "Incremental strategy of a Transform source, as stored in the app DB."

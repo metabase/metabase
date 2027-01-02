@@ -203,14 +203,9 @@
   [metadata unit]
   (let [original-effective-type ((some-fn :lib/original-effective-type :effective-type :base-type) metadata)]
     (if unit
-      (let [extraction-unit?   (contains? lib.schema.temporal-bucketing/datetime-integer-extraction-units unit)
-            new-effective-type (if extraction-unit?
-                                 :type/Integer
-                                 original-effective-type)]
-        (-> metadata
-            (assoc :lib/temporal-unit unit)
-            (m/assoc-some :effective-type              new-effective-type
-                          :lib/original-effective-type original-effective-type)))
+      (-> metadata
+          (assoc :lib/temporal-unit unit)
+          (m/assoc-some :lib/original-effective-type original-effective-type))
       (cond-> (dissoc metadata :lib/temporal-unit :lib/original-effective-type)
         original-effective-type (assoc :effective-type original-effective-type)))))
 
